@@ -17,7 +17,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.gatewaySchema
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.spi.Ddl
@@ -88,35 +87,55 @@ class StoreQueriesTest {
         val storage = InMemoryQueryStorage()
         val queries = object : SnapshotStoreQueries {
             override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(key)
+
+            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
         queries.managesIndexes.assert().isFalse()
         queries.prepare(type)
         queries.binding(type).backend.aggregateType.assert().isEqualTo(type)
-        queries.manageIndexes(
-            type,
-            QueryIndexPlan.of(gatewaySchema(), emptyList())
-        ).assert().isSameAs(QueryIndexReport.NONE)
     }
 
     @Test
     fun `events queries manage no index unless they say so`() {
         val queries = object : EventStoreQueries {
             override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = null
+
+            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
         queries.managesIndexes.assert().isFalse()
         queries.prepare(type)
-        queries.manageIndexes(type, QueryIndexPlan.of(gatewaySchema(), emptyList())).assert()
-            .isSameAs(QueryIndexReport.NONE)
     }
 
     @Test
-    fun `an index report and the options are values`() {
-        val report = QueryIndexReport(created = listOf("a"), missing = listOf("b"), invalid = listOf("c"))
+    fun `an index report, a build and the options are values`() {
+        val build = QueryIndexBuild("b", "pid 7", "building index", 3, 10)
+        val report = QueryIndexReport(listOf("a"), listOf("a"), listOf("c"), listOf(build), listOf("d"))
         report.assert().isEqualTo(
-            QueryIndexReport(listOf("a"), listOf("b"), listOf("c"))
+            QueryIndexReport(
+                listOf("a"),
+                listOf("a"),
+                listOf("c"),
+                listOf(QueryIndexBuild("b", "pid 7", "building index", 3, 10)),
+                listOf("d")
+            )
         ).isNotEqualTo(QueryIndexReport.NONE)
-        report.hashCode().assert().isEqualTo(QueryIndexReport(listOf("a"), listOf("b"), listOf("c")).hashCode())
-        report.toString().assert().isEqualTo("QueryIndexReport(created=[a], missing=[b], invalid=[c])")
+        report.hashCode().assert().isEqualTo(
+            QueryIndexReport(listOf("a"), listOf("a"), listOf("c"), listOf(build), listOf("d")).hashCode()
+        )
+        report.toString().assert().isEqualTo(
+            "QueryIndexReport(created=[a], missing=[a], invalid=[c], building=[QueryIndexBuild(name=b, builder=pid 7, " +
+                "phase=building index, done=3, total=10)], unplanned=[d])"
+        )
+        build.assert().isNotEqualTo(QueryIndexBuild("b", null, null, null, null))
+        build.hashCode().assert().isEqualTo(QueryIndexBuild("b", "pid 7", "building index", 3, 10).hashCode())
         val options = StoreQueryOptions.of(Ddl.VALIDATE)
         options.indexDdl.assert().isEqualTo(Ddl.VALIDATE)
         options.assert().isEqualTo(StoreQueryOptions.of(Ddl.VALIDATE)).isNotEqualTo(StoreQueryOptions.DEFAULT)

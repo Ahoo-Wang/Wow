@@ -29,7 +29,6 @@ import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.alternativesOrSelf
-import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -75,16 +74,16 @@ internal class ElasticsearchStateMappings(
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
      * (`validate`): the fields it created, and those it found missing or mapped otherwise.
      */
-    suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): QueryIndexReport {
-        if (managed[index] === schema) return QueryIndexReport.NONE
-        val payloadValue = payload.value(schema) ?: return QueryIndexReport.NONE
+    suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): ElasticsearchMappingReport {
+        if (managed[index] === schema) return ElasticsearchMappingReport()
+        val payloadValue = payload.value(schema) ?: return ElasticsearchMappingReport()
         val existing = mappingResolver.refresh(index)
-        if (existing.provisional) return QueryIndexReport.NONE
+        if (existing.provisional) return ElasticsearchMappingReport()
         val plan = Plan(existing, payload.mergesVariants, payload.keywordLimit)
         val properties = plan.properties(payload.path, payloadValue)
         if (plan.created.isEmpty() || !create) {
             if (plan.invalid.isEmpty() && plan.created.isEmpty()) managed[index] = schema
-            return QueryIndexReport(missing = plan.created, invalid = plan.invalid)
+            return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
         }
         val mapping = payload.mapping(properties)
         client.indices().putMapping(
@@ -93,7 +92,7 @@ internal class ElasticsearchStateMappings(
         mappingResolver.evict(index)
         if (payload.rewrites) rewrite(index, plan.created)
         managed[index] = schema
-        return QueryIndexReport(created = plan.created, invalid = plan.invalid)
+        return ElasticsearchMappingReport(created = plan.created, invalid = plan.invalid)
     }
 
     /**
@@ -386,3 +385,10 @@ internal interface ElasticsearchPayload {
         }
     }
 }
+
+/** What [ElasticsearchStateMappings.manage] did: the fields it mapped, and those it found missing or mapped otherwise. */
+internal data class ElasticsearchMappingReport(
+    val created: List<String> = emptyList(),
+    val missing: List<String> = emptyList(),
+    val invalid: List<String> = emptyList(),
+)

@@ -320,10 +320,12 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.schema.AbsentValues` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.StorageSupport` | class | `wow-query` |
 | `me.ahoo.wow.query.spec.MetricSpec` | class | `wow-query` |
+| `me.ahoo.wow.query.store.QueryIndexNames` | object | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.SnapshotStoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.EventStoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
+| `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |
@@ -370,6 +372,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.QueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |

@@ -88,6 +88,29 @@ object StoreQueryBounds {
  * The snapshot queries of one store: the [binding] of each aggregate type's backend and storage facts and, for a
  * backend that manages the indexes an aggregate's `x-wow-index` declares, how it [prepare]s the
  * aggregate's storage and [manageIndexes] them at startup.
+ *
+ * **Its indexes.** The index members, here and on [EventStoreQueries], hold one contract for each table or collection
+ * of the store, as [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or answered), which the query
+ * TCK (`QueryIndexManagementSpec`) holds for the stores that build indexes:
+ *
+ * - **Names.** Each planned index is a managed index ([QueryIndexNames]): its name carries its definition's
+ *   fingerprint, so a changed definition is another index, and a valid index under a planned name is the planned one.
+ * - **`manageIndexes`.** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
+ *   first), one at a time and without blocking the reads and writes of the table or collection: what it built is
+ *   [created][QueryIndexReport.created], what it found [missing][QueryIndexReport.missing] or
+ *   [invalid][QueryIndexReport.invalid]. A valid one is never built again; one another session builds (another node's,
+ *   or a session's that outlived its node), or keeps this call from building, is not waited for: it is answered
+ *   [building][QueryIndexReport.building], and the caller asks again. It never drops an index that stands. Under `validate`, builds nothing and answers as
+ *   `inspectIndexes`.
+ * - **`inspectIndexes`.** What stands, changing nothing and cheaply: each planned index missing, invalid or building
+ *   (with the store's progress), and each managed index the plan does not name,
+ *   [unplanned][QueryIndexReport.unplanned].
+ * - **`dropUnplannedIndexes`.** Under `auto`, once every planned index is valid, drops each unplanned one without
+ *   blocking the reads and writes, and answers their names; nothing while a planned index is not valid or a build runs
+ *   on the table or collection, and nothing under `validate`. An index whose name is not managed (an operator's own, a
+ *   store's structure) is never dropped. Whether a running node still plans what it drops is its caller's to know.
+ *
+ * A store that does not manage indexes ([managesIndexes] false) answers nothing.
  */
 @WowSpi
 interface SnapshotStoreQueries : QueryBindings<AggregateType> {
@@ -97,11 +120,14 @@ interface SnapshotStoreQueries : QueryBindings<AggregateType> {
     /** Makes sure [type]'s storage exists, so that its facts are the storage's own (a table created on first write). */
     fun prepare(type: AggregateType) = Unit
 
-    /**
-     * Manages [plan], [type]'s indexes as the core planned them on its query model, as [StoreQueryOptions.indexDdl]
-     * says: creates the missing ones under `auto`, reports them under `validate`.
-     */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+    /** Manages [plan], [type]'s indexes as the core planned them on its query model, as the contract above says. */
+    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+
+    /** [type]'s indexes against [plan] as they stand, changing nothing, as the contract above says. */
+    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+
+    /** Drops [type]'s managed indexes [plan] does not name, once it is valid, as the contract above says. */
+    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String>
 }
 
 /**
@@ -121,31 +147,74 @@ interface EventStoreQueries : QueryBindings<AggregateType> {
 
     /**
      * Manages [plan], the indexes of [type]'s access attributes as the core planned them on its `events` model, as
-     * [StoreQueryOptions.indexDdl] says: creates the missing ones under `auto`, reports them under `validate`.
+     * [SnapshotStoreQueries] says of its indexes.
      */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+
+    /** The indexes of [type]'s log against [plan] as they stand, changing nothing, as [SnapshotStoreQueries] says. */
+    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
+
+    /** Drops the managed indexes of [type]'s log [plan] does not name, as [SnapshotStoreQueries] says. */
+    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String>
 }
 
-/** What managing one aggregate's indexes did: the indexes it [created], and those it found [missing] or [invalid]. */
+/**
+ * What managing or inspecting one aggregate's indexes found, by index name: the planned indexes it [created] (built by
+ * this call), those it found [missing] or [invalid] (a build that ended before it finished), the planned ones another
+ * session builds or keeps this call from building ([building], never waited for), and the managed indexes the plan does
+ * not name ([unplanned]; a build of one of those is another plan's, and only unplanned).
+ * A planned index in none of them is valid. Each list is the store's to state: no field has a default.
+ */
 @WowSpi
 class QueryIndexReport(
-    val created: List<String> = emptyList(),
-    val missing: List<String> = emptyList(),
-    val invalid: List<String> = emptyList(),
+    val created: List<String>,
+    val missing: List<String>,
+    val invalid: List<String>,
+    val building: List<QueryIndexBuild>,
+    val unplanned: List<String>,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
-            other is QueryIndexReport && created == other.created && missing == other.missing && invalid == other.invalid
+            other is QueryIndexReport && created == other.created && missing == other.missing &&
+            invalid == other.invalid && building == other.building && unplanned == other.unplanned
 
-    override fun hashCode(): Int = listOf(created, missing, invalid).hashCode()
+    override fun hashCode(): Int = listOf(created, missing, invalid, building, unplanned).hashCode()
 
-    override fun toString(): String = "QueryIndexReport(created=$created, missing=$missing, invalid=$invalid)"
+    override fun toString(): String =
+        "QueryIndexReport(created=$created, missing=$missing, invalid=$invalid, building=$building, " +
+            "unplanned=$unplanned)"
 
     companion object {
-        /** Nothing managed. */
+        /** Nothing managed, nothing found. */
         @JvmField
-        val NONE: QueryIndexReport = QueryIndexReport()
+        val NONE: QueryIndexReport =
+            QueryIndexReport(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
     }
+}
+
+/**
+ * A build of the index [name] that runs, as the store sees it: who builds it ([builder], the store's own word for the
+ * session, such as PostgreSQL's backend pid), the step it is in ([phase], the store's own word), and how far it has
+ * come ([done] of [total], in the store's unit of work), each null when the store does not say. Whether an attempt
+ * failed is not a store's: its caller keeps that.
+ */
+@WowSpi
+class QueryIndexBuild(
+    val name: String,
+    val builder: String?,
+    val phase: String?,
+    val done: Long?,
+    val total: Long?,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other ||
+            other is QueryIndexBuild && name == other.name && builder == other.builder && phase == other.phase &&
+            done == other.done && total == other.total
+
+    override fun hashCode(): Int = listOf(name, builder, phase, done, total).hashCode()
+
+    override fun toString(): String =
+        "QueryIndexBuild(name=$name, builder=$builder, phase=$phase, done=$done, total=$total)"
 }
 
 /**

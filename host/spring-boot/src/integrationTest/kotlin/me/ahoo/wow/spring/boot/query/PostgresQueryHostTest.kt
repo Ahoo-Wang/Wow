@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.BANK
@@ -62,20 +63,21 @@ class PostgresQueryHostTest {
     @Test
     fun `the declared index should be created at startup and kept by a validating start`() {
         val report = host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account)
-        report.created.assert().containsExactly("wow_snapshot__bank__account_ix_account_owner")
+        // The declared name whole, after as much of the table's name as the stem's length leaves, then the fingerprint.
+        val index = report.created.single()
+        index.assert().startsWith("wow_snapshot__bank__accou_ix_account_owner" + QueryIndexNames.MARK)
         host.context.getBean(DataSource::class.java).connection.use { connection ->
             connection.prepareStatement(
                 "SELECT indexname FROM pg_indexes WHERE tablename = 'wow_snapshot__bank__account'"
             )
                 .executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
-        }.assert().contains("wow_snapshot__bank__account_ix_account_owner")
+        }.assert().contains(index)
         validatingHost().use { validating ->
             val lifecycle = validating.context.getBean(QueryIndexesLifecycle::class.java)
             lifecycle.reports.getValue(account).assert().isEqualTo(QueryIndexReport.NONE)
             // A validating start is refused while a declared index is missing.
-            val index = "wow_snapshot__bank__account_ix_account_owner"
             host.context.getBean(DataSource::class.java).connection.use { connection ->
-                connection.createStatement().use { it.execute("DROP INDEX $index") }
+                connection.createStatement().use { it.execute("DROP INDEX \"$index\"") }
             }
             try {
                 lifecycle.stop()
@@ -94,9 +96,9 @@ class PostgresQueryHostTest {
     @Test
     fun `the access indexes of the log should be created at startup and kept by a validating start`() {
         val log = "wow_log__bank__account"
-        val indexes = listOf("${log}_access_owner", "${log}_access_space")
-        host.context.getBean(QueryIndexesLifecycle::class.java).eventReports.getValue(account).created.assert()
-            .containsExactlyInAnyOrderElementsOf(indexes)
+        val indexes = host.context.getBean(QueryIndexesLifecycle::class.java).eventReports.getValue(account).created
+        indexes.map { it.substringBefore(QueryIndexNames.MARK) }.assert()
+            .containsExactlyInAnyOrder("${log}_access_owner", "${log}_access_space")
         host.context.getBean(DataSource::class.java).connection.use { connection ->
             connection.prepareStatement("SELECT indexname FROM pg_indexes WHERE tablename = '$log'")
                 .executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }

@@ -2146,21 +2146,44 @@ public final class me/ahoo/wow/query/spec/MetricSpec : java/lang/Enum {
 }
 
 public abstract interface class me/ahoo/wow/query/store/EventStoreQueries : me/ahoo/wow/query/backend/QueryBindings {
+	public abstract fun dropUnplannedIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
 	public fun getManagesIndexes ()Z
-	public fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun inspectIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
 	public fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
+}
+
+public final class me/ahoo/wow/query/store/QueryIndexBuild {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/Long;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBuilder ()Ljava/lang/String;
+	public final fun getDone ()Ljava/lang/Long;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPhase ()Ljava/lang/String;
+	public final fun getTotal ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/store/QueryIndexNames {
+	public static final field FINGERPRINT_CHARS I
+	public static final field INSTANCE Lme/ahoo/wow/query/store/QueryIndexNames;
+	public static final field MARK Ljava/lang/String;
+	public static final field MAX_STEM I
+	public final fun isManaged (Ljava/lang/String;)Z
+	public final fun managed (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/store/QueryIndexReport {
 	public static final field Companion Lme/ahoo/wow/query/store/QueryIndexReport$Companion;
 	public static final field NONE Lme/ahoo/wow/query/store/QueryIndexReport;
-	public fun <init> ()V
-	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBuilding ()Ljava/util/List;
 	public final fun getCreated ()Ljava/util/List;
 	public final fun getInvalid ()Ljava/util/List;
 	public final fun getMissing ()Ljava/util/List;
+	public final fun getUnplanned ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -2169,8 +2192,10 @@ public final class me/ahoo/wow/query/store/QueryIndexReport$Companion {
 }
 
 public abstract interface class me/ahoo/wow/query/store/SnapshotStoreQueries : me/ahoo/wow/query/backend/QueryBindings {
+	public abstract fun dropUnplannedIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
 	public fun getManagesIndexes ()Z
-	public fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun inspectIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
 	public fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
 }
 
