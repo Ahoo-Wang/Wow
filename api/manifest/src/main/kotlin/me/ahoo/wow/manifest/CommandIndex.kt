@@ -124,8 +124,8 @@ class CommandIndex(manifests: List<Manifest>) {
 
     /** The aggregate types (`context.aggregate`) that list a command of the schema [schema], a mounted one left out. */
     fun aggregatesOf(schema: String): List<String> =
-        commandsBySchema[schema]?.keys?.toList()
-            ?: classesBySchema[schema]?.let { commandsByClass[it]?.keys?.toList() }.orEmpty()
+        classesBySchema[schema]?.let { commandsByClass[it]?.keys?.toList() }
+            ?: commandsBySchema[schema]?.keys?.toList().orEmpty()
 
     /** The aggregate types (`context.aggregate`) that list a command of the JVM binary class [className], mounted left out. */
     fun aggregatesOfClass(className: String): List<String> = commandsByClass[className]?.keys?.toList().orEmpty()

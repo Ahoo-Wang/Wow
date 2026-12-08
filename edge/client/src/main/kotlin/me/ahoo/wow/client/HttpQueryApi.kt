@@ -496,8 +496,8 @@ internal class HttpQueryApi(
 /**
  * The aggregate types of the peers by their state classes, and the classes of their events: a [StateView] names its
  * aggregate, the view a peer's api generates; the contracts on the class path name each aggregate's state schema
- * (`#/$defs/<binary name>`), whose class a caller queries the snapshots of, and each event's schema, whose class (its
- * `x-wow-class`, else its key) an event body is decoded as when [classLoader] has it. An aggregate's events are known
+ * (`#/$defs/<key>`), whose class (`x-wow-class`) a caller queries the snapshots of, and each event's schema, whose
+ * class (`x-wow-class`) an event body is decoded as when [classLoader] has it. An aggregate's events are known
  * by the names a node answers them under ([EventManifest.namesIn][me.ahoo.wow.manifest.EventManifest.namesIn]):
  * `context.aggregate.<name>`, for its name and each former one, as a published stream's consumer knows them.
  */

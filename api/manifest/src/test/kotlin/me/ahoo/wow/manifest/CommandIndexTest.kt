@@ -58,6 +58,7 @@ class CommandIndexTest {
     fun `a command class several aggregates decide is named on each of them`() {
         index.commandTypeOf("peer.alpha", Refresh::class.java).assert().isEqualTo("peer.alpha.Refresh")
         index.commandTypeOf("peer.beta", Refresh::class.java).assert().isEqualTo("peer.beta.Refresh")
+        index.aggregatesOf(Manifest.schemaRef("peer.alpha.Refresh")).assert().containsExactly("peer.alpha", "peer.beta")
         index.aggregatesOfClass(Refresh::class.java.name).assert().containsExactly("peer.alpha", "peer.beta")
         index.classNameOf("peer.alpha.Refresh").assert().isEqualTo(Refresh::class.java.name)
     }
@@ -81,11 +82,16 @@ class CommandIndexTest {
             },
         )
         val ordered = CommandIndex(listOf(manifest("peer", "zeta", "beta"), manifest("other", "alpha")))
+        ordered.aggregatesOf(Manifest.schemaRef("peer.zeta.Refresh")).assert()
+            .containsExactly("peer.zeta", "peer.beta", "other.alpha")
         ordered.aggregatesOfClass(
             Refresh::class.java.name
         ).assert().containsExactly("peer.zeta", "peer.beta", "other.alpha")
         ordered.commandTypeOfClass(Refresh::class.java.name).assert().isEqualTo("peer.zeta.Refresh")
         ordered.commandTypeOf("other.alpha", Refresh::class.java).assert().isEqualTo("other.alpha.Refresh")
+        // A public Manifest without x-wow-class resolves aggregatesOf(schema) by the schema key itself.
+        val stripped = CommandIndex(listOf(manifest("peer", "zeta", "beta").withoutClassNames()))
+        stripped.aggregatesOf(Manifest.schemaRef("peer.zeta.Refresh")).assert().containsExactly("peer.zeta")
     }
 
     @Test
