@@ -63,7 +63,9 @@ class MongoTailWindowTest {
             val listener = object : CommandListener {
                 override fun commandSucceeded(event: CommandSucceededEvent) {
                     val cursor = event.response.getDocument("cursor", null) ?: return
-                    if (event.commandName == "aggregate" && cursor.getString("ns").value.endsWith("__partition")) {
+                    if (event.commandName == "aggregate" &&
+                        cursor.getString("ns").value.substringAfter('.').startsWith("wow_log_partition__")
+                    ) {
                         replies += cursor.getArray("firstBatch").size
                     }
                 }
@@ -155,7 +157,7 @@ class MongoTailWindowTest {
         override fun commandStarted(event: CommandStartedEvent) {
             val command = event.command
             if (event.commandName == "aggregate" &&
-                command.getString("aggregate").value.endsWith("__partition") &&
+                command.getString("aggregate").value.startsWith("wow_log_partition__") &&
                 command.getArray("pipeline").toString().contains("\$limit")
             ) {
                 count.incrementAndGet()

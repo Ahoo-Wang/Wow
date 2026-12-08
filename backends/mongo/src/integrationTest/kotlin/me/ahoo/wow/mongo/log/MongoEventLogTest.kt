@@ -155,7 +155,7 @@ class MongoEventLogTest : EventLogSpec() {
         ).also { it.createSchema() }
         val type = AggregateType(context, "order")
         log.append(stream("a", 1, aggregate = type))
-        val counters = collection(context, "partition")
+        val counters = countersCollection(context)
         fun reads(mark: Int) = CountedMongo.since(mark).count { it.name == "aggregate" && it.collection == counters }
         val start = CountedMongo.begin()
         val received = Channel<LogEntry>(Channel.UNLIMITED)

@@ -28,6 +28,9 @@ internal object MongoNames {
     /** [name] lower-cased, each character outside `[a-z0-9_]` replaced by `_`. */
     fun part(name: String): String = name.lowercase().replace(OUTSIDE, "_")
 
+    /** `<prefix>__<context>`, [context] as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
+    fun of(prefix: String, context: String): String = limited(prefix + "__" + part(context))
+
     /** `<prefix>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
     fun of(prefix: String, context: String, aggregate: String): String =
         limited(prefix + "__" + part(context) + "__" + part(aggregate))

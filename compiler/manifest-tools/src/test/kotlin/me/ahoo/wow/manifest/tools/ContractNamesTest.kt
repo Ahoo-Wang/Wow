@@ -120,6 +120,25 @@ class ContractNamesTest {
     }
 
     @Test
+    fun `partition generates cleanly while reserved built-in aggregate names are refused in any case`() {
+        generate(context(aggregate = "partition")).assert().contains(
+            "public object Partition {",
+            "public const val NAME: kotlin.String = \"partition\"",
+        )
+        val reasons = mapOf(
+            "schedule" to "used by the context's built-in job aggregate",
+            "snapshot" to "used by the context's built-in snapshot rebuild aggregate",
+        )
+        listOf("schedule", "Schedule", "SCHEDULE", "snapshot", "Snapshot", "SNAPSHOT").forEach { name ->
+            val canonical = name.lowercase()
+            refusal(context(aggregate = name)).assert().describedAs(name).isEqualTo(
+                "The aggregate \"$name\" of the context shop takes the reserved name \"$canonical\" " +
+                    "(${reasons.getValue(canonical)}). $notCompiled",
+            )
+        }
+    }
+
+    @Test
     fun `a command, an event or a subscription that is no name should be refused naming it and its owner`() {
         // An empty command name, and an empty part of a subscription's, threw NoSuchElementException too.
         refusal(context(command = "")).assert()

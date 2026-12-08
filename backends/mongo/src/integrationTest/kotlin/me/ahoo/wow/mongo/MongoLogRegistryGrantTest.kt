@@ -122,7 +122,7 @@ class MongoLogRegistryGrantTest {
     @Test
     fun `a missing partition count the account may not insert is refused by name, and the count inserted as it says starts the log`(): Unit =
         withAccount(listOf("find")) { database, account ->
-            val marker = "${MongoNames.of("wow_log", CONTEXT, "partition")}#partitions"
+            val marker = "${MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, CONTEXT)}#partitions"
             registry(database).deleteOne(Filters.eq("_id", marker))
             assertThrownBy<IllegalStateException> { account.append(ORDER, "o-2") }
                 .hasMessageContaining("The registry wow_log_aggregate has no record of the partition count")

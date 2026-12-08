@@ -25,7 +25,9 @@ import {
   isContextName,
   isFrameworkName,
   isName,
+  isReservedAggregateName,
   NAME_PATTERN,
+  RESERVED_AGGREGATE_NAMES,
 } from '../../src/manifest/nameRules';
 import { checkGeneratedNames } from '../../src/manifest/names';
 
@@ -50,6 +52,11 @@ const TABLE = JSON.parse(
     readonly collide: readonly (readonly [string, string])[];
     readonly apart: readonly (readonly [string, string])[];
   };
+  readonly reservedAggregateNames: {
+    readonly canonical: readonly string[];
+    readonly reserved: readonly string[];
+    readonly allowed: readonly string[];
+  };
 };
 
 describe('the naming rules, as the Kotlin NameRules and ContextName hold them', () => {
@@ -73,6 +80,22 @@ describe('the naming rules, as the Kotlin NameRules and ContextName hold them', 
     expect(NAME_PATTERN).toBe(TABLE.name.pattern);
     expect(CODE_SEGMENT_PATTERN).toBe(TABLE.code.segmentPattern);
     expect(FRAMEWORK_NAME_PATTERN).toBe(TABLE.frameworkName.pattern);
+    expect(RESERVED_AGGREGATE_NAMES).toEqual(
+      TABLE.reservedAggregateNames.canonical,
+    );
+  });
+
+  it('refuses reserved aggregate names and accepts allowed ones as the shared table says', () => {
+    expect(TABLE.reservedAggregateNames.reserved.length).toBeGreaterThan(0);
+    expect(TABLE.reservedAggregateNames.allowed.length).toBeGreaterThan(0);
+    expect(
+      TABLE.reservedAggregateNames.reserved.filter(
+        each => !isReservedAggregateName(each),
+      ),
+    ).toEqual([]);
+    expect(
+      TABLE.reservedAggregateNames.allowed.filter(isReservedAggregateName),
+    ).toEqual([]);
   });
 });
 
@@ -103,6 +126,28 @@ describe('a Manifest holding a name the compiler refuses', () => {
     expect(refusal(shop({ aggregates: [{ name: '1st', state: STATE }] }))).toBe(
       "The aggregate \"1st\" of the context shop is not a name: a name starts with a letter and holds only letters, digits, '_' and '-' ([A-Za-z][A-Za-z0-9_-]*), such as order-item; a dot separates a context, an aggregate and a type, and the generated contracts take an identifier from every name. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
     );
+  });
+
+  it('accepts partition and refuses reserved built-in aggregate names in any ASCII case', () => {
+    for (const name of ['partition', 'Partition', 'PARTITION']) {
+      expect(
+        () => checkNames(shop({ aggregates: [{ name, state: STATE }] })),
+        name,
+      ).not.toThrow();
+    }
+    const reasons: Record<string, string> = {
+      schedule: "used by the context's built-in job aggregate",
+      snapshot: "used by the context's built-in snapshot rebuild aggregate",
+    };
+    for (const name of TABLE.reservedAggregateNames.reserved) {
+      const canonical = name.toLowerCase();
+      expect(
+        refusal(shop({ aggregates: [{ name, state: STATE }] })),
+        name,
+      ).toBe(
+        `The aggregate ${JSON.stringify(name)} of the context shop takes the reserved name ${JSON.stringify(canonical)} (${reasons[canonical]}). The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.`,
+      );
+    }
   });
 
   it("is refused naming a command or an event of an aggregate, and a context's command", () => {

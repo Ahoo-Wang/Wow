@@ -224,7 +224,7 @@ class ModelNameRuleTest {
     }
 
     @Test
-    fun `an aggregate named partition in any case should be refused at compile time`() {
+    fun `partition compiles as an aggregate in any case`() {
         val partitionSource = """
             package sample
 
@@ -242,29 +242,62 @@ class ModelNameRuleTest {
                 fun onSourcing(event: PartitionOpened) = Unit
             }
         """.trimIndent()
-        refused(SourceFile.kotlin("Partition.kt", partitionSource)).assert()
-            .contains("Partition.kt:")
-            .contains(
-                "aggregate Partition is named \"partition\" after its class, which takes the reserved name " +
-                    "\"partition\" (used by the log's partition counters). Give it another name with @Name.",
-            )
+        val (_, partitionOk) = compileModel("generate", context, SourceFile.kotlin("Partition.kt", partitionSource))
+        partitionOk.exitCode.assert().withFailMessage { partitionOk.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         listOf("partition", "Partition", "PARTITION").forEach { declared ->
-            refused(cart(aggregate = declared)).assert()
-                .contains("Cart.kt:")
-                .contains(
-                    "@Name(\"$declared\") of aggregate Cart takes the reserved name \"partition\" " +
-                        "(used by the log's partition counters). Write another name.",
-                )
+            val (_, ok) = compileModel("generate", context, cart(aggregate = declared))
+            ok.exitCode.assert().withFailMessage { ok.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         }
-        // Renaming the Partition class with @Name compiles cleanly.
-        val renamed = SourceFile.kotlin(
-            "Partition.kt",
-            partitionSource.replace(
-                "@AggregateRoot",
-                "@AggregateRoot\n@me.ahoo.wow.api.annotation.Name(\"shard\")",
-            ),
+    }
+
+    @Test
+    fun `schedule and snapshot are refused at compile time in any case`() {
+        val reserved = mapOf(
+            "Schedule" to ("schedule" to "used by the context's built-in job aggregate"),
+            "Snapshot" to ("snapshot" to "used by the context's built-in snapshot rebuild aggregate"),
         )
-        val (_, ok) = compileModel("generate", context, renamed)
-        ok.exitCode.assert().withFailMessage { ok.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        reserved.forEach { (className, pair) ->
+            val (canonical, reason) = pair
+            val source = """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+                import me.ahoo.wow.api.decide.Decision
+
+                @CreateAggregate
+                data class Open$className(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+                data class ${className}Opened(val id: String)
+
+                @AggregateRoot
+                class $className {
+                    fun onCommand(command: Open$className): Decision = Decision.events(${className}Opened(command.id))
+                    fun onSourcing(event: ${className}Opened) = Unit
+                }
+            """.trimIndent()
+            refused(SourceFile.kotlin("$className.kt", source)).assert()
+                .contains("$className.kt:")
+                .contains(
+                    "aggregate $className is named \"$canonical\" after its class, which takes the reserved name " +
+                        "\"$canonical\" ($reason). Give it another name with @Name.",
+                )
+            listOf(canonical, className, canonical.uppercase()).forEach { declared ->
+                refused(cart(aggregate = declared)).assert()
+                    .contains("Cart.kt:")
+                    .contains(
+                        "@Name(\"$declared\") of aggregate Cart takes the reserved name \"$canonical\" " +
+                            "($reason). Write another name.",
+                    )
+            }
+            val renamed = SourceFile.kotlin(
+                "$className.kt",
+                source.replace(
+                    "@AggregateRoot",
+                    "@AggregateRoot\n@me.ahoo.wow.api.annotation.Name(\"custom_$canonical\")",
+                ),
+            )
+            val (_, ok) = compileModel("generate", context, renamed)
+            ok.exitCode.assert().withFailMessage { ok.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        }
     }
 }

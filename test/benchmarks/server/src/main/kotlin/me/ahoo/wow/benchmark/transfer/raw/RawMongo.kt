@@ -419,7 +419,7 @@ class RawMongo(private val uri: String, private val databaseName: String) : Auto
     companion object {
         const val LOG = "wow_log__transfer__account"
         const val SNAPSHOT = "wow_snapshot__transfer__account"
-        const val COUNTERS = "wow_log__transfer__partition"
+        const val COUNTERS = "wow_log_partition__transfer"
         const val RAW_LOG = "raw_log"
         const val RAW_SNAPSHOT = "raw_snapshot"
         const val RAW_COUNTERS = "raw_partition"

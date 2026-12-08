@@ -185,7 +185,7 @@ class MongoFrontierTest : MongoLogFixtures() {
         stale.insertOne(
             Document("_id", 0).append(MongoEventLog.SEQUENCE, 0L).append(MongoSequencer.BLOCKS, emptyList<Document>()),
         )
-        val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+        val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
         val collections = MongoLogCollections(
             MongoLogFixture.client,
             database,
@@ -276,7 +276,7 @@ class MongoFrontierTest : MongoLogFixtures() {
     }
 
     private fun counters(context: String) = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-        .getCollection(MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS))
+        .getCollection(MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context))
 
     /** The sequence [stream] is committed at. */
     private suspend fun MongoEventLog.sequenceOf(stream: EventStreamRecord): Long =

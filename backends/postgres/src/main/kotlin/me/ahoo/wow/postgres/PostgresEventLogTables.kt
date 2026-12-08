@@ -13,17 +13,16 @@
 
 package me.ahoo.wow.postgres
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The tables and statements of one context's log. Names derive from the context and the aggregate
- * types ([PostgresNames]) and are part of the format, whose version is [FORMAT]:
+ * types ([PostgresIdentifiers]) and are part of the format, whose version is [FORMAT]:
  *
- * - `wow_log__<context>__partition`: one counter row per partition, the context's, with the partition's lineage:
+ * - `wow_log_partition__<context>`: one counter row per partition, the context's, with the partition's lineage:
  *   `parent` (null) and `epoch` (0) for every partition the log is created with, reserved for the
- *   online splits of 10.x;
+ *   online splits of 10.x; its prefix is distinct from `wow_log__`, so no aggregate name can produce it;
  * - `wow_log__<context>__<aggregate>`: the streams of one aggregate type, and the voids of its requests
  *   ([AggregateLogTable]);
  * - [REGISTRY], shared by every context: which aggregate tables each context's log has, so that a tail finds them all,
@@ -31,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   `{schema, heads: {partition: head}, cursor, walked, completed}`, null before the first claim).
  */
 internal class PostgresEventLogTables(val context: String) {
-    val partitionsBase = PostgresIdentifiers.of(PREFIX, context, PARTITION)
+    val partitionsBase = PostgresIdentifiers.of(PARTITIONS_PREFIX, context)
     val partitions = "\"$partitionsBase\""
 
     fun ddl(): List<String> = listOf(
@@ -67,27 +66,9 @@ internal class PostgresEventLogTables(val context: String) {
     /** A partition's lineage, from its counter row: partition. */
     val partitionRow = "SELECT parent, epoch FROM $partitions WHERE partition = ?"
 
-    /** The table of [aggregate]; refuses a name that takes the counter table's. */
-    fun aggregate(aggregate: String): AggregateLogTable {
-        val table = AggregateLogTable(aggregate, PostgresIdentifiers.of(PREFIX, context, aggregate), partitions)
-        require(table.base != partitionsBase) { countersClash(aggregate, table.base) }
-        return table
-    }
-
-    /**
-     * The refusal of [type] when it is of this context and its table would take the counter table's name, by its name
-     * alone; else null.
-     */
-    fun countersRefusal(type: AggregateType): IllegalStateException? {
-        if (type.context != context) return null
-        val base = PostgresIdentifiers.of(PREFIX, context, type.name)
-        return if (base == partitionsBase) IllegalStateException(countersClash(type.name, base)) else null
-    }
-
-    /** Why [aggregate], whose log table would be [base], has none: [base] is the counter table's. */
-    private fun countersClash(aggregate: String, base: String): String =
-        "The log table $base of the aggregate $aggregate in $context would be the log's partition counters table, " +
-            "so the aggregate cannot have one. Rename the aggregate."
+    /** The table of [aggregate]. */
+    fun aggregate(aggregate: String): AggregateLogTable =
+        AggregateLogTable(aggregate, PostgresIdentifiers.of(PREFIX, context, aggregate), partitions)
 
     /** The access walk of an aggregate type: context, aggregate. */
     val walk = "SELECT access_walk FROM $REGISTRY WHERE context = ? AND aggregate = ?"
@@ -317,7 +298,7 @@ internal class PostgresEventLogTables(val context: String) {
         const val REGISTRY = "wow_log_aggregate"
 
         const val PREFIX = "wow_log"
-        const val PARTITION = "partition"
+        const val PARTITIONS_PREFIX = "wow_log_partition"
     }
 }
 

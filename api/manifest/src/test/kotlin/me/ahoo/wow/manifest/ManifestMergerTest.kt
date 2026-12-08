@@ -184,16 +184,28 @@ class ManifestMergerTest {
     }
 
     @Test
-    fun `an aggregate named partition in any case should be refused at merge time`() {
+    fun `partition merges while schedule and snapshot in any case are refused at merge time in every context`() {
         listOf("partition", "Partition", "PARTITION").forEach { name ->
-            val aggregate = Manifests.cart().copyWith(name = name)
+            val aggregate = Manifests.cart(aggregate = name)
+            val fragment = Manifests.fragment(aggregates = listOf(aggregate))
+            val merged = ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
+            merged.contexts.single().aggregates.single().name.assert().isEqualTo(name)
+        }
+        val expected = mapOf(
+            "schedule" to "used by the context's built-in job aggregate",
+            "snapshot" to "used by the context's built-in snapshot rebuild aggregate",
+        )
+        // Refused in a context with no jobs and snapshots disabled too.
+        listOf("schedule", "Schedule", "SCHEDULE", "snapshot", "Snapshot", "SNAPSHOT").forEach { name ->
+            val canonical = name.lowercase()
+            val aggregate = Manifests.cart(aggregate = name).copyWith(snapshot = SnapshotManifest(enabled = false))
             val fragment = Manifests.fragment(aggregates = listOf(aggregate))
             val conflicts = assertThrows<ManifestConflictException> {
                 ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
             }.conflicts
+            val expectedReason = expected.getValue(canonical)
             conflicts.assert().describedAs(name).containsExactly(
-                "aggregate shop.$name of a.json takes the reserved name \"partition\" " +
-                    "(used by the log's partition counters)",
+                "aggregate shop.$name of a.json takes the reserved name \"$canonical\" ($expectedReason)",
             )
         }
     }
@@ -535,7 +547,8 @@ class ManifestMergerTest {
             ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
         }.conflicts.assert().contains(
             "job nightly of context shop is declared twice, differently, in a.json",
-            "context shop in a.json has jobs and an aggregate named schedule, the name of its built-in job aggregate",
+            "aggregate shop.schedule of a.json takes the reserved name \"schedule\" " +
+                "(used by the context's built-in job aggregate)",
         )
     }
 

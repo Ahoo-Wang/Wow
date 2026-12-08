@@ -196,5 +196,28 @@
       ["shop.a.b", "shop.a-b"],
       ["shop.order.invalid-item", "shop.order.invalid-items"]
     ]
+  },
+  "reservedAggregateNames": {
+    "source": "the aggregate names reserved for each context's built-in aggregates (ignoring ASCII case): api's NameRulesTest (Kotlin NameRules) and wow-generator's test/manifest/nameRules.test.ts (nameRules.ts) both refuse reserved and accept allowed",
+    "canonical": ["schedule", "snapshot"],
+    "reserved": [
+      "schedule",
+      "Schedule",
+      "SCHEDULE",
+      "ScHeDuLe",
+      "snapshot",
+      "Snapshot",
+      "SNAPSHOT",
+      "SnApShOt"
+    ],
+    "allowed": [
+      "partition",
+      "Partition",
+      "PARTITION",
+      "schedules",
+      "snapshots",
+      "schedule_item",
+      "snapshot-item"
+    ]
   }
 }

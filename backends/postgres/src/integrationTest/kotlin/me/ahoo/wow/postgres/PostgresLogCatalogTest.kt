@@ -80,7 +80,7 @@ class PostgresLogCatalogTest : PostgresLogFixtures() {
     fun `a log recorded in another format version is refused`() {
         val context = PostgresFixture.newContext()
         PostgresFixture.log(4, context)
-        PostgresFixture.bumpFormat(table(context, "partition"))
+        PostgresFixture.bumpFormat(countersTable(context))
         assertThrownBy<IllegalStateException> { PostgresFixture.log(4, context) }
     }
 
@@ -99,7 +99,7 @@ class PostgresLogCatalogTest : PostgresLogFixtures() {
     @Test
     fun `a log table without a format record is refused`() {
         val context = PostgresFixture.newContext()
-        PostgresFixture.createUnrecorded(table(context, "partition"))
+        PostgresFixture.createUnrecorded(countersTable(context))
         assertThrownBy<IllegalStateException> { PostgresFixture.log(4, context) }
     }
 
@@ -198,9 +198,16 @@ class PostgresLogCatalogTest : PostgresLogFixtures() {
     }
 
     @Test
-    fun `an aggregate named like the partition counters is refused`() {
+    fun `an aggregate named partition appends and reads apart from the partition counters`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
-        assertThrownBy<IllegalArgumentException> { PostgresFixture.log(4, context, listOf("Partition")) }
+        val partition = AggregateType(context, "partition")
+        val log = PostgresFixture.log(4, context, listOf(partition.name))
+        val ref = partition.ref("tenant", "p-1")
+        log.append(stream(ref, 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.read(ref).toList().single().version.assert().isEqualTo(1)
+        val partitionIndex = Partitioner.partitionOf(ref, 4)
+        log.head(partitionIndex).assert().isEqualTo(1L)
+        PostgresEventLogTables(context).partitionsBase.assert().isNotEqualTo(table(context, "partition"))
     }
 
     @Test

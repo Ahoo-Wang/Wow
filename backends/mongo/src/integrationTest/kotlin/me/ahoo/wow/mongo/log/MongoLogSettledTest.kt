@@ -285,7 +285,7 @@ class MongoLogSettledTest : MongoLogFixtures() {
         val log = logOf()
         for (id in listOf("a", "b", "c")) log.append(stream(id, 1, aggregate = order))
         orders.deleteOne(Filters.and(Filters.eq("partition", 0), Filters.eq("_id", MongoEventLog.positionId(0, 2))))
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(logContext, "partition"))
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(logContext))
             .updateOne(
                 Filters.eq("_id", 0),
                 Updates.set("blocks", listOf(block("below", 1, 1), block("past", BEYOND, BEYOND)))

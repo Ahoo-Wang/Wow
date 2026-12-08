@@ -29,6 +29,7 @@ import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.Partitioner
 import org.bson.Document
 import org.junit.jupiter.api.Test
 
@@ -69,7 +70,7 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
     fun `a log recorded in another format version is refused`() {
         val context = MongoLogFixture.newContext()
         MongoLogFixture.log(4, context)
-        MongoLogFixture.bumpFormat(collection(context, "partition"))
+        MongoLogFixture.bumpFormat(countersCollection(context))
         assertThrownBy<IllegalStateException> { MongoLogFixture.log(4, context) }
     }
 
@@ -88,14 +89,21 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
     @Test
     fun `a log collection without a format record is refused`() {
         val context = MongoLogFixture.newContext()
-        MongoLogFixture.createUnrecorded(collection(context, "partition"))
+        MongoLogFixture.createUnrecorded(countersCollection(context))
         assertThrownBy<IllegalStateException> { MongoLogFixture.log(4, context) }
     }
 
     @Test
-    fun `an aggregate named like the partition counters is refused`() {
+    fun `an aggregate named partition appends and reads apart from the partition counters`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext()
-        assertThrownBy<IllegalArgumentException> { MongoLogFixture.log(4, context, listOf("Partition")) }
+        val partition = AggregateType(context, "partition")
+        val log = MongoLogFixture.log(4, context, listOf(partition.name))
+        val ref = partition.ref("tenant", "p-1")
+        log.append(stream(ref)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.read(ref).toList().single().version.assert().isEqualTo(1)
+        val partitionIndex = Partitioner.partitionOf(ref, 4)
+        log.head(partitionIndex).assert().isEqualTo(1L)
+        countersCollection(context).assert().isNotEqualTo(collection(context, "partition"))
     }
 
     @Test
@@ -130,10 +138,10 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
             coroutineScope {
                 (1..8).map { async(Dispatchers.IO) { MongoLogFixture.log(64, context).partitions } }.awaitAll()
             }.forEach { it.assert().isEqualTo(64) }
-            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "partition"))
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
                 .countDocuments().assert().isEqualTo(64L)
             assertThrownBy<IllegalStateException> { MongoLogFixture.log(32, context) }
-            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "partition"))
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
                 .countDocuments().assert().isEqualTo(64L)
         }
     }
