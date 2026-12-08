@@ -616,7 +616,9 @@ class ParkedRoutesTest {
     fun `a ledger that is unavailable is a problem the client retries after a while (R2_3-8)`() {
         val down = object : FailureLedger by ledger {
             override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
-                throw StorageUnavailableException("The ledger is unavailable.")
+                throw StorageUnavailableException(
+                    "The Elasticsearch index [wow_orders_v1] has no active primary shard.",
+                )
         }
         val broken = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), down, listOf(failing), options)
         val answer = WebTestClient
@@ -628,6 +630,7 @@ class ParkedRoutesTest {
         answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
         // The code's title, the same for every occurrence, never the status's reason phrase (#7063).
         answer.body["title"].asString().assert().isEqualTo("Storage unavailable")
+        answer.body["detail"].asString().assert().isEqualTo("The storage is unavailable.")
         answer.headers.getFirst("Retry-After").assert().isEqualTo("1")
     }
 

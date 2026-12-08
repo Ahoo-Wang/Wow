@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.http
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.test.asserts.assert
@@ -28,11 +31,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.route.ServiceRouteHandling
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
@@ -44,8 +49,10 @@ import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.util.UUID
 import kotlin.reflect.typeOf
+import ch.qos.logback.classic.Level as LogLevel
 
 /**
  * Decision D359: a context's service routes are mounted from the Manifest, each call admitted as a query's (the
@@ -464,6 +471,56 @@ class ServiceRoutesTest {
             refused.status.assert().isEqualTo(400)
             refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
             refused.body["detail"].asString().assert().contains(expectedDetail)
+        }
+    }
+
+    @Test
+    fun `undeclared refusal warnings should deduplicate per context, route, and code`() {
+        val code = "shared.summary.odd"
+        val billingRoute = ServiceRouteManifest(
+            name = "summary",
+            route = RouteManifest("GET", "/billing/summaries/{day}"),
+        )
+        val multiContext = manifest.copyWith(
+            contexts = manifest.contexts + ContextManifest(name = "billing", routes = listOf(billingRoute)),
+        )
+        val multiHandlers = listOf(
+            object : ServiceRouteHandler {
+                override val context: String = CONTEXT
+                override val name: String = "summary"
+                override suspend fun handle(call: RouteCall, request: RouteRequest): Any =
+                    throw RouteRefusal(code, "Not listed in shop.")
+            },
+            object : ServiceRouteHandler {
+                override val context: String = "billing"
+                override val name: String = "summary"
+                override suspend fun handle(call: RouteCall, request: RouteRequest): Any =
+                    throw RouteRefusal(code, "Not listed in billing.")
+            },
+        )
+        val multiNode = HttpNode(
+            manifest = multiContext,
+            serviceRoutes = ServiceRoutes(multiHandlers + handlers.filterNot { it.name == "summary" }),
+        )
+        val logger = LoggerFactory.getLogger(ServiceRouteHandling::class.java) as Logger
+        val warnings = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(warnings)
+        try {
+            multiNode.get("/$CONTEXT/summaries/odd?limit=1").status.assert().isEqualTo(422)
+            multiNode.get("/$CONTEXT/summaries/odd?limit=1").status.assert().isEqualTo(422)
+            multiNode.get("/billing/summaries/odd").status.assert().isEqualTo(422)
+            multiNode.get("/billing/summaries/odd").status.assert().isEqualTo(422)
+            warnings.list.filter { it.level == LogLevel.WARN && code in it.formattedMessage }
+                .map { it.formattedMessage }
+                .assert()
+                .containsExactly(
+                    "Service route $CONTEXT.summary refused with $code, which it does not list in its errors: " +
+                        "declare it in @ServiceRoute(errors).",
+                    "Service route billing.summary refused with $code, which it does not list in its errors: " +
+                        "declare it in @ServiceRoute(errors).",
+                )
+        } finally {
+            logger.detachAppender(warnings)
         }
     }
 

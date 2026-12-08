@@ -536,7 +536,7 @@ internal suspend inline fun ErrorStatuses.answering(block: () -> ServerResponse)
     problem.problem.respond()
 } catch (unavailable: StorageUnavailableException) {
     logger.warn(unavailable) { "An operator's request failed: a store is unavailable." }
-    problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message ?: "A store is unavailable.").respond()
+    problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE).respond()
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Exception) {
@@ -546,4 +546,5 @@ internal suspend inline fun ErrorStatuses.answering(block: () -> ServerResponse)
     Problem.ofFailure(failure).respond()
 }
 
+private const val STORAGE_UNAVAILABLE = "The storage is unavailable."
 private val logger = KotlinLogging.logger {}
