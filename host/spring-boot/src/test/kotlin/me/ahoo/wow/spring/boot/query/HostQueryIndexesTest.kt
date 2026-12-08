@@ -248,6 +248,26 @@ class HostQueryIndexesTest {
     }
 
     @Test
+    fun `the drop and the readiness part are the host's only where it builds indexes under auto`() {
+        fun backend(ddl: Ddl) = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> report() },
+            inspect = { _, _ -> report() },
+            ddl = { ddl },
+        )
+        val queries = QueryAutoConfiguration.NodeQueries()
+        listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            queries.wowQueryIndexDrops(lifecycle(backend(ddl))).assert().describedAs("$ddl").isNull()
+            queries.wowQueryIndexesReadiness(lifecycle(backend(ddl))).assert().describedAs("$ddl").isNull()
+        }
+        val auto = lifecycle(backend(Ddl.AUTO)).apply { start() }
+        queries.wowQueryIndexDrops(auto)!!.drop(ACCOUNT).assert().isInstanceOf(QueryIndexDrop.Dropped::class.java)
+        queries.wowQueryIndexesReadiness(auto)!!.health().status.assert().isEqualTo(HealthStatus.UP)
+        // An application's own backend manages its own indexes: nothing of the host's.
+        lifecycle(SnapshotQueryBackend(InMemoryQueryStorage())).manages.assert().isFalse()
+    }
+
+    @Test
     fun `a node whose indexes all stand launches no worker, and a stop ends the one it launched`() {
         val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
