@@ -88,6 +88,7 @@ class WowPlugin : Plugin<Project> {
         /** The service module's task that renders its Kubernetes manifests from the chart ([GenerateKubernetes]). */
         internal const val KUBERNETES_TASK = "generateWowKubernetes"
         internal const val TOOLS_CONFIGURATION = "wowTools"
+        internal const val GENERATE_SCHEMA_OVERRIDES_TASK = "generateWowSchemaOverrides"
         internal const val GENERATE_CONTRACT_TASK = "generateWowContract"
         internal const val CONTRACT_ELEMENTS = "wowContractElements"
         internal const val ASSEMBLE_CONTRACT_TASK = "assembleWowContract"
@@ -247,15 +248,20 @@ class WowPlugin : Plugin<Project> {
  * - offers both in its contract jar ([WowPlugin.CONTRACT_JAR_TASK]), its feature `contract` (capability
  *   `<group>:<name>-contract`, [ContractRole]): a module that uses the generated code asks for it with
  *   `wow.contract(...)`, and a service, and the tests, see every api's contract;
+ * - validates and packages any `wow { schemaOverrides }` into `META-INF/wow/schema-overrides.json`
+ *   ([GenerateSchemaOverrides]) inside its types jar, so downstream domain and service modules discover them
+ *   automatically from the classpath;
  * - tells the domain modules it declares, in-build, that it pairs with them (`wowPairingElements`).
  *
- * An api module of no declared domain module is a library of types: it offers no contract and generates nothing.
+ * An api module of no declared domain module is a library of types: it offers no contract and generates nothing beyond
+ * its own `META-INF/wow/schema-overrides.json` when declared.
  */
 class WowApiPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         WowPlugin.requireGradle(project.path, GradleVersion.current())
+        val extension = project.extensions.create(WowPlugin.EXTENSION, WowApiExtension::class.java)
         SourceRoots.track(project)
-        ApiRole.api(project)
+        ApiRole.api(project, extension)
     }
 }
 

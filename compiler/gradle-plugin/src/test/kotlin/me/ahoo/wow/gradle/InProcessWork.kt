@@ -26,6 +26,14 @@ import java.io.File
 /** A work queue that runs each item in process, as the worker would. */
 internal fun inProcessQueue(project: Project): WorkQueue {
     val queue = mockk<WorkQueue>()
+    queue.runs<ManifestToolsWork.WriteSchemaOverrides.Parameters>(
+        project,
+        ManifestToolsWork.WriteSchemaOverrides::class.java,
+    ) {
+        object : ManifestToolsWork.WriteSchemaOverrides() {
+            override fun getParameters() = it
+        }
+    }
     queue.runs<ManifestToolsWork.CompleteFragment.Parameters>(project, ManifestToolsWork.CompleteFragment::class.java) {
         object : ManifestToolsWork.CompleteFragment() {
             override fun getParameters() = it
