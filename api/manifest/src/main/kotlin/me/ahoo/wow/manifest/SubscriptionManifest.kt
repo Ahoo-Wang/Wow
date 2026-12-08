@@ -136,8 +136,9 @@ class JobManifest @InternalWowApi constructor(
 
 /**
  * A subscription handler's in-process retry budget as `@Retry` declares it: each setting null when it
- * is not given. Durations are ISO-8601 (`PT2S`). [recoverable], [unrecoverable] and [systemic] are the qualified
- * names of the exception classes the handler classifies itself (`@Retry(recoverable, unrecoverable, systemic)`).
+ * is not given. Durations are ISO-8601 (`PT2S`); a [timeout] of zero (`PT0S`) is none, an attempt running as long as it
+ * takes. [recoverable], [unrecoverable] and [systemic] are the qualified names of the exception classes the handler
+ * classifies itself (`@Retry(recoverable, unrecoverable, systemic)`).
  *
  * Fields may be added: pass the constructor's arguments by name.
  */

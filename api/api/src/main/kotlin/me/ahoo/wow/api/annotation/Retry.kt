@@ -17,8 +17,8 @@ import kotlin.reflect.KClass
 
 /**
  * The in-process retry budget of a subscription handler (in place of 9.x `@Retry`): how often a
- * failing call is attempted, how long it waits between attempts, and how long one attempt may run, before the
- * aggregate is parked in the failure ledger. A [Projection], [Reactor] or [Saga] class carries it for all its
+ * failing call is attempted, how long it waits between attempts, and how long one attempt may run (5 minutes unless
+ * given, `0` for none), before the aggregate is parked in the failure ledger. A [Projection], [Reactor] or [Saga] class carries it for all its
  * [OnEvent] handlers, and a saga's for its [OnSchedule] handlers too; a handler's own overrides it, setting by setting.
  * It is inherited: a processor class without one runs under its nearest superclass's, taken whole, and a handler
  * function without one under the one on the function it overrides. An interface carries none: a processor that
@@ -46,7 +46,9 @@ import kotlin.reflect.KClass
  * - [initialBackoff]: the wait after the first failure; each next wait is [multiplier] times longer.
  * - [maxBackoff]: the longest wait between attempts.
  * - [multiplier]: how many times longer each wait is than the one before, at least 1; 0 is not given.
- * - [timeout]: how long one attempt may run; an attempt that runs longer is cancelled and counts as failed.
+ * - [timeout]: how long one attempt may run; an attempt that runs longer is cancelled and counts as failed (a
+ *   `@Blocking` handler's thread is interrupted). Not given, it is `wow.subscription.retry.timeout`, 5 minutes by
+ *   default; `0` (or `0s`) asks for none, an attempt running as long as it takes.
  *
  * - [recoverable], [unrecoverable], [systemic]: the exception classes this handler classifies itself, each with its
  *   subclasses, one class each. A failure of a [recoverable] class is the aggregate's own, which a retry may get past:

@@ -135,8 +135,9 @@ class RetryProperties {
     var multiplier: Double = 1.0
 
     /**
-     * How long one attempt of a handler may run before it is cancelled and counts as failed; `0` or not set, an
-     * attempt runs as long as it takes.
+     * How long one attempt of a handler may run before it is cancelled and counts as failed (a `@Blocking` handler's
+     * thread is interrupted); `0`, as long as it takes. Not set, or set empty, 5 minutes: above the 3 minutes Kafka
+     * may take to fail a send, so a broker's outage pauses the partition instead of timing out its handlers.
      */
     var timeout: Duration? = null
 
@@ -145,7 +146,13 @@ class RetryProperties {
         initialBackoff = initialBackoff.toKotlinDuration(),
         maxBackoff = maxBackoff.toKotlinDuration(),
         multiplier = multiplier,
-        timeout = timeout?.takeUnless { it.isZero }?.toKotlinDuration() ?: kotlin.time.Duration.INFINITE,
+        timeout = timeout.let { set ->
+            when {
+                set == null -> DEFAULT_SUBSCRIPTION.retry.timeout
+                set.isZero -> kotlin.time.Duration.INFINITE
+                else -> set.toKotlinDuration()
+            }
+        },
     )
 
     @InternalWowApi
@@ -155,7 +162,7 @@ class RetryProperties {
             initialBackoff = policy.initialBackoff.toJavaDuration()
             maxBackoff = policy.maxBackoff.toJavaDuration()
             multiplier = policy.multiplier
-            timeout = policy.timeout.takeUnless { it.isInfinite() }?.toJavaDuration()
+            timeout = if (policy.timeout.isInfinite()) Duration.ZERO else policy.timeout.toJavaDuration()
         }
     }
 }

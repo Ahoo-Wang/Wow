@@ -40,7 +40,7 @@ internal class ParkedRetryRun(
     private val lock: Any,
 ) {
     @Suppress("TooGenericExceptionCaught") // The failure goes to the caller of retry; the aggregate stays parked.
-    internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry) {
+    internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: AttemptSlot) {
         var parked = item.parked
         try {
             // A lower entry may have failed and been parked while this retry waited in the lane.
@@ -63,7 +63,7 @@ internal class ParkedRetryRun(
                         }
                         unrecorded = false
                     }
-                    val handled = handling.handle(entry)
+                    val handled = handling.handle(entry, lane)
                     if (handled.getOrNull()?.unrecorded == true) {
                         unrecorded = true
                     }

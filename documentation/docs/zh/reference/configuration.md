@@ -722,7 +722,7 @@ How a failing handler is retried in process before its aggregate is parked; a su
 | `wow.subscription.retry.max-attempts` | `Integer` | `5` | The most attempts of a call in all, the first included. |
 | `wow.subscription.retry.max-backoff` | `Duration` | `PT5S` | The longest wait between two attempts. |
 | `wow.subscription.retry.multiplier` | `Double` | `2` | How many times longer each wait is than the one before; at least 1. |
-| `wow.subscription.retry.timeout` | `Duration` |  | How long one attempt of a handler may run before it is cancelled and counts as failed; `0` or not set, an attempt runs as long as it takes. |
+| `wow.subscription.retry.timeout` | `Duration` | `PT5M` | How long one attempt of a handler may run before it is cancelled and counts as failed (a `@Blocking` handler's thread is interrupted); `0`, as long as it takes. Not set, or set empty, 5 minutes: above the 3 minutes Kafka may take to fail a send, so a broker's outage pauses the partition instead of timing out its handlers. |
 
 ## `wow.subscription.systemic`
 

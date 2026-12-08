@@ -62,16 +62,27 @@ internal class EntryHandling(
     private val running: RunningHandlings = RunningHandlings(),
 ) {
     /**
-     * Runs the handler with its subscription's retries ([retry]); returns what it did, or the last failure once the
-     * retries are spent. An attempt that outlasts the budget's timeout is cancelled and fails with a
-     * [HandlerTimeoutException]. A [HandlingRejectedException] is not retried: a business outcome does not change.
+     * What times out an attempt that outlasts the budget's timeout, null when it has none: the lanes' watch, which the
+     * worker's lanes run ([AggregateLanes]).
+     */
+    val watch: AttemptWatch? = retry.timeout.takeIf { it.isFinite() }?.let { AttemptWatch(it) }
+
+    /**
+     * Runs the handler with its subscription's retries ([retry]), each attempt recorded in [slot], its lane's; returns
+     * what it did, or the last failure once the retries are spent. An attempt that outlasts the budget's timeout is
+     * cancelled by the [watch] and fails with a [HandlerTimeoutException]. A [HandlingRejectedException] is not retried:
+     * a business outcome does not change.
      *
      * It is observed in [observed], which it ends: one a run of the entry's lane started and did not finish
      * ([LaneRuns]), or its own.
      */
-    suspend fun handle(sourced: SourcedEntry, observed: Observation = observation(sourced)): Result<HandledEntry> {
+    suspend fun handle(
+        sourced: SourcedEntry,
+        slot: AttemptSlot,
+        observed: Observation = observation(sourced),
+    ): Result<HandledEntry> {
         return observed.observe {
-            retried(sourced).also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
+            retried(sourced, slot).also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
         }
     }
 
@@ -92,13 +103,14 @@ internal class EntryHandling(
      * classified nor charged: the entry it ended at is handled alone next, which is.
      */
     @Suppress("TooGenericExceptionCaught") // A failure of the run is its result, whatever it is.
-    suspend fun attemptRun(first: SourcedEntry, block: suspend () -> RunHandled): RunHandled {
+    suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
         val probing = enter(first.stream.ref)
         val handled = try {
-            if (retry.timeout.isInfinite()) {
-                block()
+            val watch = watch
+            if (watch == null) {
+                AttemptWatch.unwatched(slot) { block() }
             } else {
-                withTimeoutOrNull(retry.timeout) { block() } ?: RunHandled(0, timeoutOf(first))
+                watch.run(slot) { block() } ?: RunHandled(0, timeoutOf(first))
             }
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
@@ -136,14 +148,14 @@ internal class EntryHandling(
      * pauses the partition, which would only slow the overloaded downstream's recovery further.
      */
     @Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod")
-    private suspend fun retried(sourced: SourcedEntry): Result<HandledEntry> {
+    private suspend fun retried(sourced: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
         val ref = sourced.stream.ref
         var failures = 0
         var pushedBack = 0
         while (true) {
             val probing = enter(ref)
             val failure = try {
-                val handled = attempt(sourced)
+                val handled = attempt(sourced, slot)
                 succeeded(ref)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
@@ -241,12 +253,10 @@ internal class EntryHandling(
             }
         } ?: failure.javaClass.name
 
-    /** One attempt of the handler, within the budget's timeout when it has one. */
-    private suspend fun attempt(sourced: SourcedEntry): HandledEntry {
-        if (retry.timeout.isInfinite()) {
-            return decodeAndHandle(sourced)
-        }
-        return withTimeoutOrNull(retry.timeout) { decodeAndHandle(sourced) } ?: throw timeoutOf(sourced)
+    /** One attempt of the handler, recorded in [slot], within the budget's timeout when it has one. */
+    private suspend fun attempt(sourced: SourcedEntry, slot: AttemptSlot): HandledEntry {
+        val watch = watch ?: return AttemptWatch.unwatched(slot) { decodeAndHandle(sourced) }
+        return watch.run(slot) { decodeAndHandle(sourced) } ?: throw timeoutOf(sourced)
     }
 
     private fun timeoutOf(sourced: SourcedEntry) =
