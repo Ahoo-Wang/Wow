@@ -82,6 +82,7 @@ jobs:
       helm: ${{ steps.scope.outputs.helm }}
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
       migrate-data-image: ${{ steps.scope.outputs.migrateDataImage }}
+      image-platforms: ${{ steps.scope.outputs.imagePlatforms }}
       # The eShop web UI builds on the JVM services and the client packages.
       web: ${{ steps.scope.outputs.jvm == 'true' || steps.scope.outputs.sdk == 'true' }}
     steps:
@@ -952,6 +953,41 @@ jobs:
             wow-migrate-data:ci check --config /config/migrate-data.json | tee check.txt
           grep -q 'Mapping check passed.' check.txt
 
+  # The proof that the binfmt and BuildKit images image-deploy.yml's push job names build both platforms the release
+  # pushes (#8474): the same two pinned references, set up as that job sets them up, build .github/image-platforms for
+  # linux/amd64 and linux/arm64, the arm64 RUN through the emulator binfmt installed, into the builder's cache, never
+  # pushed. Its scope (imagePlatforms) turns it on for a change to image-deploy.yml, to its Dockerfile or to this
+  # workflow: a Renovate bump of either reference is exercised here before a release meets it.
+  # workflow-images.test.mjs holds that the two jobs name the same references and that this one holds no secret.
+  image-platforms:
+    name: Image platforms
+    needs: scope
+    if: needs.scope.outputs.image-platforms == 'true'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
+          # renovate: datasource=docker
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+          # renovate: datasource=docker
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Build both platforms
+        run: |
+          docker buildx build --progress plain --platform linux/amd64,linux/arm64 --output type=cacheonly \
+            .github/image-platforms
+
   storybook-build:
     name: Build Storybook
     needs: scope
@@ -1717,6 +1753,7 @@ jobs:
         catalog-console-e2e,
         axon-server,
         migrate-data-image,
+        image-platforms,
         coverage,
       ]
     if: always()

@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
+import { canWrite, workflowJobs } from './test-support/workflow-jobs.mjs';
 
 // Every container image a workflow job pulls is named by digest, and Renovate
 // keeps each digest current (#8474): the workflows' services and containers,
@@ -326,4 +327,32 @@ test('Renovate moves the service images by digest only, the tooling images by ve
     pin < testOnly && testOnly < digestOnly && digestOnly < tooling,
     'the rules are in the order that makes each hold',
   );
+});
+
+/** The binfmt and BuildKit references a job's steps name (comment lines left out, as workflowJobs reads a job). */
+function platformImages(body) {
+  return {
+    binfmt: /^\s*image:\s*(\S+)$/m.exec(
+      body.split(/uses: docker\/setup-qemu-action@/)[1] ?? '',
+    )?.[1],
+    buildkit: /^\s*driver-opts:\s*image=(\S+)$/m.exec(
+      body.split(/uses: docker\/setup-buildx-action@/)[1] ?? '',
+    )?.[1],
+  };
+}
+
+test("ci.yml's image-platforms job proves the images image-deploy.yml's push job runs, with no secret and no write", () => {
+  const proof = workflowJobs('ci.yml')['image-platforms'];
+  const push = workflowJobs('image-deploy.yml')['image-deploy'];
+  assert.ok(proof, 'ci.yml has no image-platforms job');
+  const proved = platformImages(proof.body);
+  assert.ok(proved.binfmt && proved.buildkit, 'the proof sets up both images');
+  assert.deepEqual(
+    proved,
+    platformImages(push.body),
+    'the proof builds with the very references the push job names: move them together',
+  );
+  assert.ok(!canWrite(proof.body), 'the proof holds no secret and no write');
+  assert.match(proof.body, /--platform linux\/amd64,linux\/arm64/);
+  assert.doesNotMatch(proof.body, /--push|type=registry|docker\/login-action/);
 });

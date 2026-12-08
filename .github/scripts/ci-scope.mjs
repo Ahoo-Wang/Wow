@@ -126,6 +126,14 @@ const AXON_SERVER_PATH =
 const MIGRATE_DATA_IMAGE = 'migrateDataImage';
 const MIGRATE_DATA_IMAGE_PATH =
   /^(?:migration\/migrate-data\/|deploy\/migrate-data\/|\.github\/workflows\/ci\.yml$)/;
+// ci.yml's image-platforms job: the proof that the binfmt and BuildKit images
+// image-deploy.yml's push job names build linux/amd64 and linux/arm64, with no
+// push (#8474). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
+// proves can change only with image-deploy.yml (a Renovate bump of either
+// reference included), its own Dockerfile, or the workflow that defines it.
+const IMAGE_PLATFORMS = 'imagePlatforms';
+const IMAGE_PLATFORMS_PATH =
+  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
 
 // A light scope stands in for a full one when only Markdown changed, so it
 // turns off again once any path turns the full scope on.
@@ -430,6 +438,7 @@ export function scopes(paths) {
     CATALOG_CONSOLE,
     AXON_SERVER,
     MIGRATE_DATA_IMAGE,
+    IMAGE_PLATFORMS,
     HELM,
     DEPLOY_KEYS,
   ];
@@ -473,6 +482,8 @@ export function scopes(paths) {
   result[MIGRATE_DATA_IMAGE] = paths.some(path =>
     MIGRATE_DATA_IMAGE_PATH.test(path),
   );
+  // And the image platforms' proof.
+  result[IMAGE_PLATFORMS] = paths.some(path => IMAGE_PLATFORMS_PATH.test(path));
   // And the chart's.
   result[HELM] = paths.some(path => HELM_PATH.test(path));
   // And the deployment keys', unless the JVM jobs already run them.
