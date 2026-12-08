@@ -18,8 +18,11 @@
 # submits the runtime class paths only, what a module ships with, not what its
 # tests or its build use. It runs on a push to main that changes the build's
 # dependencies, by hand, and on a pull request that changes this file, which is
-# how a change to it is tried before it merges. It is no merge signal: ci-gate
-# does not read it, and it never fails a pull request for a dependency.
+# how a change to it is tried before it merges. On a pull request it only
+# generates the graph, with a read-only token (`generate`): the pull request's
+# code, a Renovate bump of the action's SHA included, never runs beside a
+# token that can push; `submit` sends it from main. It is no merge signal:
+# ci-gate does not read it, and it never fails a pull request for a dependency.
 name: Dependency submission
 on:
   push:
@@ -47,8 +50,10 @@ env:
   CI: GITHUB_ACTIONS
 
 jobs:
+  # A push to main or a dispatch: generates the graph and submits it.
   submit:
     name: Submit the Gradle dependency graph
+    if: github.event_name != 'pull_request'
     timeout-minutes: 30
     runs-on: ubuntu-latest
     permissions:
@@ -71,3 +76,29 @@ jobs:
           # The main runtime class path alone. `.*[rR]untimeClasspath` also matched `testRuntimeClasspath` and
           # `integrationTestRuntimeClasspath`, so the first run on main reported what only tests use.
           dependency-graph-include-configurations: 'runtimeClasspath'
+
+  # A pull request that changes this file: the same action, the same Gradle
+  # resolution and graph, saved as a workflow artifact instead of submitted,
+  # so a read-only token is enough and the change is still tried before it
+  # merges.
+  generate:
+    name: Generate the Gradle dependency graph
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # As submit's, so the pull request tries what main will run.
+          cache-disabled: true
+          dependency-graph-include-configurations: 'runtimeClasspath'
+          dependency-graph: generate-and-upload

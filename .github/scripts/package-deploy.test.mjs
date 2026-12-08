@@ -265,3 +265,107 @@ test('every check of the release gates every publish', () => {
       /artifact-ids: \$\{\{ needs\.preflight\.outputs\.artifact-id \}\}/,
     );
 });
+
+/** A job's steps by name, in order: `[name, text]`. */
+const namedSteps = steps =>
+  steps.map(step => [/^(?:- )?name: (.*)$/m.exec(step)?.[1], step]);
+
+test('the image push reads the registries first, and builds only when none holds the version', () => {
+  const image = workflowJobs('image-deploy.yml')['image-deploy'];
+  const steps = namedSteps(image.steps);
+  const names = steps.map(([name]) => name);
+  const read = names.indexOf('Read what the registries hold');
+  assert.ok(read >= 0, 'image-deploy does not read the registries');
+  const [, readStep] = steps[read];
+  assert.match(readStep, /^ {8}id: registries$/m);
+  assert.match(
+    readStep,
+    /node \.github\/scripts\/registry-push\.mjs image "\$IMAGE" --version "\$VERSION"/,
+  );
+  // Everything that builds runs after the read, and only on its `build`.
+  for (const name of [
+    'Set up pnpm',
+    'Build the console',
+    'Set up JDK 21',
+    'Set up Gradle',
+    'Build Dist',
+    'Set up QEMU',
+    'Build and push to GHCR',
+  ]) {
+    const at = names.indexOf(name);
+    assert.ok(at > read, `${name} runs before the read`);
+    assert.match(
+      steps[at][1],
+      /^ {8}if: (?:matrix\.console != '' && )?steps\.registries\.outputs\.build == 'true'$/m,
+      name,
+    );
+  }
+  // A run that built nothing points GHCR's floating tags at the digest there.
+  const tag = steps.find(([name]) => name === 'Tag on GHCR')?.[1] ?? '';
+  assert.match(tag, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
+  assert.match(tag, /@\$\{\{ steps\.registries\.outputs\.source \}\}$/m);
+  // The copies are of the digest built, or of the one GHCR already holds.
+  for (const name of ['Copy to Docker Hub', 'Copy to Aliyun'])
+    assert.match(
+      steps.find(([step]) => step === name)?.[1] ?? '',
+      /SOURCE: ghcr\.io\/ahoo-wang\/\$\{\{ matrix\.image \}\}@\$\{\{ steps\.build\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
+      name,
+    );
+});
+
+test("the chart push reads the registries first, and pushes GHCR's file where it is missing", () => {
+  const chart = workflowJobs('chart-deploy.yml')['chart-deploy'];
+  const steps = namedSteps(chart.steps);
+  const names = steps.map(([name]) => name);
+  const step = name => steps.find(([named]) => named === name)?.[1] ?? '';
+  const read = names.indexOf('Read what the registries hold');
+  assert.ok(read >= 0, 'chart-deploy does not read the registries');
+  assert.match(
+    step('Read what the registries hold'),
+    /node \.github\/scripts\/registry-push\.mjs chart --version "\$\{TAG#v\}"/,
+  );
+  assert.ok(names.indexOf('Package the chart') > read);
+  assert.match(
+    step('Package the chart'),
+    /^ {8}if: steps\.registries\.outputs\.build == 'true'$/m,
+  );
+  // A chart GHCR holds is pulled from there and checked against its digest.
+  const pull = step('Pull the chart from GHCR');
+  assert.match(pull, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
+  assert.match(pull, /if \[ "\$digest" != "\$SOURCE" \]/);
+  // Each registry is pushed only when it lacks the version.
+  assert.match(
+    step('Push to GHCR'),
+    /^ {8}if: steps\.registries\.outputs\.ghcr == 'true'$/m,
+  );
+  const dockerHub = step('Push to DockerHub');
+  assert.match(
+    dockerHub,
+    /^ {8}if: steps\.registries\.outputs\.dockerhub == 'true'$/m,
+  );
+  // The same file on both registries: Docker Hub must take GHCR's digest.
+  assert.match(
+    dockerHub,
+    /EXPECTED: \$\{\{ steps\.ghcr\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}/,
+  );
+  assert.match(dockerHub, /if \[ "\$digest" != "\$EXPECTED" \]/);
+});
+
+test('one push of a tag at a time, whether the workflow is called or dispatched', () => {
+  // github.workflow is the caller's in a called workflow, so a group named
+  // after it would let a dispatched run and a called one overlap.
+  for (const [file, group] of [
+    ['image-deploy.yml', 'image-deploy'],
+    ['chart-deploy.yml', 'chart-deploy'],
+  ]) {
+    const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+    assert.match(
+      text,
+      new RegExp(
+        `^concurrency:\\n {2}group: ${group}-\\$\\{\\{ github\\.ref \\}\\}\\n {2}cancel-in-progress: false$`,
+        'm',
+      ),
+      file,
+    );
+  }
+});

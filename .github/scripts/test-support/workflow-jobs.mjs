@@ -77,3 +77,20 @@ export const canWrite = body =>
  */
 export const writersOf = workflow =>
   Object.keys(workflow).filter(name => canWrite(workflow[name].body));
+
+/**
+ * A workflow's triggers, the keys of its `on:` (`on: x`, `on: [a, b]`, or a
+ * block whose keys sit two spaces in).
+ */
+export function triggersOf(file) {
+  const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+  const on = /^on:[ \t]*(.*)\n((?:(?: {2}.*)?\n)*)/m.exec(text);
+  if (!on) return [];
+  if (on[1].trim())
+    return on[1]
+      .replace(/[[\]]/g, '')
+      .split(',')
+      .map(trigger => trigger.trim())
+      .filter(Boolean);
+  return [...on[2].matchAll(/^ {2}([\w-]+):/gm)].map(([, trigger]) => trigger);
+}

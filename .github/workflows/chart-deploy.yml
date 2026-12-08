@@ -20,9 +20,13 @@
 # calls it beside image-deploy.yml once npm is published; it can also be
 # dispatched on a release tag to push the chart again. An OCI chart has no
 # moving tags: pre-releases and stable releases alike are pushed under their
-# version alone. Each push has a step timeout; chart-check then reads the
-# chart back from both registries (release-published.mjs --only chart),
-# dispatched runs included.
+# version alone. A version, once pushed, is never replaced: every run first
+# reads what the registries hold (registry-push.mjs), packages only when
+# neither holds the version, and otherwise pushes GHCR's very file to Docker
+# Hub, which gives the same manifest digest. Each push has a step timeout;
+# chart-check then reads the chart back from both registries
+# (release-published.mjs --only chart), one digest on both, dispatched runs
+# included.
 name: Helm Chart Deploy
 on:
   workflow_call:
@@ -30,8 +34,11 @@ on:
 
 permissions: {}
 
+# One push of a tag's chart at a time, called or dispatched: the group is
+# named here, not after github.workflow, which a called workflow takes from
+# its caller.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: chart-deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -72,6 +79,17 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node .github/scripts/project-version.mjs check
 
+      # A version, once pushed, is never replaced by other bytes (#8453). What
+      # each registry holds at the version, read anonymously as `helm pull`
+      # reads it: absent on both, package; on GHCR, push GHCR's file where it
+      # is missing; on Docker Hub at another digest, or on Docker Hub but not
+      # on GHCR, refused.
+      - name: Read what the registries hold
+        id: registries
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node .github/scripts/registry-push.mjs chart --version "${TAG#v}"
+
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -79,6 +97,7 @@ jobs:
 
       - name: Package the chart
         id: package
+        if: steps.registries.outputs.build == 'true'
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -88,7 +107,29 @@ jobs:
           test -f "$chart"
           echo "chart=$chart" >> "$GITHUB_OUTPUT"
 
+      # The file GHCR holds, checked against the digest read above.
+      - name: Pull the chart from GHCR
+        id: pull
+        if: steps.registries.outputs.build == 'false'
+        timeout-minutes: 5
+        env:
+          TAG: ${{ github.ref_name }}
+          SOURCE: ${{ steps.registries.outputs.source }}
+        run: |
+          out=$(helm pull oci://ghcr.io/ahoo-wang/wow-service --version "${TAG#v}" --destination "$RUNNER_TEMP/chart" 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          digest=$(sed -n 's/^Digest: //p' <<<"$out")
+          if [ "$digest" != "$SOURCE" ]; then
+            echo "::error::GHCR served wow-service ${TAG#v} as ${digest:-no digest}, not $SOURCE"
+            exit 1
+          fi
+          chart="$RUNNER_TEMP/chart/wow-service-${TAG#v}.tgz"
+          test -f "$chart"
+          echo "chart=$chart" >> "$GITHUB_OUTPUT"
+
       - name: Push to GHCR
+        id: ghcr
+        if: steps.registries.outputs.ghcr == 'true'
         timeout-minutes: 5
         env:
           CHART: ${{ steps.package.outputs.chart }}
@@ -96,17 +137,30 @@ jobs:
           PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
           helm registry login ghcr.io --username "$USERNAME" --password-stdin <<<"$PASSWORD"
-          helm push "$CHART" oci://ghcr.io/ahoo-wang
+          out=$(helm push "$CHART" oci://ghcr.io/ahoo-wang 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          digest=$(sed -n 's/^Digest: //p' <<<"$out")
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
+      # The same file, so the same manifest digest as GHCR's.
       - name: Push to DockerHub
+        if: steps.registries.outputs.dockerhub == 'true'
         timeout-minutes: 5
         env:
-          CHART: ${{ steps.package.outputs.chart }}
+          CHART: ${{ steps.package.outputs.chart || steps.pull.outputs.chart }}
+          EXPECTED: ${{ steps.ghcr.outputs.digest || steps.registries.outputs.source }}
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           helm registry login registry-1.docker.io --username "$USERNAME" --password-stdin <<<"$PASSWORD"
-          helm push "$CHART" oci://registry-1.docker.io/ahoowang
+          out=$(helm push "$CHART" oci://registry-1.docker.io/ahoowang 2>&1) || { echo "$out"; exit 1; }
+          echo "$out"
+          digest=$(sed -n 's/^Digest: //p' <<<"$out")
+          if [ "$digest" != "$EXPECTED" ]; then
+            echo "::error::Docker Hub took wow-service as ${digest:-no digest}, not GHCR's $EXPECTED"
+            exit 1
+          fi
 
   # Reads back the chart chart-deploy pushed, anonymously, as `helm pull` gets
   # it (release-published.mjs --only chart): wow-service on GHCR and Docker
