@@ -45,6 +45,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 Move to the next minor on purpose, every Wow package together, after reading the "Breaking" section of its release notes. The Fetcher peers follow semver, so a caret range suits them: add them with an explicit range (`pnpm add @ahoo-wang/fetcher@^<version>`) when the tilde setting is on.
 
+If you publish a shared client library built with `wow-generator`, do not pin an exact `@ahoo-wang/wow-client` version in `peerDependencies`: declare a minor-compatible range instead — `>=10.0.0-rc.1 <10.1.0` during pre-releases, or `~10.0.0` after 10.0.0 GA — and avoid `^10.0.0` since minor releases may introduce breaking changes. Pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` in `devDependencies` only so the library's own build stays reproducible while consuming frontend apps can upgrade across pre-releases and patches in the same minor line without unmet peer dependency warnings ([Packaging generated clients as a library](./generate#packaging-generated-clients-as-a-library)).
+
 ### Experimental declarations
 
 The dataset queries, the aggregation queries and their expressions, with the query error codes only they raise, are experimental, as their Kotlin declarations are (`@ExperimentalWowApi`, [API Levels](../reference/api-levels#experimental-declarations)). Their TypeScript declarations carry `@experimental`, which an editor shows on hover. The freeze of the 10.0 API and the compatibility of patch releases do not cover them: any 10.x release may change or remove them, and its release notes say so. The list is generated from the packages' sources, with the entry each is imported from:

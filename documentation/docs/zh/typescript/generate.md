@@ -253,6 +253,30 @@ git diff --exit-code -- src/generated
 
 让生成器与生成代码所编译依赖的 `wow-client` 保持同一个版本，也就是它所调用的服务的版本。
 
+### 将生成的客户端打包为共享库 {#packaging-generated-clients-as-a-library}
+
+如果你将生成的客户端发布为供多个前端应用复用的共享 npm 包，应把 `@ahoo-wang/wow-client`（连同它导入的 Fetcher peer 依赖）声明在 `peerDependencies` 而非 `dependencies` 中，并使用次版本兼容范围而非固定精确版本：
+
+- **预发布期间：** `>=10.0.0-rc.1 <10.1.0` —— 接受后续的候选版本、`10.0.0` 以及 `10.0.x` 补丁，不会跨入 `10.1.0`。
+- **10.0.0 GA 之后：** `~10.0.0` —— 只接受同一个次版本线内的 `10.0.x` 补丁。避免使用插入符范围（`^10.0.0`），因为 Wow 的 TypeScript 包只保证同一小版本内补丁兼容（[版本范围](./compatibility#version-ranges)）。
+- **仅在 `devDependencies` 中：** 固定 `@ahoo-wang/wow-generator` 与 `@ahoo-wang/wow-client` 的精确版本，确保 CI 中的重新生成、类型检查和打包可复现。
+
+```json
+{
+  "peerDependencies": {
+    "@ahoo-wang/fetcher": "^5.1.5 || ^6.0.0 || ^8.0.0-rc.1",
+    "@ahoo-wang/fetcher-eventstream": "^5.1.5 || ^6.0.0 || ^8.0.0-rc.1",
+    "@ahoo-wang/wow-client": "~10.0.0"
+  },
+  "devDependencies": {
+    "@ahoo-wang/wow-client": "10.0.0",
+    "@ahoo-wang/wow-generator": "10.0.0"
+  }
+}
+```
+
+在 `peerDependencies` 中固定精确版本，会让每个消费它的前端应用在客户端库尚未重新发布前升级 `@ahoo-wang/wow-client` 到更新的预发布或补丁版本时，都收到 unmet peer 依赖警告。使用次版本兼容的 peer 范围既能避免这类警告，又能防止应用在不知情的情况下跨入可能包含破坏性改动的下一个次版本。
+
 ## 基于任何 OpenAPI 文档 {#from-any-openapi-document}
 
 生成器也能从不是来自 Wow 的 OpenAPI 3 文档（例如某个第三方 API 的）写出 TypeScript 模型和 Fetcher 装饰器客户端；做法见[从任意 OpenAPI 文档生成客户端](./openapi-client)。Wow 服务自己的 OpenAPI 文档（[OpenAPI 与 springdoc](../guide/openapi)）供其他工具使用：它的 TypeScript 客户端要从 Manifest 生成。
