@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.timer
 
+import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.timer.Timer
 
 /**
@@ -27,14 +28,14 @@ internal object MongoTimerMerge {
      */
     class DueRow(val partition: Int, val dueAt: Long, val id: String, val timer: Timer?)
 
-    /** The due read's order in memory: the due time, then the id by code point ([codePoints]). */
+    /** The due read's order in memory: the due time, then the id by code point ([compareCodePoints]). */
     val DUE: Comparator<DueRow> = Comparator { left, right -> compare(left.dueAt, left.id, right.dueAt, right.id) }
 
     /** [DUE] of the timers themselves: a read's and its read on past skipped rows', merged. */
     val TIMERS: Comparator<Timer> = Comparator { left, right -> compare(left.dueAt, left.id, right.dueAt, right.id) }
 
     private fun compare(leftDueAt: Long, leftId: String, rightDueAt: Long, rightId: String): Int =
-        leftDueAt.compareTo(rightDueAt).takeIf { it != 0 } ?: codePoints(leftId, rightId)
+        leftDueAt.compareTo(rightDueAt).takeIf { it != 0 } ?: compareCodePoints(leftId, rightId)
 
     /**
      * [rows], read by several aggregations, in [DUE] order, and with [perPartition] the first [perPartition] of each
@@ -47,21 +48,5 @@ internal object MongoTimerMerge {
         perPartition ?: return ordered
         val taken = HashMap<Int, Int>()
         return ordered.filter { taken.merge(it.partition, 1, Int::plus)!! <= perPartition }
-    }
-
-    /** [left] against [right] by code point: MongoDB's order of strings without a collation, and UTF-8's. */
-    fun codePoints(left: String, right: String): Int {
-        var i = 0
-        var j = 0
-        while (i < left.length && j < right.length) {
-            val a = left.codePointAt(i)
-            val b = right.codePointAt(j)
-            if (a != b) {
-                return a.compareTo(b)
-            }
-            i += Character.charCount(a)
-            j += Character.charCount(b)
-        }
-        return (left.length - i).compareTo(right.length - j)
     }
 }

@@ -32,6 +32,7 @@ import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.jdbcRead
+import me.ahoo.wow.query.backend.compareCodePoints
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -594,19 +595,8 @@ class PostgresSnapshotStore(
 
         /** The order of the snapshot tables' keys, the `C` collation's: tenant, then aggregate id, by code point. */
         val KEY_ORDER: Comparator<SnapshotRecord> = Comparator { left, right ->
-            byCodePoint(left.ref.tenantId, right.ref.tenantId).takeIf { it != 0 } ?: byCodePoint(left.ref.id, right.ref.id)
-        }
-
-        private fun byCodePoint(left: String, right: String): Int {
-            val lefts = left.codePoints().iterator()
-            val rights = right.codePoints().iterator()
-            while (lefts.hasNext() && rights.hasNext()) {
-                val order = lefts.nextInt().compareTo(rights.nextInt())
-                if (order != 0) {
-                    return order
-                }
-            }
-            return lefts.hasNext().compareTo(rights.hasNext())
+            compareCodePoints(left.ref.tenantId, right.ref.tenantId).takeIf { it != 0 }
+                ?: compareCodePoints(left.ref.id, right.ref.id)
         }
 
         val json: JsonMapper = WowJson.mapper
