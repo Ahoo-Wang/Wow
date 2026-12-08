@@ -4,9 +4,12 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   ALLOWED_FETCHER_DIAGNOSTICS,
   ENTRIES,
@@ -23,7 +26,13 @@ import {
   typeDiagnostics,
 } from './package-check.mjs';
 import { ROOT } from './project-version.mjs';
-import { HELD_BACK, PUBLISHED } from './publish-npm.mjs';
+import {
+  HELD_BACK,
+  PUBLISHED,
+  publishPlan,
+  tarballDigests,
+  tarballName,
+} from './publish-npm.mjs';
 import { waitForRegistry } from './registry-wait.mjs';
 
 const manifest = dir =>
@@ -643,4 +652,40 @@ test('every check of the release gates every publish', () => {
       jobs[publish].body,
       /artifact-ids: \$\{\{ needs\.preflight\.outputs\.artifact-id \}\}/,
     );
+});
+
+test('package-check.mjs --tarballs refuses, before its install, a tarball that is not the one packed', () => {
+  // Stand-in tarballs for the repository's plan: the refusal comes before
+  // publint and before npm install, so nothing reaches a registry.
+  const plan = publishPlan();
+  const dir = mkdtempSync(join(tmpdir(), 'package-check-cli-'));
+  try {
+    for (const { name, version } of plan)
+      writeFileSync(join(dir, tarballName(name, version)), name);
+    const recorded = tarballDigests(dir, plan);
+    const { name, version } = plan[0];
+    writeFileSync(join(dir, tarballName(name, version)), `${name}, rewritten`);
+    const script = fileURLToPath(
+      new URL('./package-check.mjs', import.meta.url),
+    );
+    for (const [part, env, refusal] of [
+      ['consumer', recorded, /which are not the ones packed/],
+      ['static', recorded, /which are not the ones packed/],
+      ['consumer', '', /NPM_TARBALL_SHA256 is not set/],
+    ]) {
+      const { status, stdout, stderr } = spawnSync(
+        process.execPath,
+        [script, '--tarballs', dir, '--only', part],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, GITHUB_ACTIONS: '', NPM_TARBALL_SHA256: env },
+        },
+      );
+      assert.notEqual(status, 0, part);
+      assert.match(stderr, refusal, part);
+      assert.doesNotMatch(stdout, /publint|consumer:/, part);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
