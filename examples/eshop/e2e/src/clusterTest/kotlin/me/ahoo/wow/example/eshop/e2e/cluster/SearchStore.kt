@@ -42,12 +42,12 @@ class SearchStore(
         check(
             products.status == ShopFlows.OK
         ) { "the product search answered ${products.status}: ${products.body.take(BODY)}" }
-        val listed = json.readTree(products.body).values().map { it["aggregateId"].asString() }.toSet()
+        val listed = json.readTree(products.body)["list"].values().map { it["aggregateId"].asString() }.toSet()
         check(
             listed.containsAll(Deployment.PRODUCTS.keys)
         ) { "the product search lists $listed, not ${Deployment.PRODUCTS.keys}" }
         val events = events("mug")
-        check(events.status == ShopFlows.OK && json.readTree(events.body).size() > 0) {
+        check(events.status == ShopFlows.OK && json.readTree(events.body)["list"].size() > 0) {
             "the product events search answered ${events.status}: ${events.body.take(BODY)}"
         }
         var counts = emptyMap<String, Int?>()
