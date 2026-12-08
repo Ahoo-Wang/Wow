@@ -97,6 +97,12 @@ class AggregateSpec<S : Any> private constructor(
     )
     private val timers = AggregateTimers(model, ref, codec, origin?.timers.orEmpty())
     private val replays = ReplayCheck(codec, ::currentState)
+    internal var schemas: ClassPathSchemas = ClassPathSchemas.of()
+        set(value) {
+            field = value
+            schemaCheck = SchemaConsistencyCheck(model, codec, value.forAggregate(model.type))
+        }
+    private var schemaCheck = SchemaConsistencyCheck(model, codec, schemas.forAggregate(model.type))
     private var sequence = origin?.sequence ?: 0
     private var forks = 0
 
@@ -231,12 +237,17 @@ class AggregateSpec<S : Any> private constructor(
                 sending(it)
                 execute(it)
             }
-        }.also { replays.verify(::located) }
+        }.also { schemaCheck.verify(::located) }.also { replays.verify(::located) }
     }
 
     /** Executes [command], recording the schedules it commits; a decide function's exception is the failure. */
     private suspend fun execute(command: Command<*>): Result<CommandOutcome> = try {
-        Result.success(kernel.execute(model, command).also { timers.record(it) }.also { replays.record(command, it) })
+        Result.success(
+            kernel.execute(model, command)
+                .also { timers.record(it) }
+                .also { replays.record(command, it) }
+                .also { schemaCheck.record(command, it) },
+        )
     } catch (
         @Suppress("TooGenericExceptionCaught") // Whatever the decide function throws, expectError checks it.
         failure: Exception,
@@ -544,7 +555,7 @@ class AggregateSpec<S : Any> private constructor(
     internal fun decoded(stream: EventStreamRecord): List<Any> = codec.decodeEvents(model, stream.events)
 
     private fun send(command: Command<*>): Result<CommandOutcome> =
-        runBlocking { execute(command) }.also { replays.verify(::located) }
+        runBlocking { execute(command) }.also { schemaCheck.verify(::located) }.also { replays.verify(::located) }
 
     /**
      * Checks [result] of the command [commandId], sent by the step [step], with [expect]: a failing check names the
@@ -558,7 +569,15 @@ class AggregateSpec<S : Any> private constructor(
     ) {
         val forker: (String, AggregateModel<S>?, AggregateSpec<S>.() -> Unit) -> Unit =
             { name, model, block -> fork(name, null, model ?: this.model, block) }
-        val expectations = Expectations(model, codec, result, currentVersion(), ::currentState, forker)
+        val expectations = Expectations(
+            model,
+            codec,
+            result,
+            currentVersion(),
+            ::currentState,
+            forker,
+            schemaCheck::verifyEvent,
+        )
         try {
             expectations.refuseDroppedEvents()
             expectations.expect()
@@ -626,6 +645,7 @@ class AggregateSpec<S : Any> private constructor(
                 it.forkName = path
                 it.caller = caller
                 it.tenants = tenants
+                it.schemas = schemas
                 it.governedBy(policy)
             }
         }

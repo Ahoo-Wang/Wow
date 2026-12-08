@@ -64,6 +64,7 @@ class Expectations<S : Any> @InternalWowApi constructor(
     private val version: Int,
     private val stateAt: (Int) -> S,
     private val forker: (String, AggregateModel<S>?, AggregateSpec<S>.() -> Unit) -> Unit,
+    private val verifyEvent: (Any) -> Unit = {},
 ) {
     private var errorChecked = false
     private var outcomeChecked = false
@@ -143,6 +144,7 @@ class Expectations<S : Any> @InternalWowApi constructor(
         if (differences.isNotEmpty()) {
             throw AssertionError("The committed events differ:${StructuralDiff.lines(differences)}")
         }
+        events.forEach(verifyEvent)
     }
 
     /** The command committed exactly [count] events, its schedules' system events aside. */
