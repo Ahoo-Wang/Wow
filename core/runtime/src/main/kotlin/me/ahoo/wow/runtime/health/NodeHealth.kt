@@ -128,6 +128,11 @@ class NodeHealth(
     private val stalledOf: (SubscriptionRuntime) -> List<StalledPartition> = SubscriptionRuntime::stalled,
     /** The wall clock the pauses' `since` is of (epoch milliseconds): the node's. */
     private val clock: Clock = node.clock,
+    /**
+     * The host's own parts of the readiness beside the node's ([readiness]), such as its query indexes: each reads what
+     * its work recorded and never calls a store, as every part of this class does.
+     */
+    private val readinessParts: List<() -> ComponentHealth> = emptyList(),
 ) : AutoCloseable {
 
     @Volatile
@@ -236,9 +241,12 @@ class NodeHealth(
         ),
     )
 
-    /** Whether the node can serve traffic: `DOWN` when `node`, `stores`, `ownership` or `topics` is. */
+    /**
+     * Whether the node can serve traffic: `DOWN` when `node`, `stores`, `ownership` or `topics` is, or one of the host's
+     * [readinessParts].
+     */
     fun readiness(): ComponentHealth {
-        val parts = listOf(nodeState(), stores(), ownership(), topics())
+        val parts = listOf(nodeState(), stores(), ownership(), topics()) + readinessParts.map { it() }
         val down = parts.any { it.status == HealthStatus.DOWN }
         return ComponentHealth(READINESS, if (down) HealthStatus.DOWN else HealthStatus.UP, components = parts)
     }

@@ -310,6 +310,14 @@ object FrameworkErrors {
                 "its snapshots were removed from their store.",
         ),
         ErrorManifest(
+            FrameworkCodes.QUERY_INDEXES_UNSETTLED,
+            409,
+            "The calling node's planned query indexes do not all stand yet: the problem names what is missing, " +
+                "invalid or building; drop the unplanned ones once they stand.",
+            retry = RetryAdvice.NEW_REQUEST,
+            retryAfter = RETRY_AFTER_SECONDS,
+        ),
+        ErrorManifest(
             FrameworkCodes.CALL_COMMAND_FORBIDDEN,
             403,
             "The calling service may not call this command: its wow.callers.<service>.commands do not list it.",
@@ -375,6 +383,7 @@ object FrameworkErrors {
         FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED to "Version not reached",
         FrameworkCodes.QUERY_BUSY to "Query busy",
         FrameworkCodes.QUERY_DATASET_UNAVAILABLE to "Dataset unavailable",
+        FrameworkCodes.QUERY_INDEXES_UNSETTLED to "Query indexes unsettled",
         FrameworkCodes.CALL_COMMAND_FORBIDDEN to "Call forbidden",
         FrameworkCodes.PEER_UNAVAILABLE to "Peer unavailable",
     )

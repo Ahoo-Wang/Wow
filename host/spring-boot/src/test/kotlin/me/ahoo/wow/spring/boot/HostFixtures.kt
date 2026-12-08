@@ -15,8 +15,10 @@ package me.ahoo.wow.spring.boot
 
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.internal.InternalPort
+import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.node.ServiceNodeListener
+import me.ahoo.wow.spring.boot.query.QueryIndexesLifecycle
 import org.springframework.boot.SpringBootConfiguration
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration
 import org.springframework.boot.availability.AvailabilityChangeEvent
@@ -36,6 +38,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** The application of the host tests: the test module's models and the bean they take. */
 @SpringBootConfiguration(proxyBeanMethods = false)
@@ -90,6 +94,20 @@ private fun accepts(port: Int): Boolean = try {
  * one, so these tests cannot use it.
  */
 class Host(val context: ConfigurableApplicationContext) : AutoCloseable {
+    /**
+     * The node's query indexes once every planned one stands: the host builds them in the node's background, off the
+     * start path (#8435), so a test reads what they came to only then.
+     */
+    fun builtIndexes(): QueryIndexesLifecycle {
+        val lifecycle = context.getBean(QueryIndexesLifecycle::class.java)
+        val deadline = System.nanoTime() + INDEX_BUILD_WAIT.inWholeNanoseconds
+        while (lifecycle.readiness().status != HealthStatus.UP) {
+            check(System.nanoTime() < deadline) { "The query indexes did not all stand: ${lifecycle.readiness()}." }
+            Thread.sleep(INDEX_BUILD_POLL.inWholeMilliseconds)
+        }
+        return lifecycle
+    }
+
     val publicPort: Int = (context as ReactiveWebServerApplicationContext).webServer!!.port
     val internalPort: Int = context.getBean(InternalPort::class.java).boundPort
     val node: ServiceNode get() = context.getBean(ServiceNode::class.java)
@@ -192,3 +210,7 @@ class AnonymousCallers {
     @Bean
     fun anonymousCallerResolver(): CallerResolver = CallerResolver.ANONYMOUS
 }
+
+/** How long a test waits for a host's query indexes to stand, and how often it looks. */
+private val INDEX_BUILD_WAIT = 60.seconds
+private val INDEX_BUILD_POLL = 50.milliseconds

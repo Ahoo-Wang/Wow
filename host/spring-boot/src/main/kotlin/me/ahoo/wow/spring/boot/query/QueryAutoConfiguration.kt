@@ -22,6 +22,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.client.PeerClients
 import me.ahoo.wow.client.RoutedQueryApi
+import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.read.CommittedStateReads
 import me.ahoo.wow.kernel.AggregateModel
@@ -55,12 +56,14 @@ import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.node.QueryStreamsLifecycle
 import me.ahoo.wow.spring.boot.node.WowModels
+import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
@@ -136,7 +139,7 @@ class QueryAutoConfiguration {
             val byStore = backends.layout?.snapshotStores.orEmpty().associateWith { name ->
                 val store = backends.stores.getValue(name)
                 val options = wow.ifAvailable.storeQueryOptions(name)
-                store.facet<StoreQueries>()?.snapshots(options)?.let(SnapshotQueryBackend::of)
+                store.facet<StoreQueries>()?.snapshots(options)?.let { SnapshotQueryBackend.of(it, options.indexDdl) }
             }
             val types = ManifestTypes.snapshots(manifest, node.contexts.keys)
             // A type's snapshot queries read its copy where it has one, else its own store; its commands and its state
@@ -202,6 +205,9 @@ class QueryAutoConfiguration {
                 prepare = { type -> indexed(type)?.prepare(type) },
                 indexes = { type, plan -> indexed(type)?.manageIndexes(type, plan) ?: QueryIndexReport.NONE },
                 manages = { type -> indexed(type) != null },
+                inspect = { type, plan -> indexed(type)?.inspectIndexes(type, plan) ?: QueryIndexReport.NONE },
+                drop = { type, plan -> indexed(type)?.dropUnplannedIndexes(type, plan).orEmpty() },
+                ddl = { type -> storeOf(type)?.let { wow.ifAvailable.storeQueryOptions(it).indexDdl } ?: Ddl.NONE },
             ) { type -> storeOf(type)?.let(byStore::get)?.binding(type) }
             // The node's contexts, without the node: the node's state rebuilds replay under these stores' bounds.
             val unserved = ManifestTypes.events(manifest, models.models.mapTo(HashSet()) { it.type.context })
@@ -572,9 +578,29 @@ class QueryAutoConfiguration {
             catalog,
             events,
             ManifestTypes.events(manifest, node.contexts.keys),
+            node::launchWorker,
         ) { store ->
             store?.takeIf { wow.ifAvailable?.stores?.get(it)?.ddl != null }?.let { "wow.stores.$it.ddl" } ?: "wow.ddl"
         }
+
+        /**
+         * The calling node's drop of an aggregate type's unplanned query indexes, which the operator's route serves
+         * ([me.ahoo.wow.http.ops.queryIndexRoutes]): only where the host manages indexes under `auto`, so that under
+         * `validate` and `none`, where the stores drop nothing, the route is not served at all.
+         */
+        @Bean
+        @InternalWowApi
+        fun wowQueryIndexDrops(lifecycle: QueryIndexesLifecycle): QueryIndexDrops? =
+            lifecycle.takeIf { it.manages }?.let { QueryIndexDrops(it::drop) }
+
+        /**
+         * The node's readiness as far as its query indexes go ([QueryIndexesLifecycle.readiness]): only where the host
+         * builds them under `auto`, so nothing is named where nothing is built.
+         */
+        @Bean
+        @InternalWowApi
+        fun wowQueryIndexesReadiness(lifecycle: QueryIndexesLifecycle): NodeReadinessPart? =
+            lifecycle.takeIf { it.manages }?.let { NodeReadinessPart(it::readiness) }
     }
 
     private companion object {

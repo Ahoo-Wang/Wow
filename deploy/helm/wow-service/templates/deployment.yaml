@@ -153,12 +153,14 @@ spec:
           # endregion
           # Actuator's probe groups on the HTTP port; the internal port stays cluster-only. The readiness fails until
           # the node runs, while its log or lease store is down, while it owns none of its partitions past the hand-over
-          # grace, or while a topic it reads is still joining. The liveness fails only when the node is stuck, never for
-          # a storage outage, and not while the node drains: no restart storm.
+          # grace, while a topic it reads is still joining, or while a query index it plans is not built yet. The
+          # liveness fails only when the node is stuck, never for a storage outage, and not while the node drains: no
+          # restart storm. The startup probe reads the liveness, so a long index build holds the readiness alone and
+          # never restarts the pod.
           # region probes
           startupProbe:
             httpGet:
-              path: /actuator/health/readiness
+              path: /actuator/health/liveness
               port: http
             periodSeconds: {{ .Values.probes.startup.periodSeconds }}
             failureThreshold: {{ .Values.probes.startup.failureThreshold }}

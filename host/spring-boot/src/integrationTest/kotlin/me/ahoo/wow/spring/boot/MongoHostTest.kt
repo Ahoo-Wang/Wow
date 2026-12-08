@@ -107,7 +107,7 @@ class MongoHostTest {
         // Each managed index is named by its declared name, then the fingerprint of its definition.
         fun stems(names: Collection<String>) = names.onEach { QueryIndexNames.isManaged(it).assert().isTrue() }
             .map { it.substringBefore(QueryIndexNames.MARK) }
-        val created = host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account).created
+        val created = host.builtIndexes().reports.getValue(account).created
         stems(created).assert().contains("ix_account_owner")
         val owner = created.single { it.startsWith("ix_account_owner" + QueryIndexNames.MARK) }
         host.context.getBean(MongoClient::class.java).getDatabase("host_test")
