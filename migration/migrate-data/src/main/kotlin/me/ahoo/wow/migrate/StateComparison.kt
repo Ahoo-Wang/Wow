@@ -346,7 +346,7 @@ internal class StateComparison(
             )
             return null
         }
-        val changed = changedOf(target, taken.keys, since, from, start)
+        val changed = changedOf(target, taken.keys, since, from)
         var at = resumed ?: AgainCheckpoint(start, differs = from.differs, failed = from.failed)
         val pages = changed.filter { id -> at.after.let { it == null || id > it } }.chunked(options.pageSize)
         // Where a run stopped resumes: the last page recorded, none past MAX_RECORDED differing or failed instances.
@@ -392,15 +392,14 @@ internal class StateComparison(
 
     /**
      * The ids, in order, of [target]'s instances a comparison again from [from] compares: those [taken] or committed in
-     * 9.x since [since], those the log changed up to [start]'s heads, and those found differing or failed; less those
-     * the map excludes.
+     * 9.x since [since], those the log changed after [from]'s start up to its heads now, and those found differing or
+     * failed; less those the map excludes.
      */
     private suspend fun changedOf(
         target: Target,
         taken: Set<String>,
         since: Long,
         from: AgainFrom,
-        start: ComparisonStart,
     ): List<String> {
         val aggregate = target.plan.source
         val ids = LinkedHashSet(taken)
