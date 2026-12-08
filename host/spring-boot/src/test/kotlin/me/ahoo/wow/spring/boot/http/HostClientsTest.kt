@@ -28,6 +28,7 @@ import me.ahoo.wow.api.client.send
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -226,6 +227,12 @@ class HostClientsTest {
         val plain = mockk<NodeQueryApi>(relaxed = true)
         RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(dave, acting, target).snapshots(ledger)
             .assert().isSameAs(plain.of(acting).snapshots(ledger))
+        // QueryApi.of(caller, target) routes local models to local.of(caller, target) and peer models to peer.of(caller, target).
+        val directLocal = mockk<Queries>(relaxed = true)
+        every { localQueries.of(dave, target) } returns directLocal
+        val direct = RoutedQueryApi(localQueries, peers(), setOf(Account::class.java)).of(dave, target)
+        direct.snapshots(ledger).assert().isSameAs(directLocal.snapshots(ledger))
+        direct.events(account).javaClass.name.assert().contains("HttpQueryApi")
     }
 
     @Test
@@ -290,11 +297,12 @@ class HostClientsTest {
             RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet()).tenant("t1").revealed()
                 .events(account)
         }.message.assert().contains("cannot ask it to reveal")
-        // Nor read in a target, which only wow-client's HTTP query API sends to the peer (#7665).
-        assertThrows<IllegalStateException> {
-            RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
-                .of(Caller.of("t1"), Caller.of("t1"), TargetScope.of("t2")).events(account)
-        }.message.assert().contains("cannot read in a target")
+        // Reading in a target now uses QueryApi.of(caller, target) directly on any peer client (#7649).
+        val targeted = mockk<EventQueries>()
+        val target = TargetScope.of("t2")
+        every { client.queries.of(Caller.of("t1"), target).events(account) } returns targeted
+        RoutedQueryApi(mockk<TenantQueryApi>(relaxed = true), routed, emptySet())
+            .of(Caller.of("t1"), Caller.of("t1"), target).events(account).assert().isSameAs(targeted)
     }
 
     @Test

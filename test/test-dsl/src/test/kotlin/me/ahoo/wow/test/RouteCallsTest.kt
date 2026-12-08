@@ -47,11 +47,12 @@ class RouteCallsTest {
     /** A caller of t1 who may act across scopes, as a node lets name another tenant and scope in `Wow-Scope`. */
     private val ops = Caller.of(tenantId = "t1", scope = Scope(ownerId = "ops"), subject = "ops", crossScope = true)
 
-    /** A query side whose every caller's queries are [answered], keeping the callers it was asked as in [askedAs]. */
+    /** A query side whose every caller's queries are [answered], keeping each caller and target it was asked as. */
     private val answered: Queries = mockk()
-    private val askedAs = mutableListOf<Caller>()
+    private val askedAs = mutableListOf<Pair<Caller, TargetScope?>>()
     private val queries = object : QueryApi {
-        override fun of(caller: Caller): Queries = answered.also { askedAs += caller }
+        override fun of(caller: Caller): Queries = answered.also { askedAs += caller to null }
+        override fun of(caller: Caller, target: TargetScope): Queries = answered.also { askedAs += caller to target }
     }
 
     @Test
@@ -118,7 +119,7 @@ class RouteCallsTest {
             val commands = answeringCommandClient { it.committed() }
             val call = routeCall(queries = queries, commands = commands)
             call.queries.assert().isSameAs(answered)
-            askedAs.single().assert().isEqualTo(Caller.ANONYMOUS)
+            askedAs.single().assert().isEqualTo(Caller.ANONYMOUS to null)
             call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
             commands.calls.single().caller.assert().isEqualTo(Caller.ANONYMOUS)
         }
@@ -137,10 +138,9 @@ class RouteCallsTest {
             call.caller.assert().isEqualTo(ops)
             call.tenantId.assert().isEqualTo("t2")
             call.scope.assert().isEqualTo(Scope(ownerId = "bob"))
-            // Its reads run as the caller in the call's tenant and scope.
+            // Its reads pass the caller and the target directly to QueryApi.of(caller, target).
             call.queries.assert().isSameAs(answered)
-            askedAs.single().let { listOf(it.subject, it.tenantId, it.scope, it.crossScope) }.assert()
-                .isEqualTo(listOf("ops", "t2", Scope(ownerId = "bob"), true))
+            askedAs.single().assert().isEqualTo(ops to TargetScope.of("t2", Scope(ownerId = "bob")))
             call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
             // A request that names a tenant of its own keeps the call's scope.
             val elsewhere = TargetScope.of("t3")

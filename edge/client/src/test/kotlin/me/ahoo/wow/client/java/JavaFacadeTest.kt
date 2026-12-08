@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.flowOf
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -136,13 +137,16 @@ class JavaFacadeTest {
             coEvery { state(ref, 3) } returns state
         }
         val caller = Caller.of(tenantId = "t1")
+        val target = TargetScope.of("t2")
         val api = JavaQueryApi.of(
             mockk<NodeQueryApi> {
                 every { of(caller) } returns mockk<Queries> { every { snapshots(type) } returns tenantSnapshots }
+                every { of(caller, target) } returns mockk<Queries> { every { snapshots(type) } returns tenantSnapshots }
                 every { trusted() } returns mockk<TrustedQueries> { every { snapshots(type) } returns snapshots }
             },
         )
         val byCaller = api.of(caller).snapshots(type)
+        api.of(caller, target).snapshots(type).state("p-1").assert().isSameAs(state)
         byCaller.type.assert().isEqualTo(type)
         byCaller.state("p-1").assert().isSameAs(state)
         byCaller.stateAsync("p-1").join().assert().isSameAs(state)

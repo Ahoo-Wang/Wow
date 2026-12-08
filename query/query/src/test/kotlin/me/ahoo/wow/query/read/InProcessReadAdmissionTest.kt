@@ -18,14 +18,23 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -35,16 +44,26 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.dataset.DatasetVisibility
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * The node's own queries admit their caller as every read entry does:
@@ -209,4 +228,219 @@ class InProcessReadAdmissionTest {
             refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         }
     }
+
+    data class CartBody(val items: Int = 0)
+
+    private val note = AggregateType("shop", "note")
+    private val shared = TargetScope.of(scope = Scope("(shared)"))
+    private val system = TargetScope.of("(platform)", Scope("(system)"))
+    private val datasetName = DatasetName.of("shop", "sales")
+    private val datasetType = AggregateType("shop", "sales")
+
+    private fun targetedManifest(): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "cart",
+                        state = StateManifest(Manifest.schemaRef("cart")),
+                        queries = listOf(
+                            QueryManifest(QueryRoutes.SNAPSHOT),
+                            QueryManifest(QueryRoutes.EVENTS),
+                        ),
+                        ownership = Ownership.OWNER,
+                    ),
+                    AggregateManifest(
+                        "note",
+                        state = StateManifest(Manifest.schemaRef("cart")),
+                        queries = listOf(QueryManifest(QueryRoutes.SNAPSHOT)),
+                        ownership = Ownership.TENANT,
+                    ),
+                ),
+            ),
+        ),
+        defs = mapOf(
+            "cart" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("items" to mapOf("type" to "integer")),
+            ),
+        ),
+    )
+
+    private fun targetedStorage(): InMemoryQueryStorage = InMemoryQueryStorage().apply {
+        save(
+            SnapshotRecord(
+                ref = cart.ref("other", "c-2"),
+                version = 2,
+                schemaFingerprint = "f",
+                state = """{"items":4}""",
+                scope = Scope("bob"),
+                firstEventTime = 1,
+                lastEventTime = 2,
+            ),
+        )
+        save(
+            SnapshotRecord(
+                ref = cart.ref("acme", "c-shared"),
+                version = 1,
+                schemaFingerprint = "f",
+                state = """{"items":9}""",
+                scope = Scope("(shared)"),
+                firstEventTime = 1,
+                lastEventTime = 1,
+            ),
+        )
+        save(
+            SnapshotRecord(
+                ref = note.ref("(platform)", "n-1"),
+                version = 1,
+                schemaFingerprint = "f",
+                state = """{"items":1}""",
+                scope = Scope("(system)"),
+                firstEventTime = 1,
+                lastEventTime = 1,
+            ),
+        )
+    }
+
+    @OptIn(ExperimentalWowApi::class)
+    private fun targetedApi(visibility: DatasetVisibility = DatasetVisibility { _, _ -> true }): InProcessQueryApi {
+        val mem = targetedStorage()
+        val eventRecord = EventStreamRecord(
+            ref = cart.ref("other", "c-2"),
+            version = 1,
+            commandId = "cmd-1",
+            requestId = "req-1",
+            commandType = "shop.cart.Add",
+            commitTime = 10,
+            events = listOf(EventRecord("added", 1, "{}")),
+            scope = Scope("bob"),
+            access = AccessValues.ofStream(emptyMap(), Scope("bob")),
+        )
+        val rows = InMemoryDatasetStorage()
+        val dataset = QueryDataset.of(datasetType) {
+            tenant("tenant_id")
+            owner("owner_id")
+            identity("row_id")
+            val row = WowJson.mapper.readTree("""{"row_id":"r-1","tenant_id":"other","owner_id":"bob","total":42}""")
+            storage(rows.put("sales", listOf(row as ObjectNode)))
+            listOf("row_id", "tenant_id", "owner_id").forEach { field(it) { types(QueryValueType.STRING) } }
+            field("total") { types(QueryValueType.INTEGER) }
+        }
+        val fullLatest: (AggregateRef) -> Snapshot<JsonNode>? = { ref ->
+            if (ref == cart.ref("other", "c-2")) {
+                Snapshot.of(
+                    ref = ref,
+                    version = 2,
+                    scope = Scope("bob"),
+                    deleted = false,
+                    access = emptyMap(),
+                    operator = null,
+                    firstEventTime = 1,
+                    lastEventTime = 2,
+                    state = WowJson.mapper.readTree("""{"items":4}"""),
+                )
+            } else {
+                null
+            }
+        }
+        return InProcessQueryApi(
+            QueryEngine.Builder(targetedManifest())
+                .snapshots(mem)
+                .events { type -> InMemoryEventQueryStorage({ listOf(eventRecord) }).binding(type) }
+                .datasets(QueryDatasets(listOf(dataset)), rows)
+                .datasetVisibility(visibility)
+                .tenants(TenantPolicy.CALLERS.withReserved(listOf(shared, system)))
+                .build(),
+            ReadModels(listOf(ReadModels.Model(cart, CartBody::class.java))),
+            latest = { fullLatest(it) },
+        )
+    }
+
+    @OptIn(ExperimentalWowApi::class)
+    @Test
+    fun `of(caller, target) reads snapshots, state, events and datasets in the admitted target (#7649)`(): Unit =
+        runBlocking {
+            val fullApi = targetedApi()
+            val admin = Caller.of(tenantId = "acme", scope = Scope("admin"), subject = "admin", crossScope = true)
+            val cross = fullApi.of(admin, TargetScope.of("other", Scope("bob")))
+            val typed = cross.snapshots(CartBody::class.java)
+            val raw = cross.snapshots(cart)
+            typed.single(SingleQuery(MatchAllFilter))!!.state.items.assert().isEqualTo(4)
+            raw.list(ListQuery(MatchAllFilter)).toList().map { it.ref.id }.assert().containsExactly("c-2")
+            raw.stream(ListQuery(MatchAllFilter)).toList().map { it.row.ref.id }.assert().containsExactly("c-2")
+            raw.paged(PagedQuery(MatchAllFilter)).list.map { it.ref.id }.assert().containsExactly("c-2")
+            raw.cursor(CursorQuery(MatchAllFilter)).list.map { it.ref.id }.assert().containsExactly("c-2")
+            raw.count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(1)
+            raw.aggregate(
+                AggregationQuery(metrics = listOf(AggregationMetric.Count("n"))),
+                Map::class.java,
+            ).toList().single()["n"].assert().isEqualTo(1L)
+            raw.dynamic(ObjectNode::class.java).count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(1)
+            typed.state("c-2")!!.state.items.assert().isEqualTo(4)
+            typed.state(cart.ref("other", "c-2"))!!.state.items.assert().isEqualTo(4)
+            typed.state("c-2", 2)!!.version.assert().isEqualTo(2)
+            typed.state(cart.ref("other", "c-2"), 2)!!.version.assert().isEqualTo(2)
+            typed.state(cart.ref("acme", "c-2")).assert().isNull()
+            val events = cross.events(cart)
+            events.list(ListQuery(MatchAllFilter)).toList().map { it.ref.id }.assert().containsExactly("c-2")
+            events.dynamic(ObjectNode::class.java).count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(1)
+            cross.datasets(datasetName, ObjectNode::class.java).list(ListQuery(MatchAllFilter)).toList()
+                .single()["total"].asInt().assert().isEqualTo(42)
+            assertThrows<IllegalArgumentException> {
+                cross.datasets(DatasetName.of("shop", "missing"), ObjectNode::class.java)
+            }
+            // A dataset hidden from the admitted caller by DatasetVisibility is not served.
+            val hiddenApi = targetedApi(DatasetVisibility { _, _ -> false })
+            assertThrows<IllegalArgumentException> {
+                hiddenApi.of(admin, TargetScope.of("other", Scope("bob")))
+                    .datasets(datasetName, ObjectNode::class.java)
+            }
+        }
+
+    @OptIn(ExperimentalWowApi::class)
+    @Test
+    fun `of(caller, target) enforces scope reach, reserved targets, reserved subjects and fixed tenants (#7649)`(): Unit =
+        runBlocking {
+            val fullApi = targetedApi()
+            val admin = Caller.of(tenantId = "acme", scope = Scope("admin"), subject = "admin", crossScope = true)
+            val user = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")
+            val target = TargetScope.of("other", Scope("bob"))
+
+            val forbidden = fullApi.of(user, target)
+            listOf<suspend () -> Unit>(
+                { forbidden.snapshots(cart).list(ListQuery(MatchAllFilter)).toList() },
+                { forbidden.snapshots(cart).state("c-2") },
+                { forbidden.snapshots(cart).state(cart.ref("other", "c-2")) },
+                { forbidden.events(cart).list(ListQuery(MatchAllFilter)).toList() },
+                { forbidden.datasets(datasetName, ObjectNode::class.java) },
+                { forbidden.datasets(DatasetName.of("shop", "missing"), ObjectNode::class.java) },
+            ).forEach { read ->
+                val refused = assertThrows<WowProblemException> { read() }
+                refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                refused.message.assert().isEqualTo("The caller may not read in another scope.")
+            }
+
+            fullApi.of(user, shared).snapshots(cart).list(ListQuery(MatchAllFilter)).toList()
+                .map { it.ref.id }.assert().containsExactly("c-shared")
+            assertThrows<WowProblemException> {
+                fullApi.of(user, system).snapshots(note).list(ListQuery(MatchAllFilter)).toList()
+            }.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+
+            val reservedSubject = Caller.of(tenantId = "acme", subject = "service:billing")
+            assertThrows<WowProblemException> {
+                fullApi.of(reservedSubject, target).snapshots(cart).list(ListQuery(MatchAllFilter)).toList()
+            }.also {
+                it.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                it.message.assert().contains("service:billing")
+            }
+
+            assertThrows<WowProblemException> {
+                api.of(admin, TargetScope.of("other")).snapshots(cart).list(ListQuery(MatchAllFilter)).toList()
+            }.also {
+                it.code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
+                it.message.assert().isEqualTo("The tenant of shop.cart is fixed to warehouse; the request names other.")
+            }
+        }
 }

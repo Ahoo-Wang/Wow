@@ -40,7 +40,7 @@ class RouteCallQueriesTest {
     fun `a call in a target reads the node's queries in that target, as its caller and acting caller`() {
         val node = mockk<TenantQueryApi> {
             every { of(caller, acting, target) } returns inTarget
-            every { of(acting) } returns asCaller
+            every { of(caller) } returns asCaller
         }
         RouteCallQueries.of(node, caller, acting, target).assert().isSameAs(inTarget)
         // A call in its caller's own scope names no target: the caller's queries.
@@ -49,9 +49,14 @@ class RouteCallQueriesTest {
     }
 
     @Test
-    fun `any other query API reads as the caller acting where the call does`() {
-        val fake = mockk<QueryApi> { every { of(acting) } returns asCaller }
-        RouteCallQueries.of(fake, caller, acting, target).assert().isSameAs(asCaller)
-        RouteCallQueries.of(fake, caller, acting, null).assert().isSameAs(asCaller)
+    fun `any other query API reads as the caller in the target instead of forging an acting caller`() {
+        val client = mockk<QueryApi> {
+            every { of(caller, target) } returns inTarget
+            every { of(caller) } returns asCaller
+        }
+        RouteCallQueries.of(client, caller, acting, target).assert().isSameAs(inTarget)
+        RouteCallQueries.of(client, caller, acting, null).assert().isSameAs(asCaller)
+        verify(exactly = 1) { client.of(caller, target) }
+        verify(exactly = 1) { client.of(caller) }
     }
 }

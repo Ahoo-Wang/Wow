@@ -226,6 +226,9 @@ class RoutedQueryApi(
 ) : TenantQueryApi {
     override fun of(caller: Caller): Queries = Routed(local.of(caller), caller)
 
+    override fun of(caller: Caller, target: TargetScope): Queries =
+        Routed(local.of(caller, target), caller, target = target)
+
     /**
      * The queries of a call whose entry authenticated [caller] and admitted it into [target] as [acting]: the node's
      * own models through the local API's ([TenantQueryApi.of] a target), as [acting], held to the read side's rule of a
@@ -289,11 +292,12 @@ class RoutedQueryApi(
         private fun peerOf(context: String): Queries? {
             if (!peers.reaches(context)) return null
             val queries = peers.clientOf(context).queries
-            if (!revealing && target == null) return queries.of(caller)
+            if (target != null) return queries.of(caller, target)
+            if (!revealing) return queries.of(caller)
             check(queries is HttpQueryApi) {
-                "The queries of the peer $context, $queries, cannot ${if (target != null) "read in a target" else "ask it to reveal"}."
+                "The queries of the peer $context, $queries, cannot ask it to reveal."
             }
-            return if (target != null) queries.of(caller, target) else queries.revealing(caller)
+            return queries.revealing(caller)
         }
     }
 }

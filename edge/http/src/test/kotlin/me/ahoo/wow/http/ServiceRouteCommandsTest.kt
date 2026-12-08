@@ -54,10 +54,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  * the target's tenant acting in its own scope, and passed the platform tenant's backstop (#7346).
  */
 class ServiceRouteCommandsTest {
-    /** The callers a reading handler runs its queries as. */
-    private val readers = CopyOnWriteArrayList<Caller>()
+    /** The callers (and targets, when named) a reading handler runs its queries as. */
+    private val readers = CopyOnWriteArrayList<Pair<Caller, TargetScope?>>()
     private val queryApi = object : QueryApi {
-        override fun of(caller: Caller): Queries = mockk<Queries>(relaxed = true).also { readers += caller }
+        override fun of(caller: Caller): Queries = mockk<Queries>(relaxed = true).also { readers += caller to null }
+        override fun of(caller: Caller, target: TargetScope): Queries =
+            mockk<Queries>(relaxed = true).also { readers += caller to target }
     }
 
     /** The node's own command client, over the gateway of the node [of] gives, as the host gives its service routes one. */
@@ -329,16 +331,18 @@ class ServiceRouteCommandsTest {
     }
 
     @Test
-    fun `a handler reads as its caller in the tenant and scope the call acts in, as it did`() {
+    fun `a handler reads as its caller with the route target instead of a rewritten caller`() {
         node.get("/$CONTEXT/read", headers = elsewhere).status.assert().isEqualTo(200)
-        val reader = readers.single()
+        val (reader, target) = readers.single()
         reader.subject.assert().isEqualTo("alice")
-        reader.tenantId.assert().isEqualTo("other")
-        reader.scope.ownerId.assert().isEqualTo("bob")
+        reader.tenantId.assert().isEqualTo(TENANT)
+        reader.scope.ownerId.assert().isEqualTo("alice")
+        target.assert().isEqualTo(TargetScope.of("other", Scope("bob")))
         readers.clear()
-        // Without Wow-Scope, in the caller's own.
+        // Without Wow-Scope, in the caller's own with no target.
         node.get("/$CONTEXT/read").body!!["tenant"].asString().assert().isEqualTo(TENANT)
-        readers.single().tenantId.assert().isEqualTo(TENANT)
-        readers.single().scope.ownerId.assert().isEqualTo("alice")
+        readers.single().first.tenantId.assert().isEqualTo(TENANT)
+        readers.single().first.scope.ownerId.assert().isEqualTo("alice")
+        readers.single().second.assert().isNull()
     }
 }

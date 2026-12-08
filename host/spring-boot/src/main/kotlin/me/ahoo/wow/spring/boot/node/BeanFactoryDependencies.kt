@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.node
 
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -91,6 +92,8 @@ private class NodeQueries(node: () -> NodeQueryApi) : NodeQueryApi {
     private val node by lazy(node)
 
     override fun of(caller: Caller): Queries = node.of(caller)
+
+    override fun of(caller: Caller, target: TargetScope): Queries = node.of(caller, target)
 
     override fun trusted(): TrustedQueries = node.trusted()
 
