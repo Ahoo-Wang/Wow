@@ -119,14 +119,14 @@ class TargetDdlShardingTest {
             .contains("the store only validates its schema (ddl validate)")
         client.getDatabase(empty).listCollectionNames().toList().assert().isEmpty()
 
-        // With the checkpoints kept in the empty target, the tool's own collections are refused first, by name.
+        // With the checkpoints kept in the empty target, the tool's own collections are refused first, by name, as the
+        // stores refuse theirs: each is claimed in wow_format (#8548).
         output.reset()
         run("import", "--config", config(empty, """{ "ddl": "validate" }""", inTarget = true))
             .assert().isEqualTo(MigrateData.FAILED)
         failed().assert().isEqualTo(
-            "FAILED The target lacks the checkpoint collections, and ddl validate only checks them: create " +
-                "wow_migrate_checkpoint, and wow_migrate_imported_key with the index " +
-                "wow_migrate_imported_key_by_name on { checkpoint: 1, prepare_key: 1, _id: 1 }.",
+            "FAILED wow_migrate_checkpoint does not exist, and the store only validates its schema (ddl validate): " +
+                "create it first, with ddl auto once or the migration tool.",
         )
         client.getDatabase(empty).listCollectionNames().toList().assert().isEmpty()
 

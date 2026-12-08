@@ -18,6 +18,7 @@ import com.mongodb.MongoWriteException
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 
@@ -29,7 +30,8 @@ import org.bson.Document
  * layout), so this version of Wow never reads or writes a layout it does not know. Nothing is converted from one
  * version to another.
  */
-internal object MongoFormat {
+@InternalWowApi
+object MongoFormat {
     /**
      * Makes sure of [structure] as [ddl] says ([Ddl.ensure]): creating it [record]s it, validating it checks its
      * record ([validate]).
@@ -67,7 +69,7 @@ internal object MongoFormat {
      * validating it checks that the collection has it as Wow creates it ([holds]). Under `ddl: auto`, an index of that
      * name and another definition fails the creation; it is then named the same way.
      */
-    fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
+    internal fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(collection)
         ddl.ensure(
             described(collection, definition),
@@ -93,7 +95,7 @@ internal object MongoFormat {
      * differs is to be dropped and then, as [remedy] says, made again: `ddl: auto` does under `validate`, where the
      * structures have their format records; under `none` they need not, and the operator creates it as Wow does.
      */
-    fun holds(
+    internal fun holds(
         collection: MongoCollection<Document>,
         indexes: List<Document>,
         definition: MongoIndexDefinition,
@@ -119,7 +121,7 @@ internal object MongoFormat {
     }
 
     /** The index [definition] of [collection], as a refusal names it. */
-    fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =
+    internal fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =
         "The index ${definition.name} of ${collection.namespace.collectionName}"
 
     /** The collection of format versions, shared by every structure in the database. */

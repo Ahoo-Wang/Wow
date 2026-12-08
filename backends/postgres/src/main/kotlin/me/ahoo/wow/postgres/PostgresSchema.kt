@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.StorageUnavailableException
 import java.sql.Connection
 import java.sql.SQLException
@@ -35,7 +36,8 @@ import kotlin.time.TimeSource
  * `CREATE INDEX` waits for the table's lock, which another node's `CREATE INDEX CONCURRENTLY` holds while it waits for
  * every open transaction, the first node's among them, and PostgreSQL ends one of them as a deadlock (`40P01`).
  */
-internal object PostgresSchema {
+@InternalWowApi
+object PostgresSchema {
     /** The SQLSTATE of a lock wait that ran past `lock_timeout`. */
     const val LOCK_NOT_AVAILABLE: String = "55P03"
 
