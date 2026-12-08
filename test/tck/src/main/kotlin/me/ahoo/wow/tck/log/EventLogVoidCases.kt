@@ -197,6 +197,33 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         }
 
     @Test
+    fun `a voided request answers the void even where its version does not fit`(): Unit = runBlocking {
+        val log = createLog(partitions = 1)
+        val ref = type.ref("tenant", "a")
+        log.voidRequest(ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+        // Version 2 of an aggregate with none: a conflict, unless the request key is held, which it is by the void.
+        log.append(stream("a", 2, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.read(ref).toList().assert().isEmpty()
+    }
+
+    @Test
+    fun `a group across partitions whose member meets a void fails that member alone`(): Unit = runBlocking {
+        val log = createLog(partitions = 4)
+        val first = type.ref("tenant", "a")
+        val elsewhere = generateSequence(1) { it + 1 }.map { "b-$it" }
+            .first { Partitioner.partitionOf(type.ref("tenant", it), 4) != Partitioner.partitionOf(first, 4) }
+        val voided = stream(elsewhere, 1, requestId = "voided")
+        log.voidRequest(voided.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
+
+        val outcomes = log.appendAll(listOf(Append.of(stream("a", 1)), Append.of(voided)))
+
+        outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        outcomes[1].assert().isEqualTo(AppendOutcome.Voided)
+        log.read(voided.ref).toList().assert().isEmpty()
+        log.read(first).toList().size.assert().isEqualTo(1)
+    }
+
+    @Test
     fun `a void lies where its aggregate's append meets it, whichever partition that is`(): Unit = runBlocking {
         val log = createLog(partitions = 4)
         val first = type.ref("tenant", "a")

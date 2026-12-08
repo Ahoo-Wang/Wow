@@ -251,6 +251,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/Eve
 }
 
 public abstract class me/ahoo/wow/tck/log/EventLogVoidCases : me/ahoo/wow/tck/log/EventLogWriterCases {
+	public final fun a group across partitions whose member meets a void fails that member alone ()V
 	public final fun a group whose member meets a void fails that member and its aggregate's later streams alone ()V
 	public final fun a request committed before its void keeps its key, the void answering the stream and writing nothing ()V
 	public final fun a second void answers the first ()V
@@ -259,6 +260,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogVoidCases : me/ahoo/wow/tck/lo
 	public final fun a void lies where its aggregate's append meets it, whichever partition that is ()V
 	public final fun a void named by another aggregate of the key's type and tenant answers what holds the key, writing none ()V
 	public final fun a void takes no place in the log, which no head, frontier or tail sees ()V
+	public final fun a voided request answers the void even where its version does not fit ()V
 	public final fun a voided request is never appended, and its lookups answer the void ()V
 }
 
