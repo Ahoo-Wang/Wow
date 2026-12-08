@@ -243,6 +243,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         inFlight,
         clock = clock,
         fatals = fatals,
+        decideTimeout = options.executor::decideTimeoutOf,
     )
 
     /** The context's snapshot maintenance in its lease [group], when it keeps snapshots, parking with [skips]. */

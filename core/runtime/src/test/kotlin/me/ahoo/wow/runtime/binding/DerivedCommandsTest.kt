@@ -317,7 +317,7 @@ class DerivedCommandsTest {
 
             failure.assert().isInstanceOf(WowProblemException::class.java)
             (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            failure.message.assert().contains("q-1", "CancelledDecisionException")
+            failure.message.assert().contains("q-1", "DecideTimeoutException")
         }
 
     class Charge

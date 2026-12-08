@@ -21,6 +21,7 @@ import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.runtime.CommandWithdrawnException
@@ -99,6 +100,12 @@ internal class LocalExecution(
             )
         } catch (undeclared: UndeclaredEventException) {
             return undeclared(command, function, hop, undeclared)
+        } catch (late: DecideTimeoutException) {
+            logger.warn { "Command ${command.id} on ${command.ref} failed: ${late.message}" }
+            return Settlement(
+                reachedResult(command, function, hop, clock.millis()).failed(ResultCodes.DECIDE_TIMEOUT, late.message!!),
+                cause = late,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

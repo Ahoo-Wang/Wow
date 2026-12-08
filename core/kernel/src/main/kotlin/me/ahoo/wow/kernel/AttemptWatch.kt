@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.subscription
+package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -20,21 +20,23 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
-import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import java.util.function.LongSupplier
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * The attempt a lane of a [SubscriptionWorker] runs, as the worker knows it: one per lane ([AggregateLanes.Lane] is
- * one), written by the lane alone and read by its worker's [AttemptWatch], which times the attempt out, and by what
- * reports the attempts in flight.
+ * The attempt a lane runs, as what owns the lane knows it: one per lane, written by the lane alone and read by an
+ * [AttemptWatch], which times the attempt out, and by what reports the attempts in flight. A subscription worker's lanes
+ * are ones (`AggregateLanes.Lane`), and so are an executor's, whose attempt is a command's decision ([DecideSlot]).
  *
  * Which attempt the record holds is the attempt's own [Job], never reused: the watch cancels the job it read, so a
  * cancel that comes late, after the attempt ended, reaches that attempt's finished job and nothing else, never the
  * lane's next attempt.
  */
-internal open class AttemptSlot {
+@InternalWowApi
+open class AttemptSlot {
     /** When the attempt running in the lane started ([System.nanoTime]); read while one is [running]. */
     var startedAt: Long = 0L
         private set
@@ -44,7 +46,8 @@ internal open class AttemptSlot {
      * runs. Written after [startedAt], which its write publishes.
      */
     @Volatile
-    private var attempt: Job? = null
+    @PublishedApi
+    internal var attempt: Job? = null
 
     /** What the lane's last attempt threw, as it threw it; the lane's alone. */
     private var thrown: Throwable? = null
@@ -66,6 +69,7 @@ internal open class AttemptSlot {
     }
 
     /** The lane starts [job]'s attempt at [now] ([System.nanoTime]). */
+    @PublishedApi
     internal fun begin(job: Job, now: Long) {
         thrown = null
         cancelled = false
@@ -74,12 +78,14 @@ internal open class AttemptSlot {
     }
 
     /** The lane's attempt threw [failure], its scope [cancelled] already or not. */
+    @PublishedApi
     internal fun failed(failure: Throwable, cancelled: Boolean) {
         thrown = failure
         this.cancelled = cancelled
     }
 
     /** The lane's attempt ended. */
+    @PublishedApi
     internal fun end() {
         attempt = null
     }
@@ -88,7 +94,7 @@ internal open class AttemptSlot {
      * The job of the attempt running at [now] for [timeoutNanos] or longer; null for none. [startedAt] is read between
      * two reads of the job, so it is the start of the attempt both name.
      */
-    internal fun overdue(now: Long, timeoutNanos: Long): Job? {
+    fun overdue(now: Long, timeoutNanos: Long): Job? {
         val job = attempt ?: return null
         val started = startedAt
         return job.takeIf { attempt === job && now - started >= timeoutNanos }
@@ -104,32 +110,35 @@ internal open class AttemptSlot {
      * and so is a cancellation that came once the attempt had returned. A fatal error is never taken for a timeout: it
      * stops the lane.
      */
+    @PublishedApi
     internal fun outcome(failure: Throwable): Nothing? {
         val cause = thrown ?: failure
         val timedOut = if (thrown == null) failure is CancellationException else cancelled
         thrown = null
-        if (timedOut && !NodeFatals.isFatal(cause)) {
+        if (timedOut && !Fatals.isFatal(cause)) {
             return null
         }
         throw cause
     }
 
-    internal companion object {
+    companion object {
         /** The job of an attempt no watch times: recorded as running, never cancelled. */
-        val UNWATCHED: Job = Job().apply { complete() }
+        @PublishedApi
+        internal val UNWATCHED: Job = Job().apply { complete() }
     }
 }
 
 /**
- * Times out the attempts of one [SubscriptionWorker]'s lanes that run [timeout] or longer: every [period] the worker's
- * lanes loop runs [sweep] over its lanes ([AggregateLanes]), so no timer is set per attempt and nothing shared between
- * workers is touched per entry. An attempt is timed out no sooner than [timeout] after it started and no later than
+ * Times out the attempts of lanes that run [timeout] or longer: every [period] what owns the lanes runs [sweep] over
+ * them (a subscription worker's lanes loop over its lanes), so no timer is set per attempt and nothing shared between
+ * lanes is touched per attempt. An attempt is timed out no sooner than [timeout] after it started and no later than
  * [timeout] plus [period] ([periodOf]).
  *
  * An attempt [run] in a lane's [AttemptSlot] costs its own scope ([coroutineScope]: one job, which the watch cancels
  * alone) and one reading of [nanos], a monotonic clock: a timeout is time that passed, whatever the wall clock does.
  */
-internal class AttemptWatch(
+@InternalWowApi
+class AttemptWatch(
     val timeout: Duration,
     /**
      * The monotonic clock attempts are timed by: [System.nanoTime]; a test's own to time them by hand. A
@@ -151,23 +160,8 @@ internal class AttemptWatch(
      * cancellation is thrown on; any other failure leaves as [block] threw it ([AttemptSlot.outcome]). Inline, so the
      * caller's [block] is not a lambda of its own on every entry.
      */
-    @Suppress("TooGenericExceptionCaught") // Each failure is the attempt's, rethrown as it is unless it timed out.
-    suspend inline fun <T : Any> run(slot: AttemptSlot, crossinline block: suspend () -> T): T? = try {
-        coroutineScope {
-            slot.begin(coroutineContext.job, nanos.asLong)
-            try {
-                block()
-            } catch (failure: Throwable) {
-                slot.failed(failure, !isActive)
-                throw failure
-            } finally {
-                slot.end()
-            }
-        }
-    } catch (failure: Throwable) {
-        currentCoroutineContext().ensureActive()
-        slot.outcome(failure)
-    }
+    suspend inline fun <T : Any> run(slot: AttemptSlot, crossinline block: suspend () -> T): T? =
+        watched(slot, nanos, block)
 
     /** Times out each attempt of [slots] that has run [timeout] or longer by [now] ([nanos]). */
     fun sweep(slots: Collection<AttemptSlot>, now: Long = nanos.asLong) {
@@ -191,6 +185,34 @@ internal class AttemptWatch(
         fun periodOf(timeout: Duration): Duration = (timeout / SLACK).coerceAtLeast(MIN_PERIOD)
 
         /**
+         * Runs [block] as one attempt in [slot], begun at a reading of [nanos]: its result, or null once a watch timed
+         * it out. The lane's own cancellation is thrown on; any other failure leaves as [block] threw it
+         * ([AttemptSlot.outcome]). What [run] does, for a lane whose watch is not at hand where its attempt runs: an
+         * executor's, whose decisions the kernel runs and whose node sweeps it.
+         */
+        @Suppress("TooGenericExceptionCaught") // Each failure is the attempt's, rethrown as it is unless it timed out.
+        suspend inline fun <T : Any> watched(
+            slot: AttemptSlot,
+            nanos: LongSupplier = SYSTEM_NANOS,
+            crossinline block: suspend () -> T,
+        ): T? = try {
+            coroutineScope {
+                slot.begin(coroutineContext.job, nanos.asLong)
+                try {
+                    block()
+                } catch (failure: Throwable) {
+                    slot.failed(failure, !isActive)
+                    throw failure
+                } finally {
+                    slot.end()
+                }
+            }
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            slot.outcome(failure)
+        }
+
+        /**
          * Runs [block] as one attempt in [slot] that no watch times, recorded as running from one reading of
          * [SYSTEM_NANOS], so what reports the attempts in flight sees it too.
          */
@@ -206,4 +228,31 @@ internal class AttemptWatch(
 }
 
 /** The cancellation of an attempt its [AttemptWatch] timed out. */
-internal class TimedOutAttempt : CancellationException("The attempt ran past its timeout.")
+@InternalWowApi
+class TimedOutAttempt : CancellationException("The attempt ran past its timeout.")
+
+/**
+ * An executor's lane as the kernel sees it: the [AttemptSlot] its commands' decisions run in, bounded by [timeout], the
+ * aggregate type's `decide-timeout` ([Duration.INFINITE] for none: then the kernel runs its decisions unrecorded). A
+ * decision that runs [timeout] or longer is ended by the watch that sweeps the executor's lanes ([sweep]), and its
+ * command is answered `wow.command.decide-timeout` ([DecideTimeoutException]).
+ */
+@InternalWowApi
+open class DecideSlot(val timeout: Duration) : AttemptSlot() {
+    init {
+        require(timeout.isPositive()) { "A decision's bound is positive, or infinite for none; not $timeout." }
+    }
+
+    /** Whether the lane's decisions are bounded: [timeout] is finite. */
+    val bounded: Boolean = timeout.isFinite()
+
+    /** [timeout] in nanoseconds, as a sweep compares it; one no decision reaches when there is none. */
+    private val timeoutNanos: Long = if (bounded) timeout.inWholeNanoseconds else Long.MAX_VALUE
+
+    companion object {
+        /** Times out each decision of [slots] that has run its own [timeout] or longer by [now] ([System.nanoTime]). */
+        fun sweep(slots: Collection<DecideSlot>, now: Long) {
+            slots.forEach { slot -> slot.overdue(now, slot.timeoutNanos)?.cancel(TimedOutAttempt()) }
+        }
+    }
+}

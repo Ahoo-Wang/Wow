@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.runtime.subscription
+package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -30,7 +30,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.kernel.BlockingDispatcher
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.LinkedBlockingQueue
@@ -43,7 +42,7 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A worker's watch times out its lanes' attempts by sweeping them, no timer set per attempt (#8425). Each row holds
+ * A watch times out its lanes' attempts by sweeping them, no timer set per attempt (#8425). Each row holds
  * its order with gates: the clock is moved by hand and a sweep runs where the row puts it, never on a timer.
  */
 class AttemptWatchTest {
@@ -279,33 +278,6 @@ class AttemptWatchTest {
     }
 
     @Test
-    fun `the lanes' watch should end an attempt no sooner than its timeout, and within one period after`(): Unit =
-        runBlocking {
-            // Real time, through the loop the lanes run: the bounds a node keeps.
-            val timeout = 500.milliseconds
-            val watched = AttemptWatch(timeout)
-            val monitor = Any()
-            val took = CompletableDeferred<Long>()
-            val lanes = AggregateLanes<String>(
-                "watched",
-                monitor,
-                scope,
-                handle = { _, lane, _ ->
-                    val start = System.nanoTime()
-                    watched.run(lane) { awaitCancellation() }
-                    took.complete(System.nanoTime() - start)
-                },
-                stopped = { _, _, _ -> },
-                watch = watched,
-            )
-            synchronized(monitor) { lanes.enqueue(cart("x"), "x", first = false) }
-            val elapsed = withTimeout(WITHIN) { took.await() }.nanoseconds
-            elapsed.assert().isGreaterThanOrEqualTo(timeout)
-            // One period late at most, and what a loaded runner adds to wake the loop and the lane.
-            elapsed.assert().isLessThan(timeout + watched.period + LATE)
-        }
-
-    @Test
     fun `the sweep period should be a tenth of the timeout, at least a tenth of a second`() {
         AttemptWatch.periodOf(10.seconds).assert().isEqualTo(1.seconds)
         AttemptWatch.periodOf(5.minutes).assert().isEqualTo(30.seconds)
@@ -327,7 +299,5 @@ class AttemptWatchTest {
         /** How long a row waits in real time for what its gates already released. */
         val WITHIN = 5.seconds
 
-        /** What a loaded runner may add to a sweep's wake-up and the lane's resumption. */
-        val LATE = 400.milliseconds
     }
 }

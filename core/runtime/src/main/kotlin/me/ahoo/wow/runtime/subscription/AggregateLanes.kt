@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.AttemptSlot
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.runtime.health.launchWorker
 
 /**

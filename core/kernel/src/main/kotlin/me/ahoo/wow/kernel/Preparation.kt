@@ -75,6 +75,7 @@ internal class Preparation(
         commandType: String,
         reach: CommandReach,
         deciding: DecidingCommand,
+        bound: DecideSlot? = null,
         trial: Boolean = false,
     ): Prepared {
         // A creation's declared time (`@OccurredAt`) is its commit's: never one the node's clock has not reached.
@@ -91,7 +92,16 @@ internal class Preparation(
             }
         } else {
             observation.observe {
-                withContext(deciding) { decisions.decideAll(model, decider, scope, state, command.body, deciding) }
+                if (bound == null) {
+                    withContext(deciding) { decisions.decideAll(model, decider, scope, state, command.body, deciding) }
+                } else {
+                    // Ended by the lane's watch once it runs past the bound: nothing is appended (#8484).
+                    AttemptWatch.watched(bound) {
+                        withContext(deciding) {
+                            decisions.decideAll(model, decider, scope, state, command.body, deciding)
+                        }
+                    } ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
+                }
             }
         }
         // Checked for every decision, a rejection that writes nothing included: its state is cached again as it is.

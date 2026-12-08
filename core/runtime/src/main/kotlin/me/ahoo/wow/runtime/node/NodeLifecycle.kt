@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.IntakeIncarnation
@@ -159,6 +160,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 NodeTopics.prepare(node, it, topicRequirements)
                 NodeTopics.checkPublished(topicRequirements, it)
             }
+            watchDecisions()
             val running = runningIntakes()
             requireAdopted(running)
             contexts.values.forEach { context ->
@@ -351,6 +353,27 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         contexts.values.forEach {
             it.snapshotMaintenance?.start(background)
             it.accessWalking?.start(background)
+        }
+    }
+
+    /**
+     * Starts the node's watch over its executors' decisions in [background] (#8484): every tenth of the shortest bound
+     * ([ExecutorOptions.shortestDecideTimeout][me.ahoo.wow.runtime.ExecutorOptions.shortestDecideTimeout]) it ends each
+     * decision that has run its own, one loop for the node, no timer set per command. None when nothing is bounded.
+     */
+    private fun watchDecisions() {
+        val shortest = options.executor.shortestDecideTimeout
+        if (!shortest.isFinite()) {
+            return
+        }
+        val period = AttemptWatch.periodOf(shortest)
+        val executors = contexts.values.map { it.executor }
+        background.launch {
+            while (isActive) {
+                delay(period)
+                val now = System.nanoTime()
+                executors.forEach { it.sweep(now) }
+            }
         }
     }
 

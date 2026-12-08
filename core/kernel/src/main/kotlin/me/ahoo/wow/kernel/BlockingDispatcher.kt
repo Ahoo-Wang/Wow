@@ -21,6 +21,8 @@ import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.VirtualThreads
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The dispatcher every `@Blocking` call runs on: a virtual thread per call (JDK 21).
@@ -33,8 +35,9 @@ object BlockingDispatcher {
     val dispatcher: CoroutineDispatcher get() = VirtualThreads.dispatcher
 
     /**
-     * Runs [block], the call of a `@Blocking` subscription handler, on a virtual thread of [dispatcher], and interrupts
-     * that thread when the caller is cancelled: an attempt's timeout or a stop. A call blocked where an interrupt
+     * Runs [block], the call of a `@Blocking` subscription handler, decide function or after hook, on a virtual thread
+     * of [on] ([dispatcher] by default), and interrupts that thread when the caller is cancelled: an attempt's timeout,
+     * a decision's bound, or a stop. A call blocked where an interrupt
      * reaches (a sleep, a blocking queue, `Lock.lockInterruptibly`, a socket's read or write, as a JDBC driver's or an
      * HTTP client's) then throws, and the attempt ends; a `FileChannel` it was using is closed. A suspending call in
      * [block] is cancelled with the caller.
@@ -48,17 +51,22 @@ object BlockingDispatcher {
      * Any other failure leaves as [block] threw it, not as the copy coroutines' stack-trace recovery (on with
      * assertions) makes of it as it leaves the thread, the original its cause.
      *
-     * [block] runs in the caller's coroutine context but for its dispatcher, a child of the caller's job: the context's
-     * elements (a trace's, say) reach the thread, and the caller's cancellation reaches what [block] checks or suspends.
+     * [block] runs in the caller's coroutine context but for its dispatcher, plus [context] (the command being decided,
+     * kept on the thread), a child of the caller's job: the context's elements (a trace's, say) reach the thread, and
+     * the caller's cancellation reaches what [block] checks or suspends.
      */
     // Any failure of a cancelled call is the cancellation's; any other leaves as it was thrown.
     @Suppress("TooGenericExceptionCaught")
-    suspend fun <T> interruptible(block: suspend () -> T): T {
-        val context = currentCoroutineContext().minusKey(ContinuationInterceptor)
+    suspend fun <T> interruptible(
+        on: CoroutineContext = dispatcher,
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend () -> T,
+    ): T {
+        val caller = currentCoroutineContext().minusKey(ContinuationInterceptor) + context
         var thrown: Throwable? = null
         return try {
-            runInterruptible(dispatcher) {
-                runBlocking(context) {
+            runInterruptible(on) {
+                runBlocking(caller) {
                     try {
                         block()
                     } catch (failure: Throwable) {
