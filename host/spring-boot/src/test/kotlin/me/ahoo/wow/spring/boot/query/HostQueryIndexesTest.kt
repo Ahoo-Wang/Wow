@@ -14,10 +14,12 @@
 package me.ahoo.wow.spring.boot.query
 
 import io.mockk.every
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.http.ops.QueryIndexDrop
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -36,7 +38,9 @@ import me.ahoo.wow.query.store.QueryIndexBuild
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.store.StoreTypes
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.StoreConfig
@@ -103,89 +107,161 @@ class HostQueryIndexesTest {
             .assert().isEqualTo(QueryIndexReport.NONE)
     }
 
+    private val account = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
+    private val manifest = Manifest(contexts = listOf(ContextManifest(BANK, aggregates = listOf(account))))
+    private val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
+
+    /** The rounds of the workers the lifecycles launched, which a test runs one by one. */
+    private val rounds = mutableListOf<suspend () -> Boolean>()
+    private val launch: (String, suspend () -> Boolean) -> Job = { loop, round ->
+        loop.assert().isEqualTo("query indexes")
+        rounds += round
+        Job()
+    }
+
+    private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String?) -> String = { "wow.ddl" }) =
+        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog, EventQueryBackend.NONE, emptyList(), launch, ddlKeyOf)
+
     @Test
     fun `an index that validate finds missing or invalid should refuse the start, naming the store's ddl`() {
-        val account = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
-        val manifest = Manifest(contexts = listOf(ContextManifest(BANK, aggregates = listOf(account))))
-        val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
         fun backend(report: QueryIndexReport) = SnapshotQueryBackend(
             InMemoryQueryStorage(),
             indexes = { _, _ -> report },
             store = { "reads" },
+            ddl = { Ddl.VALIDATE },
         )
         val validated = report(missing = listOf("ix_a"), invalid = listOf("ix_b"))
         val refused = assertThrows<WowConfigurationException> {
-            QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(validated), catalog) { "wow.stores.$it.ddl" }
-                .start()
+            lifecycle(backend(validated)) { "wow.stores.$it.ddl" }.start()
         }
         refused.key.assert().isEqualTo("wow.stores.reads.ddl")
         refused.message.assert().contains("ix_a", "ix_b", "$ACCOUNT")
-        assertThrows<WowConfigurationException> {
-            QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(validated), catalog).start()
-        }.key.assert().isEqualTo("wow.ddl")
-        // What auto created is not missing any more.
-        val created = report(created = listOf("ix_a"), missing = listOf("ix_a"))
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(created), catalog).apply {
+        assertThrows<WowConfigurationException> { lifecycle(backend(validated)).start() }.key.assert().isEqualTo("wow.ddl")
+        // Under validate nothing is built, dropped, or made a part of the readiness.
+        lifecycle(backend(report())).apply {
             start()
-            isRunning.assert().isTrue()
-            reports.getValue(ACCOUNT).assert().isEqualTo(created)
+            manages.assert().isFalse()
+            drop(ACCOUNT).assert().isNull()
         }
+        rounds.assert().isEmpty()
     }
 
     @Test
-    fun `a start should ask again while a build runs elsewhere, and refuse one that outlasts its wait`() {
-        // #8435: a store answers a build it does not run as building rather than waiting for it.
-        val account = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
-        val manifest = Manifest(contexts = listOf(ContextManifest(BANK, aggregates = listOf(account))))
-        val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
+    fun `under auto the start builds nothing, and one worker builds until every planned index stands`() {
         val build = QueryIndexBuild("ix_a", "pid 7", "building index", 1, 4)
-        var asked = 0
-        val settling = SnapshotQueryBackend(
+        val calls = mutableListOf<String>()
+        var built = 0
+        val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
             indexes = { _, _ ->
-                when (++asked) {
+                calls += "manage"
+                when (++built) {
                     // Another node builds ix_a; ix_b, beside it, is left missing.
                     1 -> report(missing = listOf("ix_b"), building = listOf(build))
                     2 -> report(building = listOf(build))
                     else -> report(created = listOf("ix_b"), missing = listOf("ix_b"))
                 }
             },
+            inspect = { _, _ -> report(missing = listOf("ix_a", "ix_b")).also { calls += "inspect" } },
         )
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), settling, catalog, settleWait = 30.seconds).apply {
+        lifecycle(backend).apply {
+            manages.assert().isTrue()
             start()
             isRunning.assert().isTrue()
+            // The start only read what stands: not ready, the worker launched.
+            calls.assert().containsExactly("inspect")
+            readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+            readiness().details["$ACCOUNT"].toString().assert().contains("ix_a", "ix_b")
+            val round = rounds.single()
+            runBlocking { round() }.assert().isTrue()
+            readiness().details["$ACCOUNT"].toString().assert().contains("pid 7", "building index")
+            runBlocking { round() }.assert().isTrue()
+            // Done: the worker ends, and the node is ready as far as its indexes go.
+            runBlocking { round() }.assert().isFalse()
+            readiness().status.assert().isEqualTo(HealthStatus.UP)
             reports.getValue(ACCOUNT).assert().isEqualTo(report(created = listOf("ix_b"), missing = listOf("ix_b")))
         }
-        asked.assert().isEqualTo(3)
-        val stuck = SnapshotQueryBackend(InMemoryQueryStorage(), indexes = { _, _ -> report(building = listOf(build)) })
-        assertThrows<StorageUnavailableException> {
-            QueryIndexesLifecycle(manifest, listOf(ACCOUNT), stuck, catalog, settleWait = 1.seconds).start()
-        }.message.assert().contains("ix_a (pid 7)", "another node or session")
+        calls.assert().containsExactly("inspect", "manage", "manage", "manage")
     }
 
     @Test
-    fun `the wait for builds elsewhere should be one bound for the whole start, whatever the number of types`() {
-        val other = AggregateType(BANK, "ledger")
-        val manifest = Manifest(
-            contexts = listOf(
-                ContextManifest(
-                    BANK,
-                    aggregates = listOf(
-                        AggregateManifest("account", state = StateManifest("#/\$defs/Account")),
-                        AggregateManifest("ledger", state = StateManifest("#/\$defs/Account")),
-                    ),
-                ),
-            ),
+    fun `a refused build keeps the node not ready with its reason, and is asked again until it stands`() {
+        var asked = 0
+        val backend = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ ->
+                if (++asked < 3) error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.")
+                report(created = listOf("ix_a"), missing = listOf("ix_a"))
+            },
+            inspect = { _, _ -> report(missing = listOf("ix_a")) },
         )
-        val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
-        val build = QueryIndexBuild("ix_a", "pid 7", null, null, null)
-        val stuck = SnapshotQueryBackend(InMemoryQueryStorage(), indexes = { _, _ -> report(building = listOf(build)) })
-        val started = TimeSource.Monotonic.markNow()
-        assertThrows<StorageUnavailableException> {
-            QueryIndexesLifecycle(manifest, listOf(ACCOUNT, other), stuck, catalog, settleWait = 2.seconds).start()
+        lifecycle(backend).apply {
+            start()
+            val round = rounds.single()
+            runBlocking { round() }.assert().isTrue()
+            readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+            readiness().details["$ACCOUNT"].toString().assert().contains("drop ops_a")
+            runBlocking { round() }.assert().isTrue()
+            runBlocking { round() }.assert().isFalse()
+            readiness().status.assert().isEqualTo(HealthStatus.UP)
+            readiness().details["$ACCOUNT"].assert().isNull()
         }
-        // Two types' tables built on elsewhere: one bound of two seconds, not one each.
-        (started.elapsedNow() < 3.seconds).assert().isTrue()
+    }
+
+    @Test
+    fun `an unplanned index never makes the node not ready, and the drop takes it only once the plan stands`() {
+        var stands = false
+        val dropped = mutableListOf<String>()
+        val backend = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> report() },
+            inspect = { _, _ ->
+                if (stands) report(unplanned = listOf("ix_old").filterNot { it in dropped })
+                else report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+            },
+            drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+        )
+        lifecycle(backend).apply {
+            start()
+            // Not settled: nothing dropped, and the refusal names what is missing.
+            val unsettled = drop(ACCOUNT) as QueryIndexDrop.Unsettled
+            unsettled.missing.assert().containsExactly("ix_a")
+            dropped.assert().isEmpty()
+            stands = true
+            // Standing, its unplanned index is no reason to be not ready, only counted.
+            drop(AggregateType(BANK, "ledger")).assert().isNull()
+            runBlocking { rounds.single()() }.assert().isFalse()
+            readiness().status.assert().isEqualTo(HealthStatus.UP)
+            (drop(ACCOUNT) as QueryIndexDrop.Dropped).names.assert().containsExactly("ix_old")
+            readiness().details["unplanned"].assert().isEqualTo(0)
+        }
+    }
+
+    @Test
+    fun `a node whose indexes all stand launches no worker, and a stop ends the one it launched`() {
+        val backend = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> report() },
+            inspect = { _, _ -> report() },
+        )
+        lifecycle(backend).apply {
+            start()
+            readiness().status.assert().isEqualTo(HealthStatus.UP)
+        }
+        rounds.assert().isEmpty()
+        val job = Job()
+        val waiting = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> report() },
+            inspect = { _, _ -> report(missing = listOf("ix_a")) },
+        )
+        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), waiting, catalog, EventQueryBackend.NONE, emptyList(), { _, _ -> job })
+            .apply {
+                start()
+                stop()
+                isRunning.assert().isFalse()
+            }
+        job.isCancelled.assert().isTrue()
     }
 
     @Test
@@ -237,9 +313,10 @@ class HostQueryIndexesTest {
         val plans = mutableListOf<QueryIndexPlan>()
         val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
-            indexes = { _, plan -> report().also { plans += plan } },
+            indexes = { _, _ -> report() },
+            inspect = { _, plan -> report().also { plans += plan } },
         )
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog).apply {
+        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog, EventQueryBackend.NONE, emptyList(), launch).apply {
             start()
             isRunning.assert().isTrue()
         }
@@ -256,9 +333,10 @@ class HostQueryIndexesTest {
         val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
             prepare = { steps += "prepare $it" },
-            indexes = { type, _ -> report().also { steps += "indexes $type" } },
+            indexes = { _, _ -> report() },
+            inspect = { type, _ -> report().also { steps += "indexes $type" } },
         )
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog).start()
+        lifecycle(backend).start()
         steps.assert().containsExactly("prepare $ACCOUNT", "indexes $ACCOUNT")
     }
 

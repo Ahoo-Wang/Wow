@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -386,6 +387,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     /** Runs the node's background work; cancelled when the node stops. */
     private val background =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "background"))
+
+    /** Runs [round] in the node's background while it returns true, until the node stops ([ServiceNode.launchWorker]). */
+    internal fun launchWorker(loop: String, round: suspend () -> Boolean): Job = background.launchWorker(loop, round)
 
     /** Runs the step-out a fatal error starts, apart from [background], which a stop cancels. */
     private val stepping =

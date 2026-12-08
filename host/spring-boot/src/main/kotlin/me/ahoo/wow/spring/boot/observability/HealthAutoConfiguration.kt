@@ -78,7 +78,12 @@ class HealthAutoConfiguration {
     @ConditionalOnMissingBean
     @Lazy(false)
     @InternalWowApi
-    fun wowNodeHealth(node: ServiceNode, properties: WowProperties, sampler: NodeSampler): NodeHealth {
+    fun wowNodeHealth(
+        node: ServiceNode,
+        properties: WowProperties,
+        sampler: NodeSampler,
+        parts: ObjectProvider<NodeReadinessPart>,
+    ): NodeHealth {
         val parkedDegradedAt = properties.health.subscriptions.parkedDegradedAt
         configCheck(
             parkedDegradedAt <= sampler.maxParked,
@@ -97,7 +102,8 @@ class HealthAutoConfiguration {
                 "before its liveness fails.",
         ) { "wow.health.liveness.stall-timeout is $stallTimeout, not longer than wow.cluster.reconcile-timeout." }
         val options = configured("wow.health") { properties.health.options(properties.node.sampleInterval) }
-        return NodeHealth(node, sampler, options)
+        val readinessParts = parts.orderedStream().toList().map { part -> { part.health() } }
+        return NodeHealth(node, sampler, options, readinessParts = readinessParts)
     }
 
     /**
@@ -248,3 +254,14 @@ internal class HealthGroupsEnvironmentPostProcessor : EnvironmentPostProcessor {
 
 /** Actuator's health support, present only when the application has it. */
 internal const val HEALTH_INDICATOR = "org.springframework.boot.health.contributor.HealthIndicator"
+
+/**
+ * A part of the node's readiness that the host's own work adds beside the node's ([NodeHealth.readiness]), such as its
+ * query indexes' builds: a bean of the host's, present only where that work runs. It reads what the work recorded and
+ * never calls a store.
+ */
+@InternalWowApi
+fun interface NodeReadinessPart {
+    fun health(): ComponentHealth
+}
+

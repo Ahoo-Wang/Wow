@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.node
 
+import kotlinx.coroutines.Job
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
@@ -407,6 +408,15 @@ class ServiceNode @InternalWowApi constructor(
 
     /** Leaves the cluster and closes the node, in the order [NodeLifecycle] describes. Stopping twice does nothing. */
     suspend fun stop(): Unit = lifecycle.stop()
+
+    /**
+     * Runs [round] again and again in the node's own background, while it returns true and until the node stops: for a
+     * host's own node-long work, such as the build of its query indexes. A round does its own failure handling, as the
+     * node's loops do: it answers a store's refusal or failure itself, logs it, and asks again. Only what escapes it, a
+     * bug or a fatal error, ends the loop, as the node's own loops end: the node's liveness `DOWN`, naming [loop].
+     */
+    @InternalWowApi
+    fun launchWorker(loop: String, round: suspend () -> Boolean): Job = lifecycle.launchWorker(loop, round)
 
     /**
      * Where a node is in its lifecycle.

@@ -22,6 +22,8 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.http.ops.QueryIndexDrops
+import me.ahoo.wow.http.ops.queryIndexRoutes
 import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.problem.GlobalErrors
 import me.ahoo.wow.http.problem.LingeringClose
@@ -64,6 +66,7 @@ import org.springframework.core.env.Environment
 import org.springframework.util.unit.DataSize
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
+import reactor.core.publisher.Mono
 import reactor.netty.http.HttpDecoderSpec
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -298,6 +301,26 @@ internal class NodePublicPort {
             }
         }
         return parkedRoutes(node.parked, manifest, authorizer, callers, options)
+    }
+
+    /**
+     * The operator's drop of an aggregate type's unplanned query indexes, when `wow.http.ops.enabled` and the host
+     * manages indexes under `auto` (a [QueryIndexDrops] bean): authenticated and authorized as the parked entries'
+     * routes are. Where it does not, the route is not served, and answers as any route that is not.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.http.ops", name = ["enabled"], havingValue = "true")
+    @InternalWowApi
+    fun wowQueryIndexRouterFunction(
+        manifest: Manifest,
+        drops: ObjectProvider<QueryIndexDrops>,
+        callers: CallerResolver,
+        options: WowHttpOptions,
+        authorizers: ObjectProvider<CommandAuthorizer>,
+    ): RouterFunction<ServerResponse> {
+        val served = drops.ifAvailable ?: return RouterFunction { Mono.empty() }
+        val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
+        return queryIndexRoutes(served, manifest, authorizer, callers, options)
     }
 
     internal companion object {
