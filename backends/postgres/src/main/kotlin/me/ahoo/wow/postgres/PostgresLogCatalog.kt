@@ -149,7 +149,7 @@ internal class PostgresLogCatalog(
             connection,
             ddl,
             listOf(table.base to PostgresEventLogTables.FORMAT),
-            listOf(table.ddl()),
+            table.ddl(),
         ) {
             record(connection, table)
         }

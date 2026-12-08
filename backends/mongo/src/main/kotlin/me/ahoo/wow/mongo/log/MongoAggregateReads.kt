@@ -35,6 +35,7 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.VersionPages
@@ -140,19 +141,19 @@ internal class MongoAggregateReads(
     }
 
     /**
-     * The stream committed for [requestId] in [ref]'s partition of its collection: one indexed find. The request key
-     * is unique within a partition, which is what an append of [ref] meets.
+     * What holds [requestId]'s key in [ref]'s partition of its collection, its stream or a void: one indexed find.
+     * The request key is unique within a partition, which is what an append of [ref] meets.
      */
-    suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         dispatcher.mongo {
             lookups.requestIn(collections.of(ref.type), ref, requestId)
         }
 
     /**
-     * The stream committed for [requestId] within [tenantId] in [type]'s collection, in any partition: one find, an
-     * index seek per partition.
+     * What holds [requestId]'s key within [tenantId] in [type]'s collection, in any partition, its stream or a void:
+     * one find, an index seek per partition.
      */
-    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         dispatcher.mongo { lookups.findByRequestIdIn(collections.of(type), everyPartition, tenantId, requestId) }
 
     /** [readTail]'s stages, as BSON: the dynamic matches and limit built here, the rest rendered once. */

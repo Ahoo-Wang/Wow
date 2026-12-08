@@ -259,15 +259,20 @@ class PostgresEventLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         aggregateReads.positionOf(ref, version)
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         aggregateReads.findByRequestId(type, tenantId, requestId)
 
     /**
-     * Refused: this log keeps no voids yet, so it never answers as if it had voided a request. Its lookups and appends
-     * meet no void, as none can be written to it. The store's voids come with #8491's change of the store.
+     * A void is a row of [ref]'s type table holding the request key alone ([AggregateLogTable.void]): in no partition,
+     * of no aggregate and version, so no tail, head, frontier or read by aggregate meets it; its position comes from
+     * the table's own sequence of voids. One insert, which a row of the key another transaction is writing makes wait;
+     * on a conflict, a read of its own says what holds the key.
      */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        throw IllegalStateException("PostgreSQL's log keeps no voids yet: request $requestId of $ref cannot be voided.")
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.jdbc {
+        dataSource.autoCommitted { connection ->
+            catalog.withTable(connection, ref.type) { lookups.voidIn(connection, it, ref.tenantId, requestId) }
+        }
+    }
 
     /**
      * No claim: the request key is `(tenant_id, request_id)` per aggregate table, so a second attempt's stream under

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoException
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
 import com.mongodb.client.MongoCollection
@@ -27,9 +28,13 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VOID
+import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import org.bson.Document
 import org.bson.conversions.Bson
 
@@ -41,8 +46,8 @@ internal class MongoLogLookups(private val partitions: Int, private val document
     fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, partitions)
 
     /**
-     * The stream committed for [requestId] that an append of [ref] meets: the request key in [ref]'s partition. An
-     * append reads it within its bound ([deadline]); a read of the log without one.
+     * What holds [requestId]'s key that an append of [ref] meets, the stream committed for it or a void: the request
+     * key in [ref]'s partition. An append reads it within its bound ([deadline]); a read of the log without one.
      */
     fun requestIn(
         collection: AggregateCollection,
@@ -57,16 +62,45 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         deadline?.of(collection.committed) ?: collection.committed,
     )
 
+    /** What holds the request key `(tenantId, requestId)` in [partitions]: its stream, a void ([VOID]), or none. */
     fun findByRequestIdIn(
         collection: AggregateCollection,
         partitions: Bson,
         tenantId: String,
         requestId: String,
         reads: MongoCollection<Document> = collection.committed,
-    ) = reads.find(Filters.and(partitions, Filters.eq(TENANT_ID, tenantId), Filters.eq(REQUEST_ID, requestId)))
-        .projection(FACTS)
-        .first()
-        ?.let { documents.streamOf(collection.aggregate, it) }
+    ): RequestLookup? =
+        reads.find(Filters.and(partitions, Filters.eq(TENANT_ID, tenantId), Filters.eq(REQUEST_ID, requestId)))
+            .projection(FACTS)
+            .first()
+            ?.let { if (it.getBoolean(VOID, false)) RequestLookup.Voided else documents.streamOf(collection.aggregate, it) }
+
+    /**
+     * Voids [requestId] where an append of [ref] meets its key: a document of the request key alone, in [ref]'s
+     * partition, marked [VOID], with no sequence, aggregate or version, so no tail, frontier, block, version key or
+     * read by aggregate sees it. One insert by a majority within [deadline]; when the request key refuses it, a read
+     * says what holds the key: an earlier void, or the stream committed for the request.
+     */
+    fun voidIn(
+        collection: AggregateCollection,
+        ref: AggregateRef,
+        requestId: String,
+        deadline: AppendDeadline,
+    ): RequestLookup {
+        val void = Document(PARTITION, partitionOf(ref))
+            .append(TENANT_ID, ref.tenantId)
+            .append(REQUEST_ID, requestId)
+            .append(VOID, true)
+        try {
+            deadline.of(collection.appends).insertOne(void)
+            return RequestLookup.Voided
+        } catch (failure: MongoException) {
+            if (!failure.isDuplicateKey()) throw failure
+        }
+        return checkNotNull(requestIn(collection, ref, requestId, deadline)) {
+            "The request key of $requestId refused a void of $ref, but nothing holds it."
+        }
+    }
 
     /** [ref]'s current version, which an append that conflicted reads within its bound ([deadline]). */
     fun currentVersion(collection: AggregateCollection, ref: AggregateRef, deadline: AppendDeadline): Int =
@@ -102,4 +136,10 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         Filters.eq(TENANT_ID, ref.tenantId),
         Filters.exists(VERSION),
     )
+}
+
+/** The outcome of an append whose request key [held] holds: its committed stream's duplicate, or the void's. */
+internal fun heldBy(held: RequestLookup): AppendOutcome = when (held) {
+    is EventStreamRecord -> AppendOutcome.AlreadyCommitted(held)
+    RequestLookup.Voided -> AppendOutcome.Voided
 }

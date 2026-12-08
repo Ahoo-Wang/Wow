@@ -22,6 +22,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.SnapshotTail
@@ -184,8 +185,11 @@ internal class PostgresAggregateReads(
         }
     }
 
-    /** The stream committed for [requestId] within [tenantId] in [type]'s table: one indexed read of one table. */
-    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    /**
+     * What holds [requestId]'s key within [tenantId] in [type]'s table, its stream or a void: one indexed read of one
+     * table.
+     */
+    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         dispatcher.jdbc {
             dataSource.autoCommitted { connection ->
                 catalog.withTable(connection, type) { lookups.findByRequestIdIn(connection, it, tenantId, requestId) }

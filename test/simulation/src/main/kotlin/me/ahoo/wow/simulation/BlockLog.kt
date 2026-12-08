@@ -202,14 +202,50 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
         return AppendOutcome.Committed.of(reported)
     }
 
-    /** What the store's keys answer [stream]: a duplicate of its request, a conflict of its version, or null. */
+    /**
+     * The voids of requests ([EventLog.voidRequest]), by their key, each with the partition it lies in: held by the
+     * store's request keys beside the streams, and seen by nothing else.
+     */
+    private val voids = HashMap<Triple<AggregateType, String, String>, Int>()
+
+    /**
+     * What holds the request key of [requestId] for an append of [ref] to [index]: the stream committed for it, a void,
+     * or null; a node that keeps its creation claims ([Rules.NODE_CLAIMS]) keys a request within a partition, as
+     * MongoDB does.
+     */
+    @Synchronized
+    fun requestHeld(ref: AggregateRef, requestId: String, index: Int): RequestLookup? {
+        voids[Triple(ref.type, ref.tenantId, requestId)]?.takeIf { !claimsInNode || it == index }
+            ?.let { return RequestLookup.Voided }
+        return partitions.values.flatMap { it.committed.values }.firstOrNull {
+            it.stream.ref.type == ref.type && it.stream.ref.tenantId == ref.tenantId &&
+                it.stream.requestId == requestId && (!claimsInNode || it.position.partition == index)
+        }?.stream
+    }
+
+    /** Voids [requestId] where an append of [ref] to [index] meets its key, unless something holds it: what does. */
+    @Synchronized
+    fun void(ref: AggregateRef, requestId: String, index: Int): RequestLookup =
+        requestHeld(ref, requestId, index) ?: RequestLookup.Voided.also {
+            voids[Triple(ref.type, ref.tenantId, requestId)] = index
+        }
+
+    /** What holds [requestId]'s key in [type] and [tenantId], in any partition: a stream, a void, or null. */
+    @Synchronized
+    fun requestHeldAnywhere(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
+        entries().firstOrNull {
+            it.stream.ref.type == type && it.stream.ref.tenantId == tenantId && it.stream.requestId == requestId
+        }?.stream ?: RequestLookup.Voided.takeIf { Triple(type, tenantId, requestId) in voids }
+
+    /** What the store's keys answer [stream]: a duplicate of its request, a void, a conflict of its version, or null. */
     @Synchronized
     fun refusal(stream: EventStreamRecord, index: Int): AppendOutcome? {
+        when (val held = requestHeld(stream.ref, stream.requestId, index)) {
+            is EventStreamRecord -> return AppendOutcome.AlreadyCommitted.of(held)
+            RequestLookup.Voided -> return AppendOutcome.Voided
+            null -> Unit
+        }
         val entries = partitions.values.flatMap { it.committed.values }
-        entries.firstOrNull {
-            it.stream.ref.type == stream.ref.type && it.stream.ref.tenantId == stream.ref.tenantId &&
-                it.stream.requestId == stream.requestId && (!claimsInNode || it.position.partition == index)
-        }?.let { return AppendOutcome.AlreadyCommitted.of(it.stream) }
         val current = entries.filter { it.stream.ref == stream.ref }.maxOfOrNull { it.stream.version } ?: 0
         return if (stream.version != current + 1) AppendOutcome.Conflict.of(current) else null
     }
@@ -333,14 +369,15 @@ internal class BlockLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         entriesOf(ref, version, version).singleOrNull()?.position
 
-    /** Refused: the model, like MongoDB's log it models, keeps no voids yet (#8491's change of the stores). */
+    /** A void of the model lies where [ref]'s append goes, held by the store's request keys ([BlockStore.void]). */
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
-        throw IllegalStateException("The block log keeps no voids yet: request $requestId of $ref cannot be voided.")
+        store.void(ref, requestId, Partitioner.partitionOf(ref, partitions))
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
-        store.entries().firstOrNull {
-            it.stream.ref.type == type && it.stream.ref.tenantId == tenantId && it.stream.requestId == requestId
-        }?.stream
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
+        store.requestHeld(ref, requestId, Partitioner.partitionOf(ref, partitions))
+
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
+        store.requestHeldAnywhere(type, tenantId, requestId)
 
     override suspend fun claimCreation(
         type: AggregateType,

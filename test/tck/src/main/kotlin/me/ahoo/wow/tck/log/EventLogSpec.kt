@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
  * the uniqueness and concurrency cases.
  */
 @WowSpi
-abstract class EventLogSpec : EventLogWriterCases() {
+abstract class EventLogSpec : EventLogVoidCases() {
     @Test
     fun `a request id reused by another command type finds the stream committed for it`(): Unit = runBlocking {
         // One partition: a request key may be unique within a partition only.

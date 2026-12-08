@@ -33,12 +33,11 @@ import org.junit.jupiter.api.Test
  * The voids of a log ([me.ahoo.wow.spi.log.EventLog.voidRequest]): a void holds its request's key, so that no append of
  * the request commits, and no read of the log but a request's lookup ever sees it.
  *
- * A family of cases as the others are ([EventLogFixtures]), run on its own for now, beside [EventLogSpec] with the same
- * fixtures, while the PostgreSQL and MongoDB logs keep no voids yet. Once they do, it joins the families [EventLogSpec]
- * descends from, so that every log, in the repository or outside it, runs it (#8491).
+ * A family of cases as the others are ([EventLogFixtures]), one of those [EventLogSpec] descends from, so that every
+ * log, in the repository or outside it, runs it (#8491).
  */
 @WowSpi
-abstract class EventLogVoidCases : EventLogFixtures() {
+abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() {
     @Test
     fun `a voided request is never appended, and its lookups answer the void`(): Unit = runBlocking {
         val log = createLog()

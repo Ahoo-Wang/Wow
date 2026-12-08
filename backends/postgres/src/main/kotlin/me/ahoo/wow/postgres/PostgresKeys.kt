@@ -44,6 +44,12 @@ internal object PostgresKeys {
         RegexOption.IGNORE_CASE,
     )
     private val COLUMN_KEY = Regex("""\b(?:PRIMARY\s+KEY|UNIQUE)\b""", RegexOption.IGNORE_CASE)
+    private val CREATE_SEQUENCE =
+        Regex("""^\s*CREATE\s+SEQUENCE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)\s*$""", RegexOption.IGNORE_CASE)
+
+    /** The sequences the `CREATE SEQUENCE IF NOT EXISTS` statements of [statements] make, by name as written. */
+    fun sequences(statements: List<String>): List<String> =
+        statements.mapNotNull { CREATE_SEQUENCE.find(it)?.groupValues?.get(1) }
 
     /** The unique keys the `CREATE TABLE` statements of [statements] declare. */
     fun keys(statements: List<String>): List<Key> = statements.flatMap { statement ->
@@ -55,7 +61,7 @@ internal object PostgresKeys {
 
     /** The indexes the `CREATE INDEX` statements of [statements] make. */
     fun indexes(statements: List<String>): List<Index> = statements.mapNotNull { statement ->
-        if (CREATE_TABLE.containsMatchIn(statement)) {
+        if (CREATE_TABLE.containsMatchIn(statement) || CREATE_SEQUENCE.containsMatchIn(statement)) {
             return@mapNotNull null
         }
         val target = PostgresSchema.target(statement)
@@ -64,7 +70,8 @@ internal object PostgresKeys {
 
     /** The `ALTER TABLE … ADD COLUMN IF NOT EXISTS` statements of [statements]: the columns added within a format. */
     fun additive(statements: List<String>): List<String> = statements.filter { statement ->
-        !CREATE_TABLE.containsMatchIn(statement) && PostgresSchema.target(statement).column != null
+        !CREATE_TABLE.containsMatchIn(statement) && !CREATE_SEQUENCE.containsMatchIn(statement) &&
+            PostgresSchema.target(statement).column != null
     }
 
     /**
@@ -87,6 +94,12 @@ internal object PostgresKeys {
             check(PostgresSchema.exists(connection, index.name)) {
                 "${unquoted(index.name)} of ${unquoted(index.table)} does not exist: create it as Wow's schema does " +
                     "(${index.statement}), or let ddl auto create it."
+            }
+        }
+        sequences(statements).forEach { sequence ->
+            check(PostgresSchema.exists(connection, sequence)) {
+                "${unquoted(sequence)} does not exist: create it as Wow's schema does " +
+                    "(CREATE SEQUENCE IF NOT EXISTS $sequence), or let ddl auto create it."
             }
         }
         additive(statements).forEach { statement ->

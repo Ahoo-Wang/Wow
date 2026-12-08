@@ -132,6 +132,6 @@ class PostgresSortIndexedTest {
             .isEqualTo(leading(PostgresSnapshotTables("shop", "order").ddl().joinToString("\n")))
         val logColumns = PostgresEventQueryExpressions.COLUMNS.filterKeys { events.field(QueryField(it)) != null }
         indexed(events, logColumns).assert()
-            .isEqualTo(leading(AggregateLogTable("order", "wow_log__shop__order", "\"partitions\"").ddl()))
+            .isEqualTo(leading(AggregateLogTable("order", "wow_log__shop__order", "\"partitions\"").ddl().first()))
     }
 }

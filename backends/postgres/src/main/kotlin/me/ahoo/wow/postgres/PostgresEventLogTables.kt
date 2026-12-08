@@ -338,23 +338,36 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val versionKey = PostgresIdentifiers.limited("${base}_version_key")
     val requestKey = PostgresIdentifiers.limited("${base}_request_key")
 
-    fun ddl(): String = """
+    /** The check that a row is either a whole stream in a partition of the log, or a void ([VOID_PARTITION]). */
+    val shape = PostgresIdentifiers.limited("${base}_shape")
+
+    /** The sequence the voids' positions are drawn from: theirs alone, no partition's. */
+    val voids = "\"${PostgresIdentifiers.limited("${base}_voids")}\""
+
+    /**
+     * The table, and the sequence of its voids. A void ([AggregateLogTable.void]) is a row of the request key alone:
+     * its partition [VOID_PARTITION], its sequence drawn from [voids], every column of a stream's NULL; [shape] keeps
+     * a row from being half of each. A read by aggregate or by partition never meets one, and a query of the streams
+     * scopes them out by `version IS NOT NULL`.
+     */
+    fun ddl(): List<String> = listOf(
+        """
         CREATE TABLE IF NOT EXISTS $log (
             partition integer NOT NULL,
             sequence bigint NOT NULL,
             tenant_id text COLLATE "C" NOT NULL,
-            aggregate_id text COLLATE "C" NOT NULL,
-            version integer NOT NULL,
-            command_id text NOT NULL,
+            aggregate_id text COLLATE "C",
+            version integer,
+            command_id text,
             request_id text COLLATE "C" NOT NULL,
-            command_type text NOT NULL,
-            commit_time bigint NOT NULL,
-            events jsonb NOT NULL,
+            command_type text,
+            commit_time bigint,
+            events jsonb,
             owner_id text,
             space_id text,
             correlation_id text,
             causation_id text,
-            headers jsonb NOT NULL,
+            headers jsonb,
             transport bytea,
             operator_id text,
             operator_tenant_id text,
@@ -363,9 +376,15 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             access_version integer,
             PRIMARY KEY (partition, sequence),
             CONSTRAINT "$versionKey" UNIQUE (${VERSION_KEY.joinToString()}),
-            CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()})
+            CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()}),
+            CONSTRAINT "$shape" CHECK (
+                (partition = $VOID_PARTITION AND ${STREAM_FACTS.joinToString(" AND ") { "$it IS NULL" }})
+                OR (partition >= 0 AND ${STREAM_FACTS.joinToString(" AND ") { "$it IS NOT NULL" }})
+            )
         )
-    """.trimIndent()
+        """.trimIndent(),
+        "CREATE SEQUENCE IF NOT EXISTS $voids",
+    )
 
     /**
      * The whole append as one autocommitted statement, so it costs one round trip and holds the partition row's lock
@@ -477,12 +496,27 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
     val byRequest = "SELECT $FACTS FROM $log WHERE tenant_id = ? AND request_id = ?"
 
+    /**
+     * Writes a void of a request where no row holds its key yet; returns a row only when it wrote one. On a conflict,
+     * [byRequest], a statement of its own, reads what holds the key: a snapshot taken before the conflicting row
+     * committed would not see it. Parameters: the tenant, the request id.
+     */
+    val void = "INSERT INTO $log (partition, sequence, tenant_id, request_id) " +
+        "VALUES ($VOID_PARTITION, nextval('$voids'), ?, ?) ON CONFLICT ON CONSTRAINT \"$requestKey\" DO NOTHING RETURNING 1"
+
     companion object {
         /** The version key's columns, led by the tenant: one commit an aggregate and version. */
         val VERSION_KEY: List<String> = listOf("tenant_id", "aggregate_id", "version")
 
         /** The request key's columns, led by the tenant: one commit a request. */
         val REQUEST_KEY: List<String> = listOf("tenant_id", "request_id")
+
+        /** The partition of a void: no partition of the log, so that no tail, head or append addresses it. */
+        const val VOID_PARTITION = -1
+
+        /** The columns every stream has and no void does ([shape]). */
+        val STREAM_FACTS: List<String> =
+            listOf("aggregate_id", "version", "command_id", "command_type", "commit_time", "events", "headers")
 
         /**
          * The columns the log's tenant-led keys lead with: the tenant, and the column after it. A query is scoped to
