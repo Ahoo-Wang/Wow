@@ -121,6 +121,8 @@ class HistoryRoutesTest {
         body.has("next").assert().isTrue()
         body["next"].isNull.assert().isTrue()
         val second = commits[1]
+        second["aggregateId"].asString().assert().isEqualTo("c-1")
+        second["tenantId"].asString().assert().isEqualTo(TENANT)
         second["version"].asInt().assert().isEqualTo(2)
         second["commitTime"].asLong().assert().isEqualTo(2000L)
         second["commandType"].asString().assert().isEqualTo("shop.cart.AddItem")
@@ -128,9 +130,49 @@ class HistoryRoutesTest {
         second["events"][0]["revision"].asInt().assert().isEqualTo(1)
         second["events"][0]["body"]["sku"].asString().assert().isEqualTo("pear")
         second["state"]["items"].asInt().assert().isEqualTo(3)
-        second["scope"]["ownerId"].asString().assert().isEqualTo("alice")
+        second["ownerId"].asString().assert().isEqualTo("alice")
+        second["spaceId"].isNull.assert().isTrue()
+        second.has("scope").assert().isFalse()
+        second["access"]["owner"].asString().assert().isEqualTo("alice")
+        second["access"]["space"].isNull.assert().isTrue()
         second["deleted"].asBoolean().assert().isFalse()
         commits[2]["state"]["items"].asInt().assert().isEqualTo(6)
+    }
+
+    @Test
+    fun `a trace commit matches the events query record on every shared member (#8557)`() {
+        val queried = QueryNode()
+        queried.http.now = { 1000L }
+        queried.http.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""", "alice").status.assert().isEqualTo(200)
+        queried.http.now = { 2000L }
+        queried.http.post("/shop/cart/c-1/add-item", """{"sku":"pear","quantity":2}""", "alice")
+            .status.assert().isEqualTo(200)
+
+        val traceAnswer = queried.http.get("/shop/cart/c-1/state/trace", "alice")
+        traceAnswer.status.assert().isEqualTo(200)
+        val eventsAnswer = queried.http.post(
+            "/shop/cart/events/query",
+            """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"version","direction":"asc"}]}""",
+            "alice",
+        )
+        eventsAnswer.status.assert().isEqualTo(200)
+        val traceCommits = traceAnswer.body!!["commits"]
+        val queriedStreams = eventsAnswer.body!!
+        traceCommits.size().assert().isEqualTo(2)
+        queriedStreams.size().assert().isEqualTo(2)
+
+        for (index in 0 until 2) {
+            val traced = traceCommits[index]
+            val stream = queriedStreams[index]
+            val streamNames = stream.propertyNames().asSequence().toSet()
+            val traceNames = traced.propertyNames().asSequence().toSet()
+            traceNames.assert().isEqualTo(streamNames + setOf("deleted", "state"))
+            streamNames.forEach { name ->
+                traced[name].assert().describedAs("commit[$index].$name").isEqualTo(stream[name])
+            }
+            traced["deleted"].asBoolean().assert().isFalse()
+            traced["state"]["items"].asInt().assert().isEqualTo(if (index == 0) 1 else 3)
+        }
     }
 
     @Test

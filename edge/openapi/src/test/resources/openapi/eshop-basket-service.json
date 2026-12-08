@@ -3157,17 +3157,6 @@
         },
         "required" : [ "type", "title", "status", "retry" ]
       },
-      "wow.Scope" : {
-        "type" : "object",
-        "properties" : {
-          "ownerId" : {
-            "type" : [ "string", "null" ]
-          },
-          "spaceId" : {
-            "type" : [ "string", "null" ]
-          }
-        }
-      },
       "wow.Operator" : {
         "type" : "object",
         "description" : "Who sent a command.",
@@ -3206,53 +3195,31 @@
         "required" : [ "ref", "commits", "next" ]
       },
       "wow.CommitView" : {
-        "type" : "object",
+        "$ref" : "#/components/schemas/wow.EventStream",
         "properties" : {
-          "version" : {
-            "type" : "integer"
-          },
-          "commitTime" : {
-            "type" : "integer"
-          },
-          "commandId" : {
-            "type" : "string"
-          },
-          "requestId" : {
-            "type" : "string"
-          },
-          "commandType" : {
-            "type" : "string"
-          },
-          "events" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/wow.CommittedEvent"
-            }
-          },
-          "scope" : {
-            "$ref" : "#/components/schemas/wow.Scope"
-          },
-          "deleted" : {
-            "type" : "boolean"
-          },
           "access" : {
             "type" : "object",
+            "properties" : {
+              "owner" : {
+                "type" : [ "string", "null" ]
+              },
+              "space" : {
+                "type" : [ "string", "null" ]
+              }
+            },
             "additionalProperties" : {
               "description" : "An access attribute's value: a string, an integer, a boolean or null; an array of them for a multiple one."
             }
           },
+          "deleted" : {
+            "type" : "boolean"
+          },
           "state" : {
             "description" : "The aggregate's state after the commit."
-          },
-          "operator" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/wow.Operator"
-            }, {
-              "type" : "null"
-            } ]
           }
         },
-        "required" : [ "version", "commitTime", "commandId", "requestId", "commandType", "events", "scope", "deleted", "state" ]
+        "required" : [ "aggregateId", "tenantId", "version", "commitTime", "commandId", "requestId", "commandType", "ownerId", "spaceId", "operator", "access", "events", "deleted", "state" ],
+        "description" : "One commit of a state trace: the event stream record, with its access attributes as of that commit, plus the aggregate's deleted mark and state after it."
       },
       "wow.CommittedEvent" : {
         "type" : "object",

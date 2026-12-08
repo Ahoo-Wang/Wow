@@ -438,27 +438,16 @@ export interface CommittedEvent<N extends string = string, B = unknown> {
 }
 
 // @public
-export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> {
-    readonly access: A;
-    // (undocumented)
-    readonly commandId: string;
-    // (undocumented)
-    readonly commandType: string;
-    readonly commitTime: number;
+export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> extends EventStream<E, A> {
+    readonly access: StreamAccess<A>;
     // (undocumented)
     readonly deleted: boolean;
+    readonly operator: Operator | null;
+    readonly ownerId: string | null;
     // (undocumented)
-    readonly events: readonly E[];
-    // (undocumented)
-    readonly operator?: Operator | null;
-    // (undocumented)
-    readonly requestId: string;
-    // (undocumented)
-    readonly scope: Scope;
+    readonly spaceId: string | null;
     // (undocumented)
     readonly state: S;
-    // (undocumented)
-    readonly version: number;
 }
 
 // @public

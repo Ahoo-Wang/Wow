@@ -33,7 +33,7 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `CommandResult` | interface | The one outward result of a command: what it reached at one hop of its wait chain. | — |
 | `CommandResultStatus` | type, const | A `CommandResultStatus` value. | — |
 | `CommandResultStream` | type | The results of a command's event stream (`Accept: text/event-stream`), one per hop, each event named by its stage. | — |
-| `CommitView` | interface | One commit of a state trace: the events of a version and the aggregate after it. | — |
+| `CommitView` | interface | One commit of a state trace: the event stream record, with its access attributes as of that commit (`owner` and `space` included), plus the aggregate's `deleted` mark and `state` after it. | — |
 | `CommittedEvent` | interface | An event as Wow reads it now: under its current name, upgraded to its latest revision. | — |
 | `ContextManifest` | interface | A bounded context: its aggregates, subscriptions, published streams, error codes and job commands. | — |
 | `CreateCommandOptions` | interface | The options of a command that may create its aggregate, with its id or not. | — |

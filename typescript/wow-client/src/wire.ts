@@ -335,31 +335,31 @@ export type SystemEvent =
   | CommittedEvent<'wow.schedule.ScheduleCancelled', ScheduleCancelled>;
 
 /**
- * One commit of a state trace: the events of a version and the
- * aggregate after it.
+ * One commit of a state trace: the event stream record, with its access
+ * attributes as of that commit (`owner` and `space` included), plus the
+ * aggregate's `deleted` mark and `state` after it.
  *
  * @typeParam S - The state's type.
  * @typeParam E - The events' type.
- * @typeParam A - The aggregate's access attributes.
+ * @typeParam A - The aggregate's declared access attributes.
  */
 export interface CommitView<
   S = unknown,
   E extends CommittedEvent = CommittedEvent,
   A = AccessValues,
-> {
-  readonly version: number;
-  /** When it was committed, in epoch milliseconds. */
-  readonly commitTime: number;
-  readonly commandId: string;
-  readonly requestId: string;
-  readonly commandType: string;
-  readonly events: readonly E[];
-  readonly scope: Scope;
+> extends EventStream<E, A> {
+  /** Null when the aggregate had none (`Scope.NONE`). */
+  readonly ownerId: string | null;
+  readonly spaceId: string | null;
+  /** Null for an anonymous caller (decision D163). */
+  readonly operator: Operator | null;
+  /**
+   * The aggregate's access attributes after the commit, its built-in `owner`
+   * and `space` among them.
+   */
+  readonly access: StreamAccess<A>;
   readonly deleted: boolean;
-  /** Its declared access attributes after the commit. */
-  readonly access: A;
   readonly state: S;
-  readonly operator?: Operator | null;
 }
 
 /**
