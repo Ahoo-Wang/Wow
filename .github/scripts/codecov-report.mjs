@@ -23,7 +23,7 @@
  * `after_n_builds` (the test holds the two to each other).
  */
 export const AFTER_N_BUILDS = {
-  'jvm-unit': 4,
+  'jvm-unit': 6,
   integration: 4,
   'typescript-wow-client': 1,
   'typescript-wow-generator': 1,
