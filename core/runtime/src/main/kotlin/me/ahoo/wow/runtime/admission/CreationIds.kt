@@ -214,6 +214,7 @@ class CreationIds(
         return id
     }
 
+    @InternalWowApi
     companion object {
         /**
          * Why a creation of request [requestId] is refused when its request was voided ([idOf] null): no attempt of it
