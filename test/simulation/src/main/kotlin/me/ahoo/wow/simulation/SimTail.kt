@@ -21,9 +21,10 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.kernel.StateCache
 
 /**
- * What node [node]'s tails tell its state cache: each entry another node committed, read from the store, drops the
- * cached state it is past ([StateCache.dropBefore]), as `HandoffLog`'s read-back does in the node's assembly
- * (`ContextHandoff`). It stands in for that tail until the simulation runs whole nodes.
+ * What the tails of [run], one run of a node, tell its state cache: each entry another run committed (another node's, or
+ * this node's before a restart), read from the store, drops the cached state it is past ([StateCache.dropBefore]), as
+ * `HandoffLog`'s read-back does in the node's assembly (`ContextHandoff`). It stands in for that tail until the
+ * simulation runs whole nodes.
  *
  * A tail reads the store at drawn times: within the probe interval (1 s) mostly, within the backstop (10 s) at times,
  * which is how late another node's commit may reach the owner. Now and then it also reads this node's own commits back,
@@ -31,7 +32,7 @@ import me.ahoo.wow.kernel.StateCache
  * cache more careful, and every notice that lands while a command holds a state is one more case of the rule.
  */
 class SimTail(
-    private val node: Int,
+    private val run: Writer,
     private val sim: Sim,
     private val store: SimStore,
     private val cache: StateCache,
@@ -46,11 +47,11 @@ class SimTail(
         var cursor = store.log.head(partition) ?: 0L
         while (true) {
             delay(wait())
-            sim.seam(node, "tail.read")
+            sim.seam(run.node, "tail.read")
             val head = store.log.head(partition) ?: 0L
             if (head <= cursor) continue
             store.log.tail(partition, cursor).take((head - cursor).toInt()).toList().forEach { entry ->
-                val own = store.writerOf(entry.position) == node
+                val own = store.writerOf(entry.position) == run
                 if (!own || sim.tape.chance(READ_BACK_PERCENT)) {
                     cache.dropBefore(entry.stream.ref, entry.stream.version)
                 }

@@ -15,6 +15,7 @@ package me.ahoo.wow.simulation
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
@@ -45,9 +46,10 @@ class Tank {
 }
 
 /**
- * The aggregate every run writes, as node [node] runs it: pure commands whose decision depends on the state ([Fill]
- * is refused past the limit, [Drain] below empty), and [Check], whose decide does I/O: it records the decide
- * ([IoDecide]) and goes through a seam of [sim] before it decides, as a call to another system would.
+ * The aggregate every run writes, as incarnation [incarnation] of node [node] runs it: pure commands whose decision
+ * depends on the state ([Fill] is refused past the limit, [Drain] below empty), each decision recorded ([Decided]), and
+ * [Check], whose decide does I/O: it records the decide ([IoDecide]) and goes through a seam of [sim] before it
+ * decides, as a call to another system would.
  */
 object SimModel {
     val TYPE: AggregateType = AggregateType("sim", "tank")
@@ -55,10 +57,14 @@ object SimModel {
     /** A tank's limit: small, so that fills are refused often. */
     const val LIMIT: Int = 4
 
-    fun of(node: Int, sim: Sim): AggregateModel<Tank> = aggregate<Tank>(TYPE.context, TYPE.name) {
+    fun of(node: Int, incarnation: Int, sim: Sim): AggregateModel<Tank> = aggregate<Tank>(TYPE.context, TYPE.name) {
+        fun DecideScope.decided(state: Tank) = sim.record { step, at ->
+            Decided(step, at, node, command.id, command.ref.id, state.version, incarnation)
+        }
         initial { Tank() }
         decide<Open>(Creation.REQUIRED) { _, body -> Decision.events(Opened(body.limit)) }
         decide<Fill> { state, body ->
+            decided(state)
             if (state.total + body.amount > state.limit) {
                 Decision.reject("tank.full", "The tank holds ${state.limit}.")
             } else {
@@ -66,6 +72,7 @@ object SimModel {
             }
         }
         decide<Drain> { state, body ->
+            decided(state)
             if (state.total < body.amount) {
                 Decision.reject("tank.empty", "The tank holds ${state.total}.")
             } else {
@@ -74,7 +81,7 @@ object SimModel {
         }
         decideSuspending<Check> { state, body ->
             sim.record { step, at ->
-                IoDecide(step, at, node, command.id, command.requestId, command.ref.id, state.version)
+                IoDecide(step, at, node, command.id, command.requestId, command.ref.id, state.version, incarnation)
             }
             sim.seam(node, "external")
             Decision.events(Checked(body.tag))

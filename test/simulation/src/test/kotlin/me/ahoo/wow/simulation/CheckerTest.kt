@@ -18,37 +18,45 @@ import org.junit.jupiter.api.Test
 
 /** Each invariant over histories built by hand: the ones it must refuse, with their evidence, and the ones it allows. */
 class CheckerTest {
-    /** A history built event by event, each at the next step. */
+    /** A history built event by event, each at the next step, all of tank-0. */
     private class Built {
         val history = History()
 
-        fun add(make: (Long) -> Event): Event {
-            var made: Event? = null
+        fun <E : Event> add(make: (Long) -> E): E {
+            var made: E? = null
             history.record { step -> make(step).also { made = it } }
             return checkNotNull(made)
         }
 
-        fun invoke(command: String, request: String) =
-            add { Invoke(it, 0, 0, command, request, "tank-0", "Check") }
+        fun invoke(command: String, request: String, node: Int = 0) =
+            add { Invoke(it, 0, node, command, request, "tank-0", "Check") }
 
-        fun commit(command: String, request: String, version: Int, node: Int = 0) =
-            add { Commit(it, 0, node, "tank-0", version, request, command, 0, it) }
+        fun exec(command: String, request: String, node: Int = 0, incarnation: Int = 0) =
+            add { Exec(it, 0, node, command, request, true, incarnation) }
 
-        fun answer(command: String, request: String, outcome: Outcome) =
-            add { Answer(it, 0, 0, command, request, outcome) }
+        fun read(node: Int = 0, incarnation: Int = 0) = add { Read(it, 0, node, "tank-0", "readTail", incarnation) }
 
-        fun decide(request: String, version: Int, node: Int = 0) =
-            add { IoDecide(it, 0, node, "c-$request", request, "tank-0", version) }
+        fun commit(command: String, request: String, version: Int, node: Int = 0, incarnation: Int = 0) =
+            add { Commit(it, 0, node, "tank-0", version, request, command, 0, it, incarnation) }
 
-        fun notice(version: Int, node: Int = 0) = add { Notice(it, 0, node, "tank-0", version) }
+        fun answer(command: String, request: String, outcome: Outcome, node: Int = 0) =
+            add { Answer(it, 0, node, command, request, outcome) }
 
-        fun take(version: Int?, node: Int = 0) = add { Take(it, 0, node, "tank-0", version) }
+        fun decide(command: String, request: String, version: Int, node: Int = 0) =
+            add { IoDecide(it, 0, node, command, request, "tank-0", version, 0) }
 
-        fun put(version: Int, node: Int = 0) = add { Put(it, 0, node, "tank-0", version) }
+        fun decided(command: String, version: Int, node: Int = 0) =
+            add { Decided(it, 0, node, command, "tank-0", version, 0) }
 
-        fun exec(command: String, request: String, node: Int = 0) = add { Exec(it, 0, node, command, request, true) }
+        fun notice(version: Int, node: Int = 0, incarnation: Int = 0) =
+            add { Notice(it, 0, node, "tank-0", version, incarnation) }
 
-        fun invalidate(node: Int = 0) = add { Invalidate(it, 0, node, 0) }
+        fun take(version: Int?, node: Int = 0, incarnation: Int = 0) =
+            add { Take(it, 0, node, "tank-0", version, incarnation) }
+
+        fun put(version: Int, node: Int = 0) = add { Put(it, 0, node, "tank-0", version, 0) }
+
+        fun invalidate(node: Int = 0) = add { Invalidate(it, 0, node, 0, 0) }
 
         fun violations(): List<Violation> = Checker.check(history)
     }
@@ -69,25 +77,42 @@ class CheckerTest {
     }
 
     @Test
-    fun `an I-O decide that begins after its request committed breaks I2`() {
+    fun `an I-O decide by an execution that began after its request committed breaks I2`() {
         lateinit var commit: Event
+        lateinit var start: Event
         lateinit var decide: Event
         val history = built {
-            decide("r", 1)
             commit = commit("c1", "r", 2)
-            decide = decide("r", 1, node = 1)
+            start = exec("c2", "r", node = 1)
+            decide = decide("c2", "r", 1, node = 1)
         }
         val violation = history.violations().single()
         violation.invariant.assert().isEqualTo("I2")
-        violation.evidence.assert().containsExactly(commit, decide)
+        violation.evidence.assert().containsExactly(commit, start, decide)
     }
 
     @Test
-    fun `two I-O decides that both begin before the commit are allowed`() {
-        built {
-            decide("r", 1)
-            decide("r", 1, node = 1)
+    fun `an I-O decide after a read served past its request's commit breaks I2`() {
+        lateinit var read: Event
+        val history = built {
+            exec("c2", "r", node = 1)
             commit("c1", "r", 2)
+            read = read(node = 1)
+            decide("c2", "r", 1, node = 1)
+        }
+        history.violations().single().evidence.assert().contains(read)
+    }
+
+    @Test
+    fun `I-O decides that saw the log before the commit are allowed, a lookup answered after it included`() {
+        built {
+            exec("c1", "r")
+            exec("c2", "r", node = 1)
+            // Node 1's lookup is served before the commit, and its answer arrives after it.
+            read(node = 1)
+            decide("c1", "r", 1)
+            commit("c1", "r", 2)
+            decide("c2", "r", 1, node = 1)
         }.violations().assert().isEmpty()
     }
 
@@ -116,19 +141,30 @@ class CheckerTest {
     }
 
     @Test
-    fun `a take behind a duplicate the node found breaks I4, on the node that ran it`() {
+    fun `a take behind the node's own commit breaks I4`() {
+        lateinit var commit: Event
+        val history = built {
+            commit = commit("c1", "r1", 3)
+            take(2)
+        }
+        history.violations().single().evidence.first().assert().isEqualTo(commit)
+    }
+
+    @Test
+    fun `a take behind a duplicate the node found breaks I4, on the node that ran it, not the caller's`() {
         lateinit var answer: Event
         lateinit var take: Event
         val history = built {
-            commit("c1", "r1", 3, node = 1)
+            commit("c1", "r1", 3, node = 2)
             invoke("c2", "r1")
-            exec("c2", "r1", node = 0)
+            exec("c2", "r1", node = 1)
+            // Forwarded: the caller reached node 0, and node 1 ran it.
             answer = answer("c2", "r1", Outcome.Duplicate(3))
-            take(2, node = 1)
-            take = take(2)
+            take(2)
+            take = take(2, node = 1)
         }
         val violation = history.violations().single()
-        violation.message.assert().isEqualTo("node 0 took tank-0 at version 2 after it was told of version 3")
+        violation.message.assert().isEqualTo("node 1 took tank-0 at version 2 after it was told of version 3")
         violation.evidence.assert().containsExactly(answer, take)
     }
 
@@ -137,7 +173,7 @@ class CheckerTest {
         lateinit var invalidate: Event
         lateinit var take: Event
         val history = built {
-            commit("c1", "r1", 1)
+            commit("c1", "r1", 1, node = 1)
             take(1)
             invalidate = invalidate()
             put(1)
@@ -147,7 +183,7 @@ class CheckerTest {
         violation.invariant.assert().isEqualTo("I4")
         violation.evidence.assert().containsExactly(invalidate, take)
         built {
-            commit("c1", "r1", 1)
+            commit("c1", "r1", 1, node = 1)
             take(1)
             invalidate()
             take(null)
@@ -159,12 +195,14 @@ class CheckerTest {
     }
 
     @Test
-    fun `a restart forgets what the node was told`() {
-        built {
+    fun `what a run of a node was told is its own, not a later run's after a restart`() {
+        val history = built {
             notice(3)
-            add { Fault(it, 0, 0, "restarted") }
+            // A later run's cache began empty; the earlier run's take, late, is still its own.
+            take(2, incarnation = 1)
             take(2)
-        }.violations().assert().isEmpty()
+        }
+        history.violations().map { (it.evidence.last() as Take).incarnation }.assert().containsExactly(0)
     }
 
     @Test
@@ -174,23 +212,65 @@ class CheckerTest {
             answer("c1", "r1", Outcome.Committed(2))
             answer("c2", "r2", Outcome.Committed(1))
             answer("c3", "r1", Outcome.Duplicate(3))
-            commit("c4", "r4", 1)
+            commit("c4", "r4", 2)
             answer("c4", "r4", Outcome.Busy)
             invoke("c5", "r1")
             answer("c5", "r1", Outcome.Rejected)
             answer("c6", "r6", Outcome.Duplicate(1))
             invoke("c7", "r1")
             answer("c7", "r1", Outcome.Contended)
+            invoke("c8", "r8")
+            commit("c8", "r8", 3)
+            answer("c8", "r8", Outcome.Contended)
         }
         history.violations().map { it.invariant to it.message }.assert().containsExactly(
             "I5" to "c1 (r1) answered committed at 2, the log holds 1 of it",
             "I5" to "c2 (r2) answered committed at 1, the log holds nothing of it",
             "I5" to "c3 (r1) answered a duplicate at 3, the log holds 1 of the request",
-            "I5" to "c4 (r4) answered busy, and it committed at 1",
+            "I5" to "c4 (r4) answered busy, and it committed at 2",
             "I5" to "c5 (r1) answered Rejected for a request committed at 1 before it was sent",
             "I5" to "c6 (r6) answered a duplicate at 1, the log holds nothing of the request",
             "I5" to "c7 (r1) answered Contended for a request committed at 1 before it was sent",
+            "I5" to "c8 (r8) answered Contended, and it committed at 3",
         )
+    }
+
+    @Test
+    fun `a refusal decided on a state the log had moved past by what its execution had seen breaks I5`() {
+        val history = built {
+            commit("c1", "r1", 1)
+            commit("c2", "r2", 2)
+            invoke("c3", "r3", node = 1)
+            // A cached state at version 1, decided on without reading the log, after the commit of version 2.
+            exec("c3", "r3", node = 1)
+            decided("c3", 1, node = 1)
+            answer("c3", "r3", Outcome.Rejected, node = 1)
+        }
+        history.violations().single().message.assert().isEqualTo(
+            "c3 (r3) answered a refusal decided on version 1, though the log held version 2 (step 1) before what its " +
+                "execution had seen (step 3)",
+        )
+    }
+
+    @Test
+    fun `a refusal on what its execution had seen is allowed, and one decided again is judged by its last decision`() {
+        built {
+            commit("c1", "r1", 1)
+            invoke("c3", "r3", node = 1)
+            exec("c3", "r3", node = 1)
+            read(node = 1)
+            // Another node commits after the read: the refusal stands on what the read saw.
+            commit("c2", "r2", 2)
+            decided("c3", 1, node = 1)
+            answer("c3", "r3", Outcome.Rejected, node = 1)
+            invoke("c4", "r4", node = 1)
+            exec("c4", "r4", node = 1)
+            decided("c4", 1, node = 1)
+            // Its check reads the log past the state, and it is decided again on the log.
+            read(node = 1)
+            decided("c4", 2, node = 1)
+            answer("c4", "r4", Outcome.Rejected, node = 1)
+        }.violations().assert().isEmpty()
     }
 
     @Test
@@ -214,8 +294,8 @@ class CheckerTest {
             answer("c7", "r7", Outcome.Busy)
             invoke("c8", "r8")
             answer("c8", "r8", Outcome.Unchanged)
-            invoke("c9", "r9")
-            answer("c9", "r9", Outcome.Unexpected("broken"))
+            invoke("c10", "r10")
+            answer("c10", "r10", Outcome.Unexpected("broken"))
         }.violations().assert().isEmpty()
     }
 }

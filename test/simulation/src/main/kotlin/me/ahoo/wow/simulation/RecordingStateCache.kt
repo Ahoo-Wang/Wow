@@ -18,31 +18,32 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.StateCache
 
 /**
- * Node [node]'s state cache, [delegate], with each call recorded: what a take gave ([Take]), what was put back ([Put]),
+ * The state cache of incarnation [incarnation] of node [node], [delegate], with each call recorded: what a take gave ([Take]), what was put back ([Put]),
  * each notice that the log moved past a state ([Notice]) and each partition dropped ([Invalidate]). It changes nothing
  * the cache does.
  */
 class RecordingStateCache(
     private val delegate: StateCache,
     private val node: Int,
+    private val incarnation: Int,
     private val sim: Sim,
 ) : StateCache {
     override fun take(ref: AggregateRef): CachedState? = delegate.take(ref).also { taken ->
-        sim.record { step, at -> Take(step, at, node, ref.id, taken?.version) }
+        sim.record { step, at -> Take(step, at, node, ref.id, taken?.version, incarnation) }
     }
 
     override fun put(ref: AggregateRef, state: CachedState) {
-        sim.record { step, at -> Put(step, at, node, ref.id, state.version) }
+        sim.record { step, at -> Put(step, at, node, ref.id, state.version, incarnation) }
         delegate.put(ref, state)
     }
 
     override fun dropBefore(ref: AggregateRef, version: Int): Boolean {
-        sim.record { step, at -> Notice(step, at, node, ref.id, version) }
+        sim.record { step, at -> Notice(step, at, node, ref.id, version, incarnation) }
         return delegate.dropBefore(ref, version)
     }
 
     override fun invalidate(partition: Int, partitions: Int) {
-        sim.record { step, at -> Invalidate(step, at, node, partition) }
+        sim.record { step, at -> Invalidate(step, at, node, partition, incarnation) }
         delegate.invalidate(partition, partitions)
     }
 }

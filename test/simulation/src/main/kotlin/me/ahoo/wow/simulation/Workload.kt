@@ -25,6 +25,8 @@ data class Topology(
     val recentRequests: Int,
     val laneCapacity: Int,
     val maxBatch: Int,
+    /** Whether each node's log reports a taken version before a committed request, as some stores do ([SimLog]). */
+    val versionFirst: Boolean = false,
 )
 
 /** One thing a run does at virtual time [at]. */
@@ -34,7 +36,8 @@ sealed interface Action {
 
 /**
  * A caller sends [body] to tank [aggregate] through node [arrival], as command [commandId] of request [requestId] (a
- * request sent again keeps its id under a new command id), and stops waiting after [giveUpAfter] when it is not null.
+ * request sent again keeps its id under a new command id), and stops waiting after [giveUpAfter] when it is not null,
+ * cancelling the run where it arrived when [cancels].
  */
 data class Send(
     override val at: Long,
@@ -44,6 +47,7 @@ data class Send(
     val aggregate: Int,
     val body: Any,
     val giveUpAfter: Long?,
+    val cancels: Boolean = false,
 ) : Action
 
 /** [partition] moves to node [to]; the old holder lets it go [window] milliseconds later. */
@@ -88,6 +92,7 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
                 recentRequests = if (tape.chance(NO_RECENT_PERCENT)) 0 else Kernel.DEFAULT_RECENT_REQUESTS,
                 laneCapacity = if (tape.chance(SMALL_LANE_PERCENT)) SMALL_LANE else Executor.DEFAULT_LANE_CAPACITY,
                 maxBatch = if (tape.chance(SINGLE_BATCH_PERCENT)) 1 else Executor.DEFAULT_MAX_BATCH,
+                versionFirst = tape.chance(VERSION_FIRST_PERCENT),
             )
             val owners = IntArray(topology.partitions) { tape.draw(topology.nodes) }
             return Workload(topology, owners, Actions(tape, topology).draw())
@@ -108,6 +113,7 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
          */
         private const val NO_RECENT_PERCENT = 0
 
+        private const val VERSION_FIRST_PERCENT = 30
         private const val SMALL_LANE_PERCENT = 10
         private const val SMALL_LANE = 2
         private const val SINGLE_BATCH_PERCENT = 30
@@ -156,7 +162,7 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
             aggregate = aggregate,
             body = body,
             giveUpAfter = if (tape.chance(GIVE_UP_PERCENT)) tape.between(1..MAX_GIVE_UP).toLong() else null,
-        )
+        ).let { if (it.giveUpAfter != null && tape.chance(CANCELS_PERCENT)) it.copy(cancels = true) else it }
         sends += send
         actions += send
     }
@@ -192,6 +198,7 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
         const val RETRY = 7
         const val GIVE_UP_PERCENT = 10
         const val MAX_GIVE_UP = 2_000
+        const val CANCELS_PERCENT = 50
         const val GAPS = 10
         const val SHORT_GAP = 6
         const val SHORT_GAP_MAX = 20

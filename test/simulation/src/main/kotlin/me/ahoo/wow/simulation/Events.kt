@@ -67,7 +67,10 @@ sealed interface Outcome {
     data class Unexpected(val cause: String) : Outcome
 }
 
-/** [node] began executing [commandId], with its partition's lease [held] or not. */
+/**
+ * [node] began executing [commandId], with its partition's lease [held] or not: the lease of the command's own call. A
+ * command a batch takes runs under the lease of the batch's leader.
+ */
 data class Exec(
     override val step: Long,
     override val at: Long,
@@ -75,6 +78,8 @@ data class Exec(
     val commandId: String,
     val requestId: String,
     val held: Boolean,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** A decide that does I/O began for [requestId] on the state at [stateVersion]. */
@@ -86,6 +91,8 @@ data class IoDecide(
     val requestId: String,
     val aggregate: String,
     val stateVersion: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** The log committed [aggregate]@[version] for [requestId], appended by [node], at [sequence] of [partition]. */
@@ -99,6 +106,8 @@ data class Commit(
     val commandId: String,
     val partition: Int,
     val sequence: Long,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** [node]'s state cache was told [aggregate] reached [version] ([me.ahoo.wow.kernel.StateCache.dropBefore]). */
@@ -108,6 +117,8 @@ data class Notice(
     override val node: Int,
     val aggregate: String,
     val version: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** [node]'s state cache gave the state of [aggregate] at [version], null on a miss. */
@@ -117,6 +128,8 @@ data class Take(
     override val node: Int,
     val aggregate: String,
     val version: Int?,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** [node]'s kernel put the state of [aggregate] at [version] back in its cache. */
@@ -126,6 +139,8 @@ data class Put(
     override val node: Int,
     val aggregate: String,
     val version: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** [node]'s state cache dropped the states of [partition] ([me.ahoo.wow.kernel.StateCache.invalidate]). */
@@ -134,4 +149,29 @@ data class Invalidate(
     override val at: Long,
     override val node: Int,
     val partition: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
+) : Event
+
+/** [node]'s log served a read of [aggregate] ([name]): what the log held at this step is what the read saw. */
+data class Read(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val aggregate: String,
+    val name: String,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
+) : Event
+
+/** A pure decide of [commandId] began on the state of [aggregate] at [stateVersion]. */
+data class Decided(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val commandId: String,
+    val aggregate: String,
+    val stateVersion: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event

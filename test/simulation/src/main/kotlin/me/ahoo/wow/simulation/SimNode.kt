@@ -22,15 +22,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LruStateCache
-import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.ExecutionLease
-import java.io.IOException
 
 /**
  * Node [index] of a run: a real [Kernel] and [Executor] over its [SimLog], caching its states in a real [LruStateCache]
@@ -45,8 +44,8 @@ class SimNode(
     private val topology: Topology,
 ) {
     private val dispatcher = sim.dispatcher("node-$index")
-    private val model = SimModel.of(index, sim)
     private var incarnation = -1
+    private lateinit var model: AggregateModel<Tank>
     private lateinit var scope: CoroutineScope
     private lateinit var executor: Executor
 
@@ -65,9 +64,10 @@ class SimNode(
         scope = CoroutineScope(
             SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, failure -> sim.unexpected(index, failure) },
         )
-        cache = RecordingStateCache(LruStateCache(capacity = topology.cacheCapacity), index, sim)
+        model = SimModel.of(index, incarnation, sim)
+        cache = RecordingStateCache(LruStateCache(capacity = topology.cacheCapacity), index, incarnation, sim)
         val kernel = Kernel(
-            log = SimLog(store, index, sim),
+            log = SimLog(store, index, sim, incarnation, topology.versionFirst),
             clock = { sim.millisOf(index) },
             states = cache,
             ids = SeededIds(index, incarnation),
@@ -82,7 +82,7 @@ class SimNode(
         )
         alive = true
         if (incarnation > 0) sim.record { step, at -> Fault(step, at, index, "restarted") }
-        SimTail(index, sim, store, cache).start(scope)
+        SimTail(Writer(index, incarnation), sim, store, cache).start(scope)
     }
 
     /** Ends the node at once: its executions and its tail stop where they are, and nothing it held is kept. */
@@ -106,10 +106,12 @@ class SimNode(
 
     /**
      * Starts executing [command] on this node, under its partition's lease when [held]: the outcome, as the caller is
-     * told it. A crash of the node cancels it.
+     * told it. A crash of the node cancels it, and so may its caller ([SimRouting]). A failure is the store's when it was
+     * injected ([SimLog.injected]); any other, and an unknown outcome whose cause was not injected, is unexpected (I0).
      */
     fun execute(command: Command<*>, held: Boolean): Deferred<Outcome> = scope.async {
-        sim.record { step, at -> Exec(step, at, index, command.id, command.requestId, held) }
+        val incarnation = incarnation
+        sim.record { step, at -> Exec(step, at, index, command.id, command.requestId, held, incarnation) }
         try {
             val outcome = withContext(if (held) ExecutionLease.HELD else ExecutionLease.NOT_HELD) {
                 executor.execute(model, command)
@@ -120,11 +122,7 @@ class SimNode(
         } catch (full: ExecutorBusyException) {
             Outcome.Busy
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            if (causesOf(failure).any { it is IOException }) {
-                Outcome.Failed(failure.toString())
-            } else {
-                Outcome.Unexpected(failure.toString())
-            }
+            if (SimLog.injected(failure)) Outcome.Failed(failure.toString()) else Outcome.Unexpected(failure.toString())
         }
     }
 
@@ -132,8 +130,13 @@ class SimNode(
         is CommandOutcome.Committed -> Outcome.Committed(outcome.stream.version)
         is CommandOutcome.AlreadyCommitted -> Outcome.Duplicate(outcome.stream.version)
         is CommandOutcome.Unchanged -> Outcome.Unchanged
-        is CommandOutcome.Rejected -> Outcome.Rejected
+        is CommandOutcome.Rejected -> outcome.version?.takeIf { outcome.duplicate }?.let(Outcome::Duplicate)
+            ?: Outcome.Rejected
         is CommandOutcome.Contended -> Outcome.Contended
-        is CommandOutcome.Unknown -> Outcome.Unknown(outcome.cause.toString())
+        is CommandOutcome.Unknown -> if (SimLog.injected(outcome.cause)) {
+            Outcome.Unknown(outcome.cause.toString())
+        } else {
+            Outcome.Unexpected("unknown, from a failure nothing injected: ${outcome.cause}")
+        }
     }
 }

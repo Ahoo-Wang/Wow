@@ -112,7 +112,7 @@ object SimRun {
         val outcome = when {
             arrival == null -> Outcome.Lost
             send.giveUpAfter != null ->
-                withTimeoutOrNull(send.giveUpAfter) { routing.route(arrival, command) } ?: Outcome.Lost
+                withTimeoutOrNull(send.giveUpAfter) { routing.route(arrival, command, send.cancels) } ?: Outcome.Lost
             else -> routing.route(arrival, command)
         }
         sim.record { step, at ->

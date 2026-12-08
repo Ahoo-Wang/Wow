@@ -18,6 +18,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.log.Partitioner
 
@@ -40,22 +41,33 @@ class SimRouting(
     private val nodes: List<SimNode>,
     private val partitions: Int,
 ) {
-    /** What the caller of [command], which arrived at [arrival], is told. */
-    suspend fun route(arrival: SimNode, command: Command<*>): Outcome {
+    /**
+     * What the caller of [command], which arrived at [arrival], is told. When the caller gives up and [cancels], the
+     * run where it arrived is cancelled with it, as `PartitionedRouter` runs a local command in its caller's
+     * coroutine; otherwise it goes on, as a command a gateway runs apart from its caller does. A forwarded run goes on
+     * either way: a peer's execution outlives the caller that sent it.
+     */
+    suspend fun route(arrival: SimNode, command: Command<*>, cancels: Boolean = false): Outcome {
         val partition = Partitioner.partitionOf(command.ref, partitions)
-        if (ownership.holds(arrival.index, partition)) return local(arrival.execute(command, held = true))
+        if (ownership.holds(arrival.index, partition)) return local(arrival.execute(command, held = true), cancels)
         val holder = nodes[ownership.ownerOf(partition)]
         return when (sim.tape.draw(ROUTES)) {
-            in 0..FORWARDED -> forward(arrival, holder, command, partition)
+            in 0..FORWARDED -> forward(arrival, holder, command, partition, cancels)
             BUSY -> Outcome.Busy
-            else -> degraded(arrival, command, "unsent")
+            else -> degraded(arrival, command, "unsent", cancels)
         }
     }
 
-    private suspend fun forward(arrival: SimNode, holder: SimNode, command: Command<*>, partition: Int): Outcome {
+    private suspend fun forward(
+        arrival: SimNode,
+        holder: SimNode,
+        command: Command<*>,
+        partition: Int,
+        cancels: Boolean,
+    ): Outcome {
         sim.seam(arrival.index, "forward.send")
-        if (!holder.alive) return degraded(arrival, command, "holder down")
-        if (!ownership.holds(holder.index, partition)) return degraded(arrival, command, "not the holder")
+        if (!holder.alive) return degraded(arrival, command, "holder down", cancels)
+        if (!ownership.holds(holder.index, partition)) return degraded(arrival, command, "not the holder", cancels)
         val replyLost = sim.tape.chance(REPLY_LOST_PERCENT)
         val running = holder.execute(command, held = true)
         if (replyLost) {
@@ -74,16 +86,22 @@ class SimRouting(
         return outcome
     }
 
-    private suspend fun degraded(arrival: SimNode, command: Command<*>, why: String): Outcome {
+    private suspend fun degraded(arrival: SimNode, command: Command<*>, why: String, cancels: Boolean): Outcome {
         sim.record { step, at -> Fault(step, at, arrival.index, "${command.id} runs without the lease: $why") }
-        return local(arrival.execute(command, held = false))
+        return local(arrival.execute(command, held = false), cancels)
     }
 
-    /** The outcome of a run on the node the caller reached: nothing, when that node went down meanwhile. */
-    private suspend fun local(running: Deferred<Outcome>): Outcome = try {
+    /**
+     * The outcome of a run on the node the caller reached: nothing, when that node went down meanwhile. A caller that
+     * gives up cancels the run when it [cancels].
+     */
+    private suspend fun local(running: Deferred<Outcome>, cancels: Boolean): Outcome = try {
         running.await()
     } catch (cancelled: CancellationException) {
-        currentCoroutineContext().ensureActive()
+        if (!currentCoroutineContext().isActive) {
+            if (cancels) running.cancel()
+            throw cancelled
+        }
         Outcome.Lost
     }
 
