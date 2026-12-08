@@ -59,6 +59,12 @@ class AggregateProperties {
 
     /** The type's queries: whether its `events` queries that name no aggregate run, and the store they read. */
     var query: AggregateQueryProperties = AggregateQueryProperties()
+
+    /**
+     * How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision
+     * past it is ended and its command answered `wow.command.decide-timeout`, nothing appended.
+     */
+    var decideTimeout: Duration? = null
 }
 
 /** An aggregate type's ClickHouse settings: `wow.aggregates.[<context>.<aggregate>].clickhouse.*`. */

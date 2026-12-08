@@ -14,10 +14,10 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.RejectedException
@@ -43,8 +43,11 @@ import kotlin.coroutines.CoroutineContext
  * hand fails the command as the model's bug ([UndeclaredEventException]), naming the call to use (#7670).
  *
  * A function that ends with a cancellation of its own while its caller still waits, a call it bounded with
- * `withTimeout` that did not answer in time, fails the command ([CancelledDecisionException]); only the caller's own
- * cancellation goes through as a cancellation.
+ * `withTimeout` that did not answer in time, a statement a store stopped at its time limit, or a query that ran out of
+ * its time, fails the command as a decision that did not finish in time ([DecideTimeoutException]); any other
+ * cancellation of its own is a plain failure; only the caller's own cancellation goes through as a
+ * cancellation. A `@Blocking` one runs interruptibly ([BlockingDispatcher.interruptible]): a cancellation, the
+ * caller's or the decision's bound, interrupts its thread (#8484).
  */
 internal class Decisions(private val blocking: CoroutineContext) {
     /**
@@ -202,7 +205,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
         when (decider) {
             is DecideFunction.Sync -> decider.decide(scope, state, body)
             is DecideFunction.Suspending -> if (decider.blocking) {
-                withContext(blockingOf(deciding)) { decider.decide(scope, state, body) }
+                BlockingDispatcher.interruptible(blocking, deciding.onThread()) { decider.decide(scope, state, body) }
             } else {
                 decider.decide(scope, state, body)
             }
@@ -210,6 +213,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
     } catch (cancelled: CancellationException) {
         throw cancellationOf(cancelled, body, "decide function")
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+        DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
         ThrownRejections.rejectionOf(thrown)?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
             ?: throw thrown
     }
@@ -226,7 +230,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
             when (after) {
                 is AfterFunction.Sync -> after.after(scope, state, body)
                 is AfterFunction.Suspending -> if (after.blocking) {
-                    withContext(blockingOf(deciding)) { after.after(scope, state, body) }
+                    BlockingDispatcher.interruptible(blocking, deciding.onThread()) { after.after(scope, state, body) }
                 } else {
                     after.after(scope, state, body)
                 }
@@ -235,27 +239,28 @@ internal class Decisions(private val blocking: CoroutineContext) {
     } catch (cancelled: CancellationException) {
         throw cancellationOf(cancelled, body, "after hook")
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+        DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
         ThrownRejections.rejectionOf(thrown)
             ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
             ?: throw thrown
     }
 
     /**
-     * Where a `@Blocking` function runs: on [blocking], with the command being decided kept on its thread
-     * ([DecidingCommand.onThread]), for a call its body makes through `runBlocking { }` (#7083).
-     */
-    private fun blockingOf(deciding: DecidingCommand): CoroutineContext = blocking + deciding.onThread()
-
-    /**
      * What [cancelled], ending the [function] of the command [body], is: the caller's cancellation, thrown on as it is,
-     * when this coroutine is cancelled; else one of the function's own, a call it bounded with `withTimeout`, which is a
-     * failure of the command ([CancelledDecisionException]), not the caller's cancellation.
+     * when this coroutine is cancelled; else one of the function's own: a call it bounded with `withTimeout`, a decision
+     * that did not finish in time ([DecideTimeoutException.own]), or another, a plain failure of the command, never the
+     * caller's cancellation.
      */
     private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Exception =
-        if (currentCoroutineContext().isActive) {
-            CancelledDecisionException(body.javaClass, function, cancelled)
-        } else {
-            cancelled
+        when {
+            !currentCoroutineContext().isActive -> cancelled
+            cancelled is TimeoutCancellationException -> DecideTimeoutException.own(body.javaClass, function, cancelled)
+            // A cancellation of its own that is no timeout, a cancelled Deferred it awaited, say: a plain failure.
+            else -> RuntimeException(
+                "The $function of ${body.javaClass.simpleName} was cancelled by a cancellation of its own while its " +
+                    "caller waits: ${cancelled.message}.",
+                cancelled,
+            )
         }
 
     private companion object {

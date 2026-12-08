@@ -286,6 +286,8 @@ validator.validate(CancelOrder(reason = "")).map { "${it.propertyPath}" }.assert
 
 `ParameterMessageInterpolator` 不需要表达式语言，9.x 的也不需要。服务器用 Spring Boot 的校验器插值消息，所以在文本可能不同的地方，断言违规的路径与约束。命令重复声明的约束（在字段上，以及在它所实现接口的 getter 上）是一个违规：Hibernate Validator 对每个属性的一个约束只报告一次。
 
+聚合规格不给决策设上限：决策的上限（`wow.executor.decide-timeout`）属于节点的执行器，而规格并不运行它。永不返回的决策函数会使它的测试挂起，所以给这样的测试设一个自己的超时（JUnit 的 `@Timeout`）。
+
 ## Saga {#sagas}
 
 处理器通过编译器为它生成的处理函数来测试：对每个 `@Saga`、`@Projection` 或 `@Reactor` 类，在它的包里有一个函数 `<processor>Handlers(services…)`。它只构建这一个处理器，使用测试传入的服务（`orderSummaryProjectionHandlers(summaries = …)`；不需要服务的处理器什么也不传）。

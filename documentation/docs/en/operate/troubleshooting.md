@@ -38,6 +38,8 @@ The host refuses to start rather than run with a setting that would quietly do t
 
 - Send it again **with the same request id**: a command that did commit is answered as a duplicate, with its original result.
 - A wait for a later stage (`HANDLED`, a saga's hop, `SNAPSHOT`) waits for subscriptions too. A parked or lagging subscription on the chain makes it time out ([Waiting for Outcomes](../concepts/waits)).
+
+`wow.command.decide-timeout` (504) is another answer: the command's decision ran past `wow.executor.decide-timeout` (2 minutes), a store stopped one of its statements, a query it made ran out of time, or a call it bounded with `withTimeout` did not answer. **Nothing was committed**; the node logs a WARN line naming the command and the cause. Find the call the decide function waits on; an aggregate type whose decisions legitimately run longer raises its own `wow.aggregates.[<context>.<aggregate>].decide-timeout` ([Aggregates](../guide/aggregates)).
 - `wow.command.unknown` (503) means whether the command committed is unknown: a forward to the owner got no answer in time, the command topic did not acknowledge it, or a store did not say how its append ended. A retry with the same request id is safe.
 
 ## Commands are refused

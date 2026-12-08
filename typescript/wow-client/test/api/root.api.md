@@ -1066,6 +1066,7 @@ export const FrameworkErrorCodes: {
     readonly COMMAND_BUSY: "wow.command.busy";
     readonly COMMAND_UNKNOWN: "wow.command.unknown";
     readonly COMMAND_FAILED: "wow.command.failed";
+    readonly COMMAND_DECIDE_TIMEOUT: "wow.command.decide-timeout";
     readonly COMMAND_REFUSED: "wow.command.refused";
     readonly COMMAND_UNDECLARED_EVENT: "wow.command.undeclared-event";
     readonly NODE_CLOSING: "wow.node.closing";

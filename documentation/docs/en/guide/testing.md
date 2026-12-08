@@ -286,6 +286,8 @@ validator.validate(CancelOrder(reason = "")).map { "${it.propertyPath}" }.assert
 
 `ParameterMessageInterpolator` needs no expression language, as 9.x's did not. The server interpolates messages with Spring Boot's validator, so assert a violation's path and constraint where its text may differ. A constraint a command repeats, on a field and on the getter of an interface it implements, is one violation: Hibernate Validator reports one constraint once per property.
 
+An aggregate spec bounds no decision: the decision's bound (`wow.executor.decide-timeout`) is the node's executor's, which the spec does not run. A decide function that never returns hangs its test, so give such a test a timeout of its own (JUnit's `@Timeout`).
+
 ## Sagas
 
 A processor is tested through the handlers the compiler generated for it: for each `@Saga`, `@Projection` or `@Reactor` class, a function `<processor>Handlers(services…)` in its package. It constructs only that processor, with the services the test passes (`orderSummaryProjectionHandlers(summaries = …)`; none for a processor that takes none).

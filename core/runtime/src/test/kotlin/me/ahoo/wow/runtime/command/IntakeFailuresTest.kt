@@ -15,18 +15,23 @@ package me.ahoo.wow.runtime.command
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.kernel.AggregateOwnFailure
+import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.failed
 import me.ahoo.wow.runtime.wait.reachedResult
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.subscription.FailureClass
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.minutes
 
 /** How the intake's subscription classifies a command that settled FAILED, by its code as a saga's command is. */
 class IntakeFailuresTest {
@@ -75,5 +80,24 @@ class IntakeFailuresTest {
         classOf(deterministic).assert().isEqualTo(FailureClass.RECOVERABLE)
         val unavailable = failed(ResultCodes.UNKNOWN, StorageUnavailableException("the log is down"))
         classOf(unavailable).assert().isEqualTo(FailureClass.SYSTEMIC)
+    }
+
+    @Test
+    fun `a decision its bound ended is the aggregate's own failure, one a store's time limit ended is counted`() {
+        // #8484 with D548: the intake's own aggregate hung, as a handler's timeout is; a store's limit hangs for all.
+        val hung = DecideTimeoutException.bound(Reserve::class.java, 2.minutes)
+        val bounded = intakeFailureOf(command.id, command.ref, failed(ResultCodes.DECIDE_TIMEOUT, hung))
+        bounded.assert().isInstanceOf(AggregateOwnFailure::class.java)
+        (bounded as HungDecisionException).problem.code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
+        RuntimeFailures.DEFAULT.classify(bounded, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+
+        val limited = DecideTimeoutException.store(
+            Reserve::class.java,
+            "decide function",
+            StorageTimeoutException(java.time.Duration.ofSeconds(30)),
+        )
+        val store = intakeFailureOf(command.id, command.ref, failed(ResultCodes.DECIDE_TIMEOUT, limited))
+        store.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
+        RuntimeFailures.DEFAULT.classify(store, null).assert().isEqualTo(FailureClass.RECOVERABLE)
     }
 }

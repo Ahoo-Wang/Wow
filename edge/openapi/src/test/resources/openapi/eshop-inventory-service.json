@@ -4498,7 +4498,7 @@
         "x-wow-error-codes" : [ "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.peer.unavailable" ]
       },
       "eshop-inventory.command.504" : {
-        "description" : "`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
+        "description" : "`wow.command.decide-timeout`: The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done.\n`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4511,7 +4511,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.wait.timeout" ]
+        "x-wow-error-codes" : [ "wow.command.decide-timeout", "wow.wait.timeout" ]
       },
       "wow.command.400" : {
         "description" : "`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.\n`wow.command.malformed`: The command body cannot be read as the command type.\n`wow.command.invalid`: The command failed validation; the problem lists the violations.\n`wow.wait.invalid`: The wait is not a chain the runtime can follow; the command was not run.\n`wow.command.unhandled`: The aggregate does not handle this command.",
@@ -4699,7 +4699,7 @@
         "x-wow-error-codes" : [ "wow.command.unknown", "wow.node.closing", "wow.node.standby", "wow.node.starting", "wow.storage.unavailable", "wow.peer.unavailable" ]
       },
       "wow.command.504" : {
-        "description" : "`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
+        "description" : "`wow.command.decide-timeout`: The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done.\n`wow.wait.timeout`: The wait ran out of time; the command may have committed. The problem carries the last stage reached.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4712,7 +4712,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.wait.timeout" ]
+        "x-wow-error-codes" : [ "wow.command.decide-timeout", "wow.wait.timeout" ]
       },
       "wow.state.400" : {
         "description" : "`wow.query.malformed`: The query body cannot be read as a query.\n`wow.query.invalid`: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...).\n`wow.request.malformed`: A request header or parameter does not parse, or names what Wow does not take.",

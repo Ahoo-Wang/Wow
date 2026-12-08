@@ -1,5 +1,8 @@
 public final class me/ahoo/wow/runtime/ExecutorOptions {
+	public synthetic fun <init> (IIIJLjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDecideTimeout-UwyO8pc ()J
+	public final fun getDecideTimeouts ()Ljava/util/Map;
 	public final fun getLaneCapacity ()I
 	public final fun getMaxBatch ()I
 	public final fun getMaxInFlight ()I
