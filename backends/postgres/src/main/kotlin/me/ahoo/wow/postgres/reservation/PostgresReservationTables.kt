@@ -31,8 +31,8 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
      * A null `expires_at` marks a confirmed reservation, `version` the owner's fact that last confirmed it; a pending
      * one expires at that epoch millisecond, the latest its holds were given, and has version 0. `holds` is a `jsonb`
      * array of the attempts that hold the key, each `{"attempt": text, "request_id": text, "version": int,
-     * "expires_at": bigint}` in reserve order; a confirmed reservation keeps those of the owner's attempts at later
-     * versions. Every rule of a hold's version is the statement's own (jsonpath over typed numbers), never text parsed
+     * "expires_at": bigint}` in reserve order; a confirmed reservation holds those of the owner's attempts that
+     * reserved it while confirmed. Every rule of a hold's version is the statement's own (jsonpath over typed numbers), never text parsed
      * by the store. Every statement finds a reservation by its key, so the table has no other index.
      */
     val ddl = listOf(
@@ -94,16 +94,15 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Takes the key over from another owner's expired pending reservation: only while that reservation, the same owner
-     * with the same expiry, still holds it and has expired. Returns a row only when it took the key.
+     * Takes the key over from an expired pending reservation: only while exactly that reservation, the same owner with
+     * the same expiry and the same holds, still holds it and has expired. Returns a row only when it took the key.
      *
-     * Parameters: the owner's two columns, the expiry, the hold (`jsonb`), the key's three columns, the expired
-     * reservation's owner (two) and expiry, then now.
+     * Parameters: the owner's two columns, the expiry, the holds (`jsonb`), the key's three columns, the expired
+     * reservation's owner (two), expiry and holds (`jsonb`), then now.
      */
     val takeOver = """
-        UPDATE $table SET aggregate_tenant_id = ?, aggregate_id = ?, expires_at = ?, holds = jsonb_build_array(?::jsonb),
-            version = 0
-        WHERE $KEY AND $OWNER AND expires_at = ? AND expires_at <= ?
+        UPDATE $table SET aggregate_tenant_id = ?, aggregate_id = ?, expires_at = ?, holds = ?::jsonb, version = 0
+        WHERE $KEY AND $OWNER AND expires_at = ? AND holds = ?::jsonb AND expires_at <= ?
         RETURNING $OWNER_COLUMNS
     """.trimIndent()
 

@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The [ReservationStore] contract (documentation/designs/01-programming-model.md §7)
- * every backend passes. A backend's test extends it and supplies a store whose expiry follows [clock] from
+ * every backend passes, with [ReservationHoldsSpec] (the holds' versions). A backend's test extends it and supplies a store whose expiry follows [clock] from
  * [createStore].
  */
 @WowSpi
@@ -453,7 +453,7 @@ abstract class ReservationStoreSpec {
     }
 
     @Test
-    fun `a pending key is released by any fact, and any version frees a confirmed one`(): Unit = runBlocking {
+    fun `a pending key is released by the fact of its attempts or a later one, and any version frees a confirmed one`(): Unit = runBlocking {
         store.reserve(
             scope,
             "alice",
@@ -464,72 +464,6 @@ abstract class ReservationStoreSpec {
         store.release(scope, "alice", user1, 1).assert().isTrue()
         store.confirm(scope, "bob", user1, 7)
         store.reserve(scope, "bob", user1, H1, TTL).reserved().version.assert().isEqualTo(7)
-        store.release(scope, "bob", user1, ReservationStore.ANY_VERSION).assert().isTrue()
-        store.find(scope, "bob").assert().isNull()
-    }
-
-    @Test
-    fun `a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it`(): Unit =
-        runBlocking {
-            store.reserve(scope, "alice", user1, H1, TTL)
-            store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            // Fact 2 renames the key away, and fact 3's attempt reserves it again.
-            store.release(scope, "alice", user1, 2).assert().isTrue()
-            val later = hold(LATER)
-            store.reserve(scope, "alice", user1, LATER, TTL).reserved().assert().isEqualTo(pending(user1, later))
-            clock.advance(1.seconds)
-            // Fact 2's release again (the subscription replaying it, or its fast path beside the later attempt).
-            store.release(scope, "alice", user1, 2).assert().isFalse()
-            store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
-            store.reserve(scope, "alice", user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
-            store.confirm(scope, "alice", user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 3))
-        }
-
-    @Test
-    fun `a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it`(): Unit =
-        runBlocking {
-            val later = hold(LATER)
-            store.reserve(scope, "alice", user1, LATER, TTL)
-            // Fact 1's confirmation, replayed while fact 3's attempt holds the key.
-            store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(later), 1))
-            store.release(scope, "alice", user1, 2).assert().isTrue()
-            store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
-            store.reserve(scope, "alice", user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
-            // It expires when the later attempt's hold does, as that attempt reserved it.
-            clock.advance(TTL)
-            store.reserve(
-                scope,
-                "alice",
-                user2,
-                H2,
-                TTL
-            ).assert().isEqualTo(ReserveOutcome.Expired(pending(user1, later)))
-        }
-
-    @Test
-    fun `a later attempt's hold of a confirmed key keeps it from a release by an earlier fact`(): Unit = runBlocking {
-        store.confirm(scope, "alice", user1, 1)
-        val later = hold(LATER)
-        store.reserve(scope, "alice", user1, LATER, TTL).reserved()
-            .assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(later), version = 1))
-        store.release(scope, "alice", user1, 2).assert().isTrue()
-        store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
-        store.abandon(scope, "alice", user1, LATER).assert().isTrue()
-        store.find(scope, "alice").assert().isNull()
-    }
-
-    @Test
-    fun `the later attempt's own fact, or any version, gives its hold up`(): Unit = runBlocking {
-        store.reserve(scope, "alice", user1, LATER, TTL)
-        store.release(scope, "alice", user1, 3).assert().isTrue()
-        store.find(scope, "alice").assert().isNull()
-        store.reserve(scope, "alice", user1, LATER, TTL)
-        store.confirm(scope, "alice", user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 3))
-        store.confirm(scope, "bob", user1, 1)
-        store.reserve(scope, "bob", user1, LATER, TTL)
         store.release(scope, "bob", user1, ReservationStore.ANY_VERSION).assert().isTrue()
         store.find(scope, "bob").assert().isNull()
     }

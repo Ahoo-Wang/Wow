@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -136,9 +137,10 @@ class PostgresReservationStore(
                 var index = takeOver.setOwner(1, owner)
                 val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
                 takeOver.setLong(index++, hold.expiresAt)
-                takeOver.setString(index++, holdJson(hold))
+                takeOver.setString(index++, holdsJson(expired.holdsTakenOverBy(owner, hold)))
                 index = takeOver.setOwner(takeOver.setKey(index, scope, key), expired.owner)
                 takeOver.setLong(index++, expiresAt)
+                takeOver.setString(index++, holdsJson(expired.holds))
                 takeOver.setLong(index, now)
                 takeOver.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
             }
@@ -264,13 +266,17 @@ class PostgresReservationStore(
         }
 
         /** [hold] as its `jsonb` object, each field its own. */
-        fun holdJson(hold: ReservationHold): String = json.writeValueAsString(
-            json.createObjectNode()
-                .put(ATTEMPT, hold.attempt.id)
-                .put(REQUEST_ID, hold.attempt.requestId)
-                .put(VERSION, hold.attempt.version)
-                .put(EXPIRES_AT, hold.expiresAt),
-        )
+        fun holdJson(hold: ReservationHold): String = json.writeValueAsString(holdNode(hold))
+
+        /** [holds] as their `jsonb` array, in order. */
+        fun holdsJson(holds: List<ReservationHold>): String =
+            json.writeValueAsString(json.createArrayNode().apply { holds.forEach { add(holdNode(it)) } })
+
+        fun holdNode(hold: ReservationHold): ObjectNode = json.createObjectNode()
+            .put(ATTEMPT, hold.attempt.id)
+            .put(REQUEST_ID, hold.attempt.requestId)
+            .put(VERSION, hold.attempt.version)
+            .put(EXPIRES_AT, hold.expiresAt)
 
         /** The holds of a `holds` column, in order. */
         fun holdsOf(text: String): List<ReservationHold> {

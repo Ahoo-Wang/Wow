@@ -81,7 +81,8 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
                 return@withLock null
             }
             val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
-            Reservation(scope, key, owner, hold.expiresAt, listOf(hold)).also { reservations[scope to key] = it }
+            Reservation(scope, key, owner, hold.expiresAt, expired.holdsTakenOverBy(owner, hold))
+                .also { reservations[scope to key] = it }
         }
     }
 
@@ -143,9 +144,12 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             true
         }
 
-    /** Whether this reservation is still [expired], the same owner with the same expiry, and expired at [now]. */
+    /**
+     * Whether this reservation is still [expired], the same owner with the same expiry and the same holds, and expired
+     * at [now].
+     */
     private fun Reservation.isStill(expired: Reservation, now: Long): Boolean =
-        owner == expired.owner && expiresAt == expired.expiresAt && !isLive(now)
+        owner == expired.owner && expiresAt == expired.expiresAt && holds == expired.holds && !isLive(now)
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = lock.withLock {
         reservations[scope to key]?.takeIf { it.isLive(clock.millis()) }

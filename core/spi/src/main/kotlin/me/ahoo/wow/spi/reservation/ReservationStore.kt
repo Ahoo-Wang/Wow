@@ -82,12 +82,13 @@ interface ReservationStore {
 
     /**
      * Takes [key] in [scope] over from [expired], a pending reservation that [reserve] reported expired, for [owner]'s
-     * [attempt], pending for [ttl]: only while the key is still held by that reservation, the same owner with the
-     * same expiry, and still expired. A key that changed in between (renewed, confirmed, given up, taken by someone
+     * [attempt], pending for [ttl]: only while the key is still held by exactly that reservation, the same owner with
+     * the same expiry and the same holds, and still expired. A key that changed in between (renewed, confirmed, given up, taken by someone
      * else) is left as it is. The caller takes over only a key whose holds it found surely not committed with it;
-     * [owner] may be [expired]'s own, renewing it for the attempt that committed.
+     * [owner] may be [expired]'s own, renewing it for the attempt that committed: its holds then stay, any of which
+     * may have committed too, the attempt's renewed ([Reservation.holdsTakenOverBy]).
      *
-     * @return the reservation [owner] now holds, its only hold the attempt's; null when the key is no longer held by
+     * @return the reservation [owner] now holds, the attempt's hold its only one (or, renewed, among its own); null when the key is no longer held by
      *   [expired], to be reserved again.
      */
     suspend fun takeOver(
@@ -127,7 +128,8 @@ interface ReservationStore {
      * rename). A key a later fact confirmed is kept: the release is an old fact's, replayed. Otherwise the
      * confirmation and the holds of attempts at [version] or before go, and the key is freed unless holds of attempts
      * at later versions are left: a later command of the owner reserved the key again and may commit with it, so the
-     * reservation stays pending for them, expiring when the latest of them does. [ANY_VERSION] frees the key
+     * reservation stays pending for them, a pending one keeping its expiry, a confirmed one expiring when the latest
+     * of them does. [ANY_VERSION] frees the key
      * whichever fact confirmed it and whatever attempts hold it.
      *
      * @return true when [owner] held the key and gave its confirmation or a hold up.
@@ -211,7 +213,7 @@ class ReservationScope @InternalWowApi constructor(
  * [owner]'s reservation of [key] in [scope]. A pending reservation expires at [expiresAt] (epoch milliseconds), the
  * latest expiry its holds were given, and is held by the attempts in [holds]; a confirmed one has no expiry, [version]
  * is the version of the owner's fact that last confirmed it ([ReservationStore.UNVERSIONED] for a pending one), and
- * its [holds] are those of the owner's attempts at later versions, which reserved the key again after it. Its owner is
+ * its [holds] are those of the owner's attempts that reserved the key while it held it confirmed. Its owner is
  * an aggregate of the scope's type.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
@@ -241,6 +243,19 @@ class Reservation @InternalWowApi constructor(
 
     /** Whether the reservation still holds its key at [now] (epoch milliseconds). */
     fun isLive(now: Long): Boolean = expiresAt == null || now < expiresAt
+
+    /**
+     * The holds after [owner]'s attempt, holding by [hold], takes this expired reservation over
+     * ([ReservationStore.takeOver]): [hold] alone for another owner; for this one's own owner, a renewal for the attempt
+     * that committed, every hold kept, the attempt's in its place with [hold]'s expiry (or added last). Wow's stores'
+     * own rule, left out of the ABI.
+     */
+    @InternalWowApi
+    fun holdsTakenOverBy(owner: AggregateRef, hold: ReservationHold): List<ReservationHold> = when {
+        owner != this.owner -> listOf(hold)
+        holds.none { it.attempt.id == hold.attempt.id } -> holds + hold
+        else -> holds.map { if (it.attempt.id == hold.attempt.id) hold else it }
+    }
 
     /** This Reservation with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

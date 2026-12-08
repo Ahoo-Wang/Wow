@@ -57,6 +57,9 @@ class KernelReservationExpiryTest {
     /** Reserves [name], then refuses: the attempt gives its hold up. */
     data class Claim(val name: String)
 
+    /** Reserves the new name and releases the old one. */
+    data class Rename(val name: String)
+
     /** Commits an event and reserves nothing: its entry carries no transport. */
     data class Touch(val note: String)
 
@@ -76,6 +79,11 @@ class KernelReservationExpiryTest {
         decideSuspending<Claim> { _, body ->
             reserve(NAMES, body.name)
             Decision.reject("refused", body.name)
+        }
+        decideSuspending<Rename> { state, body ->
+            if (!reserve(NAMES, body.name)) return@decideSuspending Decision.reject("taken", body.name)
+            state.name?.let { release(NAMES, it) }
+            Decision.events(Registered(body.name))
         }
         evolve<Registered> { name = it.name }
     }
@@ -133,9 +141,16 @@ class KernelReservationExpiryTest {
             }
     }
 
-    /** The kernel's view of the store: its confirmations never happen, as when the node crashed after the append. */
+    /**
+     * The kernel's view of the store: its confirmations (and, while [releasing] is false, its releases) never happen,
+     * as when the node crashed after the append.
+     */
     private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
         var crashing = true
+        var releasing = true
+
+        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
+            if (releasing) delegate.release(scope, key, owner, version) else throw IOException("crashed")
 
         override suspend fun confirm(
             scope: ReservationScope,
@@ -316,6 +331,29 @@ class KernelReservationExpiryTest {
         ).assert().isEqualTo(expired)
         refused("u-2", "ahoo")
     }
+
+    @Test
+    fun `a renewal keeps every hold of its owner, so a replayed older release leaves a later committed fact's key`() =
+        runTest {
+            crashing.releasing = false
+            // Facts 1 to 3 of u-1 commit, none of their confirmations or releases applied: [h1, h3] hold `ahoo`.
+            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            listOf("bob", "ahoo").forEach { name ->
+                kernel.execute(model, Command("c-${++sequence}", "r-$sequence", user("u-1"), Rename(name)))
+                    .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            find("ahoo")!!.holds.map { it.attempt.version }.assert().containsExactly(1, 3)
+            clock.now += TTL.inWholeMilliseconds
+            // u-2 finds fact 1 committed with the key: renewed for u-1, fact 3's hold kept beside it.
+            (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")
+            // The subscription replays fact 1's confirmation and fact 2's release.
+            reservations.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            reservations.release(SCOPE, "ahoo", user("u-1"), 2).assert().isTrue()
+            // Fact 3 committed with the key: nobody else takes it.
+            (register("u-3", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")
+            reservations.confirm(SCOPE, "ahoo", user("u-1"), 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            find("ahoo")!!.owner.assert().isEqualTo(user("u-1"))
+        }
 
     @Test
     fun `a takeover that keeps missing its expired reservation fails as a busy store`() = runTest {
