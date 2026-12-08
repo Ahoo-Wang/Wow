@@ -483,6 +483,7 @@ test('the modules, their tests, the platform and the root build run the JVM jobs
     'test/tck/src/main/kotlin/A.kt',
     'test/tck-containers/build.gradle.kts',
     'test/matrix/src/main/kotlin/A.kt',
+    'test/simulation/src/main/kotlin/A.kt',
     // The coverage reports ci.yml uploads (coverageReport).
     'test/code-coverage-report/build.gradle.kts',
     'edge/cosec/src/main/kotlin/A.kt',

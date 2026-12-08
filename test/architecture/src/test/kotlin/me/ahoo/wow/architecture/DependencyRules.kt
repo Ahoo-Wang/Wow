@@ -28,6 +28,7 @@ import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_TCK
 import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
 import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME_MODULES
+import me.ahoo.wow.architecture.ArchitectureRules.SIMULATION
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
 import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
 import me.ahoo.wow.architecture.ArchitectureRules.TCK
@@ -276,8 +277,8 @@ object DependencyRules {
      * backend run them without Spring, Reactor, a driver or Docker; the containers are [TCK_CONTAINERS]'s.
      */
     val TEST_MODULES_ARE_FRAMEWORK_FREE = DependencyRule(
-        name = "wow-test and wow-tck import no Spring, Reactor, HTTP, driver or Testcontainers types",
-        modules = listOf(TEST_DSL, TEST_QUERY, TCK, QUERY_TCK, TEST_MATRIX).map { it.dir },
+        name = "wow-test, wow-tck and the simulation import no Spring, Reactor, HTTP, driver or Testcontainers types",
+        modules = listOf(TEST_DSL, TEST_QUERY, TCK, QUERY_TCK, TEST_MATRIX, SIMULATION).map { it.dir },
         forbidden = SPRING + REACTOR_TYPES + HTTP_TYPES + DRIVERS + listOf("org.testcontainers"),
     )
 

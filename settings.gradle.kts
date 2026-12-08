@@ -172,6 +172,9 @@ include(":tck-containers")
 project(":tck-containers").projectDir = file("test/tck-containers")
 include(":test-matrix")
 project(":test-matrix").projectDir = file("test/matrix")
+// The simulation of several writers (#8447): nodes of the kernel over one log, on a seeded virtual-time scheduler.
+include(":simulation")
+project(":simulation").projectDir = file("test/simulation")
 // The platform (roadmap M7): the ops context, the aggregation and operation surface of every service's failure ledger
 // (decision D141); work package 6.3f gives it its API and the parked aggregate, 7.1a its service.
 include(":ops-api")
