@@ -44,7 +44,7 @@ The stores create their tables on first use. Names derive from the context and t
 | `wow_snapshot_table` | The state revision each snapshot table holds, whether it caught up with the log, who fills it from the log's beginning, and the generation it was last filled at |
 | `wow_timer__<context>__<aggregate>` | The scheduled commands of one aggregate type, one row per timer, each in its owner's partition |
 | `wow_timer_aggregate` | Which timer tables each context has; the due read unions them in one statement |
-| `wow_checkpoint`, `wow_lease`, `wow_lease_member` | Where each subscription stands, and which node owns which partition |
+| `wow_checkpoint`, `wow_topic_incarnation`, `wow_lease`, `wow_lease_member` | Where each subscription stands, the incarnations of each topic its subscriptions have read, and which node owns which partition |
 | `wow_failure_ledger` | The parked aggregates |
 | `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, key), with its owner |
 | `wow_format` | The format version of each structure |
