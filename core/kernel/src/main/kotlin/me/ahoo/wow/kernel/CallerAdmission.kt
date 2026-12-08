@@ -214,7 +214,7 @@ class CallerAdmission private constructor(
             }
             return when {
                 opens -> null
-                policy != null -> TenantPolicy.notRestrictedByOwner(target, type)
+                policy != null -> TenantPolicy.notRestrictedByOwner(target, type, ownership)
                 else -> TenantPolicy.CANNOT_ACT_ELSEWHERE
             }
         }

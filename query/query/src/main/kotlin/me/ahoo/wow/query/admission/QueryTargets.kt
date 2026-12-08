@@ -206,11 +206,11 @@ class QueryTargets(
             val owner = target.scope?.ownerId
             acting != null && owner != null && restrictions.restricts(type, ownerships.ownershipOf(type), acting, owner)
         }
-        return when {
-            opens -> null
-            restrictions.governs(type) -> TenantPolicy.notRestrictedByOwner(target, type)
-            else -> elsewhere
+        if (opens) {
+            return null
         }
+        return restrictions.governedOwnership(type)?.let { TenantPolicy.notRestrictedByOwner(target, type, it) }
+            ?: elsewhere
     }
 
     /**

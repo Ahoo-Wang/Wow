@@ -27,8 +27,11 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  */
 @InternalWowApi
 interface OwnerRestrictions {
-    /** Whether an access policy governs [type]: a dataset's by the aggregate its rows are. */
-    fun governs(type: AggregateType): Boolean
+    /**
+     * The ownership of the aggregate whose access policy governs [type]: [type]'s own, or a dataset's rows'
+     * aggregate's; null when no policy governs it.
+     */
+    fun governedOwnership(type: AggregateType): Ownership?
 
     /**
      * Whether [acting]'s reads of [type], an aggregate of [ownership] as the Manifest says, are held to the owner
@@ -42,7 +45,7 @@ interface OwnerRestrictions {
         /** No access policy: a type's ownership alone decides, as the default rule does. */
         @JvmField
         val BY_OWNERSHIP: OwnerRestrictions = object : OwnerRestrictions {
-            override fun governs(type: AggregateType): Boolean = false
+            override fun governedOwnership(type: AggregateType): Ownership? = null
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean =
                 TenantPolicy.restrictsTo(ownerId, ownership, null)

@@ -173,8 +173,9 @@ class CommandGateway @InternalWowApi constructor(
     committed: CommittedRequests,
     /**
      * The access policies the node's kernel holds each command to ([WritePolicies]), which admission reads too: a
-     * reserved target of another tenant than its caller's opens no type a policy governs (#8499). The node passes its
-     * own, with no default, so that no caller forgets them.
+     * reserved target of another tenant than its caller's opens a type a policy governs only when the policy's write
+     * predicate requires the target's owner (#8499). The node passes its own, with no default, so that no caller
+     * forgets them.
      */
     private val policies: WritePolicies,
     /** Sees each admission; the admitted command executes in the admission's trace. */

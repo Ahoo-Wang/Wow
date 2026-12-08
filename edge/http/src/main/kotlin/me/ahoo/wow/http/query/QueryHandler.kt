@@ -467,11 +467,15 @@ internal class QueryHandler(
     private fun named(request: ServerRequest): ScopeHeader.QueryTarget? =
         headers.queryTarget(request)
 
-    /** [caller]'s query caller of the dataset [type] in what it [named], or null when the dataset's tenant is fixed. */
+    /**
+     * [caller]'s query caller of the dataset [type] in what it [named], once [listDatasets] admitted the caller to name
+     * it: null when the dataset's tenant is fixed to another, or when the reserved target it names does not open the
+     * dataset to a caller of another tenant (#8499), which are left out of the listing as a query of them is refused.
+     */
     private fun queryCaller(type: AggregateType, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
         targets.of(type, caller, named?.targetScope, named?.crossTenant)
     } catch (refused: QueryTargetException) {
-        if (refused.errorCode != QueryErrors.MALFORMED) throw refused
+        if (refused.errorCode != QueryErrors.MALFORMED && refused.errorCode != QueryErrors.FORBIDDEN) throw refused
         null
     }
 

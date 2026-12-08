@@ -106,8 +106,13 @@ class TenantPolicyTest {
                 it
             ).assert().describedAs("$it").isFalse()
         }
-        TenantPolicy.notRestrictedByOwner(TargetScope.of("acme", Scope("(team)")), AggregateType("shop", "cart"))
-            .assert().contains("Add ownerAndSpace(caller) to the policy, or do not reserve the target.")
+        // The refusal says what to write: the owner in an owner's aggregate's policy, else no such target at all.
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val cart = AggregateType("shop", "cart")
+        TenantPolicy.notRestrictedByOwner(team, cart, Ownership.OWNER).assert()
+            .contains("Add ownerAndSpace(caller) to the policy, or do not reserve the target.")
+        TenantPolicy.notRestrictedByOwner(team, cart, Ownership.TENANT).assert()
+            .contains("belongs to its tenant and checks no owner").doesNotContain("ownerAndSpace")
     }
 
     @Test

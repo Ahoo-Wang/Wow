@@ -33,7 +33,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *   policy requires that owner, as `ownerAndSpace(caller)` does (the caller acting there is in the target's scope).
  *   One that belongs to its tenant checks no owner, and a policy on claims alone holds the caller to no owner, so the
  *   target would open that tenant's aggregates to any caller: their reads and their commands are refused, a policy's
- *   with what to write (#8059, #8454, #8499).
+ *   with what to write, and the dataset listing leaves such a dataset out (#8059, #8454, #8499).
  * - One that names a tenant names its owner too: the node refuses to start with one that names a tenant and no owner,
  *   which would open nothing to a caller of another tenant (#8499).
  * - Who may write there is the authorizer's to decide, and who is let in at all the resolver's.

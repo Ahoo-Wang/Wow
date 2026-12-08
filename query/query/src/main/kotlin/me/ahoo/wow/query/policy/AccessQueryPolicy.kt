@@ -88,7 +88,7 @@ class AccessPolicies private constructor(
     fun ownerRestrictions(datasetOf: (AggregateType) -> QueryDataset?): OwnerRestrictions {
         val access = this
         return object : OwnerRestrictions {
-            override fun governs(type: AggregateType): Boolean = governedOf(type) != null
+            override fun governedOwnership(type: AggregateType): Ownership? = governedOf(type)?.let(access::ownershipOf)
 
             override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
                 val governed = governedOf(type) ?: return TenantPolicy.restrictsTo(ownerId, ownership, null)

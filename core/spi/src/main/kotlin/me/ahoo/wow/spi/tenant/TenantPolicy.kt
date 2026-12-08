@@ -196,15 +196,24 @@ fun interface TenantPolicy {
             if (predicate == null) ownership == Ownership.OWNER else requiresOwner(predicate, ownerId)
 
         /**
-         * The refusal of a read or a command of [type] under [target], a reserved target of another tenant than the
-         * caller's, whose access policy does not hold the caller to the owner [target] names ([restrictsTo]): what the
-         * service writes instead (#8499).
+         * The refusal of a read or a command of [type], an aggregate of [ownership], under [target], a reserved target
+         * of another tenant than the caller's, whose access policy does not hold the caller to the owner [target]
+         * names ([restrictsTo]): what the service writes instead (#8499). A policy of an aggregate of its owner holds
+         * the caller to that owner by `ownerAndSpace(caller)`; one of an aggregate of its tenant cannot, since such an
+         * aggregate checks no owner, so the target is not to be reserved.
          */
         @JvmStatic
-        fun notRestrictedByOwner(target: TargetScope, type: AggregateType): String =
-            "The reserved target of tenant ${target.tenantId} and owner ${target.scope?.ownerId} opens no $type to a " +
-                "caller of another tenant: the access policy of $type does not hold the caller to that owner. Add " +
-                "ownerAndSpace(caller) to the policy, or do not reserve the target."
+        fun notRestrictedByOwner(target: TargetScope, type: AggregateType, ownership: Ownership): String {
+            val refused = "The reserved target of tenant ${target.tenantId} and owner ${target.scope?.ownerId} opens " +
+                "no $type to a caller of another tenant: "
+            return if (ownership == Ownership.OWNER) {
+                refused + "the access policy of $type does not hold the caller to that owner. Add " +
+                    "ownerAndSpace(caller) to the policy, or do not reserve the target."
+            } else {
+                refused + "a $type belongs to its tenant and checks no owner, which no policy changes. Do not reserve " +
+                    "the target for it."
+            }
+        }
 
         private fun requiresOwner(predicate: AccessPredicate, ownerId: String): Boolean = when (predicate) {
             is AccessPredicate.Comparison ->

@@ -307,6 +307,35 @@ class QueryTargetsTest {
     }
 
     @Test
+    fun `a governed type's refusal says what to write, and its policy is asked of no other request (#8499)`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(team))
+        val gina = user.copyWith(tenantId = "globex")
+        fun governedBy(ownership: Ownership) = object : OwnerRestrictions {
+            override fun governedOwnership(type: AggregateType): Ownership = ownership
+
+            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) = false
+        }
+
+        // A policy that does not hold the caller to the target's owner: what to write, by the aggregate's ownership.
+        fun read(ownership: Ownership) = QueryTargets(policy, QueryOwnership.OWNERS, governedBy(ownership))
+        refusal { read(Ownership.OWNER).of(cart, gina, team) }.message.assert()
+            .contains("Add ownerAndSpace(caller) to the policy, or do not reserve the target.")
+        refusal { read(Ownership.TENANT).of(cart, gina, team) }.message.assert()
+            .contains("belongs to its tenant and checks no owner")
+        // Asked of no read whose target names the caller's own tenant, nor of a caller with reach.
+        val unasked = object : OwnerRestrictions {
+            override fun governedOwnership(type: AggregateType): Ownership = error("asked")
+
+            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) =
+                error("asked")
+        }
+        val targets = QueryTargets(policy, QueryOwnership.OWNERS, unasked)
+        targets.of(cart, user.copyWith(tenantId = "acme"), team).tenantId.assert().isEqualTo("acme")
+        targets.of(cart, operator.copyWith(tenantId = "globex"), team).tenantId.assert().isEqualTo("acme")
+    }
+
+    @Test
     fun `a caller reaches its own tenant, and every one when it may act across scopes`() {
         TenantPolicy.reaches(user, TENANT).assert().isTrue()
         TenantPolicy.reaches(user, "other").assert().isFalse()
