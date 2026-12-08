@@ -132,6 +132,14 @@ const MIGRATE_DATA_IMAGE_PATH =
 // proves can change only with image-deploy.yml (a Renovate bump of either
 // reference included), its own Dockerfile, or the workflow that defines it.
 const IMAGE_PLATFORMS = 'imagePlatforms';
+// ci.yml's workflow-lint job also holds every image a workflow job pulls to
+// its pin (workflow-images.test.mjs, #8474). Decided apart from RULES, by
+// IMAGE_PINS_PATH: what can name or unpin such an image (every workflow, the
+// manifests, compose files, scripts and Dockerfiles they use, Renovate's
+// configuration), so the guard runs on the pull request that could break it.
+const IMAGE_PINS = 'imagePins';
+const IMAGE_PINS_PATH =
+  /^(?:renovate\.json$|\.github\/(?:workflows|ga-e2e|image-platforms|helm)\/|deploy\/|test\/(?:benchmarks\/harness|migration-rehearsal|mongo-cluster|rc-drill)\/|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
 const IMAGE_PLATFORMS_PATH =
   /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
 
@@ -439,6 +447,7 @@ export function scopes(paths) {
     AXON_SERVER,
     MIGRATE_DATA_IMAGE,
     IMAGE_PLATFORMS,
+    IMAGE_PINS,
     HELM,
     DEPLOY_KEYS,
   ];
@@ -484,6 +493,8 @@ export function scopes(paths) {
   );
   // And the image platforms' proof.
   result[IMAGE_PLATFORMS] = paths.some(path => IMAGE_PLATFORMS_PATH.test(path));
+  // And the image pins'.
+  result[IMAGE_PINS] = paths.some(path => IMAGE_PINS_PATH.test(path));
   // And the chart's.
   result[HELM] = paths.some(path => HELM_PATH.test(path));
   // And the deployment keys', unless the JVM jobs already run them.

@@ -83,6 +83,7 @@ jobs:
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
       migrate-data-image: ${{ steps.scope.outputs.migrateDataImage }}
       image-platforms: ${{ steps.scope.outputs.imagePlatforms }}
+      image-pins: ${{ steps.scope.outputs.imagePins }}
       # The eShop web UI builds on the JVM services and the client packages.
       web: ${{ steps.scope.outputs.jvm == 'true' || steps.scope.outputs.sdk == 'true' }}
     steps:
@@ -736,11 +737,11 @@ jobs:
 
   # actionlint (with shellcheck) over every workflow: the static checks read
   # only the TypeScript ones, and nothing else reads the release and deploy
-  # workflows before they run.
+  # workflows before they run. Then the image pins (workflow-images.test.mjs).
   workflow-lint:
     name: Workflow lint
     needs: scope
-    if: needs.scope.outputs.workflows == 'true'
+    if: needs.scope.outputs.workflows == 'true' || needs.scope.outputs.image-pins == 'true'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     env:
@@ -759,6 +760,11 @@ jobs:
       - name: Lint workflows
         run: |
           "$RUNNER_TEMP/actionlint" -color
+      # Every image a workflow job pulls is named by its tag and digest, and Renovate keeps the digest current
+      # (#8474): on the pull request that touches a workflow, a manifest, a compose file, a script, a Dockerfile or
+      # Renovate's configuration (the imagePins scope), not later on another's. Node and git are the runner's own.
+      - name: Hold every image to its pin
+        run: node --test .github/scripts/workflow-images.test.mjs
 
   # The wow-service Helm chart (deploy/helm/wow-service, D395) on Helm 3 and 4: helm lint --strict of every CI value
   # set, its unit tests (helm-unittest), the schema's refusals, every rendered set validated by kubeconform against the

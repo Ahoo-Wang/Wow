@@ -20,7 +20,7 @@ import { scopes, unitPackages } from './ci-scope.mjs';
 const script = new URL('./ci-scope.mjs', import.meta.url).pathname;
 // The TypeScript scopes; `package` is derived from them, `jvm` gates the JVM jobs, and `architecture`,
 // `documentedQueries`, `viewStoreContract`, `opsConsole`, `catalogConsole`, `axonServer`, `migrateDataImage`,
-// `imagePlatforms`, `helm` and `deployKeys` are decided apart from the rules; each has its own tests.
+// `imagePlatforms`, `imagePins`, `helm` and `deployKeys` are decided apart from the rules; each has its own tests.
 const KOTLIN_GATES = new Set([
   'package',
   'jvm',
@@ -32,6 +32,7 @@ const KOTLIN_GATES = new Set([
   'axonServer',
   'migrateDataImage',
   'imagePlatforms',
+  'imagePins',
   'helm',
   'deployKeys',
 ]);
@@ -104,6 +105,7 @@ test('ci.yml runs every job it defines, and the static checks', () => {
       ci.axonServer &&
       ci.migrateDataImage &&
       ci.imagePlatforms &&
+      ci.imagePins &&
       ci.package,
   );
   // Scheduled and dispatched only: nothing it defines runs on a pull request.
@@ -741,6 +743,40 @@ test('the image platforms proof runs for what can change the images it proves', 
   assert.deepEqual(on(['.github/image-platforms/Dockerfile']), []);
 });
 
+test('the image pins are held on every pull request that can unpin an image', () => {
+  for (const path of [
+    'renovate.json',
+    '.github/workflows/gitee-sync.yml',
+    '.github/workflows/image-deploy.yml',
+    '.github/workflows/bench.yml',
+    '.github/ga-e2e/backends/postgres.yaml',
+    '.github/ga-e2e/backends/mongodb/kustomization.yaml',
+    '.github/ga-e2e/cluster.sh',
+    '.github/image-platforms/Dockerfile',
+    '.github/helm/umbrella/values.yaml',
+    'deploy/mongodb/statefulset.yaml',
+    'deploy/eshop-catalog/Dockerfile',
+    'platform/ops/ops-server/Dockerfile',
+    'migration/migrate-data/Dockerfile',
+    'test/benchmarks/harness/compose.yml',
+    'test/benchmarks/harness/bench.sh',
+    'test/migration-rehearsal/rehearsal/kind/stores.yaml',
+    'test/mongo-cluster/cluster.sh',
+    'test/rc-drill/versions.env',
+    // A CI script, the test among them, runs everything.
+    '.github/scripts/workflow-images.test.mjs',
+  ])
+    assert.ok(scopes([path]).imagePins, path);
+  for (const path of [
+    'core/kernel/src/main/kotlin/A.kt',
+    'typescript/wow-client/src/index.ts',
+    'documentation/docs/en/operate/kubernetes.md',
+    'test/benchmarks/load/src/main/kotlin/A.kt',
+    'gradle/libs.versions.toml',
+  ])
+    assert.ok(!scopes([path]).imagePins, path);
+});
+
 test('isolated changes retain their relevant validation', () => {
   assert.deepEqual(on(['documentation/docs/index.md']), ['docs']);
   assert.deepEqual(
@@ -811,6 +847,7 @@ test('the command reads the diff and runs everything without a base', () => {
       `axonServer=${value}\n` +
       `migrateDataImage=${value}\n` +
       `imagePlatforms=${value}\n` +
+      `imagePins=${value}\n` +
       `helm=${value}\n` +
       `deployKeys=${value}\n` +
       `unitPackages=${value ? '["wow-client","wow-react","wow-generator","wow-view-store"]' : '[]'}\n`;
