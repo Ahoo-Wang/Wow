@@ -144,6 +144,23 @@ abstract class WowExtension {
      * [schemaOverrides], as the KSP option `wow.query.leaves`.
      */
     abstract val queryLeaves: SetProperty<String>
+
+    /**
+     * Whether the plugin aligns Jackson 3 (`tools.jackson.*`) on every JVM class path of this module to the version
+     * managed by its Spring Boot BOM (`true` by default).
+     *
+     * When a Gradle build imports `org.springframework.boot:spring-boot-dependencies` with `platform(...)` (directly,
+     * through a platform project such as `:dependencies`, or through `wow-spring-boot`) beside a library that asks for
+     * a later Jackson 3 minor (such as `springdoc 3.2`'s `swagger-core 3`), Gradle lifts Jackson above Spring Boot's
+     * version unless Jackson's BOM is enforced in a non-published dependency scope. Keeping this enabled enforces
+     * `tools.jackson:jackson-bom` at Spring Boot's version on the module's resolvable class paths alone, so published
+     * POMs and Gradle Module Metadata carry no enforced platform.
+     *
+     * Does nothing when the module brings no Spring Boot BOM, when `io.spring.dependency-management` is applied, or
+     * when the module explicitly declares `tools.jackson:jackson-bom` or a versioned `tools.jackson.core:jackson-databind`.
+     * Set to `false` to leave Jackson resolution entirely to the build.
+     */
+    abstract val alignJackson: Property<Boolean>
 }
 
 /**

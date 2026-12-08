@@ -120,6 +120,7 @@ tasks.test {
 
 | 属性 | 默认值 | 含义 |
 | --- | --- | --- |
+| `alignJackson` | `true` | 在非发布的依赖作用域中把模块 JVM 类路径上的 Jackson 3（`tools.jackson.*`）对齐到其 Spring Boot BOM 管理的版本，避免 `springdoc 3.2` 等依赖把 Jackson 抬升到 Spring Boot 版本之上；显式声明了 `tools.jackson:jackson-bom` 或带版本号的 `jackson-databind` 时不干预（[Jackson](../operate/upgrades#jackson)） |
 | `context` | 模块中唯一的 `@BoundedContext` | 模块中的聚合和处理器所属的上下文 |
 | `contractPackage` | 无：必填 | api 模块为上下文生成的代码（`<Context>Contract`）所在的包，别的服务从这里 import，所以设一次就保持不变，不随模块增加聚合而变；模块有上下文却没设时 `generateWowContract` 失败，并给出要加的那一行（[编译器生成什么](../guide/generated-code#the-contract-code-of-the-api-module)） |
 | `queryLeaves` | 空 | 模块各状态的查询路径止于的类（写 JVM 二进制名）与属性（`<类>#<名>`），用于编译器当成普通 bean、Jackson 却另行写出的类；它不改变 Wow 的 JSON 写出和读入的任何内容（[查询字段](../guide/generated-code#query-fields)） |

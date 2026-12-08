@@ -82,6 +82,8 @@ internal object DomainRole {
         requireKotlin(project.path, kotlinPluginVersion(project))
         wowDependencies(project, JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME, KERNEL)
         configureKsp(project, extension, id)
+        // Keeps Jackson 3 aligned to the project's Spring Boot BOM on every build class path (never published).
+        AlignJackson.register(project, extension)
         // Its tests run Wow's JSON, and a service's runtime too.
         CheckJackson.register(project, service = id == WowPlugin.SERVICE_ID)
 

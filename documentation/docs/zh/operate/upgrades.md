@@ -105,7 +105,9 @@ outline: deep
 
 ## Jackson {#jackson}
 
-Wow 的 JSON 运行在 Jackson 3.1 和 3.2 上，也就是它的测试运行的两个次版本。3.1 是 Spring Boot 4.2 管理的版本，在 Boot parent 之下的 Maven 构建和使用 Spring 依赖管理插件的 Gradle 构建解析到它。3.2 是用 `platform(...)` 引入 Boot BOM 的 Gradle 构建在类路径上有 springdoc 时解析到的版本，因为 swagger-core 3 要求它。在两者之一上、且 Jackson 的各模块版本一致时，不需要做任何事。
+Wow 的 JSON 运行在 Jackson 3.1 和 3.2 上，也就是它的测试运行的两个次版本。3.1 是 Spring Boot 4.2 管理的版本，在 Boot parent 之下的 Maven 构建和使用 Spring 依赖管理插件的 Gradle 构建解析到它。3.2 是用 `platform(...)` 引入 Boot BOM 的 Gradle 构建在类路径上有 springdoc 时原本会被抬升到的版本，因为 swagger-core 3 要求它。
+
+在使用 `me.ahoo.wow` 或 `me.ahoo.wow.service` 的 Gradle 构建里，插件默认（`wow { alignJackson = true }`）在非发布的依赖作用域（`wowJacksonPlatform`）中把该模块每条 JVM 编译与运行时类路径上的 Jackson 3 对齐到其 Spring Boot BOM 管理的版本：发布的 POM 和 Gradle 元数据里不会出现 enforced platform，升级 Spring Boot 时 Jackson 随之升级。应用了 `io.spring.dependency-management`、模块显式声明了 `tools.jackson:jackson-bom` 或带版本号的 `tools.jackson.core:jackson-databind`，或者设置了 `wow { alignJackson = false }`（例如需要让 springdoc 把模块抬升到 Jackson 3.2）时，插件不干预解析。
 
 在其他 Jackson 上，Wow 在第一次读取之前就说明要改什么：
 
@@ -114,7 +116,7 @@ Wow 的 JSON 运行在 Jackson 3.1 和 3.2 上，也就是它的测试运行的�
 
 只有应用自己使用的 Jackson 模块（数据格式、数据类型）由应用自己保持一致：Wow 检查的是它自己的 JSON 运行所用的模块。
 
-要在 Gradle 9 构建的每条类路径上只保留一个 Jackson，即 Spring Boot 的那个，就把 Jackson 的 BOM 放进一个依赖作用域（dependency scope），让每个可解析的配置都继承它，版本从 Boot 的 BOM 读出，而不是抄写：
+在未使用 Wow Gradle 插件的 Gradle 9 构建中，要在每条类路径上只保留一个 Jackson（即 Spring Boot 的那个），就把 Jackson 的 BOM 放进一个依赖作用域（dependency scope），让每个可解析的配置都继承它，版本从 Boot 的 BOM 读出，而不是抄写：
 
 ```kotlin
 // One Jackson, Spring Boot's, on every class path this build resolves. A dependency scope: nothing is published.
