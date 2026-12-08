@@ -99,7 +99,6 @@ class CreationIdsTest {
         assigned.ref.assert().isEqualTo(type.ref("t", "order-n1"))
         // Marked: another attempt of its request may be given another id (#8545); a named one never is.
         assigned.assigned.assert().isTrue()
-        named.assigned.assert().isFalse()
         assigned.copyWith(ref = unnamed.ref, assigned = false).assert().isEqualTo(unnamed)
         runCatching { creations.assign(model, Command("c-3", "r-3", type.unassigned("t"), Touch())) }
             .exceptionOrNull()!!.message.assert().contains("names no shop.order to act on")

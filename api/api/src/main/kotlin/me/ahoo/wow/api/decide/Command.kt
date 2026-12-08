@@ -25,9 +25,11 @@ import me.ahoo.wow.api.schedule.ScheduleContext
  * An admitted command: who it targets and what it asks, with every fact decided once at admission and read-only
  * afterwards.
  *
- * [requestId] makes the command idempotent within its tenant and aggregate type: a second command with
- * the same request id, to an aggregate of the same type, is never decided again; one to an aggregate of another type
- * is another request. [expectedVersion], when set, is the version the caller believes the aggregate is at.
+ * [requestId] makes the command idempotent within its tenant and aggregate type: a second command with the same request
+ * id to the same aggregate is never decided again, and one to another aggregate of the type is refused as a request id
+ * reused, where the log's request key meets it (on MongoDB, within the first aggregate's partition, #8545); one to an
+ * aggregate of another type is another request. [expectedVersion], when set, is the version the caller believes the
+ * aggregate is at.
  *
  * [scope] and [headers] are what admission learned about the request: the caller's owner and space (from the
  * principal) and the request facts it chose to carry, such as the calling application. A
@@ -52,10 +54,11 @@ import me.ahoo.wow.api.schedule.ScheduleContext
  *
  * [assigned] says that admission chose the aggregate id of a creation that named none ([AggregateRef.isAssigned]):
  * another attempt of the same request may have been given another id, so the request found committed on another
- * aggregate is this request's creation, not a request id reused there. It is Wow's own: admission sets it when it
- * chooses the id, and it travels with the command between nodes; nothing a caller sends sets it. A command marked
- * wrongly is answered as a retry of the stream its request committed, and only once its caller is found to reach that
- * aggregate, as every retry is.
+ * aggregate is this request's creation, not a request id reused there. Admission sets it when it chooses the id, and
+ * it travels with the command between nodes. A request to a port cannot set it; a record on a command topic, or a
+ * forward to the internal port, carries it as its writer wrote it. A command marked wrongly is answered as a retry of
+ * the stream its request committed, and only once its caller is found to reach that aggregate, as every retry is: what
+ * its writer gets by naming that aggregate.
  *
  * Fields may be added: admission builds a command, and the test DSL builds one for a test; the
  * constructor is internal to Wow.

@@ -142,6 +142,8 @@ class OwnerIdAdmissionTest {
             put.ref.id.assert().isEqualTo("alice")
             gateway.execute(request(aggregateId = "alice")).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             decided.map { it.ref.id }.assert().containsExactly("alice", "alice", "alice")
+            // An owner's id is the same for every attempt of a request: never marked as given by admission (#8545).
+            decided.map { it.assigned }.assert().containsOnly(false)
         }
 
     @Test

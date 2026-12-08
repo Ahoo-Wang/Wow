@@ -23,7 +23,7 @@ outline: deep
 | 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳的 `Wow-Wait` 计划。 |
 | 跨上下文等待 | 保留 | 信号直接发往发起节点。 |
 | 用服务端推送事件返回结果 | 保留 | 每到达一跳一个事件。 |
-| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户和聚合类型下唯一；用于另一种命令类型时被拒绝。 |
+| 请求 ID 幂等 | 保留 | 请求 ID 在每个租户和聚合类型下唯一（MongoDB 上为每个分区）；用于另一种命令类型或另一个聚合时被拒绝。 |
 | 布隆过滤器幂等检查 | 替代 | 每个缓存的聚合保存它最近的请求（从日志推出）；其余由存储回答。 |
 | 命令改写器（`CommandBuilderRewriter`） | 替代 | 准入时的命令转换器；它不能改变命令的身份。会自己发送命令的改写器，像其他 bean 一样在构造参数中接收服务的 `CommandClient`。要拒绝命令的改写器，比如查找落空时，调用 `reject(code, message)`，错误码声明在命令所挂载的聚合上；它抛出的其他异常都是 500（[在转换器中拒绝](../guide/rejections#reject-in-a-transformer)）。 |
 | 挂在另一个聚合上的命令（`@AggregateRoot(commands)`） | 替代 | `@MountedCommand`；不指明聚合的命令用 `@Unaddressed`。 |

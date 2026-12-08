@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.cluster
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
@@ -84,8 +83,9 @@ import tools.jackson.databind.json.JsonMapper
  * carry, and neither is a relaying node's of an older version.
  *
  * [assigned] (an addition within format 1 too) is [Command.assigned]: admission chose the id of a creation that named
- * none. A reader of an older version ignores it, and one reading an older writer's command reads it unmarked, whose
- * request found committed on another aggregate is then answered as reused.
+ * none. A producer that sets it is answered, for a request committed on another aggregate, with that commit, after the
+ * reach check, as by naming that aggregate. A reader of an older version ignores it, and an older writer's command
+ * reads unmarked; a `null` makes the record undecodable, as [relayed]'s does.
  */
 @InternalWowApi
 class CommandWire(
@@ -116,10 +116,7 @@ class CommandWire(
         "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned)"
 
     private fun valueFields(): List<Any?> =
-        listOf(
-            type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller,
-            actingTenant, target, relayed, assigned,
-        )
+        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned)
 
     /** This CommandWire with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -219,48 +216,6 @@ class CommandWire(
             target,
             relayed,
             assigned,
-        )
-    }
-}
-
-/**
- * Who sent a command, in its wire form ([CommandWire.caller]): the fields of a [Caller], `{tenantId, scope, subject,
- * crossScope, attributes, service}`, and nothing else: no credential, token or request header. Its [toString] leaves
- * the [attributes] out, the caller's claims.
- */
-@InternalWowApi
-class CallerWire(
-    val tenantId: String = Caller.DEFAULT_TENANT,
-    val scope: Scope = Scope.NONE,
-    val subject: String? = null,
-    val crossScope: Boolean = false,
-    val attributes: Map<String, List<String>> = emptyMap(),
-    val service: Boolean = false,
-) {
-    /** The caller this wire form holds. */
-    fun caller(): Caller = Caller.of(tenantId, scope, subject, crossScope, attributes, service)
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is CallerWire && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    override fun toString(): String =
-        "CallerWire(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, service=$service)"
-
-    private fun valueFields(): List<Any?> = listOf(tenantId, scope, subject, crossScope, attributes, service)
-
-    @InternalWowApi
-    companion object {
-        /** [caller] in its wire form. */
-        @JvmStatic
-        fun of(caller: Caller): CallerWire = CallerWire(
-            caller.tenantId,
-            caller.scope,
-            caller.subject,
-            caller.crossScope,
-            caller.attributes,
-            caller.service,
         )
     }
 }

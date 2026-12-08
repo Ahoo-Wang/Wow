@@ -59,38 +59,40 @@ class MongoRequestReuseTest {
     /** The request key leads with the partition: unique within one. */
     private val requestKeySpansType = false
 
-    // No recent requests: every path reaches the log's request key or its lookup.
-    private val kernel = Kernel(log, options = KernelOptions(recentRequests = 0))
-    private var sequence = 0
-
-    private suspend fun send(ref: AggregateRef, assigned: Boolean = false): CommandOutcome =
-        kernel.execute(model, Command("c-${++sequence}", "r-shared", ref, Add(1), assigned = assigned))
-
     @Test
     fun `a request id committed on one aggregate and sent on another is reused where the log's key meets it`(): Unit =
         runBlocking {
-            val first = model.type.ref("t", "first")
-            val committed = send(first) as CommandOutcome.Committed
-            // The same partition: every log's request key meets it.
-            val beside = cart(first, samePartition = true)
-            (send(beside) as CommandOutcome.Rejected).rejection.code
-                .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
-            log.read(beside).toList().assert().isEmpty()
-            // Another partition: a key across the type meets it; one per partition (MongoDB's) does not: it commits.
-            val elsewhere = cart(first, samePartition = false)
-            val outcome = send(elsewhere)
-            if (requestKeySpansType) {
-                (outcome as CommandOutcome.Rejected).rejection.code
+            for (recentRequests in listOf(0, KernelOptions().recentRequests)) {
+                // None: the lookup before deciding meets it; the default: a pure decide appends, and the key meets it.
+                val kernel = Kernel(log, options = KernelOptions(recentRequests = recentRequests))
+                var sequence = 0
+                suspend fun send(ref: AggregateRef, assigned: Boolean = false): CommandOutcome = kernel.execute(
+                    model,
+                    Command("c-$recentRequests-${++sequence}", "r-$recentRequests", ref, Add(1), assigned = assigned),
+                )
+                val first = model.type.ref("t", "first-$recentRequests")
+                val committed = send(first) as CommandOutcome.Committed
+                // The same partition: every log's request key meets it.
+                val beside = cart(first, samePartition = true, name = "cart-$recentRequests")
+                (send(beside) as CommandOutcome.Rejected).rejection.code
                     .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
-                log.read(elsewhere).toList().assert().isEmpty()
-            } else {
-                outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)
-                log.read(elsewhere).toList().size.assert().isEqualTo(1)
+                log.read(beside).toList().assert().isEmpty()
+                // Another partition: a key across the type meets it; MongoDB's, per partition, does not: it commits.
+                val elsewhere = cart(first, samePartition = false, name = "cart-$recentRequests")
+                val outcome = send(elsewhere)
+                if (requestKeySpansType) {
+                    (outcome as CommandOutcome.Rejected).rejection.code
+                        .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+                    log.read(elsewhere).toList().assert().isEmpty()
+                } else {
+                    outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+                    log.read(elsewhere).toList().size.assert().isEqualTo(1)
+                }
+                // A creation whose id admission chose, aimed at its request's partition: its request's commit.
+                val aimed = cart(first, samePartition = true, name = "aimed-$recentRequests")
+                (send(aimed, assigned = true) as CommandOutcome.AlreadyCommitted).stream
+                    .assert().isEqualTo(committed.stream)
             }
-            // A creation whose id admission chose, aimed at its request's partition: its request's commit.
-            val aimed = cart(first, samePartition = true, name = "aimed")
-            (send(aimed, assigned = true) as CommandOutcome.AlreadyCommitted).stream
-                .assert().isEqualTo(committed.stream)
         }
 
     private companion object {

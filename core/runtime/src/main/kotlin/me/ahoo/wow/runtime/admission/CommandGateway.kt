@@ -383,8 +383,7 @@ class CommandGateway @InternalWowApi constructor(
     }
 
     /**
-     * [refused], told to the observer by its code and logged at DEBUG ([RejectionLog]): refusing is admission's ordinary
-     * work.
+     * [refused], told to the observer by its code and logged at DEBUG ([RejectionLog]): refusing is ordinary work.
      */
     private fun observedRefusal(refused: CommandResult): CommandResult = refused.also { result ->
         result.error?.let {

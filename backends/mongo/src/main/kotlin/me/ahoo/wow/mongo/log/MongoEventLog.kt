@@ -109,12 +109,9 @@ import kotlin.time.Duration.Companion.seconds
  * commit (appends already wait for it, `w: majority`). The backend so needs a replica set whose majority can commit:
  * an arbiter that makes a majority unreachable stalls the tail.
  *
- * **Request ids.** The request key is `(partition, tenant_id, request_id)` within each aggregate collection, unique
- * within a partition, as sharding by the partition requires: a request id reused by two aggregate types commits twice
- * (makes the reuse the caller's error), and one reused on an aggregate of another partition of the type is not met
- * and commits too, where a log keyed across the type answers it reused (#8545). A creation that names no aggregate is
- * kept to one by its claims ([claimCreation]). The kernel's pre-check, the [findByRequestId] taking the aggregate
- * type, reads that type's collection alone.
+ * **Request ids.** The request key is `(partition, tenant_id, request_id)`, unique in a partition as sharding needs: a
+ * request id reused by another type, or on an aggregate of another partition, is not met and commits (#8545). The
+ * kernel's lookup of a command's request, [findByRequestId] of its ref, reads the ref's partition of its collection.
  *
  * A stream's facts are fields of its document; the document has no aggregate name, the collection is the aggregate
  * type. The transport is a field of its own, `transport`, binary data holding the bytes the runtime
