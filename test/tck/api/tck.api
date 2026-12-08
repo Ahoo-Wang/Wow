@@ -255,7 +255,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogVoidCases : me/ahoo/wow/tck/lo
 	public final fun a group whose member meets a void fails that member and its aggregate's later streams alone ()V
 	public final fun a request committed before its void keeps its key, the void answering the stream and writing nothing ()V
 	public final fun a second void answers the first ()V
-	public final fun a void and an append of one request racing, exactly one of them holds the key ()V
+	public final fun a void and an append of one request, each started first in turn, leave exactly one holding the key ()V
 	public final fun a void holds its own tenant's and type's key only ()V
 	public final fun a void lies where its aggregate's append meets it, whichever partition that is ()V
 	public final fun a void named by another aggregate of the key's type and tenant answers what holds the key, writing none ()V
