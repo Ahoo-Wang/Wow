@@ -64,8 +64,10 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # The Gradle cache is written by ci.yml's pushes to main alone.
-          cache-read-only: true
+          # No cache: ci.yml's runs on main write main's scope, and their package and fetcher-floor jobs run npm
+          # installs with no lockfile (install scripts included), whose processes can save entries with the run's token. A restored
+          # Gradle home would run in this build beside a token that can push. Read-only only stops this job saving.
+          cache-disabled: true
           # The main runtime class path alone. `.*[rR]untimeClasspath` also matched `testRuntimeClasspath` and
           # `integrationTestRuntimeClasspath`, so the first run on main reported what only tests use.
           dependency-graph-include-configurations: 'runtimeClasspath'

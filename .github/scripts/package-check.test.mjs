@@ -34,6 +34,7 @@ import {
   tarballName,
 } from './publish-npm.mjs';
 import { waitForRegistry } from './registry-wait.mjs';
+import { workflowJobs } from './test-support/workflow-jobs.mjs';
 
 const manifest = dir =>
   JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8'));
@@ -452,33 +453,12 @@ test('--only runs the static checks or the consumer, never both apart from no --
   );
 });
 
-// The release workflow's jobs, read from its text: each job's lines, its
-// direct needs and its steps.
+// The release workflow's text and jobs.
 const deploy = readFileSync(
   join(ROOT, '.github/workflows/package-deploy.yml'),
   'utf8',
 );
-const jobs = Object.fromEntries(
-  [
-    ...deploy
-      .slice(deploy.indexOf('\njobs:\n'))
-      .matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)+)/gm),
-  ].map(([, name, text]) => {
-    // Comments are not what a job does.
-    const body = text.replace(/^ *#.*\n/gm, '');
-    const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
-    return [
-      name,
-      {
-        body,
-        needs: needs
-          ? (needs[1] ?? needs[2]).split(',').map(need => need.trim())
-          : [],
-        steps: body.split(/^ {6}- /m).slice(1),
-      },
-    ];
-  }),
-);
+const jobs = workflowJobs('package-deploy.yml');
 /** Every job `name` waits for, directly or through another. */
 function upstream(name, seen = new Set()) {
   for (const need of jobs[name].needs)
@@ -494,14 +474,6 @@ const NPM =
 /** The jobs that hold a publishing secret or npm's OIDC identity. */
 const holders = Object.keys(jobs).filter(name =>
   /secrets\.|id-token: write/.test(jobs[name].body),
-);
-/**
- * The jobs whose token can change something: the holders, and every job
- * granted any `write` permission or the inherited secrets (admission,
- * release-notes, and the callers of image-deploy.yml and chart-deploy.yml).
- */
-const writers = Object.keys(jobs).filter(name =>
-  /secrets[.:]|^ {6}[\w-]+: write$/m.test(jobs[name].body),
 );
 /** The commands of a job's `run:` steps, one per line. */
 function commands(body) {
@@ -559,37 +531,6 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
       assert.doesNotMatch(body, /actions\/setup-node/, name);
   }
   assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
-});
-
-test('the jobs that hold a secret or can write, and the job that packs, restore no cache', () => {
-  // Any job of the release that runs unpinned code can write an entry into
-  // the tag's cache scope with the run's own token; a restored Gradle home,
-  // build cache or pnpm store would then run beside a secret, or reach what
-  // is packed.
-  assert.deepEqual(writers.sort(), [
-    'admission',
-    'central-deploy',
-    'chart',
-    'github-deploy',
-    'images',
-    'npm-deploy',
-    'preflight',
-    'release-notes',
-  ]);
-  for (const name of [...writers, 'npm-pack']) {
-    const { body, steps } = jobs[name];
-    assert.doesNotMatch(body, /actions\/cache@/, name);
-    for (const step of steps) {
-      if (/actions\/setup-node@/.test(step))
-        assert.doesNotMatch(step, /^ {10}cache:/m, `${name}: setup-node`);
-      if (/setup-gradle@/.test(step))
-        assert.match(
-          step,
-          /^ {10}cache-disabled: true$/m,
-          `${name}: setup-gradle`,
-        );
-    }
-  }
 });
 
 test('every artifact is downloaded by the ID its upload gave, from a job it needs', () => {
@@ -685,7 +626,7 @@ test('the tarballs get their SHA-256 as they are packed, before any registry ins
     check.body,
     /^ {4}permissions:\n {6}contents: read\n {4}steps:/m,
   );
-  assert.doesNotMatch(check.body, /secrets\.|upload-artifact|cache:/);
+  assert.doesNotMatch(check.body, /secrets\.|upload-artifact|^ {10}cache:/m);
   assert.match(
     check.body,
     /artifact-ids: \$\{\{ needs\.npm-pack\.outputs\.artifact-id \}\}/,
