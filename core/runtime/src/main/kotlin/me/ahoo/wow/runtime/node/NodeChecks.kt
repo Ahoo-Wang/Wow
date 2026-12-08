@@ -103,6 +103,21 @@ internal object NodeChecks {
     }
 
     /**
+     * A decision's bound configured for an aggregate type ([decideTimeouts]) the node does not serve is a typo, not a
+     * no-op: a [WowConfigurationException] of its key under `wow.aggregates` (#8484).
+     */
+    fun decideTimeouts(node: String, decideTimeouts: Set<AggregateType>, registry: ModelRegistry) {
+        val unknown = decideTimeouts.firstOrNull { registry.find(it) == null } ?: return
+        throw WowConfigurationException(
+            "wow.aggregates.[$unknown].decide-timeout",
+            unknown.toString(),
+            "A decide-timeout is configured for the aggregate type $unknown, which node $node does not serve: " +
+                "${registry.models.map { it.type }}.",
+            SERVED_FIX,
+        )
+    }
+
+    /**
      * A start, a parked retry spec, a retry budget or a stalled-after configured in [options] for a subscription the
      * node does not have ([names]) is a typo, not a no-op: a [WowConfigurationException] of its key under
      * `wow.subscriptions`.
@@ -143,4 +158,7 @@ internal object NodeChecks {
             "or remove the setting."
 
     private const val ROUTED_FIX: String = "Route through the command topic only the aggregate types the node serves."
+
+    /** What a setting of an aggregate type the node does not serve changes. */
+    private const val SERVED_FIX: String = "Name an aggregate type the node serves, as <context>.<aggregate>."
 }

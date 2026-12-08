@@ -268,6 +268,8 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 服务可以做 I/O。会阻塞线程的函数，例如调用 JDBC 的函数，要标注 `@Blocking`，它会在虚拟线程上运行。函数也可以是 `suspend`，或者返回 Reactor 的 `Mono`，这需要类路径上有 `wow-reactor`。
 
+做 I/O 的决策函数及其 after 钩子合计最多运行 `wow.executor.decide-timeout`（2 分钟）。超过之后它们被结束，命令以 `wow.command.decide-timeout`（504）应答，没有任何追加，于是这个聚合之后的命令得以执行。`@Blocking` 的函数会被中断其线程，节点停止时同样会中断：阻塞在中断能到达之处的调用（套接字的读、JDBC 语句）会抛出异常。存储在它自己的时限处停止的语句、函数用 `withTimeout` 限定而没有按时应答的调用，也以同样的方式应答。这个应答说的是什么都没有提交，而不是什么都没有发生：决策对其他系统发出的调用可能已经完成，所以这样的调用每次都要是同一个调用，这也是版本冲突后的重试所要求的（[拒绝与错误码](./rejections)）。决策本就需要运行更久的聚合类型设置自己的 `wow.aggregates.[<context>.<aggregate>].decide-timeout`，或设为 `0` 表示不限。不做 I/O 的决策函数（既不是 `suspend` 也不是 `@Blocking`）不受这个上限约束。
+
 ### 查询读取端 {#query-the-read-side}
 
 命令函数需要聚合状态以外的信息时，例如它引用的账户是否存在，就把节点的读取 API 作为服务接收：`QueryApi`，或者用于受信读取的 `NodeQueryApi`。两者都在 `wow-api`（`me.ahoo.wow.api.read`）里，领域模块不需要别的依赖，宿主会把节点自己的读取 API 交给模型。如果调用方已经知道这个事实，就把它放进命令（用 `CommandTransformer`，或由发送命令的 Saga 放入）：读取会在每次版本冲突后的重试中再跑一遍，而且读到的内容可能在事件追加之前就变了。

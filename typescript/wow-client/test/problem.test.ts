@@ -51,6 +51,16 @@ describe('problems', () => {
     expect(retryOf(problem(409, { code: 'wow.aggregate.exists' }))).toBe(
       'none',
     );
+    // A framework code a later release added is read by the problem's retry
+    // member: the set of codes is open (#8484).
+    expect(
+      retryOf(
+        problem(504, { code: 'wow.command.later', retry: 'same-request' }),
+      ),
+    ).toBe('same-request');
+    expect(
+      retryOf(problem(503, { code: 'wow.node.later', retry: 'new-request' })),
+    ).toBe('new-request');
     // A body that is no Wow problem: a proxy's 503 or 429.
     expect(retryOf(problem(503, {}))).toBe('same-request');
     expect(retryOf(problem(429, {}))).toBe('same-request');

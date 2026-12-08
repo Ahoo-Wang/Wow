@@ -48,7 +48,7 @@ private fun WowProperties.serviceNodeOptions(
     wait = waits,
     subscription = configured("wow.subscription") { subscription.options(subscriptions) },
     handoff = configured("wow.log") { log.handoffOptions() },
-    executor = configured("wow.executor") { executor.options() },
+    executor = configured("wow.executor") { executor.options(aggregates) },
     stateCache = configured("wow.state-cache") { stateCache.options() },
     sharedStates = configured("wow.shared-states") { sharedStates.options() },
     timers = configured("wow.timers") { timers.options() },

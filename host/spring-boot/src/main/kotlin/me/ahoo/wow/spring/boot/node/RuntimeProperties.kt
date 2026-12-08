@@ -13,16 +13,22 @@
 
 package me.ahoo.wow.spring.boot.node
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.StateCacheOptions
+import me.ahoo.wow.runtime.checkDecideTimeout
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.wait.UnknownContexts
 import me.ahoo.wow.runtime.wait.WaitOptions
+import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spring.boot.config.AGGREGATE_KEY_FIX
+import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import org.springframework.util.unit.DataSize
 import java.time.Duration
 import kotlin.time.toJavaDuration
@@ -163,7 +169,35 @@ class ExecutorProperties {
      */
     var maxInFlight: Int = InFlightLimit.DEFAULT_MAX
 
-    fun options(): ExecutorOptions = ExecutorOptions(laneCapacity, maxBatch, maxInFlight)
+    /**
+     * How long a command's decision (its decide function and after hooks, unless they do no I/O) may run before it is
+     * ended and the command answered `wow.command.decide-timeout` with nothing appended; `0` for none. An aggregate
+     * type's own `wow.aggregates.[<context>.<aggregate>].decide-timeout` comes before it.
+     */
+    var decideTimeout: Duration = Executor.DEFAULT_DECIDE_TIMEOUT.toJavaDuration()
+
+    /** The options, with the decide timeouts of [aggregates] (`wow.aggregates.*.decide-timeout`), each its key's. */
+    fun options(aggregates: Map<String, AggregateProperties> = emptyMap()): ExecutorOptions {
+        val bounds = aggregates.mapNotNull { (key, aggregate) ->
+            aggregate.decideTimeout?.let { timeout ->
+                // Read under its own key, so a value it refuses names it, not wow.executor.
+                configured("wow.aggregates.[$key]") { aggregateTypeOf(key) to boundOf(timeout) }
+            }
+        }.toMap()
+        return ExecutorOptions(laneCapacity, maxBatch, maxInFlight, boundOf(decideTimeout), bounds)
+    }
+
+    private fun boundOf(timeout: Duration): kotlin.time.Duration =
+        if (timeout.isZero) kotlin.time.Duration.INFINITE else checkDecideTimeout(timeout.toKotlinDuration())
+
+    private fun aggregateTypeOf(key: String): AggregateType {
+        val context = key.substringBefore('.', "")
+        val name = key.substringAfter('.', "")
+        configCheck(context.isNotBlank() && name.isNotBlank(), "wow.aggregates.[$key]", key, AGGREGATE_KEY_FIX) {
+            "wow.aggregates.[$key] names no aggregate type."
+        }
+        return AggregateType(context, name)
+    }
 }
 
 /**

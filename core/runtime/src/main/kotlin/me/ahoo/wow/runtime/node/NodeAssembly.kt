@@ -281,6 +281,7 @@ internal class NodeAssembly(
 
     init {
         NodeChecks.topicRouted(node, options.topicRouted, registry, topics?.producer != null)
+        NodeChecks.decideTimeouts(node, options.executor.decideTimeouts.keys, registry)
     }
 
     /** The node's one firing loop of every context's timers. */
