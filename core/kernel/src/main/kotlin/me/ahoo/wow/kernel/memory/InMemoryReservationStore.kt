@@ -53,7 +53,7 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
                 held.owner != owner ->
                     return@withLock if (held.isLive(now)) ReserveOutcome.Held(held) else ReserveOutcome.Expired(held)
                 held.confirmed -> return@withLock ReserveOutcome.Reserved(held)
-                !held.isLive(now) -> Reservation(scope, key, owner, expiresAt, setOf(hold))
+                // Live or expired, the earlier holds stay: one of them may have committed with the key.
                 else -> held.copyWith(expiresAt = maxOf(held.expiresAt!!, expiresAt), holds = held.holds + hold)
             }.also { reservations[scope to key] = it }.let(ReserveOutcome::Reserved)
         }

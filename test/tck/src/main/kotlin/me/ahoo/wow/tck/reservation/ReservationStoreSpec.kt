@@ -290,15 +290,19 @@ abstract class ReservationStoreSpec {
         }
 
     @Test
-    fun `reserving an own expired pending reservation again starts it afresh`(): Unit = runBlocking {
-        store.reserve(scope, "alice", user1, H1, TTL)
-        store.reserve(scope, "alice", user1, H2, TTL)
-        clock.advance(TTL)
-        store.reserve(scope, "alice", user1, H3, TTL).reserved().assert().isEqualTo(pending(user1, H3))
-        store.abandon(scope, "alice", user1, H1).assert().isFalse()
-        store.abandon(scope, "alice", user1, H3).assert().isTrue()
-        store.find(scope, "alice").assert().isNull()
-    }
+    fun `reserving an own expired pending reservation again keeps its earlier holds, with the later expiry`(): Unit =
+        runBlocking {
+            store.reserve(scope, "alice", user1, H1, TTL)
+            store.reserve(scope, "alice", user1, H2, TTL)
+            clock.advance(TTL)
+            // An earlier attempt may have committed with the key: its hold stays.
+            store.reserve(scope, "alice", user1, H3, TTL).reserved().assert().isEqualTo(pending(user1, H1, H2, H3))
+            store.abandon(scope, "alice", user1, H3).assert().isTrue()
+            store.find(scope, "alice").assert().isEqualTo(pending(user1, H1, H2))
+            store.abandon(scope, "alice", user1, H1).assert().isTrue()
+            store.abandon(scope, "alice", user1, H2).assert().isTrue()
+            store.find(scope, "alice").assert().isNull()
+        }
 
     @Test
     fun `concurrent reservations and abandons of one owner keep the holds still in flight`(): Unit = runBlocking {

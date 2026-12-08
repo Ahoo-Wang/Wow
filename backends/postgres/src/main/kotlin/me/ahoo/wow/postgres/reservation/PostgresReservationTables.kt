@@ -53,13 +53,12 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
      * The conflict update locks the row and re-checks its condition against the latest committed row, so of
      * concurrent reservations exactly one takes a free key. The condition admits the key's owner only: another
      * owner's reservation, live or expired, is never changed here ([takeOver]). The owner's confirmed reservation
-     * stays as it is; its live pending one gains the hold and keeps the later expiry; its expired pending one starts
-     * afresh, its old holds dropped. The rows it returns: the owner's reservation, `mine` true, when it holds the key
+     * stays as it is; its pending one, live or expired, gains the hold and keeps the later expiry, its earlier holds
+     * kept, as one of them may have committed with the key. The rows it returns: the owner's reservation, `mine` true, when it holds the key
      * now; otherwise the holder's as the statement's snapshot reads it, `mine` false; none when the holder went away
      * or committed after the snapshot, to be reserved again.
      *
-     * Parameters: the key's three columns, the owner's two, the expiry, the hold, now twice, then the key's three
-     * columns again.
+     * Parameters: the key's three columns, the owner's two, the expiry, the hold, then the key's three columns again.
      */
     val reserve = """
         WITH taken AS (
@@ -67,14 +66,11 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
             ON CONFLICT (tenant_id, namespace, key) DO UPDATE
             SET expires_at = CASE
                     WHEN held.expires_at IS NULL THEN NULL
-                    WHEN held.expires_at > ? THEN greatest(held.expires_at, excluded.expires_at)
-                    ELSE excluded.expires_at
+                    ELSE greatest(held.expires_at, excluded.expires_at)
                 END,
                 holds = CASE
                     WHEN held.expires_at IS NULL THEN held.holds
-                    WHEN held.expires_at > ?
-                        THEN array_append(array_remove(held.holds, excluded.holds[1]), excluded.holds[1])
-                    ELSE excluded.holds
+                    ELSE array_append(array_remove(held.holds, excluded.holds[1]), excluded.holds[1])
                 END
             WHERE $SAME_OWNER
             RETURNING $OWNER_COLUMNS

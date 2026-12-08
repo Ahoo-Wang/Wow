@@ -104,7 +104,6 @@ class PostgresReservationStore(
                     index = reserve.setOwner(index, owner)
                     reserve.setLong(index++, now + ttl.inWholeMilliseconds)
                     reserve.setString(index++, hold)
-                    repeat(NOW_PARAMETERS) { reserve.setLong(index++, now) }
                     reserve.setKey(index, scope, key)
                     reserve.executeQuery().use { rows -> if (rows.next()) outcomeOf(scope, key, rows, now) else null }
                 }
@@ -112,7 +111,7 @@ class PostgresReservationStore(
                     return@jdbc outcome
                 }
             }
-            error("Reserving $key in $scope for $owner kept racing other writers.")
+            error("Reserving a key in $scope for $owner kept racing other writers.")
         }
     }
 
@@ -191,7 +190,7 @@ class PostgresReservationStore(
                     return@jdbc ConfirmOutcome.Taken(holder)
                 }
             }
-            error("Confirming $key in $scope for $owner kept racing other writers.")
+            error("Confirming a key in $scope for $owner kept racing other writers.")
         }
     }
 
@@ -214,7 +213,6 @@ class PostgresReservationStore(
         dispatcher.jdbc { dataSource.autoCommitted(block) }
 
     private companion object {
-        const val NOW_PARAMETERS = 2
         const val WRITE_ATTEMPTS = 8
 
         fun requireOwnType(scope: ReservationScope, owner: AggregateRef) =

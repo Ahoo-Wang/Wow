@@ -49,9 +49,10 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   until the later entry is replayed and releases it); neither ever touches another owner's key, so an old owner running beside
  *   the new one never takes a key from the owner that holds it now. A confirmation gets a free key back
  *   for the committed fact. A key another owner holds is lost to it, which is logged as an error and passed over:
- *   parking cannot get it back. That remains possible only where a taker looked the holder's request up while its
- *   append was still in flight, past the reservation's time to live, or where a confirmation of another committed
- *   fact took the expired pending reservation over ([ReservationStore.confirm]).
+ *   parking cannot get it back. A pending reservation's expiry alone never causes it: it takes a taker that looked
+ *   the holder's request up while its append was still in flight past the reservation's time to live, a replayed
+ *   release of an older fact of the owner that freed the newer fact's pending key (#8497), or two committed facts of a
+ *   key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
  * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
  *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
  *   committed, takes it over.
@@ -81,8 +82,8 @@ class ReservationSubscription(
             val outcome = store.confirm(scope, key.key, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
                 logger.error {
-                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} took " +
-                        "while the entry's append was still in flight: the committed fact lost its key."
+                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} holds: the " +
+                        "committed fact lost its key."
                 }
                 observer.observed(ObservedEvent.ReservationLost(context))
             }

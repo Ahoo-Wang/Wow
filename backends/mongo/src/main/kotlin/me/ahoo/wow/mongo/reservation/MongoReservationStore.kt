@@ -61,7 +61,7 @@ import kotlin.time.Duration
  * cluster.
  *
  * A reserve is a conditional upsert (see [conditionalUpsert]) whose filter admits only the key's owner: its pipeline
- * update keeps a confirmed reservation of the owner as it is and adds the hold to its live pending one; another owner's
+ * update keeps a confirmed reservation of the owner as it is and adds the hold to its pending one, live or expired; another owner's
  * reservation, live or expired, is read and reported, never changed ([takeOver] replaces exactly the expired one it
  * names). A confirm is a conditional upsert whose filter admits the key's owner or an expired pending reservation (a
  * null expiry never passes `$lte`). Of concurrent reservations of a free key exactly one inserts it; the others hit
@@ -129,7 +129,7 @@ class MongoReservationStore(
             // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
             repeat(WRITE_ATTEMPTS) {
                 val now = clock.millis()
-                val take = takePipeline(owner, hold, now, now + ttl.inWholeMilliseconds)
+                val take = takePipeline(owner, hold, now + ttl.inWholeMilliseconds)
                 val taken = conditionalUpsert { upsert ->
                     reservations.findOneAndUpdate(
                         Filters.and(keyFilter(scope, key), ownerFilter(owner)),
@@ -145,7 +145,7 @@ class MongoReservationStore(
                     return@mongo if (holder.isLive(now)) ReserveOutcome.Held(holder) else ReserveOutcome.Expired(holder)
                 }
             }
-            error("Reserving $key in $scope for $owner kept racing other writers.")
+            error("Reserving a key in $scope for $owner kept racing other writers.")
         }
     }
 
@@ -184,7 +184,7 @@ class MongoReservationStore(
         }
     }
 
-    private fun takePipeline(owner: AggregateRef, hold: String, now: Long, expiresAt: Long): List<Document> {
+    private fun takePipeline(owner: AggregateRef, hold: String, expiresAt: Long): List<Document> {
         val sameOwner = Document(
             "\$and",
             listOf(
@@ -193,7 +193,6 @@ class MongoReservationStore(
             ),
         )
         val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
-        val liveBySame = Document("\$and", listOf(sameOwner, Document("\$gt", listOf("$$EXPIRES_AT", now))))
         val onlyHold = listOf(literal(hold))
         return listOf(
             Document(
@@ -204,7 +203,8 @@ class MongoReservationStore(
                         cond(
                             confirmedBySame,
                             null,
-                            cond(liveBySame, Document("\$max", listOf("$$EXPIRES_AT", expiresAt)), expiresAt),
+                            // The owner's pending one, live or expired: the later expiry, its earlier holds kept.
+                            cond(sameOwner, Document("\$max", listOf("$$EXPIRES_AT", expiresAt)), expiresAt),
                         ),
                     )
                     .append(
@@ -212,7 +212,7 @@ class MongoReservationStore(
                         cond(
                             confirmedBySame,
                             "$$HOLDS",
-                            cond(liveBySame, Document("\$setUnion", listOf("$$HOLDS", onlyHold)), onlyHold),
+                            cond(sameOwner, Document("\$setUnion", listOf("$$HOLDS", onlyHold)), onlyHold),
                         ),
                     ),
             ),
@@ -266,7 +266,7 @@ class MongoReservationStore(
                     return@mongo ConfirmOutcome.Taken(holder)
                 }
             }
-            error("Confirming $key in $scope for $owner kept racing other writers.")
+            error("Confirming a key in $scope for $owner kept racing other writers.")
         }
     }
 

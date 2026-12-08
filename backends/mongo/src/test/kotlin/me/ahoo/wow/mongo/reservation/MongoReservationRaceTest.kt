@@ -89,7 +89,7 @@ class MongoReservationRaceTest {
 
         assertThrownBy<IllegalStateException> {
             runBlocking { store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds) }
-        }.hasMessageContaining("Reserving k in $scope for $owner kept racing other writers.")
+        }.hasMessageContaining("Reserving a key in $scope for $owner kept racing other writers.")
         verify(exactly = 8) {
             collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
         }

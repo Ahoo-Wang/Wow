@@ -135,7 +135,6 @@ internal class AttemptScope(
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
         val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
-        val store = keys.store
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
         if (reserved?.contains(reservation) == true) {
             return true
@@ -155,15 +154,14 @@ internal class AttemptScope(
         (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
         if (!held.confirmed) {
             // A confirmed key took no hold of this attempt's: there is nothing to give up.
-            onAppendFailure { store.abandon(scope, key, owner, hold) }
+            onAppendFailure { keys.abandon(scope, key, owner, hold) }
         }
-        onCommitted { keys.lostIf(store.confirm(scope, key, owner, committed), owner, scope) }
+        onCommitted { keys.confirm(scope, key, owner, committed) }
         return true
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
-        val store = reservations?.store
-            ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
+        val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
         if (released?.contains(reservation) == true) {
             return
@@ -171,7 +169,7 @@ internal class AttemptScope(
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
         val owner = command.ref
         val scope = ReservationScope.of(owner, reservation)
-        onCommitted { store.release(scope, key, owner, committed) }
+        onCommitted { keys.release(scope, key, owner, committed) }
     }
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {

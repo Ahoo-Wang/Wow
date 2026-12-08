@@ -122,6 +122,13 @@ class MongoReservationExpiryTest {
     private suspend fun confirmedBy(id: String, name: String) =
         reservations.find(scope, name).assert().isEqualTo(Reservation.of(scope, name, user(id), null, version = 1))
 
+    /** The key is still [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
+    private suspend fun keptBy(id: String, name: String) {
+        reservations.find(scope, name)?.owner.assert().isEqualTo(user(id))
+        reservations.confirm(scope, name, user(id), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        confirmedBy(id, name)
+    }
+
     @Test
     fun `a key whose fact committed but was never confirmed stays the fact's after its pending reservation expired`():
         Unit = runBlocking {
@@ -131,7 +138,7 @@ class MongoReservationExpiryTest {
         crashing.crashing = false
 
         refused("u-2", "ahoo")
-        confirmedBy("u-1", "ahoo")
+        keptBy("u-1", "ahoo")
     }
 
     @Test
@@ -145,7 +152,7 @@ class MongoReservationExpiryTest {
                 .assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
 
             refused("u-2", "ahoo")
-            confirmedBy("u-1", "ahoo")
+            keptBy("u-1", "ahoo")
         }
 
     @Test

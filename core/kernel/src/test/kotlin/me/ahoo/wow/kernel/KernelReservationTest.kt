@@ -50,7 +50,6 @@ import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
-import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -281,13 +280,7 @@ class KernelReservationTest {
             ): ConfirmOutcome {
                 if (key == "ahoo" && version == 3) {
                     reservations.release(scope, key, owner, 2).assert().isTrue()
-                    reservations.reserve(
-                        scope,
-                        key,
-                        thief,
-                        "thief",
-                        30.seconds
-                    ).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+                    reservations.reserve(scope, key, thief, "thief", 30.seconds)
                 }
                 return reservations.confirm(scope, key, owner, version)
             }
@@ -305,10 +298,7 @@ class KernelReservationTest {
             }
         }
         lost.assert().isEqualTo(listOf("test"))
-        // The line names the scope's namespace and the owners, never the reserved key's value (#8125).
-        logged.assert().anyMatch {
-            it.contains("$owner committed with a key in") && it.contains("the key is lost") && !it.contains("ahoo")
-        }
+        logged.assert().anyMatch { "$owner committed with a key in" in it && "the key is lost" in it && "ahoo" !in it }
         reservations.find(scope, "ahoo")?.owner.assert().isEqualTo(thief)
     }
 
@@ -546,7 +536,7 @@ class KernelReservationTest {
             owner: AggregateRef,
             hold: String,
             ttl: Duration,
-        ): ReserveOutcome = throw thrown
+        ): Nothing = throw thrown
     }
 
     @Test
@@ -586,7 +576,7 @@ class KernelReservationTest {
                 owner: AggregateRef,
                 hold: String,
                 ttl: Duration,
-            ): ReserveOutcome {
+            ): Nothing {
                 reserving.complete(Unit)
                 awaitCancellation()
             }
