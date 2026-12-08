@@ -196,11 +196,8 @@ internal class RequestCheck(
     /** The aggregate's cached state, taken out; none when this execution runs without the lease, dropped. */
     fun cached(): CachedState? = states.take(ref)?.takeIf { caching }
 
-    /**
-     * How many request keys before its snapshot a load reads with the aggregate's tail: one more than are kept,
-     * so that a full window tells a truncated history.
-     */
-    val earlier: Int get() = if (recentRequests == 0) 0 else recentRequests + 1
+    /** How many request keys before its snapshot a load reads with the aggregate's tail: as many as are kept. */
+    val earlier: Int get() = recentRequests
 
     /** [loaded], read with [tail] (a replay's tail holds every stream), with the recent requests derived from it. */
     fun derived(loaded: CachedState, tail: AggregateTail): CachedState =

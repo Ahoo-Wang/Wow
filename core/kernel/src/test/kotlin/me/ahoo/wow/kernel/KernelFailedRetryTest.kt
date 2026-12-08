@@ -104,7 +104,7 @@ class KernelFailedRetryTest {
         kernel.execute(model, command(Open("alice")))
         val first = kernel.execute(model, command(Add(1), requestId = "retry")) as CommandOutcome.Committed
         repeat(3) { kernel.execute(model, command(Add(1))) }
-        states.states.getValue(ref).requests!!.complete.assert().isFalse()
+        states.states.getValue(ref).recentVersionOf("retry").assert().isNull()
         log.reset()
         return first
     }

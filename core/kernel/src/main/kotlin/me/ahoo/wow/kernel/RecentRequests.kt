@@ -25,9 +25,9 @@ import me.ahoo.wow.spi.log.EventStreamRecord
  * at [INITIAL] slots and double as requests come, up to [capacity]: most aggregates commit a few requests, and the
  * state cache holds as many states as its bytes allow ([bytes]).
  *
- * [complete] says it holds every request the aggregate ever committed: a miss then proves the request is not the
- * aggregate's. It holds at most [capacity], so it stops being complete once an older request is left out, read or
- * evicted.
+ * A miss proves nothing about the log: the requests are those of the state loaded, and another node may have committed
+ * to the aggregate since (a command degraded without the partition's lease). After a miss a pure decide goes on, with
+ * the append's request key as its backstop, and a decide that does I/O looks its request id up first ([RequestCheck]).
  *
  * Not thread-safe: it lives in the [CachedState] one command at a time has taken.
  */
@@ -39,9 +39,6 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
     private var start = 0
 
     var size = 0
-        private set
-
-    var complete = true
         private set
 
     /** The bytes its rings take. */
@@ -64,7 +61,6 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
         if (size == capacity) {
             start = (start + 1) % capacity
             size--
-            complete = false
         } else if (size == hashes.size) {
             grow()
         }
@@ -93,18 +89,16 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
         /**
          * The recent requests of an aggregate whose history the kernel read: [earlier], the request keys of its streams
          * before [streams], latest first, as [me.ahoo.wow.spi.log.EventLog.readTail] gives them (empty when [streams]
-         * start at version 1), and [streams] in version order. [reachedStart] says nothing is left before [earlier].
+         * start at version 1), and [streams] in version order.
          */
         fun of(
             capacity: Int,
             earlier: List<CommittedRequest>,
             streams: List<EventStreamRecord>,
-            reachedStart: Boolean,
         ): RecentRequests {
             require(capacity >= 1) { "Recent requests hold at least one request." }
             val total = earlier.size + streams.size
             val recent = RecentRequests(capacity, total.coerceIn(minOf(capacity, INITIAL), capacity))
-            recent.complete = reachedStart && total <= capacity
             val skip = (total - capacity).coerceAtLeast(0)
             var index = 0
             for (key in earlier.asReversed()) {
@@ -118,11 +112,11 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
 
         /**
          * The recent requests of an aggregate the kernel loaded with [tail]: its streams from a version on and the
-         * request keys before them, one more than [capacity] asked for, so a full window tells a truncated history; a
-         * replay's tail holds every stream and no key. Null when [capacity] is 0: none are kept.
+         * request keys before them, as many as [capacity] asked for; a replay's tail holds every stream and no key.
+         * Null when [capacity] is 0: none are kept.
          */
         fun of(capacity: Int, tail: AggregateTail): RecentRequests? =
-            if (capacity == 0) null else of(capacity, tail.earlier, tail.streams, tail.earlier.size <= capacity)
+            if (capacity == 0) null else of(capacity, tail.earlier, tail.streams)
 
         /**
          * The 64-bit FNV-1a hash of [requestId]'s characters, finalized with the murmur3 mixer: a collision only costs
