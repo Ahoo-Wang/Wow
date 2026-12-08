@@ -24,6 +24,7 @@ import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
@@ -104,6 +105,25 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     private val classes: Map<String, ObjectNode> = declared.filterKeys { PROPERTY !in it }
     private val properties: Map<String, ObjectNode> = declared.filterKeys { PROPERTY in it }
     private val descriptions = ConcurrentHashMap<Class<*>, BeanDescription>()
+    private val referencedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Clears `$defs` keys recorded from applied schema overrides before a generation pass. */
+    fun clearReferencedDefinitions() {
+        referencedKeys.clear()
+    }
+
+    /** Drains the `$defs` keys referenced via `#/$defs/<key>` inside schema overrides applied so far. */
+    fun drainReferencedDefinitions(): Set<String> {
+        if (referencedKeys.isEmpty()) return emptySet()
+        val drained = referencedKeys.toSet()
+        referencedKeys.removeAll(drained)
+        return drained
+    }
+
+    private fun declaredCopy(schema: ObjectNode): ObjectNode {
+        referencedKeys += SchemaWalk.refKeys(mapper.convertValue(schema, Map::class.java))
+        return schema.deepCopy()
+    }
 
     /** Resolves a reference's referent where no argument is it, its cache going with this generation. */
     private val resolver = TypeResolver()
@@ -120,7 +140,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val rawClass = type.erasedType
         val member = if (rawClass.isEnum) writtenByMember(rawClass) else null
         member?.let {
-            classes[rawClass.name]?.let { declared -> CustomDefinition(declared.deepCopy()) }
+            classes[rawClass.name]?.let { declared -> CustomDefinition(declaredCopy(declared)) }
                 ?: error(valueTypeStop(rawClass, member))
         }
     }
@@ -136,7 +156,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                 "(\"nodeType\", \"object\", ...), not as the JSON it holds: hold a tools.jackson.databind.JsonNode, " +
                 "ObjectNode or ArrayNode instead."
         }
-        classes[rawClass.name]?.let { return CustomDefinition(it.deepCopy()) }
+        classes[rawClass.name]?.let { return CustomDefinition(declaredCopy(it)) }
         // A framework polymorphic type whose @JsonTypeInfo/@JsonSubTypes live on a WowJson mix-in (#8065).
         WowMixInSchemas.WOW_JSON.definitionOf(type, context, types)?.let { return it }
         // Written as the JSON it holds: inline, and named by no class, as a free shape is.
@@ -216,7 +236,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
 
     private fun definitionOf(member: MemberScope<*, *>): CustomPropertyDefinition? {
         val (key, accessor) = accessorOf(member) ?: return null
-        properties[key]?.let { return CustomPropertyDefinition(it.deepCopy()) }
+        properties[key]?.let { return CustomPropertyDefinition(declaredCopy(it)) }
         check(!hasOwnSerializer(accessor)) {
             "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
                 "contentConverter, or @JsonRawValue), so its schema cannot be introspected: ${declaration(key)}."
@@ -236,7 +256,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val held = member.type.erasedType
         ValueClassProperties.erasedOf(kotlinType, held)?.let { erased ->
             // The class's declared schema stands for it held as a property too, as it does met as a type.
-            classes[erased.wrapper.java.name]?.let { return CustomPropertyDefinition(it.deepCopy()) }
+            classes[erased.wrapper.java.name]?.let { return CustomPropertyDefinition(declaredCopy(it)) }
             val written = ValueMember.of(erased.wrapper.java)
             error(
                 "Wow's JSON writes $key, a $kotlinType, as the value of $written, of its type argument " +
@@ -246,7 +266,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
             )
         }
         ValueClassProperties.jsonValueOf(kotlinType, held)?.let { valued ->
-            classes[valued.wrapper.java.name]?.let { return CustomPropertyDefinition(it.deepCopy()) }
+            classes[valued.wrapper.java.name]?.let { return CustomPropertyDefinition(declaredCopy(it)) }
             error(
                 "Wow's JSON writes $key, a $kotlinType, as the value of its @JsonValue member ${valued.member}, a " +
                     "${valued.member.typeName}, where the JVM holds the value class's property, a ${held.name}, so " +
@@ -257,9 +277,15 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         }
         unwritten(member.type)?.let { type ->
             error(
-                "Wow's JSON does not write ${type.name}, which $key holds, as an object, and it is no scalar Wow " +
-                    "describes, so its schema would not be what is written: ${declaration(key)}, or hold it as a " +
-                    "String.",
+                if (type == Void::class.java) {
+                    "$key holds java.lang.Void (Kotlin Nothing?), which can only ever hold null and is not a " +
+                        "supported contract type: declare the nullable supertype (for example Long? or String?) " +
+                        "instead, or ${declaration(key)}."
+                } else {
+                    "Wow's JSON does not write ${type.name}, which $key holds, as an object, and it is no scalar Wow " +
+                        "describes, so its schema would not be what is written: ${declaration(key)}, or hold it as a " +
+                        "String."
+                },
             )
         }
         return null
@@ -307,8 +333,14 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
      * and that is no scalar Wow describes ([unwritten]); null when none is.
      */
     fun unwrittenIn(type: ResolvedType): String? = unwritten(type)?.let {
-        "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, so " +
-            "its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
+        if (it == Void::class.java) {
+            "They hold java.lang.Void (Kotlin Nothing?), which can only ever hold null and is not a supported " +
+                "contract type: declare the nullable supertype (for example Long? or String?) instead, or " +
+                "${declaration(it.name)}."
+        } else {
+            "Wow's JSON does not write ${it.name}, which they hold, as an object, and it is no scalar Wow describes, " +
+                "so its schema would not be what is written: ${declaration(it.name)}, or hold it as a String."
+        }
     }
 
     /**
@@ -466,7 +498,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         val CONTAINERS = setOf(Iterable::class.java, Sequence::class.java)
 
         /** The platform classes the generator describes as Jackson writes them, though no scalar of Wow's: any value. */
-        val GENERATOR_TYPES = setOf(Any::class.java, Number::class.java, CharSequence::class.java, Void::class.java)
+        val GENERATOR_TYPES = setOf(Any::class.java, Number::class.java, CharSequence::class.java)
 
         fun declaration(key: String): String = "declare it in wow { schemaOverrides.put(\"$key\", \"<JSON Schema>\") }"
 

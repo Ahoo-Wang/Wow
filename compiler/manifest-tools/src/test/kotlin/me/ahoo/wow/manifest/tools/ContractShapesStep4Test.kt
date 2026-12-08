@@ -277,16 +277,17 @@ class ContractShapesStep4Test {
     }
 
     @Test
-    fun `refuses all five #7850 shapes and accepts #7850 and #7862 item 7 @JsonIncludeProperties false refusals`() {
+    fun `refuses unsupported #7850 shapes and accepts @JsonInclude(CUSTOM) and @JsonIncludeProperties false refusals`() {
         // 1. Getter-only collection marked WRITE_ONLY
         assertThrows<IllegalStateException> { complete(event = S4WriteOnlyTagsEvent::class.java) }
             .message.orEmpty().assert().contains("tags")
         // 2. Write-only property inside @JsonUnwrapped
         assertThrows<IllegalStateException> { complete(event = S4UnwrappedPinEvent::class.java) }
             .message.orEmpty().assert().contains("pin")
-        // 3. @JsonInclude(CUSTOM)
-        assertThrows<IllegalStateException> { complete(event = S4CustomIncludeEvent::class.java) }
-            .message.orEmpty().assert().contains("pin")
+        // 3. @JsonInclude(CUSTOM) only controls omission, not wire type: accepted and kept optional
+        val customInclude = complete(event = S4CustomIncludeEvent::class.java)
+            .defs.getValue(S4CustomIncludeEvent::class.java.name) as Map<*, *>
+        (customInclude["required"] as List<*>).assert().containsExactly("id")
         // 4. Holder property @JsonIgnoreProperties(allowSetters = true)
         assertThrows<IllegalStateException> { complete(event = S4HolderIgnoredPinEvent::class.java) }
             .message.orEmpty().assert().contains("card.pin")

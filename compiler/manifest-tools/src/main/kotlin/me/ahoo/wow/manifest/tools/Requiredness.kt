@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
+import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
@@ -52,12 +53,12 @@ import kotlin.reflect.jvm.kotlinFunction
  *   the creator forwards it to and which refuses `null`).
  * - A property no creator takes is set after the class is built, when a body has it, so a body may leave it out, and
  *   it is not required: the schema says what a body must hold. One kind is the exception, as #7706 drew it: a non-null
- *   Kotlin property of a class body (`var name: String = ""`). The class's own code gives it its value, no constructor
- *   is offered it, and Wow's JSON always writes it, so the schema describes it as a writer holds it, required. A
- *   property a constructor declares is an input of the class instead, and where the creator Jackson reads the class
- *   through does not take it (a secondary constructor's class, `Resized.code`; a subclass that passes it to its
- *   superclass's constructor, `class Sub : Base("x")`), a body may leave it out and it is not required, though it is
- *   written as always.
+ *   Kotlin property of a class body (`var name: String = ""`) that Jackson does not suppress (`@JsonInclude`). The
+ *   class's own code gives it its value, no constructor is offered it, and Wow's JSON always writes it, so the schema
+ *   describes it as a writer holds it, required. A property a constructor declares is an input of the class instead,
+ *   and where the creator Jackson reads the class through does not take it (a secondary constructor's class,
+ *   `Resized.code`; a subclass that passes it to its superclass's constructor, `class Sub : Base("x")`), a body may
+ *   leave it out and it is not required, though it is written as always.
  * - `required` on a field or a setter (`@JsonProperty(required = true)`) changes nothing: Jackson holds it for a
  *   creator's property alone.
  *
@@ -65,14 +66,14 @@ import kotlin.reflect.jvm.kotlinFunction
  * fail the generation, naming the class and the property: the two would answer by another rule than Wow's JSON's.
  * Each [SchemaIntrospector] has one, so the descriptions it keeps go with that introspector's class loader.
  */
-internal class Requiredness {
+internal class Requiredness(private val models: WrittenModels = WrittenModels()) {
     /** Jackson's description of each class as Wow's JSON reads it, by class. */
     private val reads = ConcurrentHashMap<Class<*>, BeanDescription>()
 
     /** Whether a body may not leave [field] out, as Wow's JSON reads the class being described. */
     fun required(field: FieldScope): Boolean {
         val property = propertyOf(field)
-        val parameter = property.constructorParameter ?: return ofClassBody(field)
+        val parameter = property.constructorParameter ?: return ofClassBody(field) && !isSuppressed(field)
         return requiredParameter(field, property, parameter)
     }
 
@@ -85,11 +86,13 @@ internal class Requiredness {
 
     /**
      * Whether a body may not leave the method-backed property [method] out: a computed property (read-only) is always
-     * written, so required unless its Kotlin type is nullable; one Wow's JSON reads back follows its creator parameter
-     * when a creator takes it, and is optional when set only through a setter (#8048).
+     * written unless its Kotlin type is nullable or Jackson suppresses it (`@JsonInclude`), so required only then; one
+     * Wow's JSON reads back follows its creator parameter when a creator takes it, and is optional when set only
+     * through a setter (#8048).
      */
     fun required(method: MethodScope): Boolean {
-        val property = readPropertyOf(method) ?: return KotlinMembers.typeOf(method)?.isMarkedNullable == false
+        val property = readPropertyOf(method)
+            ?: return KotlinMembers.typeOf(method)?.isMarkedNullable == false && !isSuppressed(method)
         val parameter = property.constructorParameter ?: return false
         return requiredParameter(method, property, parameter)
     }
@@ -178,6 +181,27 @@ internal class Requiredness {
         if (property.returnType.isMarkedNullable) return false
         val parameters = field.declaringType.erasedType.kotlin.primaryConstructor?.parameters.orEmpty()
         return parameters.none { it.name == field.declaredName }
+    }
+
+    /** Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`). */
+    private fun isSuppressed(field: FieldScope): Boolean {
+        val owner = writtenObjectOf(field.declarationDetails.schemaTargetType.erasedType) ?: return false
+        val property = owner.properties.firstOrNull { it.internalName == field.declaredName }
+            ?: owner.property(field.name)
+            ?: return false
+        return property.suppressed != WrittenNode.Suppressed.NEVER
+    }
+
+    /** Whether Wow's JSON may omit [method] when writing its class (`@JsonInclude` other than `ALWAYS`). */
+    private fun isSuppressed(method: MethodScope): Boolean {
+        val owner = writtenObjectOf(method.declarationDetails.schemaTargetType.erasedType) ?: return false
+        val property = owner.property(method.name) ?: return false
+        return property.suppressed != WrittenNode.Suppressed.NEVER
+    }
+
+    private fun writtenObjectOf(described: Class<*>): WrittenNode.Object? {
+        val model = models.of(described, StateJson.mapper, StateJson.mapper)
+        return model.objectOf(model.root) ?: model.objects.firstOrNull { it.type.rawClass == described }
     }
 
     private fun Class<*>.isKotlin(): Boolean = isAnnotationPresent(Metadata::class.java)

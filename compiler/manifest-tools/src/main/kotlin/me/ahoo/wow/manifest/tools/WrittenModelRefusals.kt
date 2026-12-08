@@ -26,8 +26,8 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  *
  * - **Unsupported contract shapes (escape hatch `wow { schemaOverrides }`):** `@JsonView`, `@JsonFilter`,
  *   `@JsonManagedReference`/`@JsonBackReference`, `@JsonIdentityInfo`/`@JsonIdentityReference`, bean-level
- *   `@JsonFormat(shape = ARRAY)`, `@JsonInclude(value = CUSTOM)`, and any serializer or shape [WrittenModel] marks
- *   [Node.Unknown] (outside the free-shape platform types `Any`, `CharSequence`, `Void`).
+ *   `@JsonFormat(shape = ARRAY)`, `java.lang.Void` / Kotlin `Nothing?`, and any serializer or shape [WrittenModel]
+ *   marks [Node.Unknown] (outside the free-shape platform types `Any`, `CharSequence`).
  * - **Round-trip mismatches (#7959, #7840, on states, events, and commands; regardless of `schemaOverrides`, exempting
  *   write-only service route responses and custom deserializers):**
  *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`);
@@ -40,15 +40,15 @@ internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
         Any::class.java,
         CharSequence::class.java,
-        Void::class.java,
     )
 
     private val UNWALKED: List<String> = WrittenShapes.UNWALKED_PACKAGES
 
     /**
      * Refusals run before format-visitor checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that crash or
-     * bypass the visitor (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`, `@JsonInclude(CUSTOM)`), and unwalkable
-     * `Unknown` shapes (growing types, recursive unwrapping, order-dependent static references, serializer refusals).
+     * bypass the visitor (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`), `java.lang.Void` / Kotlin `Nothing?`,
+     * and unwalkable `Unknown` shapes (growing types, recursive unwrapping, order-dependent static references,
+     * serializer refusals).
      */
     fun requireEarly(
         all: Collection<Class<*>>,
@@ -177,14 +177,16 @@ internal object WrittenModelRefusals {
             if (Shape.MANAGED_REFERENCE in property.shapes) {
                 found += "$childPath (${raw.name}): uses @JsonManagedReference/@JsonBackReference, which is not supported"
             }
-            if (property.suppressed == Node.Suppressed.CUSTOM) {
-                found += "$childPath (${raw.name}): uses @JsonInclude(CUSTOM), whose filter is opaque at build time"
-            }
         }
 
         private fun checkUnknown(node: Node.Unknown, path: String) {
             val raw = node.type.rawClass
             if (raw in FREE_SHAPE_TYPES && node.serializer.endsWith("UnknownSerializer")) return
+            if (raw == Void::class.java) {
+                found += "$path (${raw.name}): Kotlin Nothing? / java.lang.Void can only ever hold null and is not " +
+                    "a supported contract type; declare the nullable supertype (for example Long? or String?) instead"
+                return
+            }
             val isEarlyCrash = node.serializer.isEmpty() || node.reason.contains("serialization order")
             if (earlyOnly && !isEarlyCrash) return
             val serializerNote = if (node.serializer.isNotEmpty()) " (${node.serializer})" else ""
