@@ -24,8 +24,11 @@ import io.netty.handler.codec.http.DefaultFullHttpResponse
 import io.netty.handler.codec.http.FullHttpResponse
 import io.netty.handler.codec.http.HttpHeaderNames
 import io.netty.handler.codec.http.HttpHeaderValues
+import io.netty.handler.codec.http.HttpRequest
+import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.netty.handler.codec.http.HttpVersion
+import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.codec.http.TooLongHttpHeaderException
 import io.netty.handler.codec.http.TooLongHttpLineException
 import io.netty.util.ReferenceCountUtil
@@ -67,38 +70,71 @@ class ServerRefusals(private val limits: Limits) : ChannelDuplexHandler() {
     /** Whether the traffic handler is handling a request whose decoding failed: its answer is Reactor Netty's. */
     private var refusing = false
 
+    /** Whether a refusal has already been written on this connection (which always closes it). */
+    private var refused = false
+
+    /** Decoded HTTP requests whose final response has not yet passed through [write]. */
+    private var inFlight = 0
+
+    /**
+     * The active operation still bound when a pipelined failed request arrived and was buffered by
+     * `HttpTrafficHandler`: once it detaches and `HttpTrafficHandler.run()` writes Reactor Netty's refusal, [write]
+     * rewrites that refusal to a problem.
+     */
+    private var bufferedAfter: ChannelOperations<*, *>? = null
+
     override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
         if (msg !is DecoderResultProvider || !msg.decoderResult().isFailure) {
+            if (msg is HttpRequest) {
+                inFlight += 1
+            }
             ctx.fireChannelRead(msg)
             return
         }
         val cause = msg.decoderResult().cause()
-        val hadOps = ChannelOperations.get(ctx.channel()) != null
+        val previous = ChannelOperations.get(ctx.channel())
         refusing = true
         try {
             ctx.fireChannelRead(msg)
-            // Reactor Netty keep-alive race (#8204): if a failed request arrives before the previous
-            // HttpServerOperations detaches, sendDecodingFailures attaches the refusal to that already-sent operation
-            // and calls onComplete(), which discards and terminates it without writing the refusal or closing.
-            if (refusing && detachedAfterFailure(ctx.channel(), hadOps)) {
-                refusing = false
-                val target = ctx.pipeline().context(NettyPipeline.HttpTrafficHandler) ?: ctx
-                target.writeAndFlush(refusalResponse(statusOf(cause))).addListener(ChannelFutureListener.CLOSE)
+            // Reactor Netty keep-alive race (#8204): if a failed request arrives after the previous response was
+            // written (`inFlight == 0`) before its HttpServerOperations detaches, sendDecodingFailures attaches the
+            // refusal to that previous operation and calls onComplete(). When the previous operation is already
+            // disposed (waiting on its write future's listener to terminate) onComplete() returns without writing or
+            // detaching; otherwise it discards and terminates without writing. Either way the refusal is swallowed and
+            // the client hangs until its timeout.
+            if (refusing && !refused && ctx.channel().isActive) {
+                if (swallowedByPrevious(ctx.channel(), previous)) {
+                    refusing = false
+                    bufferedAfter = null
+                    refused = true
+                    val target = ctx.pipeline().context(NettyPipeline.HttpTrafficHandler) ?: ctx
+                    target.writeAndFlush(refusalResponse(statusOf(cause))).addListener(ChannelFutureListener.CLOSE)
+                } else if (previous != null) {
+                    bufferedAfter = previous
+                }
             }
         } finally {
             refusing = false
         }
     }
 
-    private fun detachedAfterFailure(channel: Channel, hadOps: Boolean): Boolean =
-        hadOps && ChannelOperations.get(channel) == null && channel.isActive
+    private fun swallowedByPrevious(channel: Channel, previous: ChannelOperations<*, *>?): Boolean =
+        previous != null && inFlight == 0 && (ChannelOperations.get(channel) == null || previous.isDisposed)
 
     override fun write(ctx: ChannelHandlerContext, msg: Any, promise: ChannelPromise) {
-        if (!refusing || msg !is FullHttpResponse) {
+        val pending = bufferedAfter
+        val rewrite = msg is FullHttpResponse &&
+            (refusing || (pending != null && inFlight == 0 && ChannelOperations.get(ctx.channel()) !== pending))
+        if (!rewrite) {
+            if (isFinalEnd(msg) && inFlight > 0) {
+                inFlight -= 1
+            }
             ctx.write(msg, promise)
             return
         }
         refusing = false
+        bufferedAfter = null
+        refused = true
         val response = msg
         val status = HttpStatus.valueOf(response.status().code())
         val body = Problem.ofStatus(status, detail(status)).body()
@@ -109,6 +145,9 @@ class ServerRefusals(private val limits: Limits) : ChannelDuplexHandler() {
             .setInt(HttpHeaderNames.CONTENT_LENGTH, body.size)
         ctx.write(problem, promise)
     }
+
+    private fun isFinalEnd(msg: Any): Boolean =
+        msg is LastHttpContent && !(msg is HttpResponse && msg.status().code() < FINAL_STATUS)
 
     private fun statusOf(cause: Throwable?): HttpStatus = when (cause?.cause ?: cause) {
         is TooLongHttpLineException -> HttpStatus.URI_TOO_LONG
@@ -139,6 +178,9 @@ class ServerRefusals(private val limits: Limits) : ChannelDuplexHandler() {
 
     @InternalWowApi
     companion object {
+        /** The first status that is no interim answer (`100 Continue` and the like are not the answer). */
+        private const val FINAL_STATUS = 200
+
         /** The name of the handler in a channel's pipeline. */
         const val NAME: String = "wow.serverRefusals"
 

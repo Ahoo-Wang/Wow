@@ -19,6 +19,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.config.peerContextKey
 
 /**
  * Sends the synchronous calls of a saga's execution to other contexts: the runtime's HTTP client on a
@@ -64,7 +65,7 @@ fun interface CommandCalls {
         val NONE: CommandCalls = CommandCalls { command ->
             throw failure(
                 "No client calls ${command.ref.type.context} synchronously for ${command.id}: give the host its " +
-                    "internal address, wow.peers.${command.ref.type.context}.url.",
+                    "internal address, ${peerContextKey(command.ref.type.context)}.url.",
             )
         }
     }

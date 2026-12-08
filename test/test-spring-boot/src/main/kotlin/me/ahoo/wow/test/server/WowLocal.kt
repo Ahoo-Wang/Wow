@@ -14,6 +14,7 @@
 package me.ahoo.wow.test.server
 
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.json.WowJson
 import java.io.InputStream
 import java.io.PrintStream
@@ -248,7 +249,7 @@ class WowLocal private constructor(
         internal fun peersOf(started: Map<LocalService, WowServer>, contexts: List<String>): Map<String, Any?> =
             started.flatMap { (service, server) ->
                 service.contexts.filter { it !in contexts }.map { context ->
-                    "wow.peers.$context.url" to "http://$LOOPBACK:${server.internalPort}"
+                    "${peerContextKey(context)}.url" to "http://$LOOPBACK:${server.internalPort}"
                 }
             }.toMap()
 

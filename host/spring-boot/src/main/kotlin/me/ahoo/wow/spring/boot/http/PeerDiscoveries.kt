@@ -33,6 +33,7 @@ import me.ahoo.wow.client.Port
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.configNotNull
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
@@ -627,8 +628,7 @@ internal class PeerEndpoints(
 }
 
 /** Spring Boot's map-binding spelling of a peer context's internal URL key: bracketed when [context] holds a dot. */
-private fun peerUrlKey(context: String): String =
-    if ('.' in context) "wow.peers.[$context].url" else "wow.peers.$context.url"
+private fun peerUrlKey(context: String): String = "${peerContextKey(context)}.url"
 
 /** A concise failure summary naming the exception's type and its message when present. */
 private fun failureReason(failure: IOException): String {

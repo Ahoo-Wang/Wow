@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -78,7 +79,7 @@ internal object NodeChecks {
         }
         unreached.firstOrNull()?.let { (_, context) ->
             throw WowConfigurationException(
-                "wow.peers.$context.url",
+                "${peerContextKey(context)}.url",
                 null,
                 "Node $node cannot make its sagas' calls: " +
                     unreached.joinToString("; ") { (subscription, it) -> "$subscription calls $it" } +

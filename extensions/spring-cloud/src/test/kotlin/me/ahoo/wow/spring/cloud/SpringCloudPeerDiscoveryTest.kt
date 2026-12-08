@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.spring.cloud
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -23,6 +27,7 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import org.springframework.cloud.client.DefaultServiceInstance
 import org.springframework.cloud.client.ServiceInstance
 import org.springframework.cloud.client.discovery.ReactiveDiscoveryClient
@@ -76,6 +81,24 @@ class SpringCloudPeerDiscoveryTest {
         )
         // The service is compared as written: a registry that upper-cases names (Eureka) still finds its instances.
         targets.targetsOf("BANK-SERVICE", "bank").assert().isEmpty()
+    }
+
+    @Test
+    fun `an empty-registry warning should bracket a dotted peer context key`(): Unit = runBlocking {
+        val logger = LoggerFactory.getLogger(SpringCloudPeerTargets::class.java) as Logger
+        val warnings = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(warnings)
+        try {
+            registry.instances = emptyList()
+            targets.targetsOf("billing-service", "acme.billing").assert().isEmpty()
+            warnings.list.map { it.level to it.formattedMessage }.assert().containsExactly(
+                Level.WARN to
+                    "The service registry has no instance of billing-service, peer acme.billing: register its nodes " +
+                    "there, or set wow.peers.[acme.billing].url.",
+            )
+        } finally {
+            logger.detachAppender(warnings)
+        }
     }
 
     @Test
