@@ -16,25 +16,32 @@
 # analytics catalog service with its data-owner console
 # (wow-analytics-catalog-server) and the data migration tool
 # (wow-migrate-data). package-deploy.yml calls it once its
-# gates passed; it can also be dispatched on a release tag to push the images
-# again. release-plan.mjs gives the tags: a pre-release gets exactly its
+# gates passed, and only it: a workflow_call is its one trigger, so the images
+# are admitted once, by package-deploy.yml's admission (#8453). A failed push
+# is finished with "Re-run failed jobs" on the release run. release-plan.mjs
+# gives the tags: a pre-release gets exactly its
 # version, never `latest` and no `X.Y`; a stable release gets its version,
 # `X.Y` when it is the highest stable version of that line, and `latest` when
 # it is the latest line, so a re-run of an older patch moves no floating tag.
 # Each image is built once and pushed to GHCR, then that index is copied to
 # Docker Hub and Aliyun (docker buildx imagetools create), each copy a step
-# of its own with a step timeout and three attempts. image-check then reads
-# all of them back (release-published.mjs --only images), dispatched runs
-# included.
+# of its own with a step timeout and three attempts. A version, once pushed,
+# is never replaced: every run first reads what the registries hold
+# (registry-push.mjs) and builds only when none holds the version; a later run
+# finishes the copies of GHCR's digest, and refuses a registry that holds the
+# version at another digest. image-check then reads all of them back
+# (release-published.mjs --only images).
 name: Docker Images Deploy
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions: {}
 
+# The release's own group (package-deploy.yml) already keeps two runs of a
+# tag apart. This one is named here, not after github.workflow, which a called
+# workflow takes from its caller and would share with chart-deploy.yml's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: image-deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -148,10 +155,6 @@ jobs:
           fi
           echo "description=${description}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up pnpm
-        if: matrix.console != ''
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       # No pnpm store cache: a release's jobs that run unpinned code (npm-check,
       # or the package and fetcher-floor jobs of the ci.yml run admission
       # dispatches on the tag) can save an entry into the tag's scope, and a
@@ -160,15 +163,30 @@ jobs:
       # credentials; its store is filled from the registry, checked against the
       # lockfile's integrity.
       - name: Set up Node.js
-        if: matrix.console != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
           package-manager-cache: false
 
+      # A version, once pushed, is never replaced by other bytes (#8453). What
+      # each registry holds at the version, read anonymously as `docker pull`
+      # reads it (registry-push.mjs): absent everywhere, build; on GHCR, no
+      # build, and the copies below finish with GHCR's digest; on a registry
+      # at another digest, or elsewhere but not on GHCR, refused.
+      - name: Read what the registries hold
+        id: registries
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: node .github/scripts/registry-push.mjs image "$IMAGE" --version "$VERSION"
+
+      - name: Set up pnpm
+        if: matrix.console != '' && steps.registries.outputs.build == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       # The console the server serves from its distribution's ui/.
       - name: Build the console
-        if: matrix.console != ''
+        if: matrix.console != '' && steps.registries.outputs.build == 'true'
         env:
           CONSOLE: ${{ matrix.console }}
         run: |
@@ -176,6 +194,7 @@ jobs:
           pnpm --filter "${CONSOLE}..." build
 
       - name: Set up JDK 21
+        if: steps.registries.outputs.build == 'true'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           java-version: '21'
@@ -185,16 +204,19 @@ jobs:
       # would run in this build and reach the jars the image is built from.
       # Read-only only stops this job from saving.
       - name: Set up Gradle
+        if: steps.registries.outputs.build == 'true'
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-disabled: true
 
       - name: Build Dist
+        if: steps.registries.outputs.build == 'true'
         env:
           PROJECT: ${{ matrix.project }}
         run: ./gradlew ":${PROJECT}:installDist"
 
       - name: Set up QEMU
+        if: steps.registries.outputs.build == 'true'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         # Its default caches the binfmt image in the Actions cache (restored in 10.0.0-rc.1's run) and loads it, as
         # root, when a pull fails: an entry planted in the tag's or main's scope would run beside the credentials.
@@ -267,6 +289,7 @@ jobs:
       # ends the step, not the job.
       - name: Build and push to GHCR
         id: build
+        if: steps.registries.outputs.build == 'true'
         timeout-minutes: 30
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -282,6 +305,28 @@ jobs:
           tags: ${{ steps.tags.outputs.ghcr }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      # A run that finds the version on GHCR built nothing: GHCR's floating
+      # tags (the plan's) are pointed at the digest already there. Its version
+      # tag is pointed at that very digest, which changes nothing.
+      - name: Tag on GHCR
+        if: steps.registries.outputs.build == 'false'
+        timeout-minutes: 10
+        env:
+          SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.registries.outputs.source }}
+          TAGS: ${{ steps.tags.outputs.ghcr }}
+        run: |
+          args=()
+          while read -r tag; do args+=(--tag "$tag"); done <<<"$TAGS"
+          for attempt in 1 2 3; do
+            if timeout --kill-after=5s 3m docker buildx imagetools create "${args[@]}" "$SOURCE"; then
+              exit 0
+            fi
+            echo "::warning::Tagging $SOURCE on GHCR failed (attempt $attempt of 3)"
+            [ "$attempt" = 3 ] || sleep 10
+          done
+          echo "::error::GHCR did not take the tags of $SOURCE in 3 attempts"
+          exit 1
+
       # A copy of GHCR's index, its blobs read from GHCR. Each attempt is
       # bounded so that three fit in the step (10.0.0-beta.7's push to Aliyun
       # hung until the job's limit); the three pushes of a release took under
@@ -289,7 +334,7 @@ jobs:
       - name: Copy to Docker Hub
         timeout-minutes: 10
         env:
-          SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.build.outputs.digest || steps.registries.outputs.source }}
           TAGS: ${{ steps.tags.outputs.dockerhub }}
         run: |
           args=()
@@ -307,7 +352,7 @@ jobs:
       - name: Copy to Aliyun
         timeout-minutes: 10
         env:
-          SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          SOURCE: ghcr.io/ahoo-wang/${{ matrix.image }}@${{ steps.build.outputs.digest || steps.registries.outputs.source }}
           TAGS: ${{ steps.tags.outputs.aliyun }}
         run: |
           args=()

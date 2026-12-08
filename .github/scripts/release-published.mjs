@@ -371,6 +371,7 @@ export async function checkImages(plan, reader) {
 export async function checkChart(version, reader) {
   const lines = [];
   const problems = [];
+  const digests = new Map();
   for (const registry of CHART_REGISTRIES) {
     const repository = `${registry.namespace}/${CHART}`;
     const where = at(registry, repository);
@@ -388,6 +389,7 @@ export async function checkChart(version, reader) {
       );
       continue;
     }
+    digests.set(registry.name, read.digest);
     const chart = await reader.blob(registry.host, repository, config.digest);
     if (chart.status !== 200) {
       problems.push(
@@ -409,6 +411,11 @@ export async function checkChart(version, reader) {
           `${where}: the Chart.yaml of ${CHART} ${version} has ${key} ${value ?? '(none)'}, not ${expected}`,
         );
   }
+  // Docker Hub holds a carbon copy of GHCR's manifest: one digest on both.
+  if (new Set(digests.values()).size > 1)
+    problems.push(
+      `${CHART}:${version} differs between the registries: ${[...digests].map(([name, digest]) => `${name} ${digest}`).join(', ')}`,
+    );
   return { lines, problems };
 }
 
