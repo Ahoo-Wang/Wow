@@ -15,6 +15,7 @@ package me.ahoo.wow.test
 
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.aggregate
@@ -44,9 +45,13 @@ class ExpectAccessTest {
         access(AccessAttribute.multiple("sharedWith", String::class.java)) { it.sharedWith }
     }
 
+    private val open = accessPolicy<Document> {
+        readWrite { allowAll() }
+    }
+
     @Test
     fun `the access attributes after the committed events are checked, several values in any order`() =
-        aggregateSpec(model) {
+        aggregateSpec(model, policy = open) {
             whenCommand(Create("sales")) { expectAccess(access("sales")) }
             whenCommand(Share("bob")) { expectAccess(access("sales", listOf("bob"))) }
             whenCommand(Share("carol")) {
@@ -60,11 +65,12 @@ class ExpectAccessTest {
         mapOf("department" to department, "sharedWith" to sharedWith)
 
     @Test
-    fun `after a command that committed nothing, the attributes are those the aggregate has`() = aggregateSpec(model) {
-        given(Created("sales"), Shared("bob"))
-        whenCommand(Share("bob")) {
-            expectUnchanged()
-            expectAccess(mapOf("department" to "sales", "sharedWith" to setOf("bob")))
+    fun `after a command that committed nothing, the attributes are those the aggregate has`() =
+        aggregateSpec(model, policy = open) {
+            given(Created("sales"), Shared("bob"))
+            whenCommand(Share("bob")) {
+                expectUnchanged()
+                expectAccess(mapOf("department" to "sales", "sharedWith" to setOf("bob")))
+            }
         }
-    }
 }
