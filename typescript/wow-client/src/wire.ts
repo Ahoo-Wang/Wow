@@ -363,8 +363,8 @@ export interface CommitView<
 }
 
 /**
- * What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate
- * and its commits in version order.
+ * What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate,
+ * its commits in version order, and the next page's `from` version.
  */
 export interface StateTrace<
   S = unknown,
@@ -373,6 +373,11 @@ export interface StateTrace<
 > {
   readonly ref: AggregateRef;
   readonly commits: readonly CommitView<S, E, A>[];
+  /**
+   * The next page's `from` version, or `null` at the end of the trace (the
+   * aggregate's head, or `to` when earlier).
+   */
+  readonly next: number | null;
 }
 
 /**

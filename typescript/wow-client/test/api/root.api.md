@@ -1993,6 +1993,7 @@ export type StateReadResult<S, A = AccessValues> = {
 export interface StateTrace<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> {
     // (undocumented)
     readonly commits: readonly CommitView<S, E, A>[];
+    readonly next: number | null;
     // (undocumented)
     readonly ref: AggregateRef;
 }

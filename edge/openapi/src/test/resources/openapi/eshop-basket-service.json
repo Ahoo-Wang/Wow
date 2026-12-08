@@ -2221,7 +2221,7 @@
       "get" : {
         "tags" : [ "eshop-basket.basket" ],
         "summary" : "The aggregate's commits",
-        "description" : "The commits from `from` to `to`, at most `limit`, each with its events and the state after it; the next page starts after the last commit's version.",
+        "description" : "The commits from `from` to `to`, at most `limit`, each with its events and the state after it; `next` is the next page's `from` version, or null at the end of the trace, and a `from` past the aggregate's head answers an empty page with `next` null.",
         "operationId" : "eshop-basket.basket.state.trace",
         "parameters" : [ {
           "$ref" : "#/components/parameters/readId"
@@ -2392,7 +2392,7 @@
       "get" : {
         "tags" : [ "eshop-basket.basket" ],
         "summary" : "The aggregate's commits",
-        "description" : "The commits from `from` to `to`, at most `limit`, each with its events and the state after it; the next page starts after the last commit's version. The path names no aggregate id: it reads the caller's own aggregate, whose id is the owner the caller reads as; an unauthenticated caller is 401 `wow.auth.unauthenticated`, and one with no owner is 400 `wow.query.malformed`: it names the id.",
+        "description" : "The commits from `from` to `to`, at most `limit`, each with its events and the state after it; `next` is the next page's `from` version, or null at the end of the trace, and a `from` past the aggregate's head answers an empty page with `next` null. The path names no aggregate id: it reads the caller's own aggregate, whose id is the owner the caller reads as; an unauthenticated caller is 401 `wow.auth.unauthenticated`, and one with no owner is 400 `wow.query.malformed`: it names the id.",
         "operationId" : "eshop-basket.basket.state.trace.withoutId",
         "parameters" : [ {
           "$ref" : "#/components/parameters/from"
@@ -3192,9 +3192,15 @@
             "items" : {
               "$ref" : "#/components/schemas/wow.CommitView"
             }
+          },
+          "next" : {
+            "type" : [ "integer", "null" ],
+            "format" : "int32",
+            "minimum" : 1,
+            "description" : "The next page's `from` version, or null at the end of the trace."
           }
         },
-        "required" : [ "ref", "commits" ]
+        "required" : [ "ref", "commits", "next" ]
       },
       "wow.CommitView" : {
         "type" : "object",

@@ -98,7 +98,7 @@ Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the fir
 | `StateManifest` | interface | An aggregate's state: its schema and the fingerprint of its shape. | — |
 | `StateReadOptions` | type | Which state a read asks for, one way at most: the latest; the committed state at a `version`; the committed state as of a time, `at`; or the latest at `minVersion` or later. | — |
 | `StateReadResult` | type | A state read: the snapshot and its entity tag, or `notModified` when the state held is current, with its tag and the version the tag names. | — |
-| `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate and its commits in version order. | — |
+| `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate, its commits in version order, and the next page's `from` version. | — |
 | `StateTraceOptions` | interface | Which commits a trace reads. | — |
 | `StreamAccess` | type | The `access` of an event stream: the aggregate's current owner and space beside its declared access attributes `A`. | — |
 | `StreamOptions` | interface | How a list is streamed: the request's options, and how it resumes. | — |
