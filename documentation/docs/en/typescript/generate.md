@@ -253,6 +253,30 @@ Then compile: a command whose body changed, a removed field or a renamed aggrega
 
 Keep the generator on the same version as the `wow-client` the generated code compiles against, which is the version of the services it calls.
 
+### Packaging generated clients as a library
+
+When you publish the generated clients as a shared npm package consumed by several frontend apps, declare `@ahoo-wang/wow-client` (along with the Fetcher peers it imports) in `peerDependencies` rather than `dependencies`, and use a minor-compatible range instead of an exact version:
+
+- **During pre-releases:** `>=10.0.0-rc.1 <10.1.0` — accepts subsequent release candidates, `10.0.0`, and `10.0.x` patches without crossing into `10.1.0`.
+- **After 10.0.0 GA:** `~10.0.0` — accepts `10.0.x` patch releases within the same minor line. Avoid a caret range (`^10.0.0`), because Wow's TypeScript packages only guarantee compatibility across patches of the same minor ([Version ranges](./compatibility#version-ranges)).
+- **In `devDependencies` only:** pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` so regeneration, type-checking and packaging remain reproducible in CI.
+
+```json
+{
+  "peerDependencies": {
+    "@ahoo-wang/fetcher": "^5.1.5 || ^6.0.0 || ^8.0.0-rc.1",
+    "@ahoo-wang/fetcher-eventstream": "^5.1.5 || ^6.0.0 || ^8.0.0-rc.1",
+    "@ahoo-wang/wow-client": "~10.0.0"
+  },
+  "devDependencies": {
+    "@ahoo-wang/wow-client": "10.0.0",
+    "@ahoo-wang/wow-generator": "10.0.0"
+  }
+}
+```
+
+Pinning an exact version in `peerDependencies` forces every consuming frontend app to see unmet peer dependency warnings whenever it upgrades `@ahoo-wang/wow-client` to a newer pre-release or patch before the client package is republished. Using a minor-compatible peer range avoids those warnings while still protecting apps from breaking minor upgrades.
+
 ## From any OpenAPI document
 
 The generator also writes TypeScript models and Fetcher decorator clients from an OpenAPI 3 document that does not come from Wow, a third-party API's, say; [Generate a Client from Any OpenAPI Document](./openapi-client) walks through it. A Wow service's own OpenAPI document ([OpenAPI](../guide/openapi)) is for other tools: generate its TypeScript clients from the Manifest.
