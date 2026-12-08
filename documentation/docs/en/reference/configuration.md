@@ -733,7 +733,7 @@ When a partition pauses on a systemic failure, such as a database that is down, 
 | `wow.subscription.systemic.failing-aggregates` | `Integer` | `3` | How many different aggregates failing within `window` pause the partition; 0 turns that off. |
 | `wow.subscription.systemic.initial-backoff` | `Duration` | `PT1S` | The wait before the first probe of a paused partition; it doubles at each next one. |
 | `wow.subscription.systemic.max-backoff` | `Duration` | `PT30S` | The longest wait between two probes of a paused partition. |
-| `wow.subscription.systemic.max-inferred-pause` | `Duration` | `PT1M` | How long a pause `failing-aggregates` took lasts at most with no handling succeeding: past it, each failure is charged to its aggregate, which parks once its budget is spent, until a handling succeeds. A failure classified systemic pauses without a bound. |
+| `wow.subscription.systemic.max-inferred-pause` | `Duration` | `PT1M` | How long a paused partition waits with no handling succeeding and no failure classified systemic: the next failure past it ends the pause, and each failure is then charged to its aggregate, which parks once its budget is spent, until a handling succeeds. An outage whose probes keep failing systemic stays paused. |
 | `wow.subscription.systemic.window` | `Duration` | `PT10S` | The window in which `failing-aggregates` failures pause the partition. |
 
 ## `wow.subscriptions.[<context>.<name>]`
