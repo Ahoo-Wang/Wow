@@ -15,11 +15,9 @@ package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -82,7 +80,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         ledger.park(ParkedAggregate(parkedId, order("o-1"), 0, 1, "${timer.id}: down", clock.millis()))
     }
 
-    private fun recoveryWhileParking(skip: Boolean): Unit = runBlocking {
+    private fun recoveryWhileParking(skip: Boolean): Unit = runTimerTest {
         // What makes it certain: the operator's call has settled the PARKED timer it read (old) and waits at its
         // resolve until the new timer is PARKED in the store, by the real parking of the partition's owner; then the
         // resolve runs. Only the operator's call is left to write the ledger after that.
@@ -93,7 +91,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         answers["new"] = IllegalStateException("down")
         store.put(timer("new"))
         runner.startPartition(0)
-        eventually { status("new").status == TimerStatus.PARKED }
+        awaitUntil { status("new").status == TimerStatus.PARKED }
         resolving.complete(Unit)
         withTimeout(10.seconds) { operator.await() }.assert().isEqualTo(1)
         store.parked(order("o-1")).map { it.key }.assert().containsExactly("new")
@@ -109,7 +107,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         recoveryWhileParking(skip = true)
 
     private fun retryWhileParking(): Unit =
-        runBlocking {
+        runTimerTest {
             // What makes it certain: the parking recorded its entry and waits at its PARKED write while the
             // operator's retry finds no PARKED timer (it is still FIRING) and resolves the entry; then the PARKED
             // write runs. The parking records the entry again in the same coroutine, after that write.
@@ -123,12 +121,12 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             runner.retry(order("o-1")).assert().isEqualTo(0)
             entry().assert().isNull()
             parkingWrite.complete(Unit)
-            eventually { status("new").status == TimerStatus.PARKED && entry() != null }
+            awaitUntil { status("new").status == TimerStatus.PARKED && entry() != null }
         }
 
     @Test
     fun `a retry that reads again a PARKED timer with no outcome records its entry with an empty reason`(): Unit =
-        runBlocking {
+        runTimerTest {
             // What makes it certain: the retry has settled the PARKED timer it read (old) and waits at its resolve
             // while a PARKED row with no outcome, one this runner did not write, is put in the store; then the resolve
             // runs and the retry reads that row again.
