@@ -341,8 +341,11 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     /** The check that a row is either a whole stream in a partition of the log, or a void ([VOID_PARTITION]). */
     val shape = PostgresIdentifiers.limited("${base}_shape")
 
-    /** The sequence the voids' positions are drawn from: theirs alone, no partition's. */
-    val voids = "\"${PostgresIdentifiers.limited("${base}_voids")}\""
+    /**
+     * The sequence the voids' positions are drawn from: theirs alone, no partition's. Named `wow_void__…` after the
+     * table, a prefix no log table's name can take, whatever its aggregate is called.
+     */
+    val voids = "\"${PostgresIdentifiers.limited(VOID_PREFIX + base.removePrefix(PostgresEventLogTables.PREFIX))}\""
 
     /**
      * The table, and the sequence of its voids. A void ([AggregateLogTable.void]) is a row of the request key alone:
@@ -502,7 +505,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
      * committed would not see it. Parameters: the tenant, the request id.
      */
     val void = "INSERT INTO $log (partition, sequence, tenant_id, request_id) " +
-        "VALUES ($VOID_PARTITION, nextval('$voids'), ?, ?) ON CONFLICT ON CONSTRAINT \"$requestKey\" DO NOTHING RETURNING 1"
+        "VALUES ($VOID_PARTITION, nextval('$voids'), ?, ?) ON CONFLICT (${REQUEST_KEY.joinToString()}) DO NOTHING RETURNING 1"
 
     companion object {
         /** The version key's columns, led by the tenant: one commit an aggregate and version. */
@@ -510,6 +513,9 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
         /** The request key's columns, led by the tenant: one commit a request. */
         val REQUEST_KEY: List<String> = listOf("tenant_id", "request_id")
+
+        /** The prefix of the voids' sequences, beside the log tables' own ([PostgresEventLogTables.PREFIX]). */
+        const val VOID_PREFIX = "wow_void"
 
         /** The partition of a void: no partition of the log, so that no tail, head or append addresses it. */
         const val VOID_PARTITION = -1

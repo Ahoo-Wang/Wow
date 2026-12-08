@@ -203,10 +203,11 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
     }
 
     /**
-     * The voids of requests ([EventLog.voidRequest]), by their key, each with the partition it lies in: held by the
-     * store's request keys beside the streams, and seen by nothing else.
+     * The voids of requests ([EventLog.voidRequest]), by their key, each with the partitions it lies in (a request
+     * keyed within a partition, [Rules.NODE_CLAIMS], may be voided in several): held by the store's request keys beside
+     * the streams, and seen by nothing else.
      */
-    private val voids = HashMap<Triple<AggregateType, String, String>, Int>()
+    private val voids = HashMap<Triple<AggregateType, String, String>, MutableSet<Int>>()
 
     /**
      * What holds the request key of [requestId] for an append of [ref] to [index]: the stream committed for it, a void,
@@ -215,7 +216,7 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
      */
     @Synchronized
     fun requestHeld(ref: AggregateRef, requestId: String, index: Int): RequestLookup? {
-        voids[Triple(ref.type, ref.tenantId, requestId)]?.takeIf { !claimsInNode || it == index }
+        voids[Triple(ref.type, ref.tenantId, requestId)]?.takeIf { !claimsInNode || index in it }
             ?.let { return RequestLookup.Voided }
         return partitions.values.flatMap { it.committed.values }.firstOrNull {
             it.stream.ref.type == ref.type && it.stream.ref.tenantId == ref.tenantId &&
@@ -227,7 +228,7 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
     @Synchronized
     fun void(ref: AggregateRef, requestId: String, index: Int): RequestLookup =
         requestHeld(ref, requestId, index) ?: RequestLookup.Voided.also {
-            voids[Triple(ref.type, ref.tenantId, requestId)] = index
+            voids.getOrPut(Triple(ref.type, ref.tenantId, requestId)) { HashSet() } += index
         }
 
     /** What holds [requestId]'s key in [type] and [tenantId], in any partition: a stream, a void, or null. */

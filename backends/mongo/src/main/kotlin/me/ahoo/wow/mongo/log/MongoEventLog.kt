@@ -454,7 +454,7 @@ class MongoEventLog(
      * request in that partition meets it.
      */
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.mongo {
-        lookups.voidIn(collections.of(ref.type), ref, requestId, AppendDeadline(appendMillis))
+        lookups.voidIn(collections.writable(ref.type), ref, requestId, AppendDeadline(appendMillis))
     }
 
     /** The request key is unique within a partition: a creation's id is claimed ([MongoCreationClaims]). */

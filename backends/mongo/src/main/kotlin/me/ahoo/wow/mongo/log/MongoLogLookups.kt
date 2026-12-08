@@ -72,6 +72,8 @@ internal class MongoLogLookups(private val partitions: Int, private val document
     ): RequestLookup? =
         reads.find(Filters.and(partitions, Filters.eq(TENANT_ID, tenantId), Filters.eq(REQUEST_ID, requestId)))
             .projection(FACTS)
+            // A stream before a void: across partitions, a request keyed in each may hold both (one key apiece).
+            .sort(Sorts.descending(VERSION))
             .first()
             ?.let { found ->
                 if (found.getBoolean(VOID, false)) {
@@ -103,9 +105,11 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         } catch (failure: MongoException) {
             if (!failure.isDuplicateKey()) throw failure
         }
-        return checkNotNull(requestIn(collection, ref, requestId, deadline)) {
-            "The request key of $requestId refused a void of $ref, but nothing holds it."
-        }
+        // What refused it is on the primary, maybe not yet in a majority (an append or a void in flight): read it there.
+        val primary = deadline.of(collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary()))
+        return requestIn(collection, ref, requestId, deadline)
+            ?: findByRequestIdIn(collection, Filters.eq(PARTITION, partitionOf(ref)), ref.tenantId, requestId, primary)
+            ?: throw MongoException("The request key of $requestId refused a void of $ref, and no read found its holder.")
     }
 
     /** [ref]'s current version, which an append that conflicted reads within its bound ([deadline]). */
