@@ -216,6 +216,33 @@ class HostQueryIndexesTest {
     }
 
     @Test
+    fun `a drop judges by what it reads, so a store repaired after a refused build drops before the worker asks again`() {
+        var repaired = false
+        val dropped = mutableListOf<String>()
+        val backend = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ -> error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.") },
+            inspect = { _, _ ->
+                if (repaired) {
+                    report(unplanned = listOf("ix_old").filterNot { it in dropped })
+                } else {
+                    report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+                }
+            },
+            drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+        )
+        lifecycle(backend).apply {
+            start()
+            runBlocking { rounds.single()() }.assert().isTrue()
+            readiness().details["$ACCOUNT"].toString().assert().contains("drop ops_a")
+            // The operator repairs the store; the worker's next round has not run, so its refusal is still kept.
+            repaired = true
+            (drop(ACCOUNT) as QueryIndexDrop.Dropped).names.assert().containsExactly("ix_old")
+            dropped.assert().containsExactly("ix_old")
+        }
+    }
+
+    @Test
     fun `an unplanned index never makes the node not ready, and the drop takes it only once the plan stands`() {
         var stands = false
         val dropped = mutableListOf<String>()

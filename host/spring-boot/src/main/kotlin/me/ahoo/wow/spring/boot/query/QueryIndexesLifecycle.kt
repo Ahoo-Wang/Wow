@@ -185,13 +185,14 @@ class QueryIndexesLifecycle(
 
     /**
      * Drops [type]'s managed indexes its plans (its snapshots' and its log's) no longer name, once every planned one
-     * stands, read again now; null when the host manages no index of [type] under `auto`. The readiness reads what
-     * this call read.
+     * stands, read again now; null when the host manages no index of [type] under `auto`. It judges by what it reads,
+     * not by a refusal the worker keeps: a store repaired since that refusal drops at once, before the worker's next
+     * round. The readiness reads what this call read.
      */
     fun drop(type: AggregateType): QueryIndexDrop? {
         val mine = targets.filter { it.type == type && it.ddl.creates }.takeIf { it.isNotEmpty() } ?: return null
         mine.forEach { it.report = it.inspect() }
-        val unsettled = mine.filterNot { it.settled }
+        val unsettled = mine.filterNot { it.stands }
         if (unsettled.isNotEmpty()) {
             return QueryIndexDrop.Unsettled(
                 unsettled.flatMap { it.report.missing },
@@ -275,10 +276,13 @@ class QueryIndexesLifecycle(
 
         val label: String get() = if (log) "the log of $type" else "$type"
 
-        /** Whether every planned index stands: nothing is left missing, invalid or building, and no build failed. */
+        /** Whether every planned index stands, as last read or built: nothing is left missing, invalid or building. */
+        val stands: Boolean
+            get() = report.building.isEmpty() && (report.missing + report.invalid).all { it in report.created }
+
+        /** Whether every planned index [stands] and no build failed since: what the worker and the readiness read. */
         val settled: Boolean
-            get() = failure == null && report.building.isEmpty() &&
-                (report.missing + report.invalid).all { it in report.created }
+            get() = failure == null && stands
 
         fun manage(): QueryIndexReport =
             if (log) events.manageIndexes(type, plan) else backend.manageIndexes(type, plan)
