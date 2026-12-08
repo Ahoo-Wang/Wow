@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #8430: the TCK's case of a writer held in flight releases it within moments; held past [STALL_GRACE], the held
@@ -59,7 +60,10 @@ class MongoHeldPastGraceTest : MongoLogFixtures() {
                     insert(documents)
                 },
             )
-            val held = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            // Its append's deadline runs through the hold and the round trips after the seal.
+            val options = MongoEventLogOptions(appendTimeout = TAIL_TIMEOUT_MS.milliseconds * 2)
+            val held = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1, options = options)
+                .also { it.createSchema() }
             val reader = createLog(context, 1)
             val delivered = ConcurrentLinkedQueue<LogEntry>()
             val tailing = launch { reader.tail(0).collect { delivered += it } }

@@ -38,6 +38,7 @@ import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 class MongoEventLogTest : EventLogSpec() {
     override fun createLog(context: String, partitions: Int): EventLog = MongoLogFixture.log(partitions, context)
@@ -59,7 +60,10 @@ class MongoEventLogTest : EventLogSpec() {
                 insert(documents)
             },
         )
-        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+        // Its append's deadline runs through the hold: as long as the case may hold it.
+        val options = MongoEventLogOptions(appendTimeout = HELD_APPEND_TIMEOUT)
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions, options = options)
+            .also { it.createSchema() }
     }
 
     /** Its refusal of a type is held by its own suites (`MongoTypeRefusalTest`, `MongoAppendAllRefusedTypeTest`). */
@@ -185,5 +189,8 @@ class MongoEventLogTest : EventLogSpec() {
         const val COMMITS = 5
         const val SETTLE_MS = 100L
         const val QUOTA_EXCEEDED = 12_501
+
+        /** At least the TCK's tail timeout, the longest a case holds a write. */
+        val HELD_APPEND_TIMEOUT = 1.minutes
     }
 }

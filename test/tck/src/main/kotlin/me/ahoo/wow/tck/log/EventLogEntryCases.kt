@@ -359,7 +359,8 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         val log = createLog(partitions = 1)
         (1..10).forEach { log.append(stream("a", it)) }
         val first = withTimeout(tailTimeout) { log.tail(0).take(10).toList() }
-        val resumed = withTimeout(tailTimeout) { log.tail(0, after = 4).take(6).toList() }
+        // After the fourth entry's sequence: a backend may leave sequences unused, so not after 4.
+        val resumed = withTimeout(tailTimeout) { log.tail(0, after = first[3].position.sequence).take(6).toList() }
         resumed.assert().isEqualTo(first.drop(4))
     }
 

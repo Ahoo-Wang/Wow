@@ -90,6 +90,62 @@ class BlockLogTest {
         assertFailsAt(spec(Rules.START_AT_END), "a second tail from the start gives the same")
 
     @Test
+    fun `a holding log that gives its held write up fails the case`() =
+        assertFailsAt(spec(Rules.GIVES_UP_HELD), "which nothing refuses, commits")
+
+    /**
+     * Its hold outlasts the other nodes' appends, which wait for it: whichever of the two bounds ends first, the case
+     * says that the hold kept the others from committing.
+     */
+    @Test
+    fun `a holding log whose hold keeps the other nodes from writing fails the case, saying so`() {
+        val message = assertThrows<AssertionError> {
+            spec(Rules.HOLDS_THE_STORE)
+                .`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
+        }.message.orEmpty()
+        listOf("the hold lasted until the others committed", "a holding log must not hold up")
+            .any { message.contains(it) }.assert().describedAs(message).isTrue()
+    }
+
+    @Test
+    fun `a node that numbers an aggregate's next version from its own lower block fails the case of version order`() {
+        assertThrows<AssertionError> {
+            spec(Rules.SKIPPING_TAIL)
+                .`an aggregate's next version, appended by another node, lies after its last and a tail gives them in order`()
+        }.message.assert().contains("appended by another node, lies after")
+    }
+
+    @Test
+    fun `a log that keeps the contract passes the case of version order across nodes`() =
+        spec(Rules.CORRECT)
+            .`an aggregate's next version, appended by another node, lies after its last and a tail gives them in order`()
+
+    @Test
+    fun `a request key a node holds with its own lock fails the case of one request across nodes`() {
+        assertThrows<AssertionError> {
+            spec(Rules.NODE_KEYS)
+                .`concurrent appends of one request to several aggregates of a partition commit once, the others are duplicates`()
+        }
+    }
+
+    @Test
+    fun `a log whose request key is the store's passes the case of one request across nodes`() =
+        spec(Rules.CORRECT)
+            .`concurrent appends of one request to several aggregates of a partition commit once, the others are duplicates`()
+
+    @Test
+    fun `creation claims kept in a node's memory fail the case of a creation's attempts on two nodes`() {
+        assertThrows<AssertionError> {
+            spec(Rules.NODE_CLAIMS)
+                .`the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim`()
+        }
+    }
+
+    @Test
+    fun `a tail resumes after an entry's sequence where sequences are left unused`() =
+        spec(Rules.CORRECT).`tail resumes after a position with the same entries`()
+
+    @Test
     fun `a log whose keys are each node's own fails the concurrent appends of one version and of one request`() {
         val spec = spec(Rules.NODE_KEYS)
         assertThrows<AssertionError> { spec.`concurrent appends to one version let exactly one win`() }

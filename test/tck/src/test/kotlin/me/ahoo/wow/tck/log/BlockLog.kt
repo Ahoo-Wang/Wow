@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import java.util.TreeMap
 import java.util.TreeSet
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The store of a fake log that gives its sequences out ahead of its writes, as MongoDB's does: each node takes a block
@@ -71,6 +72,18 @@ internal class BlockStore(private val rules: Rules) {
 
         /** As [CORRECT], but a tail from the start (no position) starts at the frontier, as one from the end would. */
         START_AT_END,
+
+        /** As [CORRECT], but a node held while it writes gives the write up, writing nothing, once it is let go. */
+        GIVES_UP_HELD,
+
+        /** As [CORRECT], but a node is held while it holds the store, so no other node writes until it is let go. */
+        HOLDS_THE_STORE,
+
+        /**
+         * As [CORRECT], but a request is unique within a partition only, and each node keeps its creation claims in
+         * its own memory: two nodes' attempts of one creation, drawn in two partitions, both commit.
+         */
+        NODE_CLAIMS,
 
         /**
          * As [CORRECT], but a stream's version and request are checked against the store and then written, two steps
@@ -119,6 +132,15 @@ internal class BlockStore(private val rules: Rules) {
     /** Whether a group takes its sequences in reverse ([Rules.REVERSED_GROUP]). */
     val reversesGroups: Boolean get() = rules == Rules.REVERSED_GROUP
 
+    /** Whether a held write is given up ([Rules.GIVES_UP_HELD]). */
+    val givesUpHeld: Boolean get() = rules == Rules.GIVES_UP_HELD
+
+    /** Whether a node is held while it holds the store ([Rules.HOLDS_THE_STORE]). */
+    val holdsTheStore: Boolean get() = rules == Rules.HOLDS_THE_STORE
+
+    /** Whether a node keeps its creation claims in its own memory ([Rules.NODE_CLAIMS]). */
+    val claimsInNode: Boolean get() = rules == Rules.NODE_CLAIMS
+
     /** Whether a tail from the start starts at the frontier ([Rules.START_AT_END]). */
     val startsAtEnd: Boolean get() = rules == Rules.START_AT_END
 
@@ -136,7 +158,7 @@ internal class BlockStore(private val rules: Rules) {
     ): AppendOutcome {
         val partition = partition(index)
         partition.inFlight -= sequence
-        val outcome = refusal ?: if (keyed) refusal(stream) else null
+        val outcome = refusal ?: if (keyed) refusal(stream, index) else null
         if (outcome != null) return outcome
         val position = LogPosition(index, sequence)
         partition.committed[sequence] = LogEntry.of(position, stream, transport)
@@ -146,11 +168,11 @@ internal class BlockStore(private val rules: Rules) {
 
     /** What the store's keys answer [stream]: a duplicate of its request, a conflict of its version, or null. */
     @Synchronized
-    fun refusal(stream: EventStreamRecord): AppendOutcome? {
+    fun refusal(stream: EventStreamRecord, index: Int): AppendOutcome? {
         val entries = partitions.values.flatMap { it.committed.values }
         entries.firstOrNull {
             it.stream.ref.type == stream.ref.type && it.stream.ref.tenantId == stream.ref.tenantId &&
-                it.stream.requestId == stream.requestId
+                it.stream.requestId == stream.requestId && (!claimsInNode || it.position.partition == index)
         }?.let { return AppendOutcome.AlreadyCommitted.of(it.stream) }
         val current = entries.filter { it.stream.ref == stream.ref }.maxOfOrNull { it.stream.version } ?: 0
         return if (stream.version != current + 1) AppendOutcome.Conflict.of(current) else null
@@ -202,15 +224,19 @@ internal class BlockLog(
     private val store: BlockStore,
     private val node: Int,
     override val partitions: Int,
-    private val hold: () -> Unit = {},
+    private val hold: (() -> Unit)? = null,
 ) : EventLog {
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         val partition = Partitioner.partitionOf(stream.ref, partitions)
         val sequence = store.take(node, partition)
-        hold()
+        if (store.holdsTheStore) synchronized(store) { hold?.invoke() } else hold?.invoke()
+        if (hold != null && store.givesUpHeld) {
+            val givenUp = AppendOutcome.Unknown.of(IllegalStateException("The held write was given up."))
+            return store.commit(partition, sequence, stream, transport, givenUp)
+        }
         if (store.keyed) return store.commit(partition, sequence, stream, transport)
         return own.withLock {
-            val refusal = store.refusal(stream)
+            val refusal = store.refusal(stream, partition)
             // The check and the write apart: another node's append of the same version may check in between.
             yield()
             store.commit(partition, sequence, stream, transport, refusal)
@@ -252,7 +278,10 @@ internal class BlockLog(
         tenantId: String,
         requestId: String,
         claim: CreationClaim,
-    ): CreationClaim = claim
+    ): CreationClaim = if (store.claimsInNode) claims.getOrPut(Triple(type, tenantId, requestId)) { claim } else claim
+
+    /** This node's creation claims, where it keeps them ([BlockStore.Rules.NODE_CLAIMS]). */
+    private val claims = ConcurrentHashMap<Triple<AggregateType, String, String>, CreationClaim>()
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
         var cursor = after ?: if (store.startsAtEnd) store.frontier(partition) else 0L

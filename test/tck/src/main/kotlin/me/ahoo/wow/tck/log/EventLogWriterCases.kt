@@ -39,6 +39,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
 
 /** Streams appended, each with its outcome. */
 private typealias Appended = List<Pair<EventStreamRecord, AppendOutcome>>
@@ -66,34 +67,32 @@ abstract class EventLogWriterCases internal constructor() : EventLogBatchCases()
                 opensOneStorePerContext,
                 "opensOneStorePerContext is false: this backend's logs are stores of their own.",
             )
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val armed = AtomicBoolean(true)
-            val probe = holdingLog(context, 1) {
-                if (armed.compareAndSet(true, false)) {
-                    entered.countDown()
-                    release.await(tailTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                }
-            }
+            val hold = Hold(tailTimeout)
+            val probe = holdingLog(context, 1, hold::enter)
             Assumptions.assumeTrue(probe != null, "holdingLog is null: this backend cannot hold a write of its own.")
             val held = checkNotNull(probe)
             val (reader, grouping) = createLog(context, 1) to createLog(context, 1)
-            val delivered = ConcurrentLinkedQueue<LogEntry>()
-            val tailing = launch { reader.tail(0).collect { delivered += it } }
+            val (delivered, racing) = ConcurrentLinkedQueue<LogEntry>() to ConcurrentLinkedQueue<LogEntry>()
+            val tails = mutableListOf(launch { reader.tail(0).collect { delivered += it } })
             try {
                 val heldStream = stream("held", 1)
                 val holding = async(Dispatchers.IO) { held.append(heldStream) }
-                withContext(Dispatchers.IO) { entered.await(tailTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
-                    .assert().describedAs("the held node's write reached its hold within $tailTimeout").isTrue()
+                hold.awaitEntered()
                 // While it is held, the two other nodes commit, the second its aggregate's streams in one group.
                 val (b, c) = stream("b", 1).ref to stream("c", 1, aggregate = other).ref
-                val early = bounded("the other nodes' appends while one is held") {
+                val early = bounded(
+                    "the other nodes' appends while one is held, which a holding log must not hold up"
+                ) {
                     appendAtOnce(reader.oneByOne(b, 1..HELD_RUN), grouping.grouped(c, 1..HELD_RUN))
                 }
+                hold.assertNotOutlasted()
                 val frontier = reader.frontier(0)
                 val head = reader.head(0) ?: 0L
                 (frontier <= head).assert().describedAs("the frontier $frontier is at most the head $head").isTrue()
-                release.countDown()
+                // A tail started now reads at once, while the write is held: one that passes an open sequence does.
+                tails += launch { grouping.tail(0).collect { racing += it } }
+                withTimeoutOrNull(HOLD_WINDOW) { while (racing.isEmpty()) delay(TAIL_POLL) }
+                hold.release()
                 val late = bounded("the appends after the held write was released") {
                     appendAtOnce(
                         held.oneByOne(stream("a", 1).ref, 1..HELD_RUN),
@@ -103,15 +102,39 @@ abstract class EventLogWriterCases internal constructor() : EventLogBatchCases()
                 }
                 val committed = assertCommitted(reader, early, late, frontier)
                 assertTailGave(delivered, committed, again = grouping)
+                assertTailGave(racing, committed, again = grouping)
             } finally {
-                release.countDown()
-                tailing.cancel()
+                hold.release()
+                tails.forEach { it.cancel() }
             }
         }
 
     /**
-     * Asserts that each commit of [early] and [late] lies where its outcome names, and each of [late] past [frontier],
-     * read before they were appended; gives the positions of every stream that committed, in sequence order.
+     * Another node's version of an aggregate lies after the one before it, whichever node appended that: a node that
+     * takes its sequences ahead does not number an aggregate's next stream from a block below its last one.
+     */
+    @Test
+    fun `an aggregate's next version, appended by another node, lies after its last and a tail gives them in order`(): Unit =
+        runBlocking {
+            Assumptions.assumeTrue(
+                opensOneStorePerContext,
+                "opensOneStorePerContext is false: this backend's logs are stores of their own.",
+            )
+            val (low, high) = createLog(context, 1) to createLog(context, 1)
+            // The first node appends first, so where a log gives each node a block, its block lies below the second's.
+            low.append(stream("y", 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val first = (high.append(stream("x", 1)) as AppendOutcome.Committed).position
+            val second = (low.append(stream("x", 2)) as AppendOutcome.Committed).position
+            (second.sequence > first.sequence).assert()
+                .describedAs("x 2 at ${second.sequence}, appended by another node, lies after x 1 at ${first.sequence}")
+                .isTrue()
+            val entries = bounded("a tail's three entries") { low.tail(0).take(3).toList() }
+            entries.filter { it.stream.ref.id == "x" }.map { it.stream.version }.assert().containsExactly(1, 2)
+        }
+
+    /**
+     * Asserts that every stream of [early] and [late] committed where its outcome names, and each of [late] past
+     * [frontier], read before they were appended; gives their positions in sequence order.
      */
     private suspend fun assertCommitted(
         reader: EventLog,
@@ -119,28 +142,30 @@ abstract class EventLogWriterCases internal constructor() : EventLogBatchCases()
         late: Appended,
         frontier: Long
     ): List<LogPosition> {
-        (early + late).forEach { (stream, outcome) ->
-            if (outcome is AppendOutcome.Committed) {
-                reader.positionOf(stream.ref, stream.version).assert()
-                    .describedAs("the position the outcome of ${stream.ref.id} ${stream.version} names")
-                    .isEqualTo(outcome.position)
+        val positions = (early + late).map { (stream, outcome) ->
+            outcome.assert().describedAs("${stream.ref.id} ${stream.version}, which nothing refuses, commits")
+                .isInstanceOf(AppendOutcome.Committed::class.java)
+            reader.positionOf(stream.ref, stream.version).also {
+                it.assert().describedAs("the position the outcome of ${stream.ref.id} ${stream.version} names")
+                    .isEqualTo((outcome as AppendOutcome.Committed).position)
             }
         }
-        late.mapNotNull { (stream, _) -> reader.positionOf(stream.ref, stream.version) }.forEach { position ->
-            (position.sequence > frontier).assert()
+        positions.takeLast(late.size).forEach { position ->
+            (checkNotNull(position).sequence > frontier).assert()
                 .describedAs("${position.sequence}, committed after the frontier $frontier was read, lies past it")
                 .isTrue()
         }
-        return (early + late).mapNotNull { (stream, _) -> reader.positionOf(stream.ref, stream.version) }
-            .sortedBy { it.sequence }
+        return positions.filterNotNull().sortedBy { it.sequence }
     }
 
     /**
-     * Asserts that a tail gave [delivered], once it had as many as [committed]: every commit once, in sequence order,
-     * each aggregate's in version order, and what a tail of [again] from the start gives.
+     * Asserts what a tail gave [delivered]: once it had as many as [committed] and a tail of [again] from the start read
+     * as many, every commit once, in sequence order (read after the second tail, so that one given again since shows),
+     * each aggregate's in version order, and the same entries as the tail of [again].
      */
     private suspend fun assertTailGave(delivered: Collection<LogEntry>, committed: List<LogPosition>, again: EventLog) {
         withTimeoutOrNull(tailTimeout) { while (delivered.size < committed.size) delay(TAIL_POLL) }
+        val fromStart = withTimeoutOrNull(tailTimeout) { again.tail(0).take(committed.size).toList() }
         val entries = delivered.toList()
         entries.map { it.position }.assert().describedAs("the tail gives every commit once, in sequence order")
             .isEqualTo(committed)
@@ -148,10 +173,8 @@ abstract class EventLogWriterCases internal constructor() : EventLogBatchCases()
             ofOne.map { it.stream.version }.assert().describedAs("${ref.id}'s versions come in version order")
                 .isEqualTo(ofOne.map { it.stream.version }.sorted())
         }
-        val again = withTimeoutOrNull(tailTimeout) { again.tail(0).take(entries.size).toList() }
-        again.assert().describedAs(
-            "a second tail from the start gives the same ${entries.size} entries within $tailTimeout"
-        )
+        fromStart.assert()
+            .describedAs("a second tail from the start gives the same ${entries.size} entries within $tailTimeout")
             .isEqualTo(entries)
     }
 
@@ -175,4 +198,34 @@ abstract class EventLogWriterCases internal constructor() : EventLogBatchCases()
         { versions.map { stream(ref, it) }.let { streams -> streams.zip(appendAll(streams.map { Append.of(it) })) } }
 
     private fun stream(ref: AggregateRef, version: Int) = stream(ref.id, version, aggregate = ref.type)
+}
+
+/**
+ * The hold a case hands [EventLogFixtures.holdingLog]: the first write that calls [enter] waits there until [release],
+ * at most [bound]; every later write passes.
+ */
+private class Hold(private val bound: Duration) {
+    private val armed = AtomicBoolean(true)
+    private val entered = CountDownLatch(1)
+    private val released = CountDownLatch(1)
+    private val outlasted = AtomicBoolean(false)
+
+    fun enter() {
+        if (!armed.compareAndSet(true, false)) return
+        entered.countDown()
+        if (!released.await(bound.inWholeMilliseconds, TimeUnit.MILLISECONDS)) outlasted.set(true)
+    }
+
+    suspend fun awaitEntered() {
+        withContext(Dispatchers.IO) { entered.await(bound.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+            .assert().describedAs("the held node's write reached its hold within $bound").isTrue()
+    }
+
+    fun assertNotOutlasted() {
+        outlasted.get().assert()
+            .describedAs("the hold lasted until the others committed: its writes do not hold up the other nodes' logs")
+            .isFalse()
+    }
+
+    fun release() = released.countDown()
 }

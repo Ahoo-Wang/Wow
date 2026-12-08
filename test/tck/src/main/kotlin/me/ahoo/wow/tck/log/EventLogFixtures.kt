@@ -97,14 +97,16 @@ abstract class EventLogFixtures internal constructor() {
     /**
      * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose store fails once,
      * transiently, at the first read a call of `appendAll` makes after it wrote: the lookup of a stream the write
-     * refused. Null for a backend whose `appendAll` reads nothing after it writes, which skips the case.
+     * refused. Null for a backend whose `appendAll` reads nothing after it writes, or that holds the case in a suite of
+     * its own, which skips the case.
      */
     protected abstract fun failingReadAfterWrite(context: String, partitions: Int): EventLog?
 
     /**
      * Whether [createLog] called again with one context opens the same log, as another node of the service does: each
      * call another instance, with what a node keeps of its own (a block of sequences, a cache), over one store. False
-     * for a backend whose every log is a store of its own, which skips the cases of two writers.
+     * for a backend whose every log is a store of its own: the cases that need two nodes are then skipped, and those
+     * that spread their writers over the nodes there are ([writers]) run with one.
      */
     protected abstract val opensOneStorePerContext: Boolean
 
@@ -123,7 +125,9 @@ abstract class EventLogFixtures internal constructor() {
      *   for: a tail must not pass it, and a frontier read meanwhile must stay below it.
      *
      * A log that takes its sequence ahead but calls [hold] before it has taken it holds nothing open: the case then
-     * passes and proves nothing of that log. Null where [opensOneStorePerContext] is false (a store per log, or one
+     * passes and proves nothing of that log. [hold] blocks the thread it is called on, so the log writes through a
+     * client or threads of its own, never ones the other nodes' logs write through: the others commit while it holds.
+     * A hold that outlasts the other nodes' appends fails the case, saying so. Null where [opensOneStorePerContext] is false (a store per log, or one
      * per test), or for a backend that cannot reach its writes, which skips the case.
      */
     protected abstract fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog?
@@ -234,6 +238,12 @@ abstract class EventLogFixtures internal constructor() {
 
         /** How often a case looks again at what a tail has given, in milliseconds. */
         internal const val TAIL_POLL = 10L
+
+        /**
+         * How long, in milliseconds, a case gives a tail started while a write is held to read before it releases it:
+         * under MongoDB's grace before it seals a sequence left open (one second).
+         */
+        internal const val HOLD_WINDOW = 300L
         internal const val CONTEXT_SUFFIX = 12
     }
 }

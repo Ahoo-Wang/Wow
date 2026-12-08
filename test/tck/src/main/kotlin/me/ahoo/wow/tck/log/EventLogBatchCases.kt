@@ -124,7 +124,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         val probe = failingReadAfterWrite(context, partitions = 4)
         Assumptions.assumeTrue(
             probe != null,
-            "failingReadAfterWrite is null: this backend's appendAll reads nothing after it writes."
+            "failingReadAfterWrite is null: this backend's appendAll reads nothing after it writes, or a suite of its own holds it."
         )
         val log = checkNotNull(probe)
         val (fresh, taken, after) = idsInPartitionZero(3, 4)
