@@ -154,6 +154,49 @@ number is written as its digits, whatever its size; a fraction, a boolean or a t
 {{- end -}}
 
 {{/*
+"true" when networkPolicy.public.from is still the chart's default placeholder entry (empty gateway namespace with the
+default gateway pod selector); empty otherwise.
+*/}}
+{{- define "wow-service.isDefaultPublicFrom" -}}
+{{- $from := .Values.networkPolicy.public.from -}}
+{{- if and (kindIs "slice" $from) (eq (len $from) 1) -}}
+{{- $entry := index $from 0 -}}
+{{- if and (kindIs "map" $entry) (eq (len $entry) 2) (hasKey $entry "namespaceSelector") (hasKey $entry "podSelector") -}}
+{{- $ns := $entry.namespaceSelector -}}
+{{- $pod := $entry.podSelector -}}
+{{- if and (kindIs "map" $ns) (eq (len $ns) 1) (hasKey $ns "matchLabels") (kindIs "map" $pod) (eq (len $pod) 1) (hasKey $pod "matchLabels") -}}
+{{- $nsLabels := $ns.matchLabels -}}
+{{- $podLabels := $pod.matchLabels -}}
+{{- if and (kindIs "map" $nsLabels) (eq (len $nsLabels) 1) (hasKey $nsLabels "kubernetes.io/metadata.name") (eq (toString (get $nsLabels "kubernetes.io/metadata.name")) "") (kindIs "map" $podLabels) (eq (len $podLabels) 1) (hasKey $podLabels "app.kubernetes.io/component") (eq (toString (get $podLabels "app.kubernetes.io/component")) "gateway") -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The effective networkPolicy.public.from list, as JSON: when networkPolicy.public.from is the chart's default placeholder
+and gatewayNamespace or sameNamespace is set, resolves the default gateway podSelector with that namespace (or none, for
+the release's own namespace); otherwise returns networkPolicy.public.from as given.
+*/}}
+{{- define "wow-service.publicFrom" -}}
+{{- $gwNs := trim (toString (.Values.networkPolicy.public.gatewayNamespace | default "")) -}}
+{{- $sameNs := .Values.networkPolicy.public.sameNamespace | default false -}}
+{{- if include "wow-service.isDefaultPublicFrom" . -}}
+{{- if $sameNs -}}
+{{- toJson (list (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/component" "gateway")))) -}}
+{{- else if $gwNs -}}
+{{- toJson (list (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" $gwNs)) "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/component" "gateway")))) -}}
+{{- else -}}
+{{- toJson .Values.networkPolicy.public.from -}}
+{{- end -}}
+{{- else -}}
+{{- toJson (.Values.networkPolicy.public.from | default list) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 "true" when the entry of networkPolicy.public.from given names one namespace: it has no namespaceSelector (the
 release's own namespace), or its namespaceSelector requires kubernetes.io/metadata.name to be a name it gives, in
 matchLabels or as an In expression with non-empty values; empty otherwise.
@@ -290,22 +333,34 @@ second key of the same name, which a strict YAML reader refuses.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.public.from) -}}
+{{- if .Values.networkPolicy.enabled -}}
+{{- $gwNs := trim (toString (.Values.networkPolicy.public.gatewayNamespace | default "")) -}}
+{{- $sameNs := .Values.networkPolicy.public.sameNamespace | default false -}}
+{{- if and $gwNs $sameNs -}}
+{{- fail "networkPolicy.public.gatewayNamespace and networkPolicy.public.sameNamespace are both set: set gatewayNamespace when the gateway runs in another namespace, or sameNamespace: true when it runs in the release's own namespace" -}}
+{{- end -}}
+{{- if and (or $gwNs $sameNs) (not (include "wow-service.isDefaultPublicFrom" .)) -}}
+{{- if $sameNs -}}
+{{- fail "networkPolicy.public.sameNamespace cannot be combined with a custom networkPolicy.public.from: set sameNamespace: false or remove the custom from" -}}
+{{- else -}}
+{{- fail "networkPolicy.public.gatewayNamespace cannot be combined with a custom networkPolicy.public.from: remove gatewayNamespace or remove the custom from" -}}
+{{- end -}}
+{{- end -}}
+{{- $publicFrom := include "wow-service.publicFrom" . | fromJsonArray -}}
+{{- if not $publicFrom -}}
 {{- fail "networkPolicy.public.from is empty, which would admit every pod to the public port: name the gateway's pods, or disable networkPolicy" -}}
 {{- end -}}
-{{- if and .Values.networkPolicy.enabled (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "metrics") (not .Values.networkPolicy.metrics.from) -}}
+{{- if and (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "metrics") (not .Values.networkPolicy.metrics.from) -}}
 {{- fail "networkPolicy.metrics.from is empty, which would admit every pod to the metrics port: name Prometheus' pods, disable the monitors, or disable networkPolicy" -}}
 {{- end -}}
 {{- /*
 The default from names the gateway's namespace as "", for you to name: a policy that selects the namespace "" admits no
 pod at all, so it is refused whether or not the chart makes the gateway-only statement.
 */ -}}
-{{- if .Values.networkPolicy.enabled -}}
-{{- range $index, $from := .Values.networkPolicy.public.from -}}
+{{- range $index, $from := $publicFrom -}}
 {{- $labels := (($from.namespaceSelector | default dict).matchLabels) | default dict -}}
 {{- if and (hasKey $labels "kubernetes.io/metadata.name") (not (get $labels "kubernetes.io/metadata.name")) -}}
-{{- fail (printf "networkPolicy.public.from[%d] names the gateway's namespace as \"\", which admits no pod: set namespaceSelector.matchLabels.kubernetes.io/metadata.name to the namespace your gateway runs in, or leave the namespaceSelector out for the release's own namespace" $index) -}}
-{{- end -}}
+{{- fail (printf "networkPolicy.public.from[%d] names the gateway's namespace as \"\", which admits no pod: set networkPolicy.public.gatewayNamespace to the namespace your gateway runs in, set networkPolicy.public.sameNamespace: true for the release's own namespace, or configure networkPolicy.public.from" $index) -}}
 {{- end -}}
 {{- end -}}
 {{- /*
@@ -317,13 +372,14 @@ the namespaces some other label selects, lets the owner of each such namespace p
 namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name, in its namespaceSelector's
 matchLabels or as an In expression; an entry without a namespaceSelector selects the pods of the release's own.
 */ -}}
-{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}
-{{- range $index, $from := .Values.networkPolicy.public.from -}}
+{{- if and .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}
+{{- range $index, $from := $publicFrom -}}
 {{- if not (include "wow-service.namesPods" $from) -}}
 {{- fail (printf "networkPolicy.public.from[%d] names no pods by their labels, so it admits every pod it reaches: the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold, and each such pod could claim any identity; name the gateway's pods with a podSelector, or set onlyGateway: false" $index) -}}
 {{- end -}}
 {{- if not (include "wow-service.namesNamespace" $from) -}}
 {{- fail (printf "networkPolicy.public.from[%d] names no namespace, so the owner of any namespace it selects could label a pod as the gateway's: the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; name the gateway's namespace with namespaceSelector.matchLabels.kubernetes.io/metadata.name, leave the namespaceSelector out for the release's own namespace, or set onlyGateway: false" $index) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

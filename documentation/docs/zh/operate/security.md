@@ -364,7 +364,7 @@ spec:
     - Ingress
   ingress:
     - from:
-        {{- toYaml .Values.networkPolicy.public.from | nindent 8 }}
+        {{- include "wow-service.publicFrom" . | fromJsonArray | toYaml | nindent 8 }}
       ports:
         - port: http
           protocol: TCP

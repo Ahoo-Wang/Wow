@@ -198,3 +198,60 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from\\[0\\] names no namespace"
+
+  - it: makes the statement when gatewayNamespace names the gateway's namespace
+    set:
+      networkPolicy.public.gatewayNamespace: gateway
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+
+  - it: makes the statement when sameNamespace opts into the release's own namespace
+    set:
+      networkPolicy.public.sameNamespace: true
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+
+  - it: omits the statement when sameNamespace is true and onlyGateway is off
+    set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.sameNamespace: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: refuses setting both gatewayNamespace and sameNamespace
+    set:
+      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.sameNamespace: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.gatewayNamespace and networkPolicy.public.sameNamespace are both set"
+
+  - it: refuses combining gatewayNamespace with a custom from
+    set:
+      networkPolicy.public.gatewayNamespace: gateway
+      networkPolicy.public.from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: custom-gateway
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.gatewayNamespace cannot be combined with a custom networkPolicy.public.from"
+
+  - it: refuses combining sameNamespace with a custom from
+    set:
+      networkPolicy.public.sameNamespace: true
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.sameNamespace cannot be combined with a custom networkPolicy.public.from"

@@ -277,10 +277,19 @@ networkPolicy:
     # gateway. Set it false when `from` admits anything else; a service in gateway mode then does not start until you
     # state it yourself (where it is true) or change its mode.
     onlyGateway: true
+    # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
+    # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
+    # with a custom `from`.
+    gatewayNamespace: ""
+    # Set true when the gateway runs in the release's own namespace: omits namespaceSelector from the default `from`
+    # entry, admitting app.kubernetes.io/component: gateway pods in the release's namespace alone. Mutually exclusive
+    # with gatewayNamespace and with a custom `from`.
+    sameNamespace: false
     # Who reaches the public port: the gateway's pods, labelled app.kubernetes.io/component: gateway, in the gateway's
-    # namespace, which you name here (the chart does not render while onlyGateway is true and an entry names none). An
-    # entry names its namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave
-    # the namespaceSelector out when the gateway runs in the release's own namespace.
+    # namespace, which you name via gatewayNamespace, sameNamespace: true, or an explicit `from` here (the chart does
+    # not render while the default entry's namespace is empty). An entry names its namespace by
+    # kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name; leave the namespaceSelector out
+    # when the gateway runs in the release's own namespace.
     from:
       - namespaceSelector:
           matchLabels:
@@ -298,21 +307,14 @@ networkPolicy:
         podSelector:
           matchLabels:
             app.kubernetes.io/name: prometheus
-
 ```
 
-- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。要点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。一个条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在它的 `namespaceSelector` 的 `matchLabels` 里，或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。给你的网关 Pod 打上这个标签，或者设置 `networkPolicy.public.from` 去匹配它们；空列表会放行所有 Pod，因此被拒绝。
+- `<name>-public` 只放行网关所在命名空间中、带 `app.kubernetes.io/component: gateway` 标签的网关 Pod 访问 HTTP 端口。要点名这个命名空间：不点名 chart 就不渲染，因为只按 Pod 标签、不限命名空间的规则让每个命名空间的所有者都能给一个 Pod 打上网关的标签，而在网关模式下这条规则是服务唯一的认证。使用默认的网关标签时，设置 `networkPolicy.public.gatewayNamespace` 指明网关的命名空间，或在网关与 release 同命名空间时设置 `networkPolicy.public.sameNamespace: true`，不必重写 `from`；这两个选项彼此互斥，也与自定义的 `from` 互斥。要匹配其他标签或多个条目时，直接设置 `networkPolicy.public.from`：条目用 `kubernetes.io/metadata.name`（Kubernetes 设为命名空间名字的标签）点名命名空间，写在 `namespaceSelector` 的 `matchLabels` 里或写成 `In` 表达式；不带 `namespaceSelector` 的条目放行 release 自己命名空间的 Pod。`onlyGateway` 为真时每个条目都要点名命名空间；为假时任何规则都能渲染，只有默认值里未点名的那条不行，它不放行任何 Pod。空 `from` 列表会放行所有 Pod，因此被拒绝。
 
   ```yaml
   networkPolicy:
     public:
-      from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: gateway
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/component: gateway
+      gatewayNamespace: gateway
   ```
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点、它所属平台的 Pod（`partOf`，它给每个对象打上 `app.kubernetes.io/part-of` 标签）、它调用的对端的 Pod（对端会回送等待信号），以及 `networkPolicy.internal.from`。
 
