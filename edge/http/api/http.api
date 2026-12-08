@@ -8,6 +8,7 @@ public final class me/ahoo/wow/http/WowHttpOptions {
 	public final fun getPlatformRoles ()Lme/ahoo/wow/api/caller/PlatformRoles;
 	public final fun getRequestFacts ()Ljava/util/Set;
 	public final fun getRequestIdHeaders ()Ljava/util/List;
+	public final fun getSpaceHeader ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

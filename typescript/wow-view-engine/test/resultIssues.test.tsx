@@ -87,7 +87,9 @@ function noAggregate(): ViewSource {
 function grouped(count: number): ViewSource {
   return testSource({
     aggregate: vi.fn((query: { limit?: number }) =>
-      Promise.resolve(warehouses(count).slice(0, query.limit ?? count)),
+      Promise.resolve({
+        rows: warehouses(count).slice(0, query.limit ?? count),
+      }),
     ),
   });
 }
@@ -302,7 +304,7 @@ describe('the findings a result carries', () => {
     const source = testSource({
       aggregate: vi.fn(() =>
         (call += 1) === 1
-          ? Promise.resolve(warehouses(2))
+          ? Promise.resolve({ rows: warehouses(2) })
           : Promise.reject(new Error('offline')),
       ),
     });

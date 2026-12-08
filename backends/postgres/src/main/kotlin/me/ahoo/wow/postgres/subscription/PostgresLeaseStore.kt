@@ -441,11 +441,10 @@ class PostgresLeaseStore(
                 address text NOT NULL,
                 expires_at bigint NOT NULL,
                 groups text[] NOT NULL DEFAULT '{}',
+                wow_version text,
                 PRIMARY KEY (service, node)
             )
             """.trimIndent(),
-            // The node's version of Wow: a column added within the format, as every later one is (PostgresKeys).
-            "ALTER TABLE $MEMBERS_TABLE ADD COLUMN IF NOT EXISTS wow_version text",
         )
 
         /**

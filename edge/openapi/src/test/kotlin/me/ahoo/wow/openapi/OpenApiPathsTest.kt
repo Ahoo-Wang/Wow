@@ -224,6 +224,14 @@ class OpenApiPathsTest {
         (document["tags"] as List<Map<String, Any?>>).map { it["name"] }.assert().contains("shop.schedule")
         OpenApiChecks.validate(document, "wow.schedule.EnableJob", """{"job":"report","rule":{"misfire":"catch-up"}}""")
             .assert().isEmpty()
+        // No public schema exposes partition layout (#8556).
+        @Suppress("UNCHECKED_CAST")
+        val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
+        schemas.forEach { (name, schema) ->
+            @Suppress("UNCHECKED_CAST")
+            val properties = schema["properties"] as? Map<String, Any?> ?: return@forEach
+            properties.keys.assert().describedAs("schema $name").doesNotContain("partition")
+        }
         // A job that is not one is a job command's alone (#7317): its 400 is its own, every other status a command's.
         responses(enable).forEach { (status, response) ->
             val name = if (status == "400") "wow.job-command.400" else "wow.command.$status"
@@ -355,7 +363,7 @@ class OpenApiPathsTest {
         snapshot["operationId"].assert().isEqualTo("shop.cart.snapshot.query")
         snapshot["description"].toString().assert().contains("`aggregate`")
         @Suppress("UNCHECKED_CAST")
-        val kinds = ((schema(responses(snapshot)["200"]) as Map<String, Any?>)["anyOf"] as List<Any?>)
+        val kinds = ((schema(responses(snapshot)["200"]) as Map<String, Any?>)["anyOf"] as List<Map<String, Any?>>)
         kinds.assert().hasSize(6)
         kinds[3].assert().isEqualTo(
             mapOf(
@@ -380,7 +388,7 @@ class OpenApiPathsTest {
         (document.components("parameters")["Last-Event-ID"] as Map<*, *>)["in"].assert().isEqualTo("header")
         val events = operation("post", "/shop/order/events/query")
         // Every model aggregates on the unified engine (decision D235).
-        events["description"].toString().assert().contains("`aggregate` (an array of groups)")
+        events["description"].toString().assert().contains("`aggregate` (`{\"rows\"}`)")
         @Suppress("UNCHECKED_CAST")
         ((schema(responses(events)["200"]) as Map<String, Any?>)["anyOf"] as List<Any?>).assert().hasSize(6)
         paths().containsKey("/shop/cart/custom/query").assert().isFalse()
@@ -389,6 +397,55 @@ class OpenApiPathsTest {
             .containsExactly(
                 "200", "400", "401", "403", "404", "406", "408", "413", "414", "415", "429", "431", "500", "503", "504",
             )
+    }
+
+    @Test
+    fun `every query kind and dataset listing should answer a named object schema`() {
+        val snapshot = operation("post", "/shop/cart/snapshot/query")
+
+        @Suppress("UNCHECKED_CAST")
+        val kinds = ((schema(responses(snapshot)["200"]) as Map<String, Any?>)["anyOf"] as List<Map<String, Any?>>)
+        kinds.map { it["\$ref"] }.assert().containsExactly(
+            "#/components/schemas/wow.ListResult",
+            "#/components/schemas/wow.PagedList",
+            "#/components/schemas/wow.CursorPage",
+            "#/components/schemas/wow.Snapshot",
+            "#/components/schemas/wow.CountResult",
+            "#/components/schemas/wow.AggregationResult",
+        )
+        kinds[0].assert().isEqualTo(
+            mapOf(
+                "\$ref" to "#/components/schemas/wow.ListResult",
+                "properties" to mapOf(
+                    "list" to mapOf(
+                        "type" to "array",
+                        "items" to mapOf(
+                            "\$ref" to "#/components/schemas/wow.Snapshot",
+                            "properties" to mapOf("state" to ref("schemas", "sample.Cart_State")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        kinds[5].assert().isEqualTo(ref("schemas", "wow.AggregationResult"))
+        val schemas = document.components("schemas").mapValues { (_, it) -> it as Map<*, *> }
+        listOf(
+            WowSchemas.LIST_RESULT,
+            WowSchemas.PAGED_LIST,
+            WowSchemas.CURSOR_PAGE,
+            WowSchemas.SNAPSHOT,
+            WowSchemas.EVENT_STREAM,
+            WowSchemas.COUNT_RESULT,
+            WowSchemas.AGGREGATION_RESULT,
+            WowSchemas.DATASET_LIST,
+        ).forEach { name ->
+            schemas.getValue(name)["type"].assert().describedAs(name).isEqualTo("object")
+        }
+        schemas.getValue(WowSchemas.LIST_RESULT)["required"].assert().isEqualTo(listOf("list", "limited"))
+        schemas.getValue(WowSchemas.AGGREGATION_RESULT)["required"].assert().isEqualTo(listOf("rows"))
+        schemas.getValue(WowSchemas.DATASET_LIST)["required"].assert().isEqualTo(listOf("datasets"))
+        schemaOf(responses(operation("get", "/wow/dataset"))["200"]).assert()
+            .isEqualTo("#/components/schemas/wow.DatasetList")
     }
 
     @Test

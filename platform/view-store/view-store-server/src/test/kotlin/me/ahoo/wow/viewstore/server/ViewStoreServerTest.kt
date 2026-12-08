@@ -51,8 +51,8 @@ class ViewStoreServerTest {
             val references = QueriedBoardReferences { store.context.getBean(NodeQueryApi::class.java) }
             runBlocking { references.referencingBoards("(0)", "app", "view-1") }.assert().isEmpty()
             // Without snapshot queries, the configured system views alone, and no saved view by id.
-            store.get("/view-store/system-views", Who.user("a")).assertOk().json.values().map { it["id"].asString() }
-                .assert().isEmpty()
+            store.get("/view-store/system-views", Who.user("a")).assertOk().json["views"].values()
+                .map { it["id"].asString() }.assert().isEmpty()
             store.get("/view-store/views/v-1", Who.user("a")).status.assert().isEqualTo(NOT_FOUND)
         }
     }
@@ -107,10 +107,10 @@ class ViewStoreServerTest {
             "wow.view-store.system-views[0].title" to "All",
             "wow.view-store.system-views[0].config" to """{"kind":"analysis"}""",
         ).use { store ->
-            store.get("/view-store/system-views", Who.user("a")).assertOk().json.values().map { it["id"].asString() }
-                .assert().containsExactly("all")
+            store.get("/view-store/system-views", Who.user("a")).assertOk().json["views"].values()
+                .map { it["id"].asString() }.assert().containsExactly("all")
             // A blank definition is none.
-            store.get("/view-store/system-views?definitionId=", Who.user("a")).assertOk().json.size().assert()
+            store.get("/view-store/system-views?definitionId=", Who.user("a")).assertOk().json["views"].size().assert()
                 .isEqualTo(1)
             store.get("/view-store/views/all", Who.user("a")).assertOk().json.let { view ->
                 view["kind"].asString().assert().isEqualTo("analysis")

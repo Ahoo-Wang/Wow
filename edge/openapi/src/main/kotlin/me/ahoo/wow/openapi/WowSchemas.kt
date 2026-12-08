@@ -40,11 +40,14 @@ internal object WowSchemas {
     const val SNAPSHOT: String = "wow.Snapshot"
     const val EVENT_STREAM: String = "wow.EventStream"
     const val QUERY_REQUEST: String = "wow.QueryRequest"
+    const val LIST_RESULT: String = "wow.ListResult"
     const val PAGED_LIST: String = "wow.PagedList"
     const val CURSOR_PAGE: String = "wow.CursorPage"
     const val COUNT_RESULT: String = "wow.CountResult"
+    const val AGGREGATION_RESULT: String = "wow.AggregationResult"
     const val QUERY_DESCRIPTOR: String = "wow.QueryDescriptor"
     const val DATASET_ENTRY: String = "wow.DatasetEntry"
+    const val DATASET_LIST: String = "wow.DatasetList"
     const val MANIFEST: String = "wow.Manifest"
 
     /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
@@ -60,7 +63,6 @@ internal object WowSchemas {
     private const val ERROR_INFO = "wow.ErrorInfo"
     private const val VIOLATION = "wow.Violation"
     private const val TRANSFORMED_FROM = "wow.TransformedFrom"
-    private const val SCOPE = "wow.Scope"
     private const val OPERATOR = "wow.Operator"
     private const val COMMIT_VIEW = "wow.CommitView"
     private const val COMMITTED_EVENT = "wow.CommittedEvent"
@@ -82,16 +84,16 @@ internal object WowSchemas {
             mapOf(
                 "job" to type("string"),
                 "rule" to nullable(schemaRef("wow.JobRule")),
-                "partition" to obj("type" to listOf("integer", "null"), "minimum" to 0),
             ),
             listOf("job"),
-            "Creates, or enables again, the job instance of the path's id, the job's name in the caller's tenant.",
+            "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every " +
+                "partition's instance).",
         ),
         "wow.schedule.RescheduleJob" to objectSchema(
             mapOf("rule" to nullable(schemaRef("wow.JobRule"))),
-            description = "Overrides the instance's rule; null follows the job's default again.",
+            description = "Overrides the job's rule; null follows the job's default again.",
         ),
-        "wow.schedule.DisableJob" to objectSchema(emptyMap(), description = "Stops the job instance."),
+        "wow.schedule.DisableJob" to objectSchema(emptyMap(), description = "Stops the job."),
     )
 
     private val JOB_RULE: Map<String, Any?>
@@ -196,7 +198,6 @@ internal object WowSchemas {
 
     /** The state reads, and what the framework's endpoints answer. */
     private fun readSchemas(): Map<String, Any?> = linkedMapOf(
-        SCOPE to objectSchema(mapOf("ownerId" to NULLABLE_STRING, "spaceId" to NULLABLE_STRING)),
         OPERATOR to objectSchema(
             mapOf("id" to STRING, "tenantId" to STRING, "actedElsewhere" to BOOLEAN),
             listOf("id", "tenantId"),
@@ -229,6 +230,11 @@ internal object WowSchemas {
                 "path" to STRING,
             ),
             listOf("name", "context", "dataset", "path"),
+        ),
+        DATASET_LIST to objectSchema(
+            mapOf("datasets" to array(schemaRef(DATASET_ENTRY))),
+            listOf("datasets"),
+            "The datasets the caller sees.",
         ),
     ) + manifestSchemas()
 
@@ -267,6 +273,12 @@ internal object WowSchemas {
         SNAPSHOT to snapshotRecord(),
         EVENT_STREAM to eventStreamRecord(),
         QUERY_REQUEST to queryRequest(),
+        LIST_RESULT to objectSchema(
+            mapOf("list" to array(obj()), "limited" to BOOLEAN),
+            listOf("list", "limited"),
+            "The records that matched, up to the query's limit (the server's default when absent); `limited` is " +
+                "true when more records matched than were returned.",
+        ),
         PAGED_LIST to objectSchema(
             mapOf("total" to type("integer", nullable = true), "exact" to BOOLEAN, "list" to array(obj())),
             listOf("list"),
@@ -278,6 +290,11 @@ internal object WowSchemas {
             "One page of a cursor; `nextCursor` is null after the last.",
         ),
         COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count")),
+        AGGREGATION_RESULT to objectSchema(
+            mapOf("rows" to array(type("object"))),
+            listOf("rows"),
+            "The groups and metrics of an aggregation, one row per group.",
+        ),
         QUERY_DESCRIPTOR to type(
             "object",
             description = "What the query model can do on the backend the node runs: operations, fields and limits.",
@@ -388,21 +405,30 @@ internal object WowSchemas {
             "`requestId`, `traceId` or `errors`.",
     )
 
-    private fun commitView(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "version" to INTEGER,
-            "commitTime" to INTEGER,
-            "commandId" to STRING,
-            "requestId" to STRING,
-            "commandType" to STRING,
-            "events" to array(schemaRef(COMMITTED_EVENT)),
-            "scope" to schemaRef(SCOPE),
+    private fun commitView(): Map<String, Any?> = schemaRef(EVENT_STREAM) + obj(
+        "properties" to linkedMapOf(
+            "access" to access(emptyList(), stream = true),
             "deleted" to BOOLEAN,
-            "access" to ACCESS,
             "state" to obj("description" to "The aggregate's state after the commit."),
-            "operator" to nullable(schemaRef(OPERATOR)),
         ),
-        listOf("version", "commitTime", "commandId", "requestId", "commandType", "events", "scope", "deleted", "state"),
+        "required" to listOf(
+            "aggregateId",
+            "tenantId",
+            "version",
+            "commitTime",
+            "commandId",
+            "requestId",
+            "commandType",
+            "ownerId",
+            "spaceId",
+            "operator",
+            "access",
+            "events",
+            "deleted",
+            "state",
+        ),
+        "description" to "One commit of a state trace: the event stream record, with its access attributes as of " +
+            "that commit, plus the aggregate's deleted mark and state after it.",
     )
 
     private fun snapshotRecord(): Map<String, Any?> = objectSchema(

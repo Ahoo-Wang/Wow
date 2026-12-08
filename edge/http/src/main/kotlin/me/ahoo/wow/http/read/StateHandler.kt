@@ -201,11 +201,12 @@ internal class StateHandler(
                     Triple(head, last, commits)
                 }
                 val masked = commits.map { commit ->
-                    commit.copy(
+                    commit.toRecord(
+                        ref = ref,
                         state = facade.history(reader.caller, commit.committed(ref, head)),
                         events = commit.events.map {
                             it.copy(body = observed.event(type, it.name, it.revision, it.body))
-                        }
+                        },
                     )
                 }
                 val next = commits.lastOrNull()?.version?.takeIf { it < last }?.let { it + 1 }

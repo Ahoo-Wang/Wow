@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.ledger.FailureLedgerSpec
 import me.ahoo.wow.tck.log.EventLogSpec
+import me.ahoo.wow.tck.reservation.ReservationHoldsSpec
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
@@ -171,6 +172,15 @@ class PostgresNonAutoCommitTest {
 
     @Nested
     inner class Reservations : ReservationStoreSpec() {
+        override fun createStore(clock: Clock): ReservationStore =
+            PostgresReservationStore(dataSource, clock).also { it.createSchema() }
+
+        @AfterEach
+        fun restored() = returned.assertRestored()
+    }
+
+    @Nested
+    inner class ReservationHolds : ReservationHoldsSpec() {
         override fun createStore(clock: Clock): ReservationStore =
             PostgresReservationStore(dataSource, clock).also { it.createSchema() }
 

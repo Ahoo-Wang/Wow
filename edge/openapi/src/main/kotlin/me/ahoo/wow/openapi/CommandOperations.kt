@@ -168,8 +168,8 @@ internal class CommandOperations(
                 },
             )
         }
-        OpenApiParameters.COMMAND_HEADERS.forEach { add(OpenApiParameters.ref(it)) }
-        OpenApiParameters.host(options).forEach { host -> add(host.key?.let(OpenApiParameters::ref) ?: host.parameter) }
+        addAll(OpenApiParameters.commandHeaders(options))
+        OpenApiParameters.host(options).forEach { host -> add(host.asParameter()) }
     }
 
     // A POST takes `application/json` with no body too (#7331): its body is required.

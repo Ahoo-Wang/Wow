@@ -109,10 +109,10 @@ class HostDatasetLineageTest {
         start(config, "bank.accounts" to accountsFile()).use { host ->
             host.post("/bank/account/a-1/open-account", """{"owner":"Alice Smith"}""").status.assert().isEqualTo(200)
             val snapshot = host.post("/bank/account/snapshot/query", LIST)
-            snapshot.body!![0]["state"]["owner"].asString().assert().isEqualTo("***********")
+            snapshot.body!!["list"][0]["state"]["owner"].asString().assert().isEqualTo("***********")
             val listed = host.post("/wow/dataset/bank/accounts/query", LIST)
             listed.status.assert().isEqualTo(200)
-            listed.body!![0]["owner"].asString().assert().isEqualTo("***********")
+            listed.body!!["list"][0]["owner"].asString().assert().isEqualTo("***********")
             // Nor compared by its value.
             host.post(
                 "/wow/dataset/bank/accounts/query",
@@ -144,7 +144,7 @@ class HostDatasetLineageTest {
             unknown.body!!["detail"].asString().assert().contains("lineage")
             val none = host.post("/wow/dataset/bank/ledger-none/query", LIST)
             none.status.assert().isEqualTo(200)
-            none.body!![0]["owner"].asString().assert().isEqualTo("Alice Smith")
+            none.body!!["list"][0]["owner"].asString().assert().isEqualTo("Alice Smith")
         }
     }
 }

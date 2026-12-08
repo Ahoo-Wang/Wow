@@ -28,6 +28,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.bson.Document
@@ -76,8 +77,12 @@ class MongoReservationRaceTest {
     ): Document =
         Document("aggregate", Document("tenant_id", TENANT).append("id", ownerId))
             .append("expires_at", expiresAt)
-            .append("holds", holds)
+            .append("holds", holds.map { hold(it, expiresAt ?: NOW) })
             .apply { if (expiresAt == null) append("version", 1) }
+
+    /** An attempt [id]'s hold as the store keeps it. */
+    private fun hold(id: String, expiresAt: Long): Document =
+        Document("attempt", id).append("request_id", "r-$id").append("version", 1).append("expires_at", expiresAt)
 
     @Test
     fun `losing every attempt while reads find no holder throws instead of answering held`() {
@@ -88,7 +93,7 @@ class MongoReservationRaceTest {
         }
 
         assertThrownBy<IllegalStateException> {
-            runBlocking { store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds) }
+            runBlocking { store(collection).reserve(scope, "k", owner, ATTEMPT, 30.seconds) }
         }.hasMessageContaining("Reserving a key in $scope for $owner kept racing other writers.")
         verify(exactly = 8) {
             collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
@@ -108,7 +113,7 @@ class MongoReservationRaceTest {
                 every { find(any<Bson>()) } returns held
             }
 
-            store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
+            store(collection).reserve(scope, "k", owner, ATTEMPT, 30.seconds)
                 .assert().isInstanceOf(ReserveOutcome.Held::class.java)
             verify(exactly = 1) {
                 collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
@@ -126,7 +131,7 @@ class MongoReservationRaceTest {
             every { find(any<Bson>()) } returns held
         }
 
-        val outcome = store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
+        val outcome = store(collection).reserve(scope, "k", owner, ATTEMPT, 30.seconds)
         (outcome as ReserveOutcome.Expired).by.owner.assert().isEqualTo(other)
         verify(exactly = 1) {
             collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
@@ -145,7 +150,7 @@ class MongoReservationRaceTest {
                 every { find(any<Bson>()) } returns read
             }
 
-            val held = store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
+            val held = store(collection).reserve(scope, "k", owner, ATTEMPT, 30.seconds)
             (held as ReserveOutcome.Reserved).reservation.owner.assert().isEqualTo(owner)
             verify(exactly = 2) {
                 collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
@@ -154,6 +159,7 @@ class MongoReservationRaceTest {
     }
 
     private companion object {
+        val ATTEMPT = ReservationAttempt.of("hold-1", "r-hold-1", 1)
         const val DATABASE = "wow"
         const val TENANT = "tenant"
         const val NOW = 10_000L

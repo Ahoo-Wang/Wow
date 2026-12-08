@@ -62,7 +62,7 @@ outline: deep
 | `Accept: text/event-stream` | 命令、`list` 查询 | 服务端推送事件（见下文） |
 | `Last-Event-ID` | 流式的 `list` 查询 | 从哪个位置之后续读 |
 | `Wow-Scope` | 每个路由 | 对被允许跨作用域行事的调用方：要在其中行事的租户、所有者和空间，一个 RFC 8941 字典，`tenant="t1", owner="u1", space="s1"`。只写租户时保留调用方自己的所有者与空间，`?0` 表示没有所有者或没有空间（[见下文](#wow-scope)）。无法解析的在每个路由上都是 `400 wow.request.malformed` |
-| `Wow-Space` | 每个路由 | 在调用方自己的空间中，要在其中行事的那个 |
+| `Wow-Space` | 每个路由 | 在调用方自己的空间中，要在其中行事的那个（在 CoSec 宿主上是 `CoSec-Space-Id`，其 OpenAPI 文档列出 `CoSec-Space-Id` 而非 `Wow-Space`，发送 `Wow-Space` 返回 `400 wow.request.malformed`） |
 | `traceparent`、`tracestate`、`baggage` | 命令 | W3C 追踪上下文，保存为命令的追踪；没有 `traceparent` 时不读取另外两个 |
 
 `wow.http.request-facts` 列出的请求头会复制进命令，并写进它的事件流。

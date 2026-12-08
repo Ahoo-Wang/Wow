@@ -281,7 +281,7 @@ describe('NewAnalysisDialog', () => {
       name: 'Try again',
     });
     const asked = vi.mocked(source.aggregate).mock.calls.length;
-    vi.mocked(source.aggregate).mockResolvedValue([{ orders: 2 }]);
+    vi.mocked(source.aggregate).mockResolvedValue({ rows: [{ orders: 2 }] });
     await user.click(retry);
     await waitFor(() =>
       expect(vi.mocked(source.aggregate).mock.calls.length).toBe(asked + 1),
@@ -295,7 +295,7 @@ describe('NewAnalysisDialog', () => {
       aggregate: vi.fn(() =>
         fail
           ? Promise.reject(new Error('down'))
-          : Promise.resolve([{ warehouse: 'CN', orders: 2 }]),
+          : Promise.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] }),
       ),
     });
     const engine = engineOf([ordersDefinition()], source);

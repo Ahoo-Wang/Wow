@@ -239,7 +239,9 @@ async function executeRecord(
           context,
           'summaries',
           controller,
-          source.aggregate(totals, { signal: controller.signal }),
+          source
+            .aggregate(totals, { signal: controller.signal })
+            .then(answer => answer.rows),
         )
       : null,
   ]);
@@ -285,7 +287,9 @@ export async function executeSummaries(
         context,
         'summaries',
         controller,
-        source.aggregate(totals, { signal: controller.signal }),
+        source
+          .aggregate(totals, { signal: controller.signal })
+          .then(answer => answer.rows),
       )
     : null;
   const summaries = summaryRow(
@@ -335,7 +339,7 @@ function summaryRow(
   context: KernelContext,
   config: RecordViewConfig,
   pageRows: readonly RecordData[],
-  totals: RecordData[] | null,
+  totals: readonly RecordData[] | null,
 ): SummaryRow | null {
   if ((config.summaries ?? []).length === 0) return null;
   return totals
@@ -384,17 +388,20 @@ async function executeAnalysis(
     filterContext,
   );
 
-  const [rows, totals] = await Promise.all([
+  const [answer, totals] = await Promise.all([
     source.aggregate(query, { signal: controller.signal }),
     totalsQuery
       ? attempt(
           context,
           'totals',
           controller,
-          source.aggregate(totalsQuery, { signal: controller.signal }),
+          source
+            .aggregate(totalsQuery, { signal: controller.signal })
+            .then(result => result.rows),
         )
       : null,
   ]);
+  const rows = answer.rows;
 
   const projected = projectAnalysis(definition, config, rows, {
     totals: totals ?? undefined,
@@ -425,7 +432,7 @@ async function executeAnalysis(
             { signal: controller.signal },
           )
           .then(
-            answer => ({ rows: answer }),
+            result => ({ rows: result.rows }),
             async (error: unknown) => {
               // The host is told what failed, as `attempt` tells it, unless
               // the request it rode with was called off.

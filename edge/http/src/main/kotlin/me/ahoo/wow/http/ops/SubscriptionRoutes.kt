@@ -72,7 +72,7 @@ fun subscriptionRoutes(
     options: WowHttpOptions = WowHttpOptions(),
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
-    val authenticator = Authenticator(callerResolver, statuses, platformRoles = options.platformRoles)
+    val authenticator = Authenticator.public(callerResolver, statuses, options)
     return coRouter {
         GET(OpsPaths.SUBSCRIPTIONS) { request ->
             statuses.answering {

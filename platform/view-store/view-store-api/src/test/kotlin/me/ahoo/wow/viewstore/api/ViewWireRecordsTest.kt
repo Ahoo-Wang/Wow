@@ -74,4 +74,24 @@ class ViewWireRecordsTest {
         val methods = ViewEntry::class.java.declaredMethods.map { it.name }.toSet()
         methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()
     }
+
+    @Test
+    fun `SystemViewList of copies views, has value equality and no data-class members`() {
+        val mutable = mutableListOf(systemView())
+        val one = SystemViewList.of(mutable)
+        val same = SystemViewList.of(listOf(systemView()))
+        val other = SystemViewList.of(listOf(systemView(title = "Other")))
+        mutable.clear()
+
+        one.views.assert().containsExactly(systemView())
+        one.assert().isEqualTo(one)
+        one.assert().isEqualTo(same)
+        one.hashCode().assert().isEqualTo(same.hashCode())
+        one.assert().isNotEqualTo(other)
+        one.assert().isNotEqualTo("not-a-list")
+        one.toString().assert().contains("views=").contains("id=v-1")
+
+        val methods = SystemViewList::class.java.declaredMethods.map { it.name }.toSet()
+        methods.none { it == "copy" || it.startsWith("component") }.assert().isTrue()
+    }
 }

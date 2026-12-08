@@ -47,7 +47,7 @@ describe('query clients', () => {
     stubFetch(
       () =>
         new Response(
-          `[${keys.map((key, n) => `{"owner":${key},"sku":${key},"plain":${key},"bucket":${key},"amount":${key},"node":${key},"variant":${key},"tag":${key},"n":${n}}`).join(',')}]`,
+          `{"rows":[${keys.map((key, n) => `{"owner":${key},"sku":${key},"plain":${key},"bucket":${key},"amount":${key},"node":${key},"variant":${key},"tag":${key},"n":${n}}`).join(',')}]}`,
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
     );
@@ -71,7 +71,7 @@ describe('query clients', () => {
       },
       client(),
     );
-    const rows = await products.aggregate<Record<string, unknown>>(
+    const { rows } = await products.aggregate<Record<string, unknown>>(
       aggregation.query({
         groupBy: [
           aggregation.terms('state.ownerKey', 'owner'),
@@ -122,18 +122,33 @@ describe('query clients', () => {
   });
 
   it('posts each operation with its kind', async () => {
-    const { requests } = stubFetch(() => jsonResponse([]));
+    const { requests } = stubFetch(request => {
+      const body = request.body as { kind?: string } | undefined;
+      switch (body?.kind) {
+        case 'list':
+          return jsonResponse({ list: [], limited: true });
+        case 'aggregate':
+          return jsonResponse({ rows: [] });
+        default:
+          return jsonResponse({});
+      }
+    });
     const products = new SnapshotQueryClient<{ name: string }, 'state.name'>(
       PRODUCT,
       client(),
     );
     const query = { filter: filter.eq('state.name', 'n') };
-    await products.list({ ...query, limit: 5 });
+    expect(await products.list({ ...query, limit: 5 })).toEqual({
+      list: [],
+      limited: true,
+    });
     await products.paged({ ...query, total: 'exact' });
     await products.cursor({ ...query, size: 2 });
     await products.single(query);
     await products.count({ ...query, limit: 10 });
-    await products.aggregate({ metrics: [aggregation.count('n')] });
+    expect(
+      await products.aggregate({ metrics: [aggregation.count('n')] }),
+    ).toEqual({ rows: [] });
     expect(requests.map(r => (r.body as { kind: string }).kind)).toEqual([
       'list',
       'paged',
@@ -280,12 +295,18 @@ describe('query clients', () => {
   });
 
   it('lists and queries datasets', async () => {
-    const { requests } = stubFetch(() => jsonResponse([]));
+    const { requests } = stubFetch(request =>
+      request.method === 'GET'
+        ? jsonResponse({ datasets: [] })
+        : jsonResponse({ list: [], limited: false }),
+    );
     const datasets = new DatasetClient(client());
-    await datasets.list();
-    await datasets.dataset('eshop-ordering', 'sales').list({
-      filter: filter.matchAll(),
-    });
+    expect(await datasets.list()).toEqual({ datasets: [] });
+    expect(
+      await datasets.dataset('eshop-ordering', 'sales').list({
+        filter: filter.matchAll(),
+      }),
+    ).toEqual({ list: [], limited: false });
     expect(requests.map(r => [r.method, r.url])).toEqual([
       ['GET', `${BASE_URL}/wow/dataset`],
       ['POST', `${BASE_URL}/wow/dataset/eshop-ordering/sales/query`],

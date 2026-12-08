@@ -77,7 +77,7 @@ class RecordedCallerRootsTest {
 
     @Test
     fun `a read as the recorded caller roots no operator, in the command's tenant and scope`(): Unit = runBlocking {
-        peer.reply(Reply.json(emptyList<Any>()))
+        peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
         client.queries.of(fired.recordedCaller).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
         val root = rootOfLast()
         root.operator.assert().isNull()

@@ -27,6 +27,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -81,13 +82,24 @@ class PostgresFirstUseConnectionTest {
 
             borrows.set(0)
             val reserveType = scope("reserve")
-            store.reserve(reserveType, "k1", reserveType.type.ref("tenant", "a1"), "h1", 5.minutes)
+            store.reserve(
+                reserveType,
+                "k1",
+                reserveType.type.ref("tenant", "a1"),
+                ReservationAttempt.of("h1", "r-h1", 1),
+                5.minutes
+            )
                 .assert().isNotNull()
             borrows.get().assert().isEqualTo(1)
 
             borrows.set(0)
             val abandonType = scope("abandon")
-            store.abandon(abandonType, "k1", abandonType.type.ref("tenant", "a1"), "h1").assert().isFalse()
+            store.abandon(
+                abandonType,
+                "k1",
+                abandonType.type.ref("tenant", "a1"),
+                ReservationAttempt.of("h1", "r-h1", 1)
+            ).assert().isFalse()
             borrows.get().assert().isEqualTo(1)
 
             borrows.set(0)
@@ -119,20 +131,44 @@ class PostgresFirstUseConnectionTest {
 
             val distinct = listOf(
                 async(Dispatchers.IO) {
-                    store.reserve(order, "o@x", order.type.ref("tenant", "o1"), "h1", 5.minutes)
+                    store.reserve(
+                        order,
+                        "o@x",
+                        order.type.ref("tenant", "o1"),
+                        ReservationAttempt.of("h1", "r-h1", 1),
+                        5.minutes
+                    )
                 },
                 async(Dispatchers.IO) {
-                    store.reserve(cart, "c@x", cart.type.ref("tenant", "c1"), "h1", 5.minutes)
+                    store.reserve(
+                        cart,
+                        "c@x",
+                        cart.type.ref("tenant", "c1"),
+                        ReservationAttempt.of("h1", "r-h1", 1),
+                        5.minutes
+                    )
                 },
             ).awaitAll()
             distinct.forEach { it.assert().isNotNull() }
 
             val same = listOf(
                 async(Dispatchers.IO) {
-                    store.reserve(payment, "p1@x", payment.type.ref("tenant", "p1"), "h1", 5.minutes)
+                    store.reserve(
+                        payment,
+                        "p1@x",
+                        payment.type.ref("tenant", "p1"),
+                        ReservationAttempt.of("h1", "r-h1", 1),
+                        5.minutes
+                    )
                 },
                 async(Dispatchers.IO) {
-                    store.reserve(payment, "p2@x", payment.type.ref("tenant", "p2"), "h2", 5.minutes)
+                    store.reserve(
+                        payment,
+                        "p2@x",
+                        payment.type.ref("tenant", "p2"),
+                        ReservationAttempt.of("h2", "r-h2", 1),
+                        5.minutes
+                    )
                 },
             ).awaitAll()
             same.forEach { it.assert().isNotNull() }

@@ -20,6 +20,7 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicProducer
 
 /** The aggregate another context publishes, and its topic. */
@@ -58,9 +59,12 @@ const val NINE_X_STATE_EVENT: String =
         """"state":{"id":"o-1","total":1},"deleted":false}"""
 
 /**
- * Publishes [records] to [topic], each keyed by its aggregate and placed by the key's hash, with no `wow-partitions`
- * header: as a publisher before #6783 or another producer did. The transport sink names its log's partition ([me.ahoo.wow.runtime.sink.TopicSink]).
+ * Publishes [records] to [topic] as the transport sink does ([me.ahoo.wow.runtime.sink.TopicSink]): each keyed by its
+ * aggregate, in the partition its log gives it, and naming the log's count in `wow-partitions`. The log's count is the
+ * topic's partitions.
  */
-suspend fun TopicProducer.publish(vararg records: StateEventRecord, topic: String = ORDER_TOPIC) {
-    send(topic, records.map(EnvelopeCodec::message))
+suspend fun <T> T.publish(vararg records: StateEventRecord, topic: String = ORDER_TOPIC)
+    where T : TopicProducer, T : PartitionedSource {
+    val partitions = partitions(topic).size
+    send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
 }

@@ -17,12 +17,13 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotFill
-import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.seconds
@@ -30,8 +31,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The format checks name the cause of a refusal: a log whose schema was applied without its partition counters is
  * refused as that by `validate`, not as a repartition, and has them written by `auto`; the snapshot tables' registry has a format record, so a registry missing
- * under `validate` is refused at start, naming it, not at the first read; a column added within a format is refused,
- * named, by `validate` and added by `auto`.
+ * under `validate` is refused at start, naming it, not at the first read; a fresh store's tables are their `CREATE`
+ * statements whole, no column added after.
  */
 class PostgresFormatChecksTest {
     private val dataSource = PostgresFixture.dataSource
@@ -96,55 +97,58 @@ class PostgresFormatChecksTest {
     }
 
     @Test
-    fun `a column added within the format should be refused by validate when missing, and added by auto`() {
+    fun `a fresh store's tables should have exactly the columns their CREATE statements declare, none added after`() {
         isolated().use { dataSource ->
             PostgresLeaseStore(dataSource).use { it.createSchema() }
-            dataSource.connection.use { connection ->
-                connection.createStatement().use { it.execute("ALTER TABLE wow_lease_member DROP COLUMN wow_version") }
+            PostgresFailureLedger(dataSource).createSchema()
+            PostgresSnapshotStore(dataSource, PostgresFixture.newContext("formats")).createTable("order")
+            val statements = PostgresLeaseStore.DDL +
+                PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE).ddls + PostgresSnapshotTables.REGISTRY
+            PostgresKeys.additive(statements).assert().isEmpty()
+            statements.filter { CREATE_TABLE.containsMatchIn(it) }.forEach { statement ->
+                val table = PostgresSchema.target(statement).table.removeSurrounding("\"")
+                columnsOf(dataSource, table).assert().describedAs(table).isEqualTo(declaredColumns(statement))
             }
-            assertThrows<IllegalStateException> {
-                PostgresLeaseStore(dataSource, ddl = Ddl.VALIDATE).use { it.createSchema() }
-            }.message.assert().contains("wow_lease_member", "ADD COLUMN IF NOT EXISTS wow_version")
-            PostgresLeaseStore(dataSource).use { it.createSchema() }
-            PostgresLeaseStore(dataSource, ddl = Ddl.VALIDATE).use { it.createSchema() }
         }
     }
 
+    /** [table]'s columns in the current schema, in order, as the catalog has them. */
+    private fun columnsOf(dataSource: HikariDataSource, table: String): List<String> = dataSource.connection.use {
+        it.prepareStatement(
+            "SELECT column_name FROM information_schema.columns " +
+                "WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position",
+        ).use { query ->
+            query.setString(1, table)
+            query.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
+        }
+    }
+
+    /** The columns a `CREATE TABLE` statement declares, in order: each element of its body that is not a constraint. */
+    private fun declaredColumns(statement: String): List<String> {
+        val body = statement.substring(statement.indexOf('(') + 1, statement.lastIndexOf(')'))
+        val elements = mutableListOf<String>()
+        var depth = 0
+        var from = 0
+        body.forEachIndexed { index, char ->
+            when {
+                char == '(' -> depth++
+                char == ')' -> depth--
+                char == ',' && depth == 0 -> elements += body.substring(from, index).also { from = index + 1 }
+            }
+        }
+        elements += body.substring(from)
+        return elements.map { it.trim() }.filterNot { CONSTRAINT.containsMatchIn(it) }.map { it.substringBefore(' ') }
+    }
+
     @Test
-    fun `a snapshot registry as beta 22 made it should be refused by validate, naming its columns, altered by auto`() {
+    fun `a query that missed a table before its first use should find it removed under its record`() {
         isolated().use { dataSource ->
             val context = PostgresFixture.newContext("formats")
             val type = AggregateType(context, "order")
             runBlocking { PostgresSnapshotStore(dataSource, context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false) }
-            // The registry as 10.0.0-beta.22 created it, a record in it: neither removed nor generation.
+            // The type's table dropped under its record.
             dataSource.connection.use { connection ->
-                val registry = PostgresSnapshotTables.TABLES
                 connection.createStatement().use {
-                    it.execute("ALTER TABLE $registry DROP COLUMN removed, DROP COLUMN generation")
-                }
-            }
-            assertThrows<IllegalStateException> {
-                PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable(type.name)
-            }.message.assert().contains(PostgresSnapshotTables.TABLES, "ADD COLUMN IF NOT EXISTS removed")
-            // auto adds them, the record reading their defaults: not removed, at generation 1.
-            val store = PostgresSnapshotStore(dataSource, context)
-            runBlocking { store.table(type) }.assert()
-                .isEqualTo(SnapshotTable.of(1, backfilled = false, fill = SnapshotFill.SUBSCRIPTION))
-            PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable(type.name)
-        }
-    }
-
-    @Test
-    fun `a query that missed a table before its first use should make sure of the registry before the removed check`() {
-        isolated().use { dataSource ->
-            val context = PostgresFixture.newContext("formats")
-            val type = AggregateType(context, "order")
-            runBlocking { PostgresSnapshotStore(dataSource, context).claim(type, 1, SnapshotFill.SUBSCRIPTION, false) }
-            // A registry as beta 22 made it, and the type's table dropped under its record.
-            dataSource.connection.use { connection ->
-                val registry = PostgresSnapshotTables.TABLES
-                connection.createStatement().use {
-                    it.execute("ALTER TABLE $registry DROP COLUMN removed, DROP COLUMN generation")
                     it.execute("DROP TABLE ${PostgresSnapshotTables(context, type.name).snapshot}")
                 }
             }
@@ -157,5 +161,7 @@ class PostgresFormatChecksTest {
 
     private companion object {
         const val VERSION = "10.0.0-test"
+        val CREATE_TABLE = Regex("""^\s*CREATE\s+TABLE""", RegexOption.IGNORE_CASE)
+        val CONSTRAINT = Regex("""^(?:PRIMARY\s+KEY|UNIQUE|CONSTRAINT)\b""", RegexOption.IGNORE_CASE)
     }
 }

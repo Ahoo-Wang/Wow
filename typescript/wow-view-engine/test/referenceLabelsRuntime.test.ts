@@ -144,10 +144,12 @@ function engineWith(
       return Promise.resolve({ total: 5, exact: true, list });
     }),
     aggregate: vi.fn(() =>
-      Promise.resolve([
-        { customer: 'c1', orders: 2 },
-        { customer: 'c9', orders: 1 },
-      ]),
+      Promise.resolve({
+        rows: [
+          { customer: 'c1', orders: 2 },
+          { customer: 'c9', orders: 1 },
+        ],
+      }),
     ),
   });
   const store = new MemoryViewStore({ instances: options.instances ?? [] });

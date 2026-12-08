@@ -528,7 +528,7 @@ describe('a tie at the cut edge (#7978 e)', () => {
     const view = projectAnalysis(
       ordersDefinition(),
       config,
-      result as RecordData[],
+      result.rows as RecordData[],
       { context: CONTEXT },
     );
     expect(view.rows.map(row => row.warehouse)).toEqual(['A', 'B']);
@@ -544,7 +544,7 @@ describe('a chart edit that frees the windows a line and its companion need', ()
     // the companion the line alone was already within the eight.
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([usd(D1, 1), usd(D2, 2)] as RecordData[]),
+        Promise.resolve({ rows: [usd(D1, 1), usd(D2, 2)] as RecordData[] }),
       ),
     });
     const before = [

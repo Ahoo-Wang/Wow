@@ -122,7 +122,9 @@ describe('periodRollover', () => {
 /** A card opened in a data view, on a clock the test turns. */
 function openCard(config: AnalysisViewConfig = card()) {
   const clock = testEnvironment();
-  const aggregate = vi.fn(() => Promise.resolve(ROWS.map(row => ({ ...row }))));
+  const aggregate = vi.fn(() =>
+    Promise.resolve({ rows: ROWS.map(row => ({ ...row })) }),
+  );
   const runtime = dataViewRuntime({
     id: 'card',
     definition: dailyOrdersDefinition(),
@@ -221,7 +223,7 @@ describe('a dashboard’s cards asked again when their period ends', () => {
   it('refreshes the board at the soonest card’s period end', async () => {
     const clock = testEnvironment();
     const aggregate = vi.fn(() =>
-      Promise.resolve(ROWS.map(row => ({ ...row }))),
+      Promise.resolve({ rows: ROWS.map(row => ({ ...row })) }),
     );
     const source = testSource({ aggregate });
     const store = new MemoryViewStore({

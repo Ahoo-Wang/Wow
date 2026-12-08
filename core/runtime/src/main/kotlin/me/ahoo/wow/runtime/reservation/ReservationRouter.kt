@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -40,21 +41,25 @@ internal class ReservationRouter(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
-    ): ReserveOutcome = storeOf(scope.type).reserve(scope, key, owner, hold, ttl)
+    ): ReserveOutcome = storeOf(scope.type).reserve(scope, key, owner, attempt, ttl)
 
     override suspend fun takeOver(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
-    ): Reservation? = storeOf(scope.type).takeOver(scope, key, owner, hold, ttl, expired)
+    ): Reservation? = storeOf(scope.type).takeOver(scope, key, owner, attempt, ttl, expired)
 
-    override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
-        storeOf(scope.type).abandon(scope, key, owner, hold)
+    override suspend fun abandon(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean = storeOf(scope.type).abandon(scope, key, owner, attempt)
 
     override suspend fun confirm(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): ConfirmOutcome =
         storeOf(scope.type).confirm(scope, key, owner, version)

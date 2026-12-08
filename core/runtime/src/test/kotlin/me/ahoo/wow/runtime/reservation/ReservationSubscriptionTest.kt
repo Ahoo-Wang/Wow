@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -391,12 +392,18 @@ class ReservationSubscriptionTest {
         register("u-1", "secret-ahoo@example.com")
         clock.now += (TTL * 2).inWholeMilliseconds
         // A taker whose lookup ran before the append landed found nothing committed, and took the key over.
-        val expired = reservations.reserve(SCOPE, "secret-ahoo@example.com", user("someone-else"), "hold", TTL)
+        val expired = reservations.reserve(
+            SCOPE,
+            "secret-ahoo@example.com",
+            user("someone-else"),
+            ReservationAttempt.of("hold", "r-hold", 1),
+            TTL
+        )
         reservations.takeOver(
             SCOPE,
             "secret-ahoo@example.com",
             user("someone-else"),
-            "hold",
+            ReservationAttempt.of("hold", "r-hold", 1),
             TTL,
             (expired as ReserveOutcome.Expired).by,
         ).assert().isNotNull()

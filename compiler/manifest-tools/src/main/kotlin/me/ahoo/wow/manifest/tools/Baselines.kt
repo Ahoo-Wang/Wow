@@ -31,8 +31,9 @@ internal class UnreadableBaselineException(
 )
 
 /**
- * A service's committed Manifest baseline: its Manifest without its version, which moves with every release, and the
- * compatibility [line] it was recorded on, the major version of the service then, which moves once per major.
+ * A service's committed Manifest baseline: its Manifest without its version, which moves with every release, the
+ * compatibility [line] it was recorded on (the major version of the service then, which moves once per major), and the
+ * [generatorRevision] of the schema generator ([SchemaIntrospector.REVISION]) that produced it (#8551).
  *
  * Within its line the contract only grows: a breaking change needs the service's next major version
  * ([allowsBreaking]). A pre-release of a major's first version (`11.0.0-alpha.1`, Wow's own `10.0.0-beta.2`) keeps the
@@ -40,10 +41,21 @@ internal class UnreadableBaselineException(
  * no version makes the service's own stored history readable again, so a change that leaves it unreadable
  * ([ChangeKind.UNREADABLE]) is refused on every line, whatever the version (#8431).
  */
-internal data class Baseline(val manifest: Manifest, val line: Int?) {
+internal data class Baseline(
+    val manifest: Manifest,
+    val line: Int?,
+    val generatorRevision: Int = SchemaIntrospector.REVISION,
+) {
+    init {
+        require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
+    }
+
     companion object {
         /** The baseline's property of its line, beside the Manifest's own. */
         const val LINE = "line"
+
+        /** The baseline's property of the schema-generator revision that produced it, beside [LINE]. */
+        const val GENERATOR_REVISION = "generatorRevision"
 
         private val mapper = jacksonObjectMapper()
         private val OPEN = Regex("""\d+\.0\.0-.+""")
@@ -64,6 +76,7 @@ internal data class Baseline(val manifest: Manifest, val line: Int?) {
                 is Long -> raw.toInt()
                 else -> unreadable(file, "at $LINE: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
             }
+            val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
             val manifest = try {
                 ManifestTree.read(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
@@ -71,15 +84,34 @@ internal data class Baseline(val manifest: Manifest, val line: Int?) {
             } catch (failure: IllegalStateException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             }
-            return Baseline(manifest, line)
+            return Baseline(manifest, line, generatorRevision)
+        }
+
+        private fun readGeneratorRevision(file: File, raw: Any?): Int = when (raw) {
+            null -> unreadable(file, "missing $GENERATOR_REVISION: expected a positive integer")
+            is Int -> raw.takeIf { it >= 1 }
+                ?: unreadable(file, "at $GENERATOR_REVISION: expected a positive integer, got $raw")
+            is Long -> raw.takeIf { it in 1L..Int.MAX_VALUE }?.toInt()
+                ?: unreadable(file, "at $GENERATOR_REVISION: expected a positive integer, got $raw")
+            else -> unreadable(
+                file,
+                "at $GENERATOR_REVISION: expected a positive integer, got ${SchemaShapes.jsonTypeName(raw)}",
+            )
         }
 
         private fun unreadable(file: File, reason: String, cause: Throwable? = null): Nothing =
             throw UnreadableBaselineException(file, reason, cause)
 
         /** [manifest] as a baseline records it: without its service's version. */
-        fun of(manifest: Manifest, line: Int?): Baseline =
-            Baseline(manifest.copyWith(service = manifest.service?.copyWith(version = null)), line)
+        fun of(
+            manifest: Manifest,
+            line: Int?,
+            generatorRevision: Int = SchemaIntrospector.REVISION,
+        ): Baseline = Baseline(
+            manifest.copyWith(service = manifest.service?.copyWith(version = null)),
+            line,
+            generatorRevision,
+        )
 
         /** The major version of [version] (`10` of `10.1.0`), null for none or one that is no number. */
         fun majorOf(version: String?): Int? = version?.substringBefore('.')?.toIntOrNull()
@@ -102,7 +134,10 @@ internal data class Baseline(val manifest: Manifest, val line: Int?) {
         val tree = LinkedHashMap<String, Any?>()
         ManifestTree.write(manifest).forEach { (key, value) ->
             tree[key] = value
-            if (key == "format" && line != null) tree[LINE] = line
+            if (key == "format") {
+                if (line != null) tree[LINE] = line
+                tree[GENERATOR_REVISION] = generatorRevision
+            }
         }
         file.parentFile.mkdirs()
         file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree) + "\n")

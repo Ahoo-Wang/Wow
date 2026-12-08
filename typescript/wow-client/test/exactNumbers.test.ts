@@ -154,15 +154,17 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     };
     const access =
       '"access":{"level":9007199254740993,"grades":[1,2],"region":"east"}';
+    const streamAccess =
+      '"access":{"owner":"o","space":null,"level":9007199254740993,"grades":[1,2],"region":"east"}';
     stubFetch(request =>
       request.url.endsWith('/state')
         ? raw(`{"version":1,${access},"state":{"pages":3}}`)
         : request.url.endsWith('/trace')
-          ? raw(`{"commits":[{${access},"state":{}}]}`)
+          ? raw(`{"commits":[{${streamAccess},"state":{}}]}`)
           : request.url.endsWith('/snapshot/query')
-            ? raw(`[{"aggregateId":"d1",${access}}]`)
+            ? raw(`{"list":[{"aggregateId":"d1",${access}}],"limited":false}`)
             : raw(
-                `[{"aggregateId":"d1","access":{"owner":"o","level":7}},{"access":null}]`,
+                `{"list":[{"aggregateId":"d1","access":{"owner":"o","level":7}},{"access":null}],"limited":false}`,
               ),
     );
     const expected = {
@@ -173,15 +175,19 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     const state = new StateClient(DOCUMENT, client());
     expect((await state.get('d1')).access).toEqual(expected);
     expect((await state.get('d1')).state).toEqual({ pages: 3 });
-    expect((await state.trace('d1')).commits[0]!.access).toEqual(expected);
+    expect((await state.trace('d1')).commits[0]!.access).toEqual({
+      owner: 'o',
+      space: null,
+      ...expected,
+    });
     const snapshots = await new SnapshotQueryClient(DOCUMENT, client()).list({
       filter: filter.matchAll(),
     });
-    expect(snapshots[0]!.access).toEqual(expected);
+    expect(snapshots.list[0]!.access).toEqual(expected);
     const streams = await new EventQueryClient(DOCUMENT, client()).list({
       filter: filter.matchAll(),
     });
-    expect(streams.map(stream => stream.access)).toEqual([
+    expect(streams.list.map(stream => stream.access)).toEqual([
       { owner: 'o', level: '7' },
       null,
     ]);
@@ -209,13 +215,14 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
   it('names the marks textNumbers wherever a client takes them, a dataset row included', async () => {
     const marks = { amount: true } as const;
     const { requests } = stubFetch(() =>
-      raw('[{"amount":12345678901234567.25}]'),
+      raw('{"list":[{"amount":12345678901234567.25}],"limited":false}'),
     );
     const rows = new DatasetClient(client()).dataset('shop', 'sales', marks);
     expect(rows.textNumbers).toBe(marks);
-    expect(await rows.list({ filter: filter.matchAll() })).toEqual([
-      { amount: '12345678901234567.25' },
-    ]);
+    expect(await rows.list({ filter: filter.matchAll() })).toEqual({
+      list: [{ amount: '12345678901234567.25' }],
+      limited: false,
+    });
     expect(requests[0]!.url).toContain('/wow/dataset/shop/sales/query');
   });
 

@@ -183,7 +183,9 @@ describe('the chart in the engine’s zone', () => {
     const asked = new Date(midnights[3]! + 12 * 3_600_000);
     const engine = new ViewEngine({
       resources: resourcesOf([dailyOrdersDefinition()], () =>
-        testSource({ aggregate: vi.fn(() => Promise.resolve([...ROWS])) }),
+        testSource({
+          aggregate: vi.fn(() => Promise.resolve({ rows: [...ROWS] })),
+        }),
       ),
       store: new MemoryViewStore({ instances: [view] }),
       environment: defaultRuntimeEnvironment({

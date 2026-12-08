@@ -131,7 +131,8 @@ class ManifestCompatibilityFunctionalTest {
         )
 
         runner(WowPlugin.UPDATE_BASELINE_TASK).build()
-        baseline.readText().assert().contains("\"name\" : \"AddItem\"").doesNotContain("1.0.0")
+        baseline.readText().assert().contains("\"name\" : \"AddItem\"", "\"generatorRevision\" : 1")
+            .doesNotContain("1.0.0")
         runner("check").build().task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
 
         // A new version alone: the baseline records no version, so it stays current.
@@ -245,5 +246,19 @@ class ManifestCompatibilityFunctionalTest {
         writeCart(addItem = "val productId: String", itemAdded = "val productId: String", event = "ItemPut")
         runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$DISCARD_HISTORY").buildAndFail().output.assert()
             .contains("project ':' refuses to record 1 breaking change(s) within its compatibility line 4")
+
+        // A baseline recorded by another schema generator revision reports the revision mismatch instead of breaks
+        // and updates cleanly without breaking/discard flags (#8551).
+        baseline.writeText(baseline.readText().replace("\"generatorRevision\" : 1", "\"generatorRevision\" : 2"))
+        runner("check").buildAndFail().output.assert()
+            .contains(
+                "was recorded by schema generator revision 2, but this build uses revision 1",
+                "run updateWowManifestBaseline of project ':'",
+            )
+            .doesNotContain("breaking change")
+        val updatedRevision = runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+        updatedRevision.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        updatedRevision.output.assert().contains("Schema generator revision changed from 2 to 1")
+        baseline.readText().assert().contains("\"generatorRevision\" : 1")
     }
 }

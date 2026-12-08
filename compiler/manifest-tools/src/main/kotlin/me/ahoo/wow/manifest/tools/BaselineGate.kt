@@ -52,6 +52,17 @@ internal object BaselineGate {
         val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
         val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
+        if (recorded.generatorRevision != built.generatorRevision) {
+            val message = generatorRevisionMismatch(
+                owner,
+                baseline.name,
+                recorded.generatorRevision,
+                built.generatorRevision,
+                update,
+            )
+            report.writeText("$message\n")
+            error(message)
+        }
         val result = ManifestCompatibility.compare(
             recorded.manifest,
             built.manifest,
@@ -97,8 +108,13 @@ internal object BaselineGate {
         val anew = allowBreaking && discardHistory
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
         val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
+        val revisionChanged = existing != null && existing.generatorRevision != recorded.generatorRevision
         val peers = peerContracts(classpath)
-        val (result, malformedReason) = compareForRecord(existing, recorded, peers, baseline, manifest, anew)
+        val (result, malformedReason) = if (revisionChanged) {
+            null to null
+        } else {
+            compareForRecord(existing, recorded, peers, baseline, manifest, anew)
+        }
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         val unreadable = result?.unreadable.orEmpty()
@@ -112,11 +128,15 @@ internal object BaselineGate {
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
         recorded.write(baseline)
+        val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
+        revisionNote?.let(warn::accept)
         val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
         discarded.forEach { warn.accept(it) }
         report.writeText(
             "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
+                "Schema generator revision ${recorded.generatorRevision}\n" +
                 result?.render().orEmpty() +
+                revisionNote?.let { "$it\n" }.orEmpty() +
                 replacedUnreadable?.let {
                     "With -P$ALLOW_BREAKING -P$DISCARD_HISTORY: replaced unreadable baseline ${baseline.name} ($it)\n"
                 }.orEmpty() +
@@ -207,6 +227,24 @@ internal object BaselineGate {
         "Compatibility line ${line ?: "(none)"}, version ${version ?: "(none)"}: " +
             (if (allowed) "breaking changes allowed (a later major, or an open pre-release)" else "breaking changes fail") +
             "; unreadable changes fail on every line\n"
+
+    private fun generatorRevisionMismatch(
+        owner: String,
+        baseline: String,
+        recorded: Int,
+        current: Int,
+        update: String,
+    ): String =
+        "The Manifest baseline of $owner ($baseline) was recorded by schema generator revision $recorded, but this " +
+            "build uses revision $current, so differences cannot be told apart from a generator change: run $update, " +
+            "review the diff and commit it."
+
+    private fun revisionChangedNote(existing: Baseline?, recorded: Baseline, baseline: String): String? {
+        if (existing == null || existing.generatorRevision == recorded.generatorRevision) return null
+        return "Schema generator revision changed from ${existing.generatorRevision} to " +
+            "${recorded.generatorRevision}: recorded $baseline without comparing against the earlier generator " +
+            "revision; review the diff."
+    }
 
     private const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
 }

@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -120,21 +121,25 @@ internal class ForkableReservationStore(writes: List<ReservationWrite> = emptyLi
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
-    ): ReserveOutcome = write { it.reserve(scope, key, owner, hold, ttl) }
+    ): ReserveOutcome = write { it.reserve(scope, key, owner, attempt, ttl) }
 
     override suspend fun takeOver(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
-    ): Reservation? = write { it.takeOver(scope, key, owner, hold, ttl, expired) }
+    ): Reservation? = write { it.takeOver(scope, key, owner, attempt, ttl, expired) }
 
-    override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
-        write { it.abandon(scope, key, owner, hold) }
+    override suspend fun abandon(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean = write { it.abandon(scope, key, owner, attempt) }
 
     override suspend fun confirm(
         scope: ReservationScope,

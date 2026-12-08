@@ -87,7 +87,7 @@ class HostScheduledCommandMasksTest {
             )
             answer.status.assert().isEqualTo(200)
             answer.body.toString().assert().doesNotContain(SECRET)
-            val scheduled = answer.body!![1]["events"][0]
+            val scheduled = answer.body!!["list"][1]["events"][0]
             scheduled["name"].asString().assert().isEqualTo(Schedules.SCHEDULE_SET)
             scheduled["body"]["commandType"].asString().assert().isEqualTo("notice.letter.SendLetter")
             scheduled["body"]["command"].isNull.assert().isTrue()

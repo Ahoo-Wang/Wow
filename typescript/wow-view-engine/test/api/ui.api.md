@@ -12,6 +12,7 @@ import { AggregationFunction } from '@ahoo-wang/wow-client/dsl';
 import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationMetricType } from '@ahoo-wang/wow-client/dsl';
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
+import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { Context } from 'react';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
@@ -8279,7 +8280,7 @@ type ViewScope = 'system' | 'shared' | 'personal';
 
 // @public
 interface ViewSource {
-    aggregate(query: AggregationQuery, options?: SourceOptions): Promise<object[]>;
+    aggregate(query: AggregationQuery, options?: SourceOptions): Promise<AggregationResult<object>>;
     // (undocumented)
     cursor(query: CursorQuery, options?: SourceOptions): Promise<CursorPage<object>>;
     describe?(version?: string, options?: SourceOptions): Promise<DescriptorResult>;

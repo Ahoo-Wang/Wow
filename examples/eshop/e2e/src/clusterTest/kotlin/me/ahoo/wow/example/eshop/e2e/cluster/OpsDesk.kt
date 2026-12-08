@@ -48,7 +48,7 @@ class OpsDesk(private val kube: Kube, private val report: ClusterReport, private
         check(
             answer.status == ShopFlows.OK
         ) { "the ops query answered ${answer.status}: ${answer.body.take(ShopFlows.BODY)}" }
-        return json.readTree(answer.body).values().map { it["aggregateId"].asString() }
+        return json.readTree(answer.body)["list"].values().map { it["aggregateId"].asString() }
     }
 
     fun entry(id: String): tools.jackson.databind.JsonNode? {

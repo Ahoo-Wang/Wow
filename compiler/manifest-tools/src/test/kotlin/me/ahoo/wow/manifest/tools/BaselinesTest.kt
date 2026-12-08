@@ -71,6 +71,7 @@ class BaselinesTest {
         )
         record()
         Baseline.read(baseline).line.assert().isEqualTo(10)
+        Baseline.read(baseline).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
         Baseline.read(baseline).manifest.service.assert().isEqualTo(ServiceInfo("shop-service"))
         gate().assert().isZero()
 
@@ -134,7 +135,9 @@ class BaselinesTest {
         ManifestJson.write(BASELINE.copyWith(service = ServiceInfo("shop-service")), current)
         record()
         baseline.readText().assert().doesNotContain("\"${Baseline.LINE}\"")
+            .contains("\"${Baseline.GENERATOR_REVISION}\" : ${SchemaIntrospector.REVISION}")
         Baseline.read(baseline).line.assert().isNull()
+        Baseline.read(baseline).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
         recordReport.readText().assert().startsWith("Recorded on the compatibility line (none) (version (none))")
         gate().assert().isZero()
         report.readText().assert().contains("Compatibility line (none), version (none): breaking changes fail")
@@ -164,8 +167,13 @@ class BaselinesTest {
             "array root" to "[]",
             "null root" to "null",
             "empty object" to "{}",
-            "wrong format" to """{"format":"9.0","contexts":[]}""",
-            "non-integer line" to """{"format":"10.0","line":"ten","contexts":[]}""",
+            "wrong format" to """{"format":"9.0","generatorRevision":1,"contexts":[]}""",
+            "non-integer line" to """{"format":"10.0","line":"ten","generatorRevision":1,"contexts":[]}""",
+            "missing generatorRevision" to """{"format":1,"line":10,"contexts":[]}""",
+            "non-integer generatorRevision" to """{"format":1,"generatorRevision":"one","contexts":[]}""",
+            "zero generatorRevision" to """{"format":1,"generatorRevision":0,"contexts":[]}""",
+            "negative generatorRevision" to """{"format":1,"generatorRevision":-1,"contexts":[]}""",
+            "overflow generatorRevision" to """{"format":1,"generatorRevision":2147483648,"contexts":[]}""",
         )
         damaged.forEach { (kind, content) ->
             baseline.parentFile.mkdirs()
@@ -253,12 +261,73 @@ class BaselinesTest {
     }
 
     @Test
+    fun `a baseline of another generator revision should report the revision mismatch instead of breaks`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val owner = "project ':shop-server'"
+        val otherRevision = SchemaIntrospector.REVISION + 1
+        // Even with a change that would otherwise read as breaking on the same generator revision, a different
+        // generator revision is reported as a revision mismatch rather than a list of breaks (#8551).
+        val broken = BASELINE.cart { it.copyWith(commands = it.commands - ADD_ITEM) }
+        Baseline.of(BASELINE, 10, generatorRevision = otherRevision).write(baseline)
+        ManifestJson.write(broken.copyWith(service = ServiceInfo("shop-service", "10.2.0")), current)
+
+        val failure = assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.orEmpty()
+        failure.assert()
+            .contains(
+                "The Manifest baseline of project ':shop-server' (baseline.json) was recorded by schema generator " +
+                    "revision $otherRevision, but this build uses revision ${SchemaIntrospector.REVISION}",
+                "run updateWowManifestBaseline of project ':shop-server', review the diff and commit it.",
+            )
+            .doesNotContain("breaking change", "command removed", "unreadable")
+        report.readText().assert().contains("schema generator revision $otherRevision")
+
+        val warnings = mutableListOf<String>()
+        ManifestTools.recordBaseline(
+            current,
+            baseline,
+            allowBreaking = false,
+            report = recordReport,
+            owner = owner,
+            warn = { warnings += it },
+        )
+        val expectedNote = "Schema generator revision changed from $otherRevision to ${SchemaIntrospector.REVISION}: " +
+            "recorded baseline.json without comparing against the earlier generator revision; review the diff."
+        warnings.assert().containsExactly(expectedNote)
+        recordReport.readText().assert().contains(
+            "Schema generator revision ${SchemaIntrospector.REVISION}",
+            expectedNote,
+        )
+        Baseline.read(baseline).let { recorded ->
+            recorded.line.assert().isEqualTo(10)
+            recorded.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        }
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+    }
+
+    @Test
     fun `Baseline read decodes Long line values and exposes file and reason on UnreadableBaselineException`(
         @TempDir directory: File,
     ) {
+        Baseline(BASELINE, 10).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        Baseline.of(BASELINE.copyWith(service = null), null).let { nameless ->
+            nameless.manifest.service.assert().isNull()
+            nameless.line.assert().isNull()
+            nameless.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        }
+        assertThrows<IllegalArgumentException> { Baseline.of(BASELINE, 10, generatorRevision = 0) }
         val file = File(directory, "baseline.json")
-        file.writeText("""{"format":1,"line":2147483648,"contexts":[]}""")
-        Baseline.read(file).line.assert().isEqualTo(2147483648L.toInt())
+        file.writeText("""{"format":1,"line":2147483648,"generatorRevision":1,"contexts":[]}""")
+        Baseline.read(file).let { decoded ->
+            decoded.line.assert().isEqualTo(2147483648L.toInt())
+            decoded.generatorRevision.assert().isEqualTo(1)
+        }
 
         file.writeText("   ")
         val unreadable = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
@@ -272,7 +341,7 @@ class BaselinesTest {
         invalidJson.reason.assert().contains("invalid JSON")
         invalidJson.cause.assert().isNotNull()
 
-        file.writeText("""{"format":"10.0","contexts":["not-an-object"]}""")
+        file.writeText("""{"format":"10.0","generatorRevision":1,"contexts":["not-an-object"]}""")
         val invalidManifest = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
         invalidManifest.reason.assert().isNotEmpty()
         invalidManifest.cause.assert().isNotNull()

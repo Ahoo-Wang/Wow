@@ -34,12 +34,12 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -148,8 +148,9 @@ class KafkaSourcedSubscriptionTest {
         }
     }
 
-    private suspend fun publish(topic: String, vararg records: StateEventRecord) {
-        producer.send(topic, records.map(EnvelopeCodec::message))
+    /** Publishes [records] as the transport sink does, each in its partition of a log of [partitions], named. */
+    private suspend fun publish(topic: String, vararg records: StateEventRecord, partitions: Int = PARTITIONS) {
+        producer.send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
     }
 
     private fun versionsOf(ref: AggregateRef): List<Int> = handled.filter { it.second == ref }.map { it.third }
@@ -240,13 +241,14 @@ class KafkaSourcedSubscriptionTest {
         val topic = newTopic(2)
         val node = start("node-1", topic, partitionRefreshInterval = 200.milliseconds)
         val refs = (0 until 10).map { ORDER.ref("t", "o-$it") }
-        publish(topic, *refs.map { record(it, 1) }.toTypedArray())
+        publish(topic, *refs.map { record(it, 1) }.toTypedArray(), partitions = 2)
         eventually { handled.size == refs.size }
         admin.createPartitions(mapOf(topic to NewPartitions.increaseTo(PARTITIONS))).all().get()
         eventually { node.ownership?.owned == (0 until PARTITIONS).toSet() }
-        val added = ORDER.ref("t", "o-added")
-        val message = EnvelopeCodec.message(record(added, 1))
-        producer.send(topic, TopicMessage.of(message.key, message.value, message.headers, PARTITIONS - 1))
+        // An order whose log partition, among the grown topic's, is the added one.
+        val added = generateSequence(0) { it + 1 }.map { ORDER.ref("t", "o-added-$it") }
+            .first { Partitioner.partitionOf(it, PARTITIONS) == PARTITIONS - 1 }
+        publish(topic, record(added, 1))
         eventually { versionsOf(added) == listOf(1) }
         delay(100)
         // What was read before the partitions were added is not handled again.
@@ -267,7 +269,7 @@ class KafkaSourcedSubscriptionTest {
     private companion object {
         const val SERVICE = "board-service"
         const val BOARD = "Board.onOrder"
-        const val PARTITIONS = 3
+        const val PARTITIONS = 4
         val ORDER = AggregateType("sales", "order")
         val BOARD_ID = SubscriptionId(ORDER.context, BOARD)
         val CLUSTER = ClusterOptions(

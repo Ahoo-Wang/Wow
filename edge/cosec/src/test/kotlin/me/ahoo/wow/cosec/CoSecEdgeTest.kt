@@ -37,8 +37,10 @@ class CoSecEdgeTest {
         callers = CoSecCallerResolver(CoSecCallerOptions(crossScopeRoles = setOf("admin"))),
         cosec = cosec,
         // The cross-scope role as a platform role, as the host contributes CoSec's (#7346).
-        options = CoSecRequestIds.addTo(
-            WowHttpOptions(requestFacts = setOf("X-Trace"), platformRoles = PlatformRoles.of("admin")),
+        options = CoSecSpaceHeader.applyTo(
+            CoSecRequestIds.addTo(
+                WowHttpOptions(requestFacts = setOf("X-Trace"), platformRoles = PlatformRoles.of("admin")),
+            ),
         ),
         transformers = listOf(
             object : CommandTransformer {
@@ -107,11 +109,31 @@ class CoSecEdgeTest {
     }
 
     @Test
-    fun `CoSec-Space-Id selects a space CoSec validated, and CoSec refuses a space the principal is not in`() {
-        val member = token("alice;acme;editor@s1,viewer@s2") + (CoSecParameters.SPACE_ID to "s2")
-        node.post("/shop/cart/open-cart", headers = member).assertSucceeded()
-        node.post("/shop/cart/open-cart", headers = member + (CoSecParameters.SPACE_ID to "s9")).first
+    fun `CoSec-Space-Id selects a space CoSec validated, reads in it, refuses Wow-Space, and is the OpenAPI document's space header`() {
+        val auth = token("alice;acme;editor@s1,viewer@s2")
+        val inS2 = auth + (CoSecParameters.SPACE_ID to "s2")
+        val opened = node.post("/shop/cart/open-cart", headers = inS2).assertSucceeded()
+        val id = opened["ref"]["id"].asString()
+        // Reading with the documented header CoSec-Space-Id reads the aggregate in s2; s1 does not see it.
+        val state = node.get("/shop/cart/$id/state", headers = inS2).assertSucceeded()
+        state["spaceId"].asString().assert().isEqualTo("s2")
+        node.get("/shop/cart/$id/state", headers = auth + (CoSecParameters.SPACE_ID to "s1"))
+            .assertProblem(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        // A space the principal does not hold is refused 403 by CoSec.
+        node.post("/shop/cart/open-cart", headers = auth + (CoSecParameters.SPACE_ID to "s9")).first
             .assert().isEqualTo(403)
+        // Wow-Space is not read on a CoSec host: refused 400 naming CoSec-Space-Id.
+        val legacy = node.get("/shop/cart/$id/state", headers = auth + (WowHeaders.SPACE to "s2"))
+        legacy.assertProblem(400, FrameworkCodes.REQUEST_MALFORMED)
+        legacy.second!!["detail"].asString().assert().contains(WowHeaders.SPACE, CoSecParameters.SPACE_ID)
+        // The host's OpenAPI document names CoSec-Space-Id and no other header for the space.
+        val openApi = node.get("/wow/openapi", headers = auth).assertSucceeded()
+        openApi["components"]["parameters"].has(CoSecParameters.SPACE_ID).assert().isTrue()
+        openApi["components"]["parameters"].has(WowHeaders.SPACE).assert().isFalse()
+        openApi["paths"].properties().flatMap { (_, item) -> item.properties().map { it.value } }.forEach { operation ->
+            val refs = operation["parameters"].values().mapNotNull { it["\$ref"]?.asString()?.substringAfterLast('/') }
+            refs.assert().contains(CoSecParameters.SPACE_ID).doesNotContain(WowHeaders.SPACE)
+        }
     }
 
     @Test

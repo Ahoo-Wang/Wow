@@ -464,7 +464,7 @@ class EshopFullChainTest {
     private fun sales(query: String): List<JsonNode> {
         val answer = stack.anyOrdering.post(SALES, query)
         answer.status.assert().describedAs(answer.body).isEqualTo(OK)
-        return json.readTree(answer.body).values().toList()
+        return json.readTree(answer.body)["rows"].values().toList()
     }
 
     private fun awaitSales(query: String, condition: (List<JsonNode>) -> Boolean): List<JsonNode> {
@@ -474,7 +474,7 @@ class EshopFullChainTest {
             // Until the Sink has created the view, the dataset's storage is unavailable.
             val answer = stack.anyOrdering.post(SALES, query)
             last = answer
-            answer.status == OK && condition(json.readTree(answer.body).values().toList().also { rows = it })
+            answer.status == OK && condition(json.readTree(answer.body)["rows"].values().toList().also { rows = it })
         }
         return rows
     }

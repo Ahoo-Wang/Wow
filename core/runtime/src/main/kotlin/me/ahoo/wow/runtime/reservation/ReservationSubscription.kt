@@ -46,13 +46,14 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  * - **Idempotent**: confirming a key its owner holds confirmed changes nothing, and releasing one it no longer holds
  *   does nothing, so a replay is harmless; a release frees only a key no later entry confirmed, so replaying an
  *   old rename (`A→B`, then `B→A`) never frees the key the later entry confirmed again (it may hold the old key back
- *   until the later entry is replayed and releases it); neither ever touches another owner's key, so an old owner running beside
+ *   until the later entry is replayed and releases it), and neither a replayed confirmation nor a replayed release
+ *   gives up the hold of an attempt at a later version, which reserved the key again and may commit with it (#8497);
+ *   neither ever touches another owner's key, so an old owner running beside
  *   the new one never takes a key from the owner that holds it now. A confirmation gets a free key back
  *   for the committed fact. A key another owner holds is lost to it, which is logged as an error and passed over:
  *   parking cannot get it back. A pending reservation's expiry alone never causes it: it takes a taker that looked
- *   the holder's request up while its append was still in flight past the reservation's time to live, a replayed
- *   release of an older fact of the owner that freed the newer fact's pending key (#8497), or two committed facts of a
- *   key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
+ *   the holder's request up while its append was still in flight past the reservation's time to live, or two
+ *   committed facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
  * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
  *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
  *   committed, takes it over.

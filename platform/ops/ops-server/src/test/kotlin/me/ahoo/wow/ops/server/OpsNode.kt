@@ -61,7 +61,7 @@ fun Answer.assertOk(): Answer {
 }
 
 /** The ids of the snapshots of a list, in their order. */
-val Answer.ids: List<String> get() = json.values().map { it["aggregateId"].asString() }
+val Answer.ids: List<String> get() = json["list"].values().map { it["aggregateId"].asString() }
 
 /**
  * Who sends a request: the headers the host's development callers read. The entries are in the platform's tenant,

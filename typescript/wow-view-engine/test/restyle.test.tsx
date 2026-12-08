@@ -242,7 +242,9 @@ describe('a presentation edit on a record view', () => {
   });
 
   it('keeps the table settled while the summary row alone is asked', async () => {
-    let answer: (rows: Record<string, unknown>[]) => void = () => {};
+    let answer: (result: {
+      rows: Record<string, unknown>[];
+    }) => void = () => {};
     const source = testSource();
     const result = await openTable(source);
     vi.mocked(source.aggregate).mockImplementationOnce(
@@ -255,14 +257,16 @@ describe('a presentation edit on a record view', () => {
 
     expect(result.current.table.status).toBe('success');
     expect(result.current.runtime?.getSnapshot().query.status).toBe('success');
-    await act(async () => answer([{ amount: 30 }]));
+    await act(async () => answer({ rows: [{ amount: 30 }] }));
     await waitFor(() =>
       expect(result.current.table.summaries?.cells).toHaveLength(1),
     );
   });
 
   it('runs whole a width set while the summary row is still out', async () => {
-    let answer: (rows: Record<string, unknown>[]) => void = () => {};
+    let answer: (result: {
+      rows: Record<string, unknown>[];
+    }) => void = () => {};
     const source = testSource();
     const result = await openTable(source);
     vi.mocked(source.aggregate).mockImplementationOnce(
@@ -274,7 +278,7 @@ describe('a presentation edit on a record view', () => {
     const asked = vi.mocked(source.paged).mock.calls.length;
 
     act(() => result.current.table.setColumnWidth('amount', 180));
-    await act(async () => answer([{ amount: 30 }]));
+    await act(async () => answer({ rows: [{ amount: 30 }] }));
     await waitFor(() => expect(result.current.table.status).toBe('success'));
 
     expect(vi.mocked(source.paged).mock.calls).toHaveLength(asked + 1);

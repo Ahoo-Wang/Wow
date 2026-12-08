@@ -21,6 +21,7 @@ public final class me/ahoo/wow/openapi/OpenApiOptions {
 	public final fun getRequestIdHeaders ()Ljava/util/List;
 	public final fun getSecuritySchemes ()Ljava/util/Map;
 	public final fun getServers ()Ljava/util/List;
+	public final fun getSpaceHeader ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
 	public fun hashCode ()I
 	public static final fun of ()Lme/ahoo/wow/openapi/OpenApiOptions;
@@ -34,6 +35,7 @@ public final class me/ahoo/wow/openapi/OpenApiOptions {
 	public static final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;)Lme/ahoo/wow/openapi/OpenApiOptions;
 	public static final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Lme/ahoo/wow/openapi/OpenApiOptions;
 	public static final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/openapi/OpenApiOptions;
+	public static final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/openapi/OpenApiOptions;
 	public fun toString ()Ljava/lang/String;
 	public final fun withSecuritySchemes (Ljava/util/Map;)Lme/ahoo/wow/openapi/OpenApiOptions;
 }
@@ -50,7 +52,8 @@ public final class me/ahoo/wow/openapi/OpenApiOptions$Companion {
 	public final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;)Lme/ahoo/wow/openapi/OpenApiOptions;
 	public final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;)Lme/ahoo/wow/openapi/OpenApiOptions;
 	public final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/openapi/OpenApiOptions;
-	public static synthetic fun of$default (Lme/ahoo/wow/openapi/OpenApiOptions$Companion;Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/openapi/OpenApiOptions;
+	public final fun of (Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/openapi/OpenApiOptions;
+	public static synthetic fun of$default (Lme/ahoo/wow/openapi/OpenApiOptions$Companion;Ljava/lang/String;Ljava/util/List;ZZZLjava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/openapi/OpenApiOptions;
 }
 
 public final class me/ahoo/wow/openapi/OpenApiSecurityScheme {

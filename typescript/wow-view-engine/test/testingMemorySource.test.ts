@@ -261,8 +261,8 @@ describe('memorySource', () => {
             ...row,
             paid: Math.round((row.paid as number) * 100),
           }));
-        expect(rounded(await indexed.aggregate(totals))).toEqual(
-          rounded(await plain.aggregate(totals)),
+        expect(rounded([...(await indexed.aggregate(totals)).rows])).toEqual(
+          rounded([...(await plain.aggregate(totals)).rows]),
         );
       },
     );
@@ -296,7 +296,7 @@ describe('memorySource', () => {
       unit: AggregationDateUnit,
       zone: string,
     ) {
-      const answer = await memoryRecords(
+      const { rows: answer } = await memoryRecords(
         times.map((time, id) => ({ id, time })),
       ).aggregate(
         query([count()], {
@@ -432,7 +432,7 @@ describe('memorySource', () => {
     });
 
     it('keys an ISO time as the instant it names', async () => {
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: '2026-09-21T15:59:59.999Z' },
         { time: '2026-09-21T16:00:00.000Z' },
       ]).aggregate(
@@ -448,7 +448,7 @@ describe('memorySource', () => {
 
     it('starts a week on Monday, as wow-mongo truncates it', async () => {
       const zone = 'Asia/Shanghai';
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: at('2026-09-20 23:59', zone) }, // Sunday
         { time: at('2026-09-21 00:00', zone) }, // Monday
         { time: at('2026-09-27 12:00', zone) }, // Sunday
@@ -466,7 +466,7 @@ describe('memorySource', () => {
     it('starts a week at its local Monday midnight across a clock change', async () => {
       const zone = 'America/New_York';
       // 2026-03-08 is a Sunday and the day the clocks go forward.
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: at('2026-03-08 12:00', zone) },
         { time: at('2026-03-09 10:00', zone) },
       ]).aggregate(
@@ -481,7 +481,7 @@ describe('memorySource', () => {
 
     it('starts a quarter in January, April, July or October', async () => {
       const zone = 'Asia/Shanghai';
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: at('2025-12-31 23:59', zone) },
         { time: at('2026-01-01 00:00', zone) },
         { time: at('2026-03-31 23:59', zone) },
@@ -530,7 +530,7 @@ describe('memorySource', () => {
     ];
 
     it('fills the empty buckets between the first and the last, as empty metrics', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query(metrics, {
           groupBy: [dates('time', AggregationDateUnit.DAY, zone, true)],
         }),
@@ -568,7 +568,7 @@ describe('memorySource', () => {
     });
 
     it('filters and sorts the filled buckets like any other', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query([count()], {
           groupBy: [dates('time', AggregationDateUnit.DAY, zone, true)],
           having: {
@@ -594,7 +594,7 @@ describe('memorySource', () => {
           await memoryRecords(spread).aggregate(
             query([count()], { groupBy: [dates('time', unit, zone, true)] }),
           )
-        ).map(row => {
+        ).rows.map(row => {
           const wall = wallOf(row.at as number, zone);
           expect(wall.slice(11)).toBe('00:00:00');
           return wall.slice(0, 10);
@@ -620,7 +620,7 @@ describe('memorySource', () => {
 
     it('fills days of 23 and 25 hours at their local midnights', async () => {
       const york = 'America/New_York';
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: at('2026-03-06 12:00', york) },
         { time: at('2026-03-10 12:00', york) },
         { time: at('2026-10-30 12:00', york) },
@@ -645,7 +645,7 @@ describe('memorySource', () => {
     });
 
     it('fills hours of a day', async () => {
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { time: at('2026-09-21 09:10', zone) },
         { time: at('2026-09-21 12:50', zone) },
       ]).aggregate(
@@ -664,7 +664,7 @@ describe('memorySource', () => {
             groupBy: [dates('time', AggregationDateUnit.DAY, zone, true)],
           }),
         ),
-      ).toEqual([]);
+      ).toEqual({ rows: [] });
     });
 
     it('refuses a dense histogram beside another group, as Wow does', async () => {
@@ -704,7 +704,7 @@ describe('memorySource', () => {
     ];
 
     it('reads the ISO weekday and the hour on the zone’s wall clock', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query([count()], {
           groupBy: [
             part(AggregationDatePart.DAY_OF_WEEK, 'weekday'),
@@ -724,7 +724,7 @@ describe('memorySource', () => {
     });
 
     it('reads the day of the month and the month', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query([count()], {
           groupBy: [
             part(AggregationDatePart.MONTH_OF_YEAR, 'month'),
@@ -745,7 +745,7 @@ describe('memorySource', () => {
     });
 
     it('fills every key of the part when dense, in order', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query([count()], {
           groupBy: [part(AggregationDatePart.DAY_OF_WEEK, 'weekday', true)],
         }),
@@ -791,11 +791,11 @@ describe('memorySource', () => {
             percentile('amount', 1, 'p1'),
           ]),
         ),
-      ).toEqual([{ median: 20, p95: 46, p1: 10.4 }]);
+      ).toEqual({ rows: [{ median: 20, p95: 46, p1: 10.4 }] });
     });
 
     it('skips what is not a number and answers null over nothing', async () => {
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         ...rows,
         { amount: null },
         { amount: 'n/a' },
@@ -823,7 +823,7 @@ describe('memorySource', () => {
             percentile('amount', 50, 'largeMedian', eq('kind', 'large')),
           ]),
         ),
-      ).toEqual([{ count: 5, largeMedian: 40 }]);
+      ).toEqual({ rows: [{ count: 5, largeMedian: 40 }] });
     });
 
     it('computes the population standard deviation and variance', async () => {
@@ -835,11 +835,11 @@ describe('memorySource', () => {
             numeric(AggregationFunction.VARIANCE, 'value', 'variance'),
           ]),
         ),
-      ).toEqual([{ stddev: 2, variance: 4 }]);
+      ).toEqual({ rows: [{ stddev: 2, variance: 4 }] });
     });
 
     it('computes a spread per group and over a formula', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query(
           [
             {
@@ -867,7 +867,7 @@ describe('memorySource', () => {
     });
 
     it('answers ANY with the greatest value, as wow-mongo picks it', async () => {
-      const answer = await memoryRecords([
+      const { rows: answer } = await memoryRecords([
         { kind: 'a', name: 'pear' },
         { kind: 'a', name: 'apple' },
         { kind: 'a', name: null },
@@ -905,7 +905,7 @@ describe('memorySource', () => {
             { type: AggregationMetricType.ANY, field: 'name', alias: 'name' },
           ]),
         ),
-      ).toEqual([{ count: 0, p90: null, stddev: null, name: null }]);
+      ).toEqual({ rows: [{ count: 0, p90: null, stddev: null, name: null }] });
     });
   });
 
@@ -932,7 +932,7 @@ describe('memorySource', () => {
     });
 
     it('reads the value on the earliest and the latest record by event time', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query(
           [
             edge(AggregationMetricType.FIRST, 'open'),
@@ -953,7 +953,7 @@ describe('memorySource', () => {
     });
 
     it('orders by the field it names, under its own condition', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query(
           [
             edge(AggregationMetricType.FIRST, 'open', 'placed'),
@@ -986,7 +986,7 @@ describe('memorySource', () => {
     } as const;
 
     it('measures to − from in the unit, and skips a record missing either', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query(
           [
             {
@@ -1015,7 +1015,7 @@ describe('memorySource', () => {
     });
 
     it('cuts a band of the computed number as a histogram does', async () => {
-      const answer = await memoryRecords(rows).aggregate(
+      const { rows: answer } = await memoryRecords(rows).aggregate(
         query([count()], {
           groupBy: [
             {
@@ -1074,18 +1074,20 @@ describe('memorySource', () => {
         numeric(AggregationFunction.SUM, 'amount', 'amount'),
       ]);
       const first = await source.aggregate(totals);
-      expect(first).toEqual([{ amount: 3 }]);
-      first[0].amount = 1_000;
+      expect(first).toEqual({ rows: [{ amount: 3 }] });
+      first.rows[0].amount = 1_000;
       // The rows are fixed for a source's life; changing one under it shows
       // which answers come from memory.
       rows[0].amount = 100;
-      expect(await source.aggregate(totals)).toEqual([{ amount: 3 }]);
-      expect(await source.aggregate({ ...totals, limit: 10 })).toEqual([
-        { amount: 102 },
-      ]);
-      expect(await memoryRecords(rows).aggregate(totals)).toEqual([
-        { amount: 102 },
-      ]);
+      expect(await source.aggregate(totals)).toEqual({
+        rows: [{ amount: 3 }],
+      });
+      expect(await source.aggregate({ ...totals, limit: 10 })).toEqual({
+        rows: [{ amount: 102 }],
+      });
+      expect(await memoryRecords(rows).aggregate(totals)).toEqual({
+        rows: [{ amount: 102 }],
+      });
     });
 
     it('does not remember a refusal', async () => {
@@ -1110,9 +1112,9 @@ describe('memorySource', () => {
       const totals = query([
         numeric(AggregationFunction.SUM, 'amount', 'amount'),
       ]);
-      expect(await source.aggregate(totals)).toEqual([{ amount: 1 }]);
+      expect(await source.aggregate(totals)).toEqual({ rows: [{ amount: 1 }] });
       rows[0].amount = 5;
-      expect(await source.aggregate(totals)).toEqual([{ amount: 5 }]);
+      expect(await source.aggregate(totals)).toEqual({ rows: [{ amount: 5 }] });
     });
   });
 });

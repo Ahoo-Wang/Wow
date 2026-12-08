@@ -119,10 +119,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "type" : "array",
-                  "items" : {
-                    "$ref" : "#/components/schemas/wow.DatasetEntry"
-                  }
+                  "$ref" : "#/components/schemas/wow.DatasetList"
                 }
               }
             }
@@ -155,7 +152,7 @@
       "post" : {
         "tags" : [ "wow" ],
         "summary" : "Queries a dataset, as a snapshot model is queried.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "wow.dataset.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/context"
@@ -185,9 +182,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "type" : "object"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -214,10 +216,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -2468,7 +2467,7 @@
       "post" : {
         "tags" : [ "eshop-basket.basket" ],
         "summary" : "Queries the snapshot model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-basket.basket.snapshot.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -2499,12 +2498,17 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.Snapshot",
-                      "properties" : {
-                        "state" : {
-                          "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.Snapshot",
+                          "properties" : {
+                            "state" : {
+                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                            }
+                          }
                         }
                       }
                     }
@@ -2548,10 +2552,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -2716,7 +2717,7 @@
       "post" : {
         "tags" : [ "eshop-basket.basket" ],
         "summary" : "Queries the events model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-basket.basket.events.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -2742,9 +2743,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.EventStream"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -2771,10 +2777,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -3154,17 +3157,6 @@
         },
         "required" : [ "type", "title", "status", "retry" ]
       },
-      "wow.Scope" : {
-        "type" : "object",
-        "properties" : {
-          "ownerId" : {
-            "type" : [ "string", "null" ]
-          },
-          "spaceId" : {
-            "type" : [ "string", "null" ]
-          }
-        }
-      },
       "wow.Operator" : {
         "type" : "object",
         "description" : "Who sent a command.",
@@ -3203,53 +3195,31 @@
         "required" : [ "ref", "commits", "next" ]
       },
       "wow.CommitView" : {
-        "type" : "object",
+        "$ref" : "#/components/schemas/wow.EventStream",
         "properties" : {
-          "version" : {
-            "type" : "integer"
-          },
-          "commitTime" : {
-            "type" : "integer"
-          },
-          "commandId" : {
-            "type" : "string"
-          },
-          "requestId" : {
-            "type" : "string"
-          },
-          "commandType" : {
-            "type" : "string"
-          },
-          "events" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/wow.CommittedEvent"
-            }
-          },
-          "scope" : {
-            "$ref" : "#/components/schemas/wow.Scope"
-          },
-          "deleted" : {
-            "type" : "boolean"
-          },
           "access" : {
             "type" : "object",
+            "properties" : {
+              "owner" : {
+                "type" : [ "string", "null" ]
+              },
+              "space" : {
+                "type" : [ "string", "null" ]
+              }
+            },
             "additionalProperties" : {
               "description" : "An access attribute's value: a string, an integer, a boolean or null; an array of them for a multiple one."
             }
           },
+          "deleted" : {
+            "type" : "boolean"
+          },
           "state" : {
             "description" : "The aggregate's state after the commit."
-          },
-          "operator" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/wow.Operator"
-            }, {
-              "type" : "null"
-            } ]
           }
         },
-        "required" : [ "version", "commitTime", "commandId", "requestId", "commandType", "events", "scope", "deleted", "state" ]
+        "required" : [ "aggregateId", "tenantId", "version", "commitTime", "commandId", "requestId", "commandType", "ownerId", "spaceId", "operator", "access", "events", "deleted", "state" ],
+        "description" : "One commit of a state trace: the event stream record, with its access attributes as of that commit, plus the aggregate's deleted mark and state after it."
       },
       "wow.CommittedEvent" : {
         "type" : "object",
@@ -3286,6 +3256,19 @@
           }
         },
         "required" : [ "name", "context", "dataset", "path" ]
+      },
+      "wow.DatasetList" : {
+        "type" : "object",
+        "description" : "The datasets the caller sees.",
+        "properties" : {
+          "datasets" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.DatasetEntry"
+            }
+          }
+        },
+        "required" : [ "datasets" ]
       },
       "wow.Manifest" : {
         "title" : "Wow Manifest",
@@ -4220,6 +4203,20 @@
         },
         "required" : [ "kind" ]
       },
+      "wow.ListResult" : {
+        "type" : "object",
+        "description" : "The records that matched, up to the query's limit (the server's default when absent); `limited` is true when more records matched than were returned.",
+        "properties" : {
+          "list" : {
+            "type" : "array",
+            "items" : { }
+          },
+          "limited" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "list", "limited" ]
+      },
       "wow.PagedList" : {
         "type" : "object",
         "description" : "One page; `total` is null when the query asked for no total, and a lower bound when `exact` is false.",
@@ -4263,6 +4260,19 @@
         },
         "required" : [ "count" ]
       },
+      "wow.AggregationResult" : {
+        "type" : "object",
+        "description" : "The groups and metrics of an aggregation, one row per group.",
+        "properties" : {
+          "rows" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object"
+            }
+          }
+        },
+        "required" : [ "rows" ]
+      },
       "wow.QueryDescriptor" : {
         "type" : "object",
         "description" : "What the query model can do on the backend the node runs: operations, fields and limits."
@@ -4278,7 +4288,7 @@
       },
       "wow.schedule.EnableJob" : {
         "type" : "object",
-        "description" : "Creates, or enables again, the job instance of the path's id, the job's name in the caller's tenant.",
+        "description" : "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every partition's instance).",
         "properties" : {
           "job" : {
             "type" : "string"
@@ -4289,17 +4299,13 @@
             }, {
               "type" : "null"
             } ]
-          },
-          "partition" : {
-            "type" : [ "integer", "null" ],
-            "minimum" : 0
           }
         },
         "required" : [ "job" ]
       },
       "wow.schedule.RescheduleJob" : {
         "type" : "object",
-        "description" : "Overrides the instance's rule; null follows the job's default again.",
+        "description" : "Overrides the job's rule; null follows the job's default again.",
         "properties" : {
           "rule" : {
             "anyOf" : [ {
@@ -4312,7 +4318,7 @@
       },
       "wow.schedule.DisableJob" : {
         "type" : "object",
-        "description" : "Stops the job instance.",
+        "description" : "Stops the job.",
         "properties" : { }
       },
       "wow.JobRule" : {

@@ -150,14 +150,15 @@ async function harness(config: DashboardViewConfig = board()) {
   const clock = testEnvironment();
   const source = testSource({
     aggregate: vi.fn(query =>
-      Promise.resolve(
-        query.groupBy?.[0]?.alias === 'createdAt'
-          ? [0, 1, 2, 3, 4].map(n => ({
-              createdAt: DAY + n * DAY_MS,
-              orders: n,
-            }))
-          : [{ warehouse: 'CN', orders: 2 }],
-      ),
+      Promise.resolve({
+        rows:
+          query.groupBy?.[0]?.alias === 'createdAt'
+            ? [0, 1, 2, 3, 4].map(n => ({
+                createdAt: DAY + n * DAY_MS,
+                orders: n,
+              }))
+            : [{ warehouse: 'CN', orders: 2 }],
+      }),
     ),
   });
   const store = new MemoryViewStore({ instances: views });

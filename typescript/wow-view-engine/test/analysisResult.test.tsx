@@ -709,10 +709,10 @@ describe('swapping x and splitBy on a folded split (#8056)', () => {
     const aggregate = vi.fn((query: { groupBy?: { alias?: string }[] }) => {
       const aliases = (query.groupBy ?? []).map(group => group.alias);
       if (aliases.length === 1 && aliases[0] === 'day')
-        return Promise.resolve(wholeByDay);
+        return Promise.resolve({ rows: wholeByDay });
       if (aliases.length === 1 && aliases[0] === 'warehouse')
-        return Promise.resolve(wholeByShop);
-      return Promise.resolve(grid);
+        return Promise.resolve({ rows: wholeByShop });
+      return Promise.resolve({ rows: grid });
     });
     const engine = new ViewEngine({
       resources: resourcesOf([dailyOrdersDefinition()], () =>

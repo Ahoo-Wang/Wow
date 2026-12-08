@@ -252,6 +252,12 @@ class WaitCoordinator(
             ?: reachedResult(command, function, Hop.accepted(command.ref.type.context), clock.millis())
     }
 
+    /** Why [command]'s wait plan cannot be followed by this coordinator; null when it can. */
+    internal fun validatePlan(command: Command<*>): String? {
+        val checked = WaitChain.of(command.wait, command.ref.type, directory, options.maxHops, options.unknownContexts)
+        return (checked as? WaitChain.Invalid)?.reason
+    }
+
     /** [emit], counting a timeout the wait ends with. */
     private suspend fun observed(command: Command<*>, result: CommandResult, emit: suspend (CommandResult) -> Unit) {
         if (result.error?.code == ResultCodes.WAIT_TIMEOUT) {

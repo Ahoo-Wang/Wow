@@ -147,7 +147,7 @@ const BY_LOT = analysisConfig({
 
 function open(config: AnalysisViewConfig, row: Record<string, unknown>) {
   const source = testSource({
-    aggregate: () => Promise.resolve([{ ...row, orders: 3 }]),
+    aggregate: () => Promise.resolve({ rows: [{ ...row, orders: 3 }] }),
   });
   const engine = new ViewEngine({
     resources: resourcesOf([lined()], () => source),

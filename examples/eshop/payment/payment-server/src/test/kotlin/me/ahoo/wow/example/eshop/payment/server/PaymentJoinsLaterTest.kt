@@ -63,7 +63,8 @@ object ConfirmedBeforeTopics {
                 ),
             ),
         )
-        runBlocking { topics.send("wow.eshop-ordering.order.state", listOf(EnvelopeCodec.message(record))) }
+        // Placed as the sink places it, in its log's partition, the ordering's log of one partition named.
+        runBlocking { topics.send("wow.eshop-ordering.order.state", listOf(EnvelopeCodec.placed(record, 1))) }
     }
 
     private val json: JsonMapper = JsonMapper.builder().build()

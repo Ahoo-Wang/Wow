@@ -250,7 +250,7 @@ describe('PresentationDialog', () => {
   it('opens the options over a first answer still on its way; a look asks nothing, the totals row asks its whole', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const source = testSource({
-      aggregate: vi.fn(() => new Promise<RecordData[]>(() => {})),
+      aggregate: vi.fn(() => new Promise<{ rows: RecordData[] }>(() => {})),
     });
     const board = await openBoard(
       dashboardConfig({ panels: [owned()] }),

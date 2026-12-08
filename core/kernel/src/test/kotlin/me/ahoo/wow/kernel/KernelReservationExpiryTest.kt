@@ -32,6 +32,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -55,6 +57,9 @@ class KernelReservationExpiryTest {
     /** Reserves [name], then refuses: the attempt gives its hold up. */
     data class Claim(val name: String)
 
+    /** Reserves the new name and releases the old one. */
+    data class Rename(val name: String)
+
     /** Commits an event and reserves nothing: its entry carries no transport. */
     data class Touch(val note: String)
 
@@ -74,6 +79,11 @@ class KernelReservationExpiryTest {
         decideSuspending<Claim> { _, body ->
             reserve(NAMES, body.name)
             Decision.reject("refused", body.name)
+        }
+        decideSuspending<Rename> { state, body ->
+            if (!reserve(NAMES, body.name)) return@decideSuspending Decision.reject("taken", body.name)
+            state.name?.let { release(NAMES, it) }
+            Decision.events(Registered(body.name))
         }
         evolve<Registered> { name = it.name }
     }
@@ -131,9 +141,16 @@ class KernelReservationExpiryTest {
             }
     }
 
-    /** The kernel's view of the store: its confirmations never happen, as when the node crashed after the append. */
+    /**
+     * The kernel's view of the store: its confirmations (and, while [releasing] is false, its releases) never happen,
+     * as when the node crashed after the append.
+     */
     private class CrashBeforeConfirm(private val delegate: ReservationStore) : ReservationStore by delegate {
         var crashing = true
+        var releasing = true
+
+        override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
+            if (releasing) delegate.release(scope, key, owner, version) else throw IOException("crashed")
 
         override suspend fun confirm(
             scope: ReservationScope,
@@ -223,7 +240,7 @@ class KernelReservationExpiryTest {
         // Earlier attempts of the same requests reserved the key, and were decided again without it: one committed
         // another key, the other no key at all.
         listOf("r-x", "r-y").forEach { request ->
-            reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request), TTL)
+            reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request, 1), TTL)
                 .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         }
         expire()
@@ -264,7 +281,7 @@ class KernelReservationExpiryTest {
     @Test
     fun `any of a reservation's holds that committed with the key keeps it, whichever comes first`() = runTest {
         // An earlier attempt of another request holds the key first, and never commits.
-        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-never"), TTL)
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-never", 1), TTL)
             .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         find("ahoo")?.holds?.size.assert().isEqualTo(2)
@@ -280,7 +297,7 @@ class KernelReservationExpiryTest {
         crashing.crashing = false
         register("u-9", "ahoo", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         reservations.release(SCOPE, "ahoo", user("u-9"), ReservationStore.ANY_VERSION).assert().isTrue()
-        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-shared"), TTL)
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-shared", 1), TTL)
             .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         expire()
 
@@ -293,26 +310,62 @@ class KernelReservationExpiryTest {
         register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
         expire()
         crashing.crashing = false
-        val expired = reservations.reserve(SCOPE, "ahoo", user("u-3"), "h", TTL) as ReserveOutcome.Expired
+        val expired = reservations.reserve(
+            SCOPE,
+            "ahoo",
+            user("u-3"),
+            ReservationAttempt.of("h", "r-h", 1),
+            TTL
+        ) as ReserveOutcome.Expired
 
         log.beforeLookup = user("u-1") to { throw IOException("The log did not answer.") }
         runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
         log.emptyNextRead = true
         runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isNotNull()
-        reservations.reserve(SCOPE, "ahoo", user("u-3"), "h", TTL).assert().isEqualTo(expired)
+        reservations.reserve(
+            SCOPE,
+            "ahoo",
+            user("u-3"),
+            ReservationAttempt.of("h", "r-h", 1),
+            TTL
+        ).assert().isEqualTo(expired)
         refused("u-2", "ahoo")
     }
 
     @Test
+    fun `a renewal keeps every hold of its owner, so a replayed older release leaves a later committed fact's key`() =
+        runTest {
+            crashing.releasing = false
+            // Facts 1 to 3 of u-1 commit, none of their confirmations or releases applied: [h1, h3] hold `ahoo`.
+            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            listOf("bob", "ahoo").forEach { name ->
+                kernel.execute(model, Command("c-${++sequence}", "r-$sequence", user("u-1"), Rename(name)))
+                    .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            find("ahoo")!!.holds.map { it.attempt.version }.assert().containsExactly(1, 3)
+            clock.now += TTL.inWholeMilliseconds
+            // u-2 finds fact 1 committed with the key: renewed for u-1, fact 3's hold kept beside it.
+            (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")
+            // The subscription replays fact 1's confirmation and fact 2's release.
+            reservations.confirm(SCOPE, "ahoo", user("u-1"), 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            reservations.release(SCOPE, "ahoo", user("u-1"), 2).assert().isTrue()
+            // Fact 3 committed with the key: nobody else takes it.
+            (register("u-3", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")
+            reservations.confirm(SCOPE, "ahoo", user("u-1"), 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            find("ahoo")!!.owner.assert().isEqualTo(user("u-1"))
+        }
+
+    @Test
     fun `a takeover that keeps missing its expired reservation fails as a busy store`() = runTest {
-        val expired = Reservation(SCOPE, "ahoo", user("u-1"), clock.now, setOf(Holds.of("r-never")))
+        val hold = ReservationHold(Holds.of("r-never", 2), clock.now)
+        val expired = Reservation(SCOPE, "ahoo", user("u-1"), clock.now, listOf(hold))
         var takeovers = 0
         val missing = object : ReservationStore by reservations {
             override suspend fun reserve(
                 scope: ReservationScope,
                 key: String,
                 owner: AggregateRef,
-                hold: String,
+                attempt: ReservationAttempt,
                 ttl: Duration,
             ): ReserveOutcome = ReserveOutcome.Expired.of(expired)
 
@@ -320,7 +373,7 @@ class KernelReservationExpiryTest {
                 scope: ReservationScope,
                 key: String,
                 owner: AggregateRef,
-                hold: String,
+                attempt: ReservationAttempt,
                 ttl: Duration,
                 expired: Reservation,
             ): Reservation? = null.also { takeovers++ }
@@ -335,11 +388,14 @@ class KernelReservationExpiryTest {
     }
 
     @Test
-    fun `a hold names its request whatever characters the request id holds, and each attempt's hold is its own`() {
-        listOf("r-1", " spaced out ", "00000000-0000-0000-0000-000000000000", "中文/x?y#z", "-").forEach { request ->
-            Holds.requestOf(Holds.of(request)).assert().isEqualTo(request)
+    fun `each attempt's hold is its own, and names its request and version as fields`() {
+        listOf("r-1", " spaced out ", "中文/x?y#z").forEach { request ->
+            Holds.of(request, 3).let {
+                it.requestId.assert().isEqualTo(request)
+                it.version.assert().isEqualTo(3)
+            }
         }
-        Holds.of("r-1").assert().isNotEqualTo(Holds.of("r-1"))
+        Holds.of("r-1", 1).assert().isNotEqualTo(Holds.of("r-1", 1))
     }
 
     private companion object {
