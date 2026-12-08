@@ -30,17 +30,14 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.node.ObjectNode
-import java.util.UUID
-import kotlin.time.Duration
 
 /** One attempt's registrations. Allocates its lists only when a decide function registers something. */
 internal class AttemptScope(
@@ -49,10 +46,8 @@ internal class AttemptScope(
     /** The time of this attempt on the node's clock: what its decision reads, and its stream's commit time. */
     override val now: Long,
     override val loaded: CachedState,
-    private val reservations: ReservationStore?,
-    private val reservationTtl: Duration,
+    private val reservations: KeyReservations?,
     private val wait: WaitContext?,
-    private val observer: Observer,
     /** The type name and JSON object of a command scheduled for a target. */
     private val encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
     /**
@@ -139,33 +134,34 @@ internal class AttemptScope(
     }
 
     override suspend fun reserve(namespace: String, key: String, tenancy: ReservationTenancy): Boolean {
-        val store = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
+        val keys = reservations ?: throw Misuse.State("Reserving a key needs a kernel with a ReservationStore.")
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
         if (reserved?.contains(reservation) == true) {
             return true
         }
         // The aggregate owns the key, field by field, within its context and tenant. The
         // attempt holds a pending reservation by a hold of its own, so its compensation gives up its hold only and
-        // never another attempt's of the same aggregate, nor a confirmed key.
+        // never another attempt's of the same aggregate, nor a confirmed key; the hold names the request, so that a
+        // taker of the expired reservation can look its commit up.
         val owner = command.ref
         val scope = ReservationScope.of(owner, reservation)
-        val hold = hold ?: UUID.randomUUID().toString().also { hold = it }
+        val hold = hold ?: Holds.of(command.requestId).also { hold = it }
         // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
-        val held = guarded(RESERVATIONS) { store.reserve(scope, key, owner, hold, reservationTtl) } ?: return false
+        val held = guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, hold) } ?: return false
         // Every fact that claims a key confirms it at its own version, one the owner already holds confirmed too: a
         // release by an older fact of the owner whose fast path failed (A→B→A), which the reservation subscription
         // replays, then never frees the key this fact holds.
         (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
         if (!held.confirmed) {
             // A confirmed key took no hold of this attempt's: there is nothing to give up.
-            onAppendFailure { store.abandon(scope, key, owner, hold) }
+            onAppendFailure { keys.abandon(scope, key, owner, hold) }
         }
-        onCommitted { confirmed(store.confirm(scope, key, owner, committed), scope, key) }
+        onCommitted { keys.confirm(scope, key, owner, committed) }
         return true
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
-        val store = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
+        val keys = reservations ?: throw Misuse.State("Releasing a key needs a kernel with a ReservationStore.")
         val reservation = ReservationKey(namespace, key, tenancy == ReservationTenancy.SYSTEM)
         if (released?.contains(reservation) == true) {
             return
@@ -173,17 +169,7 @@ internal class AttemptScope(
         (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
         val owner = command.ref
         val scope = ReservationScope.of(owner, reservation)
-        onCommitted { store.release(scope, key, owner, committed) }
-    }
-
-    /** Logs a key the committed fact lost to another owner: confirming cannot get it back. */
-    private fun confirmed(outcome: ConfirmOutcome, scope: ReservationScope, key: String) {
-        if (outcome is ConfirmOutcome.Taken) {
-            logger.error {
-                "${command.ref} committed with $key in $scope, which ${outcome.by.owner} holds: the key is lost."
-            }
-            observer.observed(ObservedEvent.ReservationLost(command.ref.type.context))
-        }
+        onCommitted { keys.release(scope, key, owner, committed) }
     }
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
@@ -270,12 +256,16 @@ private val logger = KotlinLogging.logger(Kernel::class.java.name)
 internal class AttemptScopes(
     ids: Ids,
     private val clock: () -> Long,
-    private val reservations: ReservationStore?,
-    private val options: KernelOptions,
-    private val observer: Observer,
+    reservations: ReservationStore?,
+    log: EventLog,
+    options: KernelOptions,
+    observer: Observer,
     private val commandTypes: CommandTypes,
     private val codec: EventCodec,
 ) {
+    /** How the attempts take keys: one for every attempt. */
+    private val keys = reservations?.let { KeyReservations(it, log, options.reservationTtl, observer) }
+
     /**
      * The node's id generators as a decision takes them ([DecideScope.ids], [AttemptScope.attemptKey]): a generator's
      * failure is the command's, never the caller's refusal ([guarded]). One for every attempt.
@@ -302,10 +292,8 @@ internal class AttemptScopes(
         guardedIds,
         occurredAt ?: now,
         loaded,
-        reservations,
-        options.reservationTtl,
+        keys,
         wait,
-        observer,
         encode,
         writtenAt = now,
         declaresTime = occurredAt != null,

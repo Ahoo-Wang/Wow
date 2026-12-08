@@ -20,8 +20,10 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -66,11 +68,15 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val type = AggregateType("ctx", "\$aggregate")
         val scope = ReservationScope(type, "\$tenant", "field-path-" + System.nanoTime())
         val owner = type.ref("\$tenant.x", "\$id")
-        store.reserve(scope, "\$key", owner, "\$hold", TTL)?.owner.assert().isEqualTo(owner)
-        store.reserve(scope, "\$key", owner, "\$hold.2", TTL)?.holds.assert().isEqualTo(setOf("\$hold", "\$hold.2"))
+        suspend fun reserved(hold: String): Reservation {
+            val outcome = store.reserve(scope, "\$key", owner, hold, TTL)
+            return (outcome as ReserveOutcome.Reserved).reservation
+        }
+        reserved("\$hold").owner.assert().isEqualTo(owner)
+        reserved("\$hold.2").holds.assert().isEqualTo(setOf("\$hold", "\$hold.2"))
         store.abandon(scope, "\$key", owner, "\$hold").assert().isTrue()
         store.confirm(scope, "\$key", owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-        store.reserve(scope, "\$key", owner, "\$hold", TTL)?.confirmed.assert().isEqualTo(true)
+        reserved("\$hold").confirmed.assert().isEqualTo(true)
         store.find(scope, "\$key")?.owner.assert().isEqualTo(owner)
     }
 }

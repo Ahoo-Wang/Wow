@@ -280,7 +280,7 @@ class KernelReservationTest {
             ): ConfirmOutcome {
                 if (key == "ahoo" && version == 3) {
                     reservations.release(scope, key, owner, 2).assert().isTrue()
-                    reservations.reserve(scope, key, thief, "thief", 30.seconds).assert().isNotNull()
+                    reservations.reserve(scope, key, thief, "thief", 30.seconds)
                 }
                 return reservations.confirm(scope, key, owner, version)
             }
@@ -298,7 +298,7 @@ class KernelReservationTest {
             }
         }
         lost.assert().isEqualTo(listOf("test"))
-        logged.assert().anyMatch { it.contains("$owner committed with ahoo") && it.contains("the key is lost") }
+        logged.assert().anyMatch { "$owner committed with a key in" in it && "the key is lost" in it && "ahoo" !in it }
         reservations.find(scope, "ahoo")?.owner.assert().isEqualTo(thief)
     }
 
@@ -536,7 +536,7 @@ class KernelReservationTest {
             owner: AggregateRef,
             hold: String,
             ttl: Duration,
-        ): Reservation? = throw thrown
+        ): Nothing = throw thrown
     }
 
     @Test
@@ -576,7 +576,7 @@ class KernelReservationTest {
                 owner: AggregateRef,
                 hold: String,
                 ttl: Duration,
-            ): Reservation? {
+            ): Nothing {
                 reserving.complete(Unit)
                 awaitCancellation()
             }

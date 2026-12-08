@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -67,7 +68,7 @@ class ForkableStoresTest {
         val reservations = ForkableReservationStore()
         val scope = ReservationScope.of(owner.type, "tenant", "handle")
         reservations.reserve(scope, "held", owner, "h1", 1.hours).assert().isNotNull()
-        reservations.reserve(scope, "brief", owner, "h1", 1.milliseconds).assert().isNotNull()
+        val brief = (reservations.reserve(scope, "brief", owner, "h1", 1.milliseconds) as ReserveOutcome.Reserved)
         reservations.reserve(scope, "abandoned", owner, "h1", 1.hours).assert().isNotNull()
         reservations.abandon(scope, "abandoned", owner, "h1").assert().isTrue()
         reservations.confirm(scope, "confirmed", owner, 1)
@@ -75,9 +76,10 @@ class ForkableStoresTest {
         reservations.release(scope, "released", owner, 2).assert().isTrue()
         val held = reservations.find(scope, "held")!!
         Thread.sleep(2)
+        reservations.takeOver(scope, "brief", other, "h2", 1.hours, brief.reservation)!!.owner.assert().isEqualTo(other)
         val copy = ForkableReservationStore(reservations.writes)
         copy.find(scope, "held").assert().isEqualTo(held)
-        copy.find(scope, "brief").assert().isNull()
+        copy.find(scope, "brief")!!.owner.assert().isEqualTo(other)
         copy.find(scope, "abandoned").assert().isNull()
         copy.find(scope, "confirmed")!!.owner.assert().isEqualTo(owner)
         copy.find(scope, "released").assert().isNull()

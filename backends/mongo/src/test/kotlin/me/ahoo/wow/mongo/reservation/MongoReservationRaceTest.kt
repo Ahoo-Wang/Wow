@@ -29,6 +29,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
@@ -38,9 +39,9 @@ import java.time.ZoneId
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * [MongoReservationStore.reserve] returns `null` only when another owner's live reservation holds the key; losing
- * every attempt to concurrent writers while no live holder is ever seen fails the call instead of answering `null`
- * (#7926).
+ * [MongoReservationStore.reserve] answers another owner's reservation only when it read one holding the key: live,
+ * [ReserveOutcome.Held]; expired, [ReserveOutcome.Expired], never taken (#8436). Losing every attempt to concurrent
+ * writers while no holder of another owner is ever seen fails the call instead of answering held (#7926).
  */
 class MongoReservationRaceTest {
     private val order = AggregateType("shop", "order")
@@ -88,14 +89,14 @@ class MongoReservationRaceTest {
 
         assertThrownBy<IllegalStateException> {
             runBlocking { store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds) }
-        }.hasMessageContaining("Reserving k in $scope for $owner kept racing other writers.")
+        }.hasMessageContaining("Reserving a key in $scope for $owner kept racing other writers.")
         verify(exactly = 8) {
             collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
         }
     }
 
     @Test
-    fun `another owner's live pending or confirmed reservation still returns null at once`(): Unit = runBlocking {
+    fun `another owner's live pending or confirmed reservation is answered held at once`(): Unit = runBlocking {
         listOf(NOW + 10_000L, null).forEach { expiresAt ->
             val collection: MongoCollection<Document> = mockk {
                 every {
@@ -107,7 +108,8 @@ class MongoReservationRaceTest {
                 every { find(any<Bson>()) } returns held
             }
 
-            store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds).assert().isNull()
+            store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
+                .assert().isInstanceOf(ReserveOutcome.Held::class.java)
             verify(exactly = 1) {
                 collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
             }
@@ -115,12 +117,26 @@ class MongoReservationRaceTest {
     }
 
     @Test
-    fun `an expired or same-owner reservation seen after a lost race is retried and taken`(): Unit = runBlocking {
+    fun `another owner's expired pending reservation is answered expired, never taken`(): Unit = runBlocking {
+        val collection: MongoCollection<Document> = mockk {
+            every {
+                findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+            } returns null
+            val held: FindIterable<Document> = mockk { every { first() } returns document(other.id, NOW - 1L) }
+            every { find(any<Bson>()) } returns held
+        }
+
+        val outcome = store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
+        (outcome as ReserveOutcome.Expired).by.owner.assert().isEqualTo(other)
+        verify(exactly = 1) {
+            collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
+        }
+    }
+
+    @Test
+    fun `a same-owner reservation seen after a lost race is retried and taken`(): Unit = runBlocking {
         val won = document(owner.id, NOW + 30_000L, listOf("hold-1"))
-        listOf(
-            document(other.id, NOW - 1L),
-            document(owner.id, NOW + 10_000L),
-        ).forEach { seen ->
+        listOf(document(owner.id, NOW + 10_000L)).forEach { seen ->
             val collection: MongoCollection<Document> = mockk {
                 every {
                     findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
@@ -130,8 +146,7 @@ class MongoReservationRaceTest {
             }
 
             val held = store(collection).reserve(scope, "k", owner, "hold-1", 30.seconds)
-            held.assert().isNotNull()
-            held!!.owner.assert().isEqualTo(owner)
+            (held as ReserveOutcome.Reserved).reservation.owner.assert().isEqualTo(owner)
             verify(exactly = 2) {
                 collection.findOneAndUpdate(any<Bson>(), any<List<Document>>(), any<FindOneAndUpdateOptions>())
             }

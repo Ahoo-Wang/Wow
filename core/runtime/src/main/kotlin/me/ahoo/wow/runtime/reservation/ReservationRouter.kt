@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import kotlin.time.Duration
 
 /**
@@ -41,7 +42,16 @@ internal class ReservationRouter(
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
-    ): Reservation? = storeOf(scope.type).reserve(scope, key, owner, hold, ttl)
+    ): ReserveOutcome = storeOf(scope.type).reserve(scope, key, owner, hold, ttl)
+
+    override suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
+    ): Reservation? = storeOf(scope.type).takeOver(scope, key, owner, hold, ttl, expired)
 
     override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
         storeOf(scope.type).abandon(scope, key, owner, hold)

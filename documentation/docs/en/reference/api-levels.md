@@ -186,6 +186,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.reservation.ReservationStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationScope` | class | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.Reservation` | class | `wow-spi` |
+| `me.ahoo.wow.spi.reservation.ReserveOutcome` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ConfirmOutcome` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationKey` | class | `wow-spi` |
 | `me.ahoo.wow.spi.schema.EnsuredOnce` | class | `wow-spi` |

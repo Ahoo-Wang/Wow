@@ -37,6 +37,15 @@ import kotlin.time.Duration
  * appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a confirmed
  * key is never abandoned.
  *
+ * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
+ * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
+ * key to an expiry. So [reserve] never hands another owner's expired pending reservation over: it
+ * reports it ([ReserveOutcome.Expired]), the caller finds out from the log whether the attempts that hold it committed,
+ * and only then [takeOver]s the key from exactly that reservation, or renews it there for the owner that committed it.
+ * [confirm] is the one exception: it is called for a fact already committed, which gets its key back from an expired
+ * pending reservation of another owner without a lookup. An owner's own reservation, live or expired, keeps the holds
+ * of its earlier attempts, any of which may have committed.
+ *
  * A confirmed reservation records the [version] of its owner's fact that last confirmed it, and a release names the
  * version of the fact that gave the key up: a release frees only a key no later fact confirmed, so a subscription
  * replaying an old rename (`A→B`, then `B→A`) never frees the key a later fact of the owner confirmed again.
@@ -48,12 +57,15 @@ import kotlin.time.Duration
 @WowSpi
 interface ReservationStore {
     /**
-     * Reserves [key] in [scope] for [owner]'s attempt [hold], pending for [ttl]. A key held by no one, or only by an
-     * expired pending reservation (whoever's), is taken: pending, its only hold [hold]. When [owner] holds the key
-     * pending and live, [hold] joins its holds and the later expiry is kept; when [owner] holds it confirmed, it stays
-     * as it is.
+     * Reserves [key] in [scope] for [owner]'s attempt [hold], pending for [ttl]. A key held by no one is taken:
+     * pending, its only hold [hold]. When [owner] holds the key pending, live or expired, [hold] joins its holds and
+     * the later expiry is kept: an earlier attempt's hold stays, as that attempt may have committed with the key. When
+     * [owner] holds it confirmed, it stays as it is. Another owner's reservation is left as it is, live or expired: an expired pending one is only
+     * reported, never taken, since its attempt may have committed ([takeOver]).
      *
-     * @return the reservation [owner] now holds, or null when another owner's live reservation holds the key.
+     * @return [ReserveOutcome.Reserved] with the reservation [owner] now holds; [ReserveOutcome.Held] when another
+     *   owner's live reservation holds the key; [ReserveOutcome.Expired] when another owner's expired pending
+     *   reservation does.
      */
     suspend fun reserve(
         scope: ReservationScope,
@@ -61,6 +73,25 @@ interface ReservationStore {
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
+    ): ReserveOutcome
+
+    /**
+     * Takes [key] in [scope] over from [expired], a pending reservation that [reserve] reported expired, for [owner]'s
+     * attempt [hold], pending for [ttl]: only while the key is still held by that reservation, the same owner with the
+     * same expiry, and still expired. A key that changed in between (renewed, confirmed, given up, taken by someone
+     * else) is left as it is. The caller takes over only a key whose holds it found surely not committed with it;
+     * [owner] may be [expired]'s own, renewing it for the hold whose attempt committed.
+     *
+     * @return the reservation [owner] now holds, its only hold [hold]; null when the key is no longer held by
+     *   [expired], to be reserved again.
+     */
+    suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
     ): Reservation?
 
     /**
@@ -235,6 +266,78 @@ class Reservation @InternalWowApi constructor(
             holds: Set<String> = emptySet(),
             version: Int = ReservationStore.UNVERSIONED,
         ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
+    }
+}
+
+/**
+ * How a [ReservationStore.reserve] ended.
+ *
+ * Cases may be added in a minor release, so a `when` over it keeps an `else` branch. The `else` reads a case as the key
+ * not reserved, as Wow's callers do.
+ */
+@WowSpi
+sealed interface ReserveOutcome {
+    /**
+     * The owner holds the key: [reservation], pending with the attempt's hold, or confirmed already.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class Reserved @InternalWowApi constructor(val reservation: Reservation) : ReserveOutcome {
+        override fun equals(other: Any?): Boolean =
+            this === other || other is Reserved && reservation == other.reservation
+
+        override fun hashCode(): Int = reservation.hashCode()
+
+        override fun toString(): String = "Reserved(reservation=$reservation)"
+
+        companion object {
+            /** A Reserved of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(reservation: Reservation): Reserved = Reserved(reservation)
+        }
+    }
+
+    /**
+     * Another owner's live reservation, [by], holds the key.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class Held @InternalWowApi constructor(val by: Reservation) : ReserveOutcome {
+        override fun equals(other: Any?): Boolean = this === other || other is Held && by == other.by
+
+        override fun hashCode(): Int = by.hashCode()
+
+        override fun toString(): String = "Held(by=$by)"
+
+        companion object {
+            /** A Held of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(by: Reservation): Held = Held(by)
+        }
+    }
+
+    /**
+     * Another owner's pending reservation, [by], holds the key and has expired: left as it is, since its attempts
+     * may have committed ([ReservationStore.takeOver]).
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class Expired @InternalWowApi constructor(val by: Reservation) : ReserveOutcome {
+        init {
+            require(!by.confirmed) { "Only a pending reservation expires." }
+        }
+
+        override fun equals(other: Any?): Boolean = this === other || other is Expired && by == other.by
+
+        override fun hashCode(): Int = by.hashCode()
+
+        override fun toString(): String = "Expired(by=$by)"
+
+        companion object {
+            /** An Expired of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(by: Reservation): Expired = Expired(by)
+        }
     }
 }
 

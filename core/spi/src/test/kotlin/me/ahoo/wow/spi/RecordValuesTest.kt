@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -252,6 +253,12 @@ class RecordValuesTest {
         }
         valueSemantics({ ReservationKey.of("email", "a@b.c") }, ReservationKey.of("email", "a@b.c", system = true))
         valueSemantics({ ConfirmOutcome.Taken.of(reservation()) }, ConfirmOutcome.Taken.of(reservation("d@e.f")))
+        valueSemantics({ ReserveOutcome.Reserved.of(reservation()) }, ReserveOutcome.Reserved.of(reservation("d@e.f")))
+        valueSemantics({ ReserveOutcome.Held.of(reservation()) }, ReserveOutcome.Held.of(reservation("d@e.f")))
+        valueSemantics({ ReserveOutcome.Expired.of(reservation()) }, ReserveOutcome.Expired.of(reservation("d@e.f")))
+        // Only a pending reservation expires.
+        val confirmed = reservation().copyWith(expiresAt = null, holds = emptySet())
+        assertThrownBy<IllegalArgumentException> { ReserveOutcome.Expired.of(confirmed) }
         valueSemantics({ parked() }, parked(1))
         parked().copyWith(retries = 1).assert().isEqualTo(parked(1))
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))

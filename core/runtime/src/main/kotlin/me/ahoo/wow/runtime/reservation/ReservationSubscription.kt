@@ -31,8 +31,10 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  * committed entry reserved (held already or not), then releases the keys it released, as the kernel records them in
  * the entry's transport ([me.ahoo.wow.spi.log.Transport.reservations], [me.ahoo.wow.spi.log.Transport.releases]).
  * The kernel's after-append actions are only the fast path; this subscription applies them when they never ran,
- * because the process crashed between the append and them or they failed, so a committed fact neither loses its key
- * to the pending reservation's expiry nor keeps a key it gave up.
+ * because the process crashed between the append and them, they failed, or the append was answered unknown, so a
+ * committed fact keeps a key it gave up for no longer than the subscription takes to reach it. Its pending
+ * reservation's expiry does not free the key meanwhile: a reservation of another owner looks the holder's request up
+ * in the log first, and confirms the key for the fact it finds.
  *
  * Register [subscription] in the context's [me.ahoo.wow.runtime.subscription.SubscriptionRuntime]: it then runs on
  * each partition's owner, checkpoints and parks like any subscription. A store that keeps failing parks the
@@ -46,10 +48,14 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   old rename (`A→B`, then `B→A`) never frees the key the later entry confirmed again (it may hold the old key back
  *   until the later entry is replayed and releases it); neither ever touches another owner's key, so an old owner running beside
  *   the new one never takes a key from the owner that holds it now. A confirmation gets a free key back
- *   for the committed fact; a key another owner took meanwhile (after the pending reservation expired) is lost to
- *   it, which is logged as an error and passed over: parking cannot get it back.
+ *   for the committed fact. A key another owner holds is lost to it, which is logged as an error and passed over:
+ *   parking cannot get it back. A pending reservation's expiry alone never causes it: it takes a taker that looked
+ *   the holder's request up while its append was still in flight past the reservation's time to live, a replayed
+ *   release of an older fact of the owner that freed the newer fact's pending key (#8497), or two committed facts of a
+ *   key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
  * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
- *   never confirmed; it expires in the store, and the next reservation of the key takes it over.
+ *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
+ *   committed, takes it over.
  */
 @InternalWowApi
 class ReservationSubscription(
@@ -76,8 +82,8 @@ class ReservationSubscription(
             val outcome = store.confirm(scope, key.key, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
                 logger.error {
-                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} took " +
-                        "after its pending reservation expired: the committed fact lost its key."
+                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} holds: the " +
+                        "committed fact lost its key."
                 }
                 observer.observed(ObservedEvent.ReservationLost(context))
             }
