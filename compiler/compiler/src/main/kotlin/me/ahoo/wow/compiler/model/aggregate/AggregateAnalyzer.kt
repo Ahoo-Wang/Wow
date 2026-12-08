@@ -17,7 +17,6 @@ import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
-import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
@@ -37,17 +36,17 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet.NameSites
 import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
+import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
-import me.ahoo.wow.compiler.model.symbol.ModelNames.ANY
 import me.ahoo.wow.compiler.model.symbol.ModelNames.COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.DECIDE_SCOPE
 import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.NINE_X_ONLY
+import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SERVICES
-import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_COMMANDS
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
@@ -319,7 +318,7 @@ internal class AggregateAnalyzer(
         val declared = parameters.first().type.resolve()
         // `Command<X>` asks for the admitted command, not only its body X: the generated code passes the scope's.
         val admitted = declared.declaration.qualifiedName?.asString() == COMMAND
-        val commandType = commandTypeOf(name, declared, admitted, problems) ?: return null
+        val commandType = CommandTypeResolver.commandTypeOf(name, declared, admitted, problems) ?: return null
         val command = commandType.declaration as KSClassDeclaration
         if (command.hasAnnotation(Revision::class.java.name)) {
             problems += "command ${command.simpleName.asString()} is annotated @Revision: only events have revisions"
@@ -367,42 +366,6 @@ internal class AggregateAnalyzer(
             description = Descriptions.of(command, problems),
             blocking = blocking,
         )
-    }
-
-    /**
-     * The command type a command function taking [declared] first decides: [declared], or its argument when it is
-     * the [admitted] `Command<X>`. Null, with a problem, when it names no command class: `Command<*>`, `Any`, a type
-     * parameter, or a framework type.
-     */
-    private fun commandTypeOf(
-        name: String,
-        declared: KSType,
-        admitted: Boolean,
-        problems: MutableList<String>,
-    ): KSType? {
-        val commandType = if (admitted) declared.arguments.first().type?.resolve() else declared
-        val command = commandType?.declaration as? KSClassDeclaration
-        if (commandType == null || command == null || command.qualifiedName?.asString() == ANY) {
-            val taken = if (commandType == null) "$COMMAND<*>" else commandType.render()
-            problems += "$name takes $taken: a command function names the class of its command, as its first " +
-                "parameter X or $COMMAND<X>"
-            return null
-        }
-        val system = command.qualifiedName?.asString()
-        if (system in SYSTEM_COMMANDS) {
-            val simple = command.simpleName.asString()
-            problems += "$name takes $system, a command the kernel decides: add events to it with " +
-                "@AfterCommand(include = [$simple::class]), or decide a command of the aggregate, with fields of its " +
-                "own, that produces the lifecycle event beside its own (CloseCart produces CartClosed and " +
-                "AggregateDeleted)"
-            return null
-        }
-        if (FRAMEWORK_PACKAGES.any { commandType.render().startsWith(it) }) {
-            problems += "$name takes ${commandType.render()}: a decide function takes the command body, " +
-                "or $COMMAND of it"
-            return null
-        }
-        return commandType
     }
 
     /** The events `@OnCommand(produces)` lists, of the function's [onCommand] read, by qualified name. */
@@ -575,8 +538,6 @@ internal class AggregateAnalyzer(
         const val PRODUCES = "produces"
         const val SCHEDULES = "schedules"
         const val ON_DELETED = "onDeleted"
-        const val ON_COMMAND = "onCommand"
-        const val AFTER_COMMAND = "afterCommand"
 
         /** The origins of a declaration whose source this compilation reads. */
         val SOURCE: Set<Origin> = setOf(Origin.KOTLIN, Origin.JAVA)
