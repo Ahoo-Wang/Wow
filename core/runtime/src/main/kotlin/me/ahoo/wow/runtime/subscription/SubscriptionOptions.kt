@@ -299,11 +299,12 @@ class BackpressureOptions @InternalWowApi constructor(
  * at a time probes whether what failed is back, the first [initialBackoff] after the pause, each next one twice as long
  * after the previous one failed, at most [maxBackoff].
  *
- * A pause taken on the count of failing aggregates alone is inferred: a handler defect that several aggregates meet
- * looks the same, and no success may come to end it. It lasts [maxInferredPause] at most with no handling succeeding:
- * the first failure past it ends the pause, and from then on, until a handling succeeds, each failure is charged to its
- * aggregate, which parks once its budget is spent, and no count pauses the partition. A failure classified systemic,
- * before the pause or during it, pauses without a bound.
+ * No pause rests on inference alone for longer than [maxInferredPause]: a handler defect that several aggregates meet
+ * looks like an outage, and no success may come to end it. Once [maxInferredPause] has passed with no handling
+ * succeeding and no failure classified systemic (since the pause began, or since the last one during it), the next
+ * failure ends the pause; from then on, until a handling succeeds, each failure is charged to its aggregate, which
+ * parks once its budget is spent, and no count pauses the partition. An outage whose probes keep failing systemic stays
+ * paused as long as it lasts.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -323,7 +324,9 @@ class SystemicFailureOptions @InternalWowApi constructor(
         require(initialBackoff.isPositive() && initialBackoff <= maxBackoff) {
             "The probe backoff is positive and at most the maximum backoff."
         }
-        require(maxInferredPause.isPositive()) { "The longest pause on failing aggregates alone is positive." }
+        require(maxInferredPause.isPositive() && maxInferredPause.isFinite()) {
+            "The longest pause with no systemic failure is positive and finite."
+        }
     }
 
     private val probes = RetryPolicy(initialBackoff = initialBackoff, maxBackoff = maxBackoff)

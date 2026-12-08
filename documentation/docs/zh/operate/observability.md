@@ -120,7 +120,7 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | --- | --- | --- |
 | 某个节点的就绪状态持续几分钟为 down | 某个存储不可用，或者某个节点失去了它的分区 | `/actuator/health/wow` |
 | `wow.subscription.parked.aggregates` 大于 0 | 有聚合在等待修复和运维人员处理 | [ops 服务与控制台](./ops-console) |
-| `wow.subscription.paused.partitions` 长时间大于 0 | 订阅所依赖的存储或服务对它出现系统性故障：不可用、拒绝，或在负载下超时，例如 Sink 的存储跟不上流量。暂停的分区每次只处理一个探测，直到某次处理成功。只是变慢、写入仍然成功的存储会触发限流（`wow.subscription.throttled.partitions`），而不是暂停 | 订阅的日志，其中写明暂停的原因；存储的健康状态；对照流量看它的错误和延迟；`wow.subscription.backlog`，看落后了多少 |
+| `wow.subscription.paused.partitions` 长时间大于 0 | 订阅所依赖的存储或服务对它出现系统性故障：不可用、拒绝，或在负载下超时，例如 Sink 的存储跟不上流量。暂停的分区每次只处理一个探测，直到某次处理成功；或者在 1 分钟内没有失败被分类为系统性时，把失败的聚合计入失败并停放（`wow.subscription.systemic.max-inferred-pause`）：超时是可恢复的，只是超时的存储因计数而暂停，过了这 1 分钟就会被停放。只是变慢、写入仍然成功的存储会触发限流（`wow.subscription.throttled.partitions`），而不是暂停 | 订阅的日志，其中写明暂停的原因；存储的健康状态；对照流量看它的错误和延迟；`wow.subscription.backlog`，看落后了多少 |
 | `wow.subscription.backlog` 持续增长 | 某个订阅落后了 | 它的落后量、处理函数的延迟、节点的执行器 |
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |

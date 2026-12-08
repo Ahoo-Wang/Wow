@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
 import java.time.Clock
+import kotlin.time.Duration
 
 /**
  * Whether one subscription's partition is paused on a systemic failure, and the gate its lanes pass
@@ -40,13 +41,13 @@ import java.time.Clock
  * an unrecoverable one included, which parks once the partition runs again if it fails again. The first handling that
  * succeeds, or meets a rejection (the handler reached a decision), resumes the partition.
  *
- * A pause taken on the count alone is inferred, not known: the same handler defect on several aggregates looks the
- * same, and once only their lanes are left (the in-flight window full behind them, or a quiet partition) no success
- * can come to end it. So it is bounded: the first failure once it has lasted [SystemicFailureOptions.maxInferredPause]
- * with no success ends it, and is charged to its aggregate, as every failure is from then on until a handling
- * succeeds: no count pauses the partition meanwhile, so a poison entry parks its own aggregate and the watermark moves.
- * A failure classified systemic, met before the pause or during it, makes it an outage's, which nothing but a success
- * ends.
+ * No pause rests on inference alone for long: the same handler defect on several aggregates looks like an outage, and
+ * once only their lanes are left (the in-flight window full behind them, or a quiet partition) no success can come to
+ * end it. So a pause is held by its failures classified systemic: the first failure once
+ * [SystemicFailureOptions.maxInferredPause] has passed with no success and no systemic failure (since the pause, or
+ * since the last systemic one) ends it, and is charged to its aggregate, as every failure is from then on until a
+ * handling succeeds: no count pauses the partition meanwhile, so a poison entry parks its own aggregate and the
+ * watermark moves. An outage whose probes keep failing systemic stays paused as long as it lasts.
  *
  * A pause and a resume are logged once each and told to [observer]; [state] is what the health model reads
  * ([SubscriptionPauses]).
@@ -72,8 +73,8 @@ internal class PartitionPause(
     private val failing = LinkedHashMap<AggregateRef, Long>()
 
     /**
-     * Whether failing aggregates are counted toward a pause: not from an inferred pause that ran out until the next
-     * success, so its aggregates are charged and park. Guarded by the monitor.
+     * Whether failing aggregates are counted toward a pause: not from a pause that ran out until the next success, so
+     * its aggregates are charged and park. Guarded by the monitor.
      */
     private var counting = true
 
@@ -182,49 +183,49 @@ internal class PartitionPause(
     /**
      * An attempt for [ref] failed with [failure], of class [kind], as the probe when [probing]: whether the failure is
      * the partition's, so the caller tries again after [admit] and spends nothing. It is when the partition is paused
-     * already, unless the pause is an inferred one that ran out ([SystemicFailureOptions.maxInferredPause]), and when
-     * [failure] pauses it: a systemic one, or the recoverable one of the last of
-     * [SystemicFailureOptions.failingAggregates] different aggregates within the window. Otherwise it is the
-     * aggregate's own: retried within its budget, or, unrecoverable, parked.
+     * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a
+     * systemic one, or the recoverable one of the last of [SystemicFailureOptions.failingAggregates] different
+     * aggregates within the window. Otherwise it is the aggregate's own: retried within its budget, or, unrecoverable,
+     * parked.
      */
     fun failed(ref: AggregateRef, kind: FailureClass, failure: Throwable, probing: Boolean): Boolean {
-        val started: Boolean
-        val changed = synchronized(this) {
-            val current = pause
-            if (current == null) {
-                started = true
-                val reason = pausing(ref, kind, failure) ?: return false
-                Pause(clock.millis(), reason, failure.javaClass.name, inferred = kind != FailureClass.SYSTEMIC).also {
-                    pause = it
-                    failing.clear()
+        val ended = synchronized(this) {
+            val current = pause ?: return@synchronized null
+            current.failed(kind, probing, clock.millis())
+            if (!current.ranOut(clock.millis(), options.maxInferredPause)) {
+                logger.debug(failure) {
+                    "Subscription $subscription keeps partition $partition paused: $ref failed (${current.probes} " +
+                        "failed probes)."
                 }
-            } else {
-                if (lasts(current, kind, probing)) {
-                    logger.debug(failure) {
-                        "Subscription $subscription keeps partition $partition paused: $ref failed (${current.probes} " +
-                            "failed probes)."
-                    }
-                    return true
-                }
-                started = false
-                pause = null
-                failing.clear()
-                counting = false
-                current
+                return true
             }
+            pause = null
+            counting = false
+            current
+        } ?: return pauses(ref, kind, failure)
+        ranOut(ended, ref)
+        return false
+    }
+
+    /** [ref]'s failure in a running partition: whether it pauses the partition, which it then logs and tells. */
+    private fun pauses(ref: AggregateRef, kind: FailureClass, failure: Throwable): Boolean {
+        val reason = synchronized(this) {
+            // Paused meanwhile by another lane's failure: a pause just begun, which holds this one too.
+            if (pause != null) {
+                return true
+            }
+            val reason = pausing(ref, kind, failure) ?: return false
+            pause = Pause(clock.millis(), reason, failure.javaClass.name)
+            failing.clear()
+            reason
         }
-        if (!started) {
-            ranOut(changed, ref)
-            return false
-        }
-        val reason = changed.reason
+        val until = "it retries until a handling succeeds, parking nothing, or until ${options.maxInferredPause} " +
+            "passes with no failure classified systemic."
         if (failure is UnreadableScheduleRuleException) {
-            logger.warn {
-                "Subscription $subscription pauses partition $partition of group $group on $reason; ${until(kind)}"
-            }
+            logger.warn { "Subscription $subscription pauses partition $partition of group $group on $reason; $until" }
         } else {
             logger.warn(failure) {
-                "Subscription $subscription pauses partition $partition of group $group on $reason; ${until(kind)}"
+                "Subscription $subscription pauses partition $partition of group $group on $reason; $until"
             }
         }
         observer.observed(ObservedEvent.PartitionPaused(group, subscription, partition, reason))
@@ -244,39 +245,17 @@ internal class PartitionPause(
     }
 
     /**
-     * Called under the monitor: whether [current] lasts after a failure of class [kind], a failed probe when [probing].
-     * A systemic failure makes it an outage's, which no time ends; an inferred one ends at the first failure once it
-     * has lasted [SystemicFailureOptions.maxInferredPause].
-     */
-    private fun lasts(current: Pause, kind: FailureClass, probing: Boolean): Boolean {
-        if (probing) {
-            current.probes++
-        }
-        if (kind == FailureClass.SYSTEMIC) {
-            current.inferred = false
-        }
-        return !current.inferred || clock.millis() - current.since < options.maxInferredPause.inWholeMilliseconds
-    }
-
-    /** How long a pause taken on a failure of class [kind] lasts, as its warning says. */
-    private fun until(kind: FailureClass): String = if (kind == FailureClass.SYSTEMIC) {
-        "it retries until a handling succeeds, parking nothing."
-    } else {
-        "it retries until a handling succeeds, parking nothing, for ${options.maxInferredPause} at most unless a " +
-            "failure is classified systemic."
-    }
-
-    /**
-     * The inferred pause [ended] ran out at [ref]'s failure, with no handling succeeding: the partition runs, its
-     * failures charged to their aggregates until a handling succeeds.
+     * The pause [ended] ran out at [ref]'s failure, with no handling succeeding and no failure classified systemic for
+     * [SystemicFailureOptions.maxInferredPause]: the partition runs, its failures charged to their aggregates until a
+     * handling succeeds.
      */
     private fun ranOut(ended: Pause, ref: AggregateRef) {
         val pausedMillis = clock.millis() - ended.since
         logger.warn {
             "Subscription $subscription resumes partition $partition of group $group, paused ${pausedMillis}ms " +
-                "(${ended.probes} failed probes) on ${ended.reason}, as no handling succeeded within " +
-                "${options.maxInferredPause}: from $ref on, each failure is charged to its aggregate, which parks once " +
-                "its budget is spent, until a handling succeeds."
+                "(${ended.probes} failed probes) on ${ended.reason}, as no handling succeeded and no failure was " +
+                "classified systemic within ${options.maxInferredPause}: from $ref on, each failure is charged to its " +
+                "aggregate, which parks once its budget is spent, until a handling succeeds."
         }
         ended.resumed.complete(Unit)
         observer.observed(ObservedEvent.PartitionResumed(group, subscription, partition, pausedMillis))
@@ -309,10 +288,26 @@ internal class PartitionPause(
         else -> "${failure.javaClass.name}: ${failure.message}"
     }
 
-    /** A pause since [since]; [inferred] while it rests on the count of failing aggregates alone, which bounds it. */
-    private class Pause(val since: Long, val reason: String, val failure: String, var inferred: Boolean) {
+    /** A pause since [since], held from [heldSince] on by its failures classified systemic. Guarded by the monitor. */
+    private class Pause(val since: Long, val reason: String, val failure: String) {
         val resumed = CompletableDeferred<Unit>()
         var probes = 0
+
+        /** When the pause began, or the last failure classified systemic during it: the bound runs from there. */
+        private var heldSince = since
+
+        /** Records a failure of class [kind] at [now], a failed probe when [probing]. */
+        fun failed(kind: FailureClass, probing: Boolean, now: Long) {
+            if (probing) {
+                probes++
+            }
+            if (kind == FailureClass.SYSTEMIC) {
+                heldSince = now
+            }
+        }
+
+        /** Whether [bound] has passed by [now] with no failure classified systemic. */
+        fun ranOut(now: Long, bound: Duration): Boolean = now - heldSince >= bound.inWholeMilliseconds
     }
 }
 

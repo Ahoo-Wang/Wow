@@ -160,7 +160,7 @@ class InferredPauseBoundTest {
     }
 
     @Test
-    fun `a pause on failing aggregates whose probe then fails systemic is an outage's, bounded by nothing`(): Unit =
+    fun `a pause on failing aggregates whose probes then fail systemic stays paused while they do`(): Unit =
         runBlocking {
             val down = AtomicBoolean(true)
             val attempts = AtomicInteger()
@@ -192,14 +192,43 @@ class InferredPauseBoundTest {
             observer.events.assert().containsExactly("paused", "resumed")
         }
 
+    @Test
+    fun `a systemic blip during a pause defers its bound, then each poisoned aggregate parks`(): Unit = runBlocking {
+        val blipped = CompletableDeferred<Unit>()
+        val projection = Subscription("projection", SubscriptionFilter("shop")) { entry ->
+            val ref = entry.ref.id
+            if (tried.add(ref)) error("$ref holds a shape the handler cannot read")
+            observer.paused.await()
+            if (blipped.complete(Unit)) {
+                throw StorageUnavailableException("The view store blinked.")
+            }
+            error("$ref holds a shape the handler cannot read")
+        }
+        val runtime = runtime(projection)
+        POISONED.forEach { appender.append(it) }
+        runtime.start(setOf(0))
+        try {
+            withTimeout(10.seconds) { blipped.await() }
+            // Each step moves the clock past the bound: whenever the blip is taken, a later failure runs it out.
+            eventually {
+                clock.advance(PAST_THE_BOUND)
+                POISONED.all { ledger.parked(id, cart(it)) != null }
+            }
+            eventually { checkpoints.load("group", "projection", 0) == appender.ends[0] }
+        } finally {
+            runtime.stop()
+        }
+    }
+
     /**
-     * Moves the clock past the bound and waits for probes to fail past it: a pause the bound wrongly ran out would have
-     * resumed at the first of them, and a resume is heard ([RecordingObserver.events]).
+     * Moves the clock past the bound and waits for three more attempts: a pause the bound wrongly ran out would have
+     * resumed at the first failure past it. What decides it for certain is each test's last check of the events, by
+     * when that failure has surely been taken; this check, taken now, almost always sees it already, as the next probe
+     * starts only after the probe backoff, though its gate is passed before the previous one's failure is taken.
      */
     private suspend fun stillPausedPastTheBound(runtime: SubscriptionRuntime, attempts: AtomicInteger) {
         clock.advance(PAST_THE_BOUND)
         val before = attempts.get()
-        // Each probe passes the gate only once the one before it failed: three more attempts saw two probes fail.
         eventually { attempts.get() >= before + PROBES }
         runtime.paused().assert().isNotEmpty()
         observer.events.assert().containsExactly("paused")
