@@ -304,6 +304,9 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
         failing = "o-1" to 5
         source.current.publish(orderRecord("o-1", 5), orderRecord("o-1", 6))
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromIncarnation == B }
+        // The ledger shows the parking before the worker holds the aggregate, and 6 is held back only once it was read
+        // past the parking: the checkpoint moving past 6 (offsets 0 to 3 of B) says it was (#8498).
+        eventually { checkpoints.list(groupOf(subscriptions, B)).sumOf { it.position } == 4L }
         return subscriptions
     }
 
