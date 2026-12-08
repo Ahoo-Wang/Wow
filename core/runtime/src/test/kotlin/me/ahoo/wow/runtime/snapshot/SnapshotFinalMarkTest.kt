@@ -36,7 +36,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -94,7 +93,7 @@ class SnapshotFinalMarkTest {
         var lost = false
 
         override suspend fun renew(
-            group: String,
+            group: LeaseGroup,
             partitions: Collection<Int>,
             owner: String,
             ttl: Duration,
@@ -269,7 +268,7 @@ class SnapshotFinalMarkTest {
             // revision 3, which rewrites `a`.
             store.load(a)!!.stateRevision.assert().isEqualTo(1)
             leases.owners(
-                "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+                LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter")
             ).assert().isEmpty()
         }
 
@@ -284,7 +283,9 @@ class SnapshotFinalMarkTest {
         raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
         // The run ended there, writing nothing more.
         store.load(a)!!.stateRevision.assert().isEqualTo(1)
-        leases.owners("${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter").assert().isEmpty()
+        leases.owners(
+            LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter")
+        ).assert().isEmpty()
     }
 
     @Test

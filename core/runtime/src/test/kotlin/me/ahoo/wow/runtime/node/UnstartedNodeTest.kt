@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.Test
@@ -108,7 +109,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
             val failing: (LeaseStore) -> LeaseStore = { leases ->
                 object : LeaseStore by leases {
                     override suspend fun acquire(
-                        group: String,
+                        group: LeaseGroup,
                         partition: Int,
                         owner: String,
                         ttl: Duration,
@@ -137,7 +138,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         val held: (LeaseStore) -> LeaseStore = { leases ->
             object : LeaseStore by leases {
                 override suspend fun acquire(
-                    group: String,
+                    group: LeaseGroup,
                     partition: Int,
                     owner: String,
                     ttl: Duration,
@@ -228,7 +229,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
         acquire: CompletableDeferred<Unit>,
     ): (LeaseStore) -> LeaseStore = { leases ->
         object : LeaseStore by leases {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 acquiring.complete(Unit)
                 acquire.await()
                 return leases.acquire(group, partition, owner, ttl)
@@ -239,7 +240,7 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
     /** Leases whose every acquisition fails, the store down. */
     private val failing: (LeaseStore) -> LeaseStore = { leases ->
         object : LeaseStore by leases {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                 throw StorageUnavailableException("The lease store is down.")
         }
     }

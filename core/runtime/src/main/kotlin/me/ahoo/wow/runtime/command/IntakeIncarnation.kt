@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.command
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.source.TopicIncarnations
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.Observer
@@ -31,13 +32,18 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * and created again under its name holds other commands at the same offsets, so the intake keeps its checkpoints per
  * incarnation, as a topic subscription does ([TopicIncarnations]).
  *
- * The intake's runtime is built with its context and runs in its log group's ownership ([group], whose name it keeps
- * for its parked entries), so the incarnation is resolved once, at its first read of its [checkpoints] as it starts,
- * and kept until the node stops: a command topic created again while the node runs is refused by name
- * ([source], [TopicIncarnations.guarded]) until the node starts again, and is then read from where the intake starts,
- * its beginning. The incarnation is recorded for [group] ([TopicIncarnations.record]), and the checkpoints of the
- * incarnations before it are told once, at that start: the intake's own ([READERS]) alone, never those every log
- * subscription of the context keeps in [group] under no incarnation.
+ * The intake's runtime is built with its context and runs in its log group's ownership ([group], whose leases it runs
+ * under and by whose name its runtime keys its checkpoints), so the incarnation is resolved once, at its first read of
+ * its [checkpoints] as it starts, and kept until the node stops: a command topic created again while the node runs is
+ * refused by name ([source], [TopicIncarnations.guarded]) until the node starts again, and is then read from where the
+ * intake starts ([CommandIntake]: the beginning, or the end for the ledger's commands alone).
+ *
+ * Its checkpoints are offsets of the topic, not positions in the log, so they are kept in a group of the intake's own,
+ * `intake:<context>` beside the log group `<context>` ([intakeGroup]), under the incarnation it reads, or under none for
+ * a source that tells none (#8613): never among the log subscriptions' checkpoints of [group], where a subscription
+ * that joins the stream would take them for a subscription that has read the log's partition. The incarnation is
+ * recorded for the intake's group ([TopicIncarnations.record]), and the checkpoints of the incarnations before it are
+ * told once, at that start.
  */
 internal class IntakeIncarnation(
     private val source: PartitionedSource,
@@ -45,7 +51,8 @@ internal class IntakeIncarnation(
     private val group: LeaseGroup,
     private val store: CheckpointStore,
 ) {
-    private val incarnations = TopicIncarnations(topic, group, store, READERS, intake = true)
+    private val intake = intakeGroup(group.service, group.name)
+    private val incarnations = TopicIncarnations(topic, intake, store, intake = true)
 
     /** [group]'s checkpoints under no incarnation: the log group's, which the intake's runtime is built with. */
     private val logGroup = CheckpointGroup.of(group)
@@ -60,6 +67,13 @@ internal class IntakeIncarnation(
      */
     @Volatile
     var reads: () -> Boolean = { true }
+
+    /**
+     * The group an operator meets the intake under, in its views, parked entries, notices, spans, metrics and health:
+     * its own (`intake:<context>`) under the incarnation it reads once resolved, under none before and for a source
+     * that tells none.
+     */
+    val shown: CheckpointGroup get() = incarnations.groupOf(incarnation)
 
     /** The incarnation the intake reads, once resolved ([resolve]); null before, and for a source that tells none. */
     @Volatile
@@ -96,8 +110,8 @@ internal class IntakeIncarnation(
         MessageEntries.commands(topic, guarded, partitions, observer) { incarnation }
 
     /**
-     * The intake's checkpoints: those of [group] under no incarnation are kept under the checkpoint group of the
-     * incarnation it reads; the incarnations recorded are [store]'s.
+     * The intake's checkpoints: those its runtime keeps in [group] are kept in the intake's own group, under the
+     * incarnation it reads, or under none for a source that tells none; the incarnations recorded are [store]'s.
      */
     val checkpoints: CheckpointStore = object : CheckpointStore {
         private suspend fun of(group: CheckpointGroup): CheckpointGroup =
@@ -128,9 +142,9 @@ internal class IntakeIncarnation(
 
         /**
          * At its node's start, before any handler runs: the refusal of the checkpoints the intake of the command
-         * [topic] keeps in its context's log [group] under no incarnation ([TopicIncarnations.unadoptedAtStart]), its
-         * own alone ([READERS]); null when there is none, and when they cannot be read now, which its first read
-         * judges then ([resolve]).
+         * [topic] of the context of the log [group] keeps in its own group (`intake:<context>`) under no incarnation
+         * ([TopicIncarnations.unadoptedAtStart]); null when there is none, and when they cannot be read now, which its
+         * first read judges then ([resolve]).
          */
         suspend fun unadoptedAtStart(
             source: PartitionedSource,
@@ -138,18 +152,10 @@ internal class IntakeIncarnation(
             group: LeaseGroup,
             store: CheckpointStore,
         ): UnadoptedCheckpointsException? =
-            TopicIncarnations(
-                topic,
-                group,
-                store,
-                READERS,
-                intake = true
-            ).unadoptedAtStart { source.incarnation(topic) }
+            TopicIncarnations(topic, intakeGroup(group.service, group.name), store, intake = true)
+                .unadoptedAtStart { source.incarnation(topic) }
 
         /** When the intake joins a new incarnation of its topic, as its refusals say. */
         private const val JOINS = "when its node starts again"
-
-        /** The intake's subscriptions, the one of a node that takes commands and the one of the ledger's alone. */
-        private val READERS = setOf(CommandIntake.NAME, CommandIntake.LEDGER_NAME)
     }
 }

@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.runtime.node.ServiceName
 import org.junit.jupiter.api.Test
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
@@ -52,8 +53,8 @@ class DeclaredServicesTest {
         resolver.resolve(request("")).assert().isNull()
         resolver.resolve(request("basket service")).assert().isNull()
         resolver.resolve(request("-basket")).assert().isNull()
-        resolver.resolve(request("a".repeat(DeclaredServices.MAX_NAME_LENGTH + 1))).assert().isNull()
-        DeclaredServices.isName("a".repeat(DeclaredServices.MAX_NAME_LENGTH)).assert().isTrue()
+        resolver.resolve(request("a".repeat(ServiceName.MAX_LENGTH + 1))).assert().isNull()
+        DeclaredServices.isName("a".repeat(ServiceName.MAX_LENGTH)).assert().isTrue()
         assertThrownBy<IllegalArgumentException> { DeclaredServices.callerOf("basket service") }
     }
 }

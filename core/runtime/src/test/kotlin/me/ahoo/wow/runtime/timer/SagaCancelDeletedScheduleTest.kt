@@ -42,6 +42,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.command.ITEM
 import me.ahoo.wow.runtime.command.Reserve
 import me.ahoo.wow.runtime.command.StockItems
@@ -343,7 +344,8 @@ class SagaCancelDeletedScheduleTest {
 
             val stockPartition = Partitioner.partitionOf(targetItem, STOCK_PARTITIONS)
             eventually {
-                (stockCtx.backends.checkpoints.load(CheckpointGroup.of(stockCtx.group), "wow.commands", stockPartition) ?: 0L) >= 1L
+                val intake = CheckpointGroup.of(intakeGroup(stockCtx.group.service, stockCtx.group.name))
+                (stockCtx.backends.checkpoints.load(intake, "wow.commands", stockPartition) ?: 0L) >= 1L
             }
 
             topics.messages(SHOP_RECEIPTS).assert().isEmpty()

@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import java.util.concurrent.ConcurrentHashMap
@@ -45,7 +46,8 @@ import kotlin.time.TimeSource
  * its own. The store operations of membership so stay constant in the number of lease groups: a heartbeat and a read
  * per node and interval, where each group used to heartbeat, and read its members twice, on its own.
  *
- * An ownership [join]s with its group and [leave]s it; the record lists the groups joined and not [stuck]. A change
+ * An ownership [join]s with its group and [leave]s it; the record lists the groups joined and not [stuck], each by its
+ * [name][LeaseGroup.name], every group being of [service]. A change
  * of that list is heartbeated at once, so the other nodes see a group left (a graceful stop, a failed start, a stuck
  * reconcile) as soon as they saw it before, when each group had its own record: HRW still counts, per group, the
  * members that list it. The membership starts with its first group and leaves the service, at once,
@@ -112,16 +114,23 @@ class ServiceMembership(
         private set
 
     /** The live members of [group] as last read: those whose record lists it. */
-    fun membersOf(group: String): List<Member> = members.filter { group in it.groups }
+    fun membersOf(group: LeaseGroup): List<Member> = nameOf(group).let { name -> members.filter { name in it.groups } }
+
+    /** [group]'s name on the record: a group of this membership's [service], by its name within it. */
+    private fun nameOf(group: LeaseGroup): String {
+        require(group.service == service) { "${group.display} is no group of $service." }
+        return group.name
+    }
 
     /**
      * Takes part in [group]: heartbeats the record with it and reads the members at once, then calls [read] after each
      * read of the members until [leave]. The first group starts the heartbeats and the reads.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    suspend fun join(group: String, read: () -> Unit): Unit = lock.withLock {
+    suspend fun join(group: LeaseGroup, read: () -> Unit): Unit = lock.withLock {
+        val key = nameOf(group)
         check(!ended.isCompleted) { "$node takes part in $service no more: ${ended.getCompleted()}." }
-        check(joined.putIfAbsent(group, read) == null) { "$node already takes part in $group." }
+        check(joined.putIfAbsent(key, read) == null) { "$node already takes part in ${group.display}." }
         reads += read
         try {
             heartbeat()
@@ -131,7 +140,7 @@ class ServiceMembership(
             failure: Exception,
         ) {
             // Undone, so that a start that fails leaves no record of a group it does not take part in.
-            joined.remove(group)
+            joined.remove(key)
             reads -= read
             withContext(NonCancellable) {
                 runCatching { if (joined.isEmpty()) leaveService() else heartbeat() }
@@ -155,9 +164,10 @@ class ServiceMembership(
      * no heartbeat lists it again, even one that waits on the store meanwhile; a leave of a group left already, one
      * whose call was cancelled say, still brings the record and the heartbeats in line.
      */
-    suspend fun leave(group: String) {
-        joined.remove(group)?.let { reads -= it }
-        stuckGroups -= group
+    suspend fun leave(group: LeaseGroup) {
+        val key = nameOf(group)
+        joined.remove(key)?.let { reads -= it }
+        stuckGroups -= key
         lock.withLock { heartbeatWithout() }
     }
 
@@ -175,10 +185,11 @@ class ServiceMembership(
      * Stops taking part in [group] as a crash would, for tests of failures: the record is not heartbeated again
      * without it, and, for the last group, the heartbeats and reads stop without leaving, so the record expires.
      */
-    internal suspend fun abort(group: String): Unit = lock.withLock {
-        val read = joined.remove(group) ?: return@withLock
+    internal suspend fun abort(group: LeaseGroup): Unit = lock.withLock {
+        val key = nameOf(group)
+        val read = joined.remove(key) ?: return@withLock
         reads -= read
-        stuckGroups -= group
+        stuckGroups -= key
         if (joined.isEmpty()) {
             stopLoops()
             listed = null
@@ -196,9 +207,10 @@ class ServiceMembership(
      * Marks [group] stuck or not: a node whose reconcile of a group is stuck leaves that group's members, so the others
      * take its partitions, and lists it again once the reconcile ends. Heartbeated at once.
      */
-    suspend fun stuck(group: String, stuck: Boolean): Unit = lock.withLock {
-        val changed = if (stuck) stuckGroups.add(group) else stuckGroups.remove(group)
-        if (changed && joined.containsKey(group)) {
+    suspend fun stuck(group: LeaseGroup, stuck: Boolean): Unit = lock.withLock {
+        val key = nameOf(group)
+        val changed = if (stuck) stuckGroups.add(key) else stuckGroups.remove(key)
+        if (changed && joined.containsKey(key)) {
             heartbeat()
         }
     }

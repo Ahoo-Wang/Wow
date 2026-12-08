@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -137,7 +138,7 @@ class NodeLifecycleTest {
                     groups: Set<String>,
                 ): Member = leases.heartbeat(service, node, address, ttl, groups).also { calls += "member $service" }
 
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                     leases.acquire(group, partition, owner, ttl).also { calls += "acquire $group" }
             }
             val node = node({ context -> inMemory.backends(context).copyWith(leases = recording) })

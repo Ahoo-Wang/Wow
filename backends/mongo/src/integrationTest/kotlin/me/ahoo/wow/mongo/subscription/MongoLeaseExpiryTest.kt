@@ -25,6 +25,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.mongo.MongoNoneFixtures.newDatabase
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.MutableClock
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
@@ -56,7 +57,10 @@ class MongoLeaseExpiryTest {
 
     private fun lease(owner: String, epoch: Long, expiresAt: Long) {
         leases().insertOne(
-            Document("lease_group", GROUP).append("partition", 0).append("owner", owner)
+            Document(
+                "service",
+                GROUP.service
+            ).append("lease_group", GROUP.name).append("partition", 0).append("owner", owner)
                 .append("epoch", epoch).append("expires_at", expiresAt),
         )
     }
@@ -72,11 +76,11 @@ class MongoLeaseExpiryTest {
         clock.millis().assert().isEqualTo(start + WAIT.inWholeMilliseconds)
         lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
         lease.epoch.assert().isEqualTo(1L)
-        val document = stored("wow_lease", Document("lease_group", GROUP))
+        val document = stored("wow_lease", Document("service", GROUP.service).append("lease_group", GROUP.name))
         document.getLong("expires_at").assert().isEqualTo(start + TTL.inWholeMilliseconds)
         // Only the value of the expiry moved: the document holds the fields it held.
         document.keys.assert()
-            .containsExactlyInAnyOrder("_id", "lease_group", "partition", "owner", "epoch", "expires_at")
+            .containsExactlyInAnyOrder("_id", "service", "lease_group", "partition", "owner", "epoch", "expires_at")
         leases().countDocuments().assert().isEqualTo(1L)
     }
 
@@ -89,7 +93,10 @@ class MongoLeaseExpiryTest {
             val lease = store.acquire(GROUP, 0, ME, TTL)!!
             lease.epoch.assert().isEqualTo(4L)
             lease.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
-            stored("wow_lease", Document("lease_group", GROUP)).getLong("expires_at")
+            stored(
+                "wow_lease",
+                Document("service", GROUP.service).append("lease_group", GROUP.name)
+            ).getLong("expires_at")
                 .assert().isEqualTo(start + TTL.inWholeMilliseconds)
         }
 
@@ -121,14 +128,15 @@ class MongoLeaseExpiryTest {
         val start = clock.millis()
         lease(OTHER, 7, start + (WAIT + 30.seconds).inWholeMilliseconds)
         store.acquire(GROUP, 0, ME, TTL).assert().isNull()
-        stored("wow_lease", Document("lease_group", GROUP)).getString("owner").assert().isEqualTo(OTHER)
+        stored("wow_lease", Document("service", GROUP.service).append("lease_group", GROUP.name)).getString("owner")
+            .assert().isEqualTo(OTHER)
     }
 
     @Test
     fun `a heartbeat after the wait expires a ttl from the call's start`(): Unit = runBlocking {
         val store = waiting()
         val start = clock.millis()
-        val member = store.heartbeat(SERVICE, ME, "10.0.0.1:8080", TTL, setOf(GROUP))
+        val member = store.heartbeat(SERVICE, ME, "10.0.0.1:8080", TTL, setOf(GROUP.name))
         clock.millis().assert().isEqualTo(start + WAIT.inWholeMilliseconds)
         member.expiresAt.assert().isEqualTo(start + TTL.inWholeMilliseconds)
         val document = stored("wow_lease_member", Document("service", SERVICE))
@@ -161,8 +169,8 @@ class MongoLeaseExpiryTest {
     }
 
     private companion object {
-        const val GROUP = "g"
         const val SERVICE = "svc"
+        val GROUP = LeaseGroup.of(SERVICE, "g")
         const val ME = "me"
         const val OTHER = "other"
 

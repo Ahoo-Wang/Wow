@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClass
 import java.time.Clock
 import kotlin.time.Duration
@@ -59,7 +60,7 @@ import kotlin.time.Duration
  * ([SubscriptionPauses]).
  */
 internal class PartitionPause(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val subscription: String,
     private val partition: Int,
     private val options: SystemicFailureOptions,
@@ -179,7 +180,7 @@ internal class PartitionPause(
         } ?: return
         val pausedMillis = clock.millis() - resumed.since
         logger.info {
-            "Subscription $subscription resumes partition $partition of group $group, paused ${pausedMillis}ms " +
+            "Subscription $subscription resumes partition $partition of group ${group.display}, paused ${pausedMillis}ms " +
                 "(${resumed.probes} failed probes), as the handling of $ref succeeded."
         }
         resumed.resumed.complete(Unit)
@@ -233,10 +234,10 @@ internal class PartitionPause(
         val until = "it retries until a handling succeeds, parking nothing, or until ${options.maxInferredPause} " +
             "passes with no failure classified systemic."
         if (failure is UnreadableScheduleRuleException) {
-            logger.warn { "Subscription $subscription pauses partition $partition of group $group on $reason; $until" }
+            logger.warn { "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; $until" }
         } else {
             logger.warn(failure) {
-                "Subscription $subscription pauses partition $partition of group $group on $reason; $until"
+                "Subscription $subscription pauses partition $partition of group ${group.display} on $reason; $until"
             }
         }
         observer.observed(ObservedEvent.PartitionPaused(group, subscription, partition, reason))
@@ -263,7 +264,7 @@ internal class PartitionPause(
     private fun ranOut(ended: Pause, ref: AggregateRef) {
         val pausedMillis = clock.millis() - ended.since
         logger.warn {
-            "Subscription $subscription resumes partition $partition of group $group, paused ${pausedMillis}ms " +
+            "Subscription $subscription resumes partition $partition of group ${group.display}, paused ${pausedMillis}ms " +
                 "(${ended.probes} failed probes) on ${ended.reason}, as no handling succeeded and no failure was " +
                 "classified systemic within ${options.maxInferredPause}: from $ref on, each failure is charged to its " +
                 "aggregate, which parks once its budget is spent, until a handling succeeds."

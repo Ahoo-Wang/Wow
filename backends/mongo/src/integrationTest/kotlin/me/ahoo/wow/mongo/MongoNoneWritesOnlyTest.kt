@@ -140,7 +140,7 @@ class MongoNoneWritesOnlyTest {
             val checkpoints = MongoCheckpointStore(counted, database, ddl = Ddl.NONE, operationTimeout = TIMEOUT)
 
             val acquired = CountedMongo.begin()
-            leases.acquire("g", 0, "n-1", TTL).assert().isNotNull()
+            leases.acquire(LeaseGroup.of("", "g"), 0, "n-1", TTL).assert().isNotNull()
             boundsOfListing(acquired).single().assert().isNotNull().isPositive()
                 .isLessThanOrEqualTo(TTL.inWholeMilliseconds)
             val saved = CountedMongo.begin()

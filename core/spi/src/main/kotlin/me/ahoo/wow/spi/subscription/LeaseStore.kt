@@ -18,7 +18,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import kotlin.time.Duration
 
 /**
- * [owner] holds [partition] for subscription group [group] until [expiresAt] (epoch milliseconds, exclusive).
+ * [owner] holds [partition] of the lease group [group] until [expiresAt] (epoch milliseconds, exclusive).
  *
  * [epoch] counts the acquisitions of the partition: each time it changes hands, or its owner takes it back after it
  * expired or was released, the epoch is one more. Wow does not fence on it; it shows handovers in
@@ -28,7 +28,7 @@ import kotlin.time.Duration
  */
 @WowSpi
 class Lease @InternalWowApi constructor(
-    val group: String,
+    val group: LeaseGroup,
     val partition: Int,
     val owner: String,
     val epoch: Long,
@@ -37,7 +37,7 @@ class Lease @InternalWowApi constructor(
     /** This Lease with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
-        group: String = this.group,
+        group: LeaseGroup = this.group,
         partition: Int = this.partition,
         owner: String = this.owner,
         epoch: Long = this.epoch,
@@ -57,20 +57,21 @@ class Lease @InternalWowApi constructor(
     companion object {
         /** A Lease of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(group: String, partition: Int, owner: String, epoch: Long, expiresAt: Long): Lease =
+        fun of(group: LeaseGroup, partition: Int, owner: String, epoch: Long, expiresAt: Long): Lease =
             Lease(group, partition, owner, epoch, expiresAt)
     }
 }
 
 /**
- * [node] is a live member of [service] until [expiresAt] (epoch milliseconds, exclusive), serving the lease [groups]:
- * a node records its membership once per service, not once per lease group, and the groups it takes
- * part in are a field of that one record. [address] is the node's internal address (`host:port` of its internal port,
- * never the public one): where the cluster channel reaches it, so commands can be routed to the owners
- * of partitions.
+ * [node] is a live member of [service] until [expiresAt] (epoch milliseconds, exclusive), serving the lease [groups]: a
+ * node records its membership once per service, not once per lease group, and the groups it takes part in are a field
+ * of that one record, each by its [name][LeaseGroup.name] within [service] for a service's record. [address] is the
+ * node's internal address (`host:port` of its internal port, never the public one): where the cluster channel reaches
+ * it, so commands can be routed to the owners of partitions.
  *
- * [service] keys the record: a service's node membership, or a narrower set keyed the same way, such as the nodes of
- * one state revision, whose records list no groups.
+ * [service] keys the record: a service's node membership, whose [groups] are the names of its lease groups, or a
+ * narrower set keyed the same way in place of a service, such as the nodes of one state revision, whose records list no
+ * groups, or the nodes of a context's access walks, whose groups are the access schemas they serve.
  *
  * [wowVersion] is the version of Wow the node runs, as its store records it ([WowVersion.CURRENT]), null when the
  * store records none or the node runs from classes no release built: what a newer node reads to know which nodes it
@@ -123,6 +124,10 @@ class Member @InternalWowApi constructor(
  * an expired or released one can be acquired by any node. Each operation is atomic, so concurrent acquisitions of a
  * free partition have exactly one winner.
  *
+ * A store keys a lease by its group's [service][LeaseGroup.service], its group's [name][LeaseGroup.name] and its
+ * partition, each a column or field of its own compared for equality: two groups that differ in either keep their
+ * leases apart, whatever characters the parts hold.
+ *
  * Membership is separate from ownership because rebalancing needs it: a node that just joined holds no lease, so the
  * owners would never learn they must give partitions up. Membership is recorded per service and ownership per lease
  * group: each node [heartbeat]s one record for its service, listing the lease groups it takes part
@@ -148,7 +153,7 @@ interface LeaseStore {
      * already holds it (then it is extended and keeps its epoch, so a retried acquisition is harmless). Returns the
      * lease, or null when another node holds it, within [ttl].
      */
-    suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease?
+    suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease?
 
     /**
      * Extends to [ttl] from now each live lease [owner] holds on one of [partitions], and returns them; a partition
@@ -156,16 +161,17 @@ interface LeaseStore {
      * backend renews them in one round trip where it can; a failure fails the whole call. Returns or fails within
      * [ttl].
      */
-    suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease>
+    suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease>
 
     /** Releases the live lease [owner] holds on [partition], so another node can acquire it at once. */
-    suspend fun release(group: String, partition: Int, owner: String): Boolean
+    suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean
 
     /** The live leases of [group], in partition order. */
-    suspend fun owners(group: String): List<Lease>
+    suspend fun owners(group: LeaseGroup): List<Lease>
 
     /**
-     * Registers [node] as a member of [service] reachable at [address], serving the lease [groups], or keeps it one,
+     * Registers [node] as a member of [service] reachable at [address], serving the lease [groups] (each its
+     * [name][LeaseGroup.name] within [service]), or keeps it one,
      * for [ttl] from now. A later heartbeat replaces the address and the groups, so a node restarted on another address
      * is found there, and one that stops taking part in a group drops it at once. Returns or fails within [ttl].
      *

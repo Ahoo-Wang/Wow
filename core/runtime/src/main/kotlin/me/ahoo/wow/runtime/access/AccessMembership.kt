@@ -20,7 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.runtime.cluster.leaseKey
+import me.ahoo.wow.runtime.cluster.memberKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -46,7 +46,7 @@ internal class AccessMembership(
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
     /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
-    private val members = LeaseGroup.of(group.service, "${group.name}#access").leaseKey
+    private val members = LeaseGroup.of(group.service, "${group.name}#access").memberKey
     private val served: Set<String> = schemas.mapTo(LinkedHashSet()) { (type, schema) -> servedOf(type, schema) }
 
     @Volatile

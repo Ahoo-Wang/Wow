@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -81,7 +82,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
             // Every acquisition waits on a call that never returns: the start's first reconcile finishes no step.
             val released = CompletableDeferred<Unit>()
             val hung = object : LeaseStore by leases {
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                     released.await()
                     return leases.acquire(group, partition, owner, ttl)
                 }
@@ -120,7 +121,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
     fun `a lease store that fails during the start is no stall, the start failing with its error and the liveness up`(): Unit =
         runBlocking {
             val failing = object : LeaseStore by leases {
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                     throw StorageUnavailableException("The lease store is down.")
             }
             val node = node(backends = backendsOn(failing))
@@ -317,7 +318,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
     ): LeaseStore {
         val step = AtomicInteger()
         return object : LeaseStore by leases {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 if (gating.get()) {
                     val index = step.getAndIncrement()
                     if (index < asked.size) {

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.time.Clock
 
 /**
@@ -35,7 +36,7 @@ import java.time.Clock
  * Entering and leaving the throttle are logged once each and told to [observer]; [state] is what the metrics read.
  */
 internal class PartitionThrottle(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val subscription: String,
     private val partition: Int,
     private val max: Int,
@@ -114,7 +115,7 @@ internal class PartitionThrottle(
         }
         if (entered != null) {
             logger.warn {
-                "Subscription $subscription throttles partition $partition of group $group: the downstream of $ref " +
+                "Subscription $subscription throttles partition $partition of group ${group.display}: the downstream of $ref " +
                     "pushed back; it runs at most $entered handlings at once until handlings succeed again."
             }
             observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, true))
@@ -137,7 +138,7 @@ internal class PartitionThrottle(
             }
         } ?: return
         logger.info {
-            "Subscription $subscription stops throttling partition $partition of group $group after " +
+            "Subscription $subscription stops throttling partition $partition of group ${group.display} after " +
                 "${clock.millis() - left}ms: its handlings succeed again."
         }
         observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, false))
@@ -159,7 +160,7 @@ internal class PartitionThrottle(
  */
 @InternalWowApi
 data class ThrottledPartition(
-    val group: String,
+    val group: CheckpointGroup,
     val subscription: String,
     val partition: Int,
     val limit: Int,

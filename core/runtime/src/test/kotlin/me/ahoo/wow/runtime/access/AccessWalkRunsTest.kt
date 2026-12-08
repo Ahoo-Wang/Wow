@@ -263,7 +263,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1"), "sales")
         val leases = InMemoryLeaseStore()
-        leases.acquire("service/office#access-walk/document", 0, "n-0", 30.seconds)
+        leases.acquire(LeaseGroup.of("service", "office#access-walk/document"), 0, "n-0", 30.seconds)
         val walking = walkingOf(log, leases)
         walking.ownWalk(type).assert().isNull()
         walking.maintain().assert().isFalse()

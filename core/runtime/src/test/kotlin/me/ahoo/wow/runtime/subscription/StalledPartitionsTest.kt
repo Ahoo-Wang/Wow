@@ -96,7 +96,7 @@ class StalledPartitionsTest {
             val started = now - stalled.stalledFor.inWholeNanoseconds
             runtime.stalled(started + 1.seconds.inWholeNanoseconds - 1).assert().isEmpty()
             runtime.stalled(started + 1.seconds.inWholeNanoseconds).single().stalledFor.assert().isEqualTo(1.seconds)
-            stalled.group.assert().isEqualTo("group")
+            stalled.group.assert().isEqualTo(testGroup("group"))
             stalled.subscription.assert().isEqualTo("hung")
             stalled.ref.assert().isEqualTo(cart("x"))
             stalled.stalledAfter.assert().isEqualTo(1.seconds)

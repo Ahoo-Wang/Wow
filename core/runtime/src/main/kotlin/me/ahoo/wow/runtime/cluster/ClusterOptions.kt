@@ -24,17 +24,34 @@ import kotlin.time.Duration.Companion.seconds
  * The lease group of the partitions of [topic] that [service]'s subscriptions read, `topic:<topic>` within the
  * service. A bounded context's own group is `LeaseGroup.of(service, context)`: the nodes of the service share the
  * partitions of the context's log, and command routing and every subscription of the context share their owners.
+ *
+ * The names a node gives its groups, each within its service: `<context>` for a context's log, `<context>#<store>`
+ * for its log in another store, `topic:<topic>` for a topic ([topicGroup]), `intake:<context>` for the checkpoints of
+ * the context's command intake ([intakeGroup]), and its memberships' and maintenance's own, which add `#<what>` to the
+ * context's (`#access`, `#access-walk/<aggregate>`, `#snapshot/<aggregate>@<revision>`,
+ * `#snapshot-rebuild/<store>/<aggregate>`). A name is compared for equality only, never parsed.
  */
 @InternalWowApi
 fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(service, "topic:$topic")
 
 /**
- * The key the lease store keeps this group's leases and memberships under, `<service>/<name>`: the one place it is
- * built. Pull request 2 of #8544 replaces it with the service and the name as columns of their own, as the checkpoints
- * keep them.
+ * The group [context]'s command intake keeps its checkpoints and the incarnations of its command topic in,
+ * `intake:<context>` within [service] (#8613): apart from the context's log group, whose subscriptions' checkpoints are
+ * positions in the log, not offsets of the topic. The intake runs in the log group's ownership: its leases are the log
+ * group's, and its partitions the log's.
  */
 @InternalWowApi
-val LeaseGroup.leaseKey: String get() = "$service/$name"
+fun intakeGroup(service: String, context: String): LeaseGroup = LeaseGroup.of(service, "intake:$context")
+
+/**
+ * The key a lease store keeps the member records of a membership narrower than the service's under, in place of a
+ * service ([me.ahoo.wow.spi.subscription.LeaseStore.heartbeat]): the nodes of one state revision, or of the access
+ * walks of a context, each a group of its own. It is `<service>/<name>`, and no service's own: a service's name holds
+ * no `/` ([me.ahoo.wow.runtime.node.ServiceName]), so these records never meet a service's. The key is matched whole,
+ * and nothing parses it.
+ */
+@InternalWowApi
+val LeaseGroup.memberKey: String get() = "$service/$name"
 
 /**
  * The tuning of partition ownership and the cluster channel on one node.

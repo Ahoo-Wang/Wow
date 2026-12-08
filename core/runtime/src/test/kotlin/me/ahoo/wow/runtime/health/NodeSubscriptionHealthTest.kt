@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -58,7 +59,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
                 },
             )
             val paused = PausedPartition(
-                "g",
+                testGroup("g"),
                 "Slow.onDeposit",
                 1,
                 1_000,
@@ -100,7 +101,7 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
         runBlocking {
             val node = node(subscriptions = { listOf(Subscription("Slow.onDeposit", SubscriptionFilter(BANK)) {}) })
             val alice = AggregateType(BANK, "account").ref("t", "alice")
-            val stalled = StalledPartition("g", "Slow.onDeposit", 2, 90.seconds, 1.minutes, alice)
+            val stalled = StalledPartition(testGroup("g"), "Slow.onDeposit", 2, 90.seconds, 1.minutes, alice)
             val health = healthOf(node, HealthOptions(storeDownAfter = Duration.ZERO)) {
                 NodeHealth(node, it, HealthOptions(storeDownAfter = Duration.ZERO), stalledOf = { listOf(stalled) })
             }

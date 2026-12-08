@@ -29,7 +29,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class ParkedNotifierTest {
     private val notice = ParkedNotice(
         ParkedNotice.Kind.PARKED,
-        "group",
+        testGroup("group"),
         ParkedAggregate(SubscriptionId("shop", "sub"), cart("x"), 0, 1, "boom", 0),
         ParkedRetrySpec(),
         0,
@@ -66,7 +66,7 @@ class ParkedNotifierTest {
             retries = 2,
         )
         val spec = ParkedRetrySpec(maxRetries = 5)
-        val notice = ParkedNotice(ParkedNotice.Kind.EXHAUSTED, "group", entry, spec, 2_000)
+        val notice = ParkedNotice(ParkedNotice.Kind.EXHAUSTED, testGroup("group"), entry, spec, 2_000)
         listOf(notice.context, notice.subscription, notice.ref, notice.fromVersion, notice.reason, notice.failedAt)
             .assert().containsExactly("shop", "CartSaga.onOrderCreated", cart("x"), 3, "boom", 1_000L)
         listOf(notice.retries, notice.maxRetries, notice.at).assert().containsExactly(2, 5, 2_000L)

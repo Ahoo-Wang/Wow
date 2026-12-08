@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -280,7 +281,7 @@ class StopAbandonsTest {
         val failed = ConcurrentHashMap<String, Throwable>()
 
         override fun handling(
-            group: String,
+            group: CheckpointGroup,
             subscription: String,
             context: String,
             stream: EventStreamRecord,

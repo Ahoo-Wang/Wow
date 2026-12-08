@@ -16,6 +16,7 @@ package me.ahoo.wow.http.ops
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -33,7 +34,7 @@ class WebhookMarkdownTest {
 
     private fun notice(id: String, reason: String) = ParkedNotice(
         ParkedNotice.Kind.PARKED,
-        "shop-service.shop",
+        testGroup("shop-service.shop"),
         ParkedAggregate(
             SubscriptionId("shop", "CartSaga.onOrderCreated"),
             AggregateType("shop", "cart").ref("t", id),

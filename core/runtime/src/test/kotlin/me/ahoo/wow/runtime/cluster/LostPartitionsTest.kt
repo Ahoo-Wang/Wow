@@ -137,7 +137,7 @@ class LostPartitionsTest {
         coEvery { subscriptions.stopPartition(any()) } coAnswers { delay(1.seconds) }
         val inner = InMemoryLeaseStore()
         val leases = object : LeaseStore by inner {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 check(partition != 1) { "The lease store is down." }
                 return inner.acquire(group, partition, owner, ttl)
             }
@@ -241,7 +241,7 @@ class LostPartitionsTest {
         @Volatile
         var losing = false
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
             if (losing) emptyList() else delegate.renew(group, partitions, owner, ttl)
     }
 

@@ -54,6 +54,23 @@ internal class ConfigEnvironmentTest {
             .contains("only the connection strings are read from the environment")
     }
 
+    @Test
+    fun `a compensation service no node can be named is refused, naming it`() {
+        listOf("order/service", "order#service", "order service", "-order").forEach { service ->
+            val compensation = "{ \"database\": \"compensation_db\", \"service\": \"$service\" }"
+            assertThrows<MigrationException> { MigrationConfig.read(configWith(mapOf("compensation" to compensation))) }
+                .message.assert().describedAs(service).isEqualTo(
+                    "The configuration's \"compensation.service\" is \"$service\", which no node can be named: a " +
+                        "service's name is letters, digits, '.', '_' and '-' alone, starting with a letter or a digit, " +
+                        "at most 253 characters.",
+                )
+        }
+        MigrationConfig.read(
+            configWith(mapOf("compensation" to "{ \"database\": \"d\", \"service\": \"order-service\" }"))
+        )
+            .compensation?.service.assert().isEqualTo("order-service")
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("readFromEnvironment")
     fun `a connection string given as env is read from the environment`(

@@ -92,7 +92,7 @@ class StepOutTest {
             // Alone in its view of the members, it would take every partition.
             ownership.reconcile()
             ownership.owned.assert().isEmpty()
-            store.owners(GROUP.leaseKey).assert().isEmpty()
+            store.owners(GROUP).assert().isEmpty()
         } finally {
             ownership.abort()
         }
@@ -176,7 +176,7 @@ class StepOutTest {
                 ended.isSteppedOut.assert().isTrue()
                 ended.owned.assert().isEmpty()
                 members(store).assert().containsExactly(OTHER)
-                store.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(OTHER)
+                store.owners(GROUP).map { it.owner }.toSet().assert().containsExactly(OTHER)
                 other.owned.assert().isEqualTo((0 until PARTITIONS).toSet())
             } finally {
                 other.stop()
@@ -271,8 +271,12 @@ class StepOutTest {
                     it.isSteppedOut.assert().isTrue()
                     it.owned.assert().isEmpty()
                 }
-                (store.owners(GROUP.leaseKey) + store.owners(PAYMENTS.leaseKey)).assert().isEmpty()
-                runCatching { membership.join("${GROUP.service}/audit") {} }.exceptionOrNull()?.message.assert()
+                (store.owners(GROUP) + store.owners(PAYMENTS)).assert().isEmpty()
+                runCatching {
+                    membership.join(
+                        LeaseGroup.of(GROUP.service, "audit")
+                    ) {}
+                }.exceptionOrNull()?.message.assert()
                     .contains("takes part in ${GROUP.service} no more: its membership heartbeats ended")
             } finally {
                 orders.abort()
@@ -297,11 +301,11 @@ class StepOutTest {
     )
 
     private suspend fun owners(store: LeaseStore): Set<String> = store.owners(
-        GROUP.leaseKey
+        GROUP
     ).mapTo(HashSet()) { it.owner }
 
     private suspend fun members(store: LeaseStore): List<String> =
-        store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }
+        store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }
 
     /** The store's clock follows the test's virtual time. */
     private fun TestScope.virtualClock(): Clock = object : Clock() {
@@ -318,7 +322,7 @@ class StepOutTest {
         var hangs = false
         val release = CompletableDeferred<Unit>()
 
-        override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
             if (hangs) release.await()
             return delegate.release(group, partition, owner)
         }
@@ -331,10 +335,10 @@ class StepOutTest {
 
         val acquisitions = AtomicInteger()
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
             delegate.acquire(group, partition, owner, ttl).also { if (it != null) acquisitions.incrementAndGet() }
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
             if (broken) {
                 throw LinkageError("The lease store's driver has no such method.")
             }

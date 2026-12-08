@@ -356,7 +356,7 @@ class PartitionOwnership internal constructor(
         running = run
         // Before the first acquisition: the leases acquired first must not wait for the last one to be renewed.
         run.renewals = renewals.launchIn(run.upkeep, { isSteppedOut }) { why -> stepOut(options.reconcileTimeout, why) }
-        membership.join(group.leaseKey) { if (running != null) peerRoutes.membersRead() }
+        membership.join(group) { if (running != null) peerRoutes.membersRead() }
         membership.whenEnded(run.upkeep) { why -> stepOut(options.reconcileTimeout, why) }
         // A step-out that ran meanwhile saw no running ownership to leave: this start leaves, and fails.
         check(!isSteppedOut) { "$node stepped out of ${group.display} after ${steppedOut.get()} while joining it." }
@@ -398,7 +398,7 @@ class PartitionOwnership internal constructor(
         val run = running
         try {
             run?.membershipJob?.cancelAndJoin()
-            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group.leaseKey) }
+            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
                 runs.handOff(gates.keys.toList())
@@ -420,7 +420,7 @@ class PartitionOwnership internal constructor(
         val run = running ?: return@withLock
         try {
             run.membershipJob.cancelAndJoin()
-            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group.leaseKey) }
+            quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
             reconcileLock.withLock {
                 target = emptySet()
                 runs.handOff(gates.keys.toList())
@@ -456,7 +456,7 @@ class PartitionOwnership internal constructor(
                 // Out of the members first: the reconcile may wait on a store, an acquisition not cancellable, and
                 // until it ends the group would stay on the node's record, its share by HRW the others' to leave.
                 run.membershipJob.cancel()
-                quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group.leaseKey) }
+                quietly("leave ${group.display}", RECORD_EXPIRES) { membership.leave(group) }
                 run.membershipJob.join()
                 reconcileLock.withLock {
                     target = emptySet()
@@ -486,7 +486,7 @@ class PartitionOwnership internal constructor(
         val run = running ?: return@withLock
         running = null
         run.root.cancelAndJoin()
-        membership.abort(group.leaseKey)
+        membership.abort(group)
         runs.clear()
         runs.stop()
     }
@@ -547,7 +547,7 @@ class PartitionOwnership internal constructor(
         try {
             renewals.loseOverdue()
             // The members the membership read last: no read of its own.
-            val members = membership.membersOf(group.leaseKey).mapTo(HashSet()) { it.node }
+            val members = membership.membersOf(group).mapTo(HashSet()) { it.node }
             peerRoutes.membersSeen(members)
             val goal = Hrw.partitionsOf(node, members + node, partitions)
             target = goal

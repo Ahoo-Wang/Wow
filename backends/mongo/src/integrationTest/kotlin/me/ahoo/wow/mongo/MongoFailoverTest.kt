@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.Document
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -94,7 +95,7 @@ class MongoFailoverTest {
     @Test
     fun `a lease held across a step-down is renewed by its owner and taken by no other`(): Unit = runBlocking {
         val leases = MongoLeaseStore(client, MongoLogFixture.DATABASE).also { it.createSchema() }
-        val group = "failover-${MongoLogFixture.newContext()}"
+        val group = LeaseGroup.of("svc", "failover-${MongoLogFixture.newContext()}")
         val held = checkNotNull(leases.acquire(group, 0, "node-a", 1.minutes))
         stepDown()
         awaitPrimary()

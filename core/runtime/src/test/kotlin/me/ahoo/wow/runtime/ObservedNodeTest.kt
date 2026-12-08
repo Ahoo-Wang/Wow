@@ -43,6 +43,7 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.TraceContext
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -91,7 +92,7 @@ class RecordingObserver : Observer {
     override fun appending(stream: EventStreamRecord) = stage("append", TestTrace.CURRENT.get())
 
     override fun handling(
-        group: String,
+        group: CheckpointGroup,
         subscription: String,
         context: String,
         stream: EventStreamRecord,

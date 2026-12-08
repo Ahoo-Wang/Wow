@@ -20,6 +20,8 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -70,7 +72,7 @@ class CompositeObserverTest {
         override fun appending(stream: EventStreamRecord) = stage("append")
 
         override fun handling(
-            group: String,
+            group: CheckpointGroup,
             subscription: String,
             context: String,
             stream: EventStreamRecord,
@@ -119,7 +121,7 @@ class CompositeObserverTest {
             observer.executing(command, "shop.cart.Open"),
             observer.deciding(command),
             observer.appending(stream),
-            observer.handling("shop", "s", "shop", stream, emptyMap(), null),
+            observer.handling(CheckpointGroup.of(LeaseGroup.of("", "shop")), "s", "shop", stream, emptyMap(), null),
             observer.firing(timer),
         ).forEach { observation ->
             observation.outcome(ObservedOutcome.OK)

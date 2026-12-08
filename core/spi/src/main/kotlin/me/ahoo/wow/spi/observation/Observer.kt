@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.timer.Timer
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -69,12 +70,12 @@ interface Observer {
     fun appending(stream: EventStreamRecord): Observation = Observation.NONE
 
     /**
-     * [subscription] of [context], run in the log or lease [group], handling [stream], retries included; [trace] holds
-     * the propagation fields the entry carries. [topic] is the topic the entry was read from (a consumption), null for
-     * the context's log. A subscription is one by its group and its name: each context has its own `snapshot`.
+     * [subscription] of [context], run in the checkpoint [group] of a log or a topic, handling [stream], retries
+     * included; [trace] holds the propagation fields the entry carries. [topic] is the topic the entry was read from (a
+     * consumption), null for the context's log. A subscription is one by its group and its name: each context has its own `snapshot`.
      */
     fun handling(
-        group: String,
+        group: CheckpointGroup,
         subscription: String,
         context: String,
         stream: EventStreamRecord,

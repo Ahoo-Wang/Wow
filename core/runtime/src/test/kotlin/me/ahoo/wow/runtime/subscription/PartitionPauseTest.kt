@@ -43,7 +43,7 @@ class PartitionPauseTest {
     private val failure = IllegalStateException("downstream 503")
 
     private fun pause(options: SystemicFailureOptions = SystemicFailureOptions(initialBackoff = 1.milliseconds)) =
-        PartitionPause("group", "projection", 0, options, clock)
+        PartitionPause(testGroup("group"), "projection", 0, options, clock)
 
     @Test
     fun `a running partition admits every attempt and charges each aggregate its own failures`(): Unit = runBlocking {
@@ -161,7 +161,7 @@ class PartitionPauseTest {
     @Test
     fun `a pause with no systemic failure runs out, charging each failure until a success`(): Unit = runBlocking {
         val events = CopyOnWriteArrayList<ObservedEvent>()
-        val pause = PartitionPause("group", "projection", 0, SLOW_PROBES, clock, recording(events))
+        val pause = PartitionPause(testGroup("group"), "projection", 0, SLOW_PROBES, clock, recording(events))
         listOf("x", "y").forEach {
             pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
         }

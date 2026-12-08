@@ -15,9 +15,9 @@ package me.ahoo.wow.runtime.source
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.spi.subscription.CheckpointGroup
-import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 
 /**
@@ -39,12 +39,12 @@ class TopicIncarnationsGroupsTest {
     }
 
     @Test
-    fun `an intake's incarnation group is the service, the context's log group and the incarnation`() {
-        // The intake keeps its checkpoints in its context's log group (IntakeIncarnation).
-        val group = TopicIncarnations("wow.shop.commands", LeaseGroup.of(SERVICE, "shop"), store)
+    fun `an intake's incarnation group is the service, the intake's own group and the incarnation`() {
+        // The intake keeps its checkpoints in a group of its own beside its context's log group (#8613).
+        val group = TopicIncarnations("wow.shop.commands", intakeGroup(SERVICE, "shop"), store)
             .groupOf("Zt3k9JvXQyWmB2c8LwA1Rg")
         group.group.service.assert().isEqualTo("shop-service")
-        group.group.name.assert().isEqualTo("shop")
+        group.group.name.assert().isEqualTo("intake:shop")
         group.incarnation.assert().isEqualTo("Zt3k9JvXQyWmB2c8LwA1Rg")
     }
 

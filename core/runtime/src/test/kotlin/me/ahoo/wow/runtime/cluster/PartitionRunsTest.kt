@@ -144,7 +144,7 @@ class PartitionRunsTest {
             coEvery { runtime.startPartition(0, any()) } throws CancellationException("The runtime's scope is gone.")
             assertThrows<CancellationException> { runs.acquire(0, null) }
             gates.assert().isEmpty()
-            leases.owners(GROUP.leaseKey).assert().isEmpty()
+            leases.owners(GROUP).assert().isEmpty()
             coVerify { runtime.stopPartition(0) }
         }
 
@@ -176,7 +176,7 @@ class PartitionRunsTest {
             coVerify { intake.stopPartition(0) }
             coVerify { runtime.stopPartition(0) }
             gates.assert().isEmpty()
-            leases.owners(GROUP.leaseKey).assert().isEmpty()
+            leases.owners(GROUP).assert().isEmpty()
         }
 
     /** Runs whose hand-offs tell [drained] of each partition; [runtime] records when it stops one into [steps]. */
@@ -203,13 +203,13 @@ class PartitionRunsTest {
         runBlocking {
             val steps = CopyOnWriteArrayList<String>()
             val told = telling(steps) { partition ->
-                val held = leases.owners(GROUP.leaseKey).map { it.partition }
+                val held = leases.owners(GROUP).map { it.partition }
                 steps += "drained $partition, lease held ${partition in held}"
             }
             told.acquire(0, null)
             told.handOff(listOf(0))
             steps.assert().containsExactly("drained 0, lease held true", "subscriptions stopped")
-            leases.owners(GROUP.leaseKey).assert().isEmpty()
+            leases.owners(GROUP).assert().isEmpty()
         }
 
     @Test
@@ -219,13 +219,13 @@ class PartitionRunsTest {
         told.acquire(0, null)
         told.handOff(listOf(0))
         steps.assert().containsExactly("subscriptions stopped")
-        leases.owners(GROUP.leaseKey).assert().isEmpty()
+        leases.owners(GROUP).assert().isEmpty()
         gates.assert().isEmpty()
     }
 
     @Test
     fun `a contested partition asks the lease store once when gated`(): Unit = runBlocking {
-        leases.acquire(GROUP.leaseKey, 0, "node-2", options.leaseTtl).assert().isNotNull()
+        leases.acquire(GROUP, 0, "node-2", options.leaseTtl).assert().isNotNull()
         val counted = CountingLeases(leases)
         val acquisitions = acquisitionGate()
         gatedRuns(counted, acquisitions).acquire(0, null)
@@ -237,7 +237,7 @@ class PartitionRunsTest {
     @Test
     fun `a probe that finds another node holding the partition closes the gate without a second call`(): Unit =
         runBlocking {
-            leases.acquire(GROUP.leaseKey, 0, "node-2", options.leaseTtl).assert().isNotNull()
+            leases.acquire(GROUP, 0, "node-2", options.leaseTtl).assert().isNotNull()
             val counted = CountingLeases(leases)
             val acquisitions = acquisitionGate()
             acquisitions.failed("previous acquisition", IllegalStateException("down"), hold = true)
@@ -300,7 +300,7 @@ class PartitionRunsTest {
     private class CountingLeases(private val delegate: LeaseStore) : LeaseStore by delegate {
         val acquireCalls = AtomicInteger()
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
             acquireCalls.incrementAndGet()
             return delegate.acquire(group, partition, owner, ttl)
         }

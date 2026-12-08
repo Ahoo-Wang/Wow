@@ -23,11 +23,14 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.observe
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -134,15 +137,19 @@ class MetricsTest {
     fun `each parked notice should be counted by group, subscription and kind`(): Unit = runBlocking {
         val parked = ParkedMetrics(telemetry.meters)
         val entry = ParkedAggregate(SubscriptionId("shop", "Board.onOrder"), ORDER.ref("t", "o-1"), 0, 1, "boom", 0)
-        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, "g", entry, ParkedRetrySpec(), 0))
-        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, "g", entry, ParkedRetrySpec(), 0))
-        parked.notify(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, "g", entry, ParkedRetrySpec(), 0))
-        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, "other", entry, ParkedRetrySpec(), 0))
-        fun count(group: String, kind: String) = telemetry.meters.find(WowMetrics.PARKED_NOTICES.name)
-            .tags(WowMetrics.PARKED_NOTICES.tagsOf(group, "Board.onOrder", kind)).counter()!!.count()
-        count("g", "parked").assert().isEqualTo(2.0)
-        count("g", "exhausted").assert().isEqualTo(1.0)
-        count("other", "parked").assert().isEqualTo(1.0)
+        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, testGroup("g"), entry, ParkedRetrySpec(), 0))
+        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, testGroup("g"), entry, ParkedRetrySpec(), 0))
+        parked.notify(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, testGroup("g"), entry, ParkedRetrySpec(), 0))
+        // A group of a topic's incarnation: its name and the incarnation are tags of their own, the service none.
+        val topic = CheckpointGroup.of(LeaseGroup.of("sales-service", "topic:other"), "inc-1")
+        parked.notify(ParkedNotice(ParkedNotice.Kind.PARKED, topic, entry, ParkedRetrySpec(), 0))
+        fun count(group: String, incarnation: String, kind: String) = telemetry.meters.find(
+            WowMetrics.PARKED_NOTICES.name
+        )
+            .tags(WowMetrics.PARKED_NOTICES.tagsOf(group, incarnation, "Board.onOrder", kind)).counter()!!.count()
+        count("g", "", "parked").assert().isEqualTo(2.0)
+        count("g", "", "exhausted").assert().isEqualTo(1.0)
+        count("topic:other", "inc-1", "parked").assert().isEqualTo(1.0)
     }
 
     @Test

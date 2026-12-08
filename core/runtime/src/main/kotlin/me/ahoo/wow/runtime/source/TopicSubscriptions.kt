@@ -247,11 +247,11 @@ class TopicSubscriptions internal constructor(
     val runtime: SubscriptionRuntime? get() = running?.runtime
 
     /**
-     * The group its subscriptions run in now, as their parked entries, notices, metrics and views print it
-     * ([CheckpointGroup.display]): the checkpoint group of the incarnation its runtime reads
+     * The group its subscriptions run in now, as their parked entries, notices, metrics and views carry it: the
+     * checkpoint group of the incarnation its runtime reads
      * ([TopicIncarnations.groupOf]), which a join of another incarnation changes; the lease group's until it reads one.
      */
-    internal val runtimeGroup: String get() = runtime?.group?.display ?: group.display
+    internal val runtimeGroup: CheckpointGroup get() = runtime?.group ?: CheckpointGroup.of(group)
 
     /** The partitions of the topic its subscriptions have paused on a systemic failure here. */
     override fun paused(): List<PausedPartition> = runtime?.paused().orEmpty()

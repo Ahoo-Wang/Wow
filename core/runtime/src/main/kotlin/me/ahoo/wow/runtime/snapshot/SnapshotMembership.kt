@@ -20,7 +20,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.runtime.cluster.leaseKey
+import me.ahoo.wow.runtime.cluster.memberKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -117,7 +117,7 @@ internal class SnapshotMembership(
     }
 
     private fun memberGroup(type: AggregateType, revision: Int): String =
-        LeaseGroup.of(group.service, "${group.name}#snapshot/${type.name}@$revision").leaseKey
+        LeaseGroup.of(group.service, "${group.name}#snapshot/${type.name}@$revision").memberKey
 
     private companion object {
         /** How many heartbeats a membership's TTL holds: one may fail, and the next keeps it. */

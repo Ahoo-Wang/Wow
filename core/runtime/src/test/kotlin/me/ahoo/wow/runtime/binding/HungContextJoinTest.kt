@@ -44,6 +44,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -68,7 +69,7 @@ class HungContextJoinTest {
             return@BackendFactory opened
         }
         val leases = object : LeaseStore by opened.leases {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 released.await()
                 return opened.leases.acquire(group, partition, owner, ttl)
             }

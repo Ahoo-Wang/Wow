@@ -25,6 +25,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
@@ -96,7 +97,7 @@ class NodeSampler(
     suspend fun sample(): NodeSample {
         val made = HashSet<String>()
         val sample = if (node.state == ServiceNode.State.RUNNING) {
-            val unreadHeads = HashSet<String>()
+            val unreadHeads = HashSet<CheckpointGroup>()
             val unreadParked = HashSet<ParkedSubscription>()
             val heads = heads(made, unreadHeads)
             val parked = parked(made, unreadParked)
@@ -115,11 +116,14 @@ class NodeSampler(
      * The head of each partition of each log group the node has positions in, by group and partition: one read of the
      * group's log for all its partitions ([me.ahoo.wow.spi.log.EventLog.heads]); a group it could not read in [unread].
      */
-    private suspend fun heads(made: MutableSet<String>, unread: MutableSet<String>): Map<Pair<String, Int>, Long> {
-        val heads = HashMap<Pair<String, Int>, Long>()
+    private suspend fun heads(
+        made: MutableSet<String>,
+        unread: MutableSet<CheckpointGroup>,
+    ): Map<Pair<CheckpointGroup, Int>, Long> {
+        val heads = HashMap<Pair<CheckpointGroup, Int>, Long>()
         node.contexts.values.flatMap { it.logGroups }.forEach { group ->
-            val name = group.subscriptions.group.display
-            val answered = read(made, "read the heads of $name") {
+            val name = group.subscriptions.group
+            val answered = read(made, "read the heads of ${name.display}") {
                 val partitions = group.subscriptions.positions().map { it.partition }.distinct()
                 if (partitions.isNotEmpty()) {
                     group.log.heads(partitions).forEach { (partition, head) ->
@@ -142,7 +146,7 @@ class NodeSampler(
     ): Map<ParkedSubscription, Int> {
         val parked = HashMap<ParkedSubscription, Int>()
         node.parked.groupedSubscriptions.forEach { subscription ->
-            val counted = read(made, "count the parked entries of ${subscription.group}/${subscription.name}") {
+            val counted = read(made, "count the parked entries of ${subscription.group.display}/${subscription.name}") {
                 parked[subscription] = node.parked.count(subscription, maxParked)
             }
             if (!counted) unread += subscription
@@ -229,11 +233,11 @@ class NodeSampler(
 @InternalWowApi
 class NodeSample internal constructor(
     val at: Long,
-    val heads: Map<Pair<String, Int>, Long>,
+    val heads: Map<Pair<CheckpointGroup, Int>, Long>,
     val parked: Map<ParkedSubscription, Int>,
     previous: NodeSample?,
     /** The log groups whose heads this sample could not read. */
-    val unreadHeads: Set<String>,
+    val unreadHeads: Set<CheckpointGroup>,
     /** The subscriptions whose parked entries this sample could not count. */
     val unreadParked: Set<ParkedSubscription>,
 ) {

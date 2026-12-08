@@ -42,7 +42,7 @@ internal class SubscriptionsHealth(
             val paused = pausedOf(runtime).groupBy { it.subscription }
             val stalled = stalledOf(runtime).groupBy { it.subscription }
             ComponentHealth.of(
-                runtime.group.display,
+                runtime.shown().display,
                 runtime.subscriptionIds.map { it.name }.sorted().map { subscription ->
                     val held = Held(paused[subscription].orEmpty(), stalled[subscription].orEmpty())
                     subscriptionHealth(runtime, subscription, sample, held)
@@ -67,7 +67,7 @@ internal class SubscriptionsHealth(
     ): ComponentHealth {
         val (paused, stalled) = held
         val lag = lagOf(runtime, subscription, sample)
-        val key = ParkedSubscription(runtime.group.display, subscription)
+        val key = ParkedSubscription(runtime.shown(), subscription)
         val parked = sample.parked[key]
         val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
         val status = when {
@@ -111,11 +111,12 @@ internal class SubscriptionsHealth(
 
     /**
      * The entries of the log after [subscription]'s watermark in the partitions [runtime] runs here, to the heads
-     * [sample] read; null for a runtime whose heads it did not read (an intake, another context's topic).
+     * [sample] read, by the group it is shown under; null for a runtime whose heads it did not read (an intake, shown under
+     * its own group, another context's topic).
      */
     private fun lagOf(runtime: SubscriptionRuntime, subscription: String, sample: NodeSample): Long? {
         val behind = runtime.positions().filter { it.subscription == subscription }.mapNotNull { position ->
-            sample.heads[runtime.group.display to position.partition]
+            sample.heads[runtime.shown() to position.partition]
                 ?.let { (it - position.watermark).coerceAtLeast(0) }
         }
         return if (behind.isEmpty()) null else behind.sum()

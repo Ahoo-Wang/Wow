@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
 
@@ -70,7 +71,7 @@ internal class SnapshotRebuildLoop(
         store: String,
         type: AggregateType,
         revision: Int,
-        lease: String,
+        lease: LeaseGroup,
         snapshots: SnapshotRebuildStore,
         model: AggregateModel<*>,
         recorded: (SnapshotTable) -> Unit,
@@ -132,7 +133,7 @@ internal class SnapshotRebuildLoop(
         store: String,
         type: AggregateType,
         revision: Int,
-        lease: String,
+        lease: LeaseGroup,
         snapshots: SnapshotRebuildStore,
         recorded: (SnapshotTable) -> Unit,
     ): Boolean {
@@ -207,7 +208,7 @@ internal class SnapshotRebuildLoop(
         snapshots: SnapshotRebuildStore,
         type: AggregateType,
         revision: Int,
-        lease: String,
+        lease: LeaseGroup,
     ): Found? {
         var after: AggregateRef? = null
         do {
@@ -256,7 +257,7 @@ internal class SnapshotRebuildLoop(
         store: String,
         type: AggregateType,
         revision: Int,
-        lease: String,
+        lease: LeaseGroup,
         snapshots: SnapshotRebuildStore,
         recorded: (SnapshotTable) -> Unit,
     ): Boolean {
@@ -287,7 +288,7 @@ internal class SnapshotRebuildLoop(
     private suspend fun removed(
         store: String,
         type: AggregateType,
-        lease: String,
+        lease: LeaseGroup,
         table: SnapshotTable,
         recorded: (SnapshotTable) -> Unit,
     ) {

@@ -885,7 +885,7 @@ public final class me/ahoo/wow/spi/observation/ObservedEvent$AccessWalked : me/a
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$Backpressured : me/ahoo/wow/spi/observation/ObservedEvent {
 	public final fun getCode ()Ljava/lang/String;
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/CheckpointGroup;
 	public final fun getPartition ()I
 	public final fun getSubscription ()Ljava/lang/String;
 }
@@ -946,31 +946,31 @@ public final class me/ahoo/wow/spi/observation/ObservedEvent$OffsetGap : me/ahoo
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$OwnershipFenced : me/ahoo/wow/spi/observation/ObservedEvent {
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/LeaseGroup;
 	public final fun getStalledMillis ()J
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$OwnershipRecovered : me/ahoo/wow/spi/observation/ObservedEvent {
 	public final fun getFencedMillis ()J
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/LeaseGroup;
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$PartitionPaused : me/ahoo/wow/spi/observation/ObservedEvent {
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/CheckpointGroup;
 	public final fun getPartition ()I
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getSubscription ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$PartitionResumed : me/ahoo/wow/spi/observation/ObservedEvent {
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/CheckpointGroup;
 	public final fun getPartition ()I
 	public final fun getPausedMillis ()J
 	public final fun getSubscription ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/observation/ObservedEvent$PartitionThrottled : me/ahoo/wow/spi/observation/ObservedEvent {
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/CheckpointGroup;
 	public final fun getPartition ()I
 	public final fun getSubscription ()Ljava/lang/String;
 	public final fun getThrottled ()Z
@@ -1169,7 +1169,7 @@ public abstract interface class me/ahoo/wow/spi/observation/Observer {
 	public fun deciding (Lme/ahoo/wow/api/decide/Command;)Lme/ahoo/wow/spi/observation/Observation;
 	public fun executing (Lme/ahoo/wow/api/decide/Command;Ljava/lang/String;)Lme/ahoo/wow/spi/observation/Observation;
 	public fun firing (Lme/ahoo/wow/spi/timer/Timer;)Lme/ahoo/wow/spi/observation/Observation;
-	public fun handling (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/spi/observation/Observation;
+	public fun handling (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/spi/observation/Observation;
 	public fun observed (Lme/ahoo/wow/spi/observation/ObservedEvent;)V
 	public static fun of (Ljava/util/List;)Lme/ahoo/wow/spi/observation/Observer;
 	public fun resuming (Ljava/util/Map;)Lkotlin/coroutines/CoroutineContext;
@@ -1924,16 +1924,16 @@ public final class me/ahoo/wow/spi/subscription/Lease {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEpoch ()J
 	public final fun getExpiresAt ()J
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/LeaseGroup;
 	public final fun getOwner ()Ljava/lang/String;
 	public final fun getPartition ()I
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;ILjava/lang/String;JJ)Lme/ahoo/wow/spi/subscription/Lease;
+	public static final fun of (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;JJ)Lme/ahoo/wow/spi/subscription/Lease;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/subscription/Lease$Companion {
-	public final fun of (Ljava/lang/String;ILjava/lang/String;JJ)Lme/ahoo/wow/spi/subscription/Lease;
+	public final fun of (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;JJ)Lme/ahoo/wow/spi/subscription/Lease;
 }
 
 public final class me/ahoo/wow/spi/subscription/LeaseGroup {
@@ -1954,14 +1954,14 @@ public final class me/ahoo/wow/spi/subscription/LeaseGroup$Companion {
 public abstract interface class me/ahoo/wow/spi/subscription/LeaseStore {
 	public static final field Companion Lme/ahoo/wow/spi/subscription/LeaseStore$Companion;
 	public static final field EXPIRED_MEMBER_TTLS I
-	public abstract fun acquire-zkXUZaI (Ljava/lang/String;ILjava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun acquire-zkXUZaI (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun heartbeat-gwCluXo (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun heartbeat-gwCluXo$default (Lme/ahoo/wow/spi/subscription/LeaseStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun leave (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun members (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun owners (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun release (Ljava/lang/String;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun renew-zkXUZaI (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun owners (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun release (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun renew-zkXUZaI (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/util/Collection;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/subscription/LeaseStore$Companion {

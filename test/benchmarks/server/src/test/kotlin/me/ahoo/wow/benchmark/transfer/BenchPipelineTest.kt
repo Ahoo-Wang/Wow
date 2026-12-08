@@ -31,6 +31,8 @@ import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import me.ahoo.wow.spi.store.StoreCallMarks
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.BsonDocument
 import org.junit.jupiter.api.Test
 
@@ -88,10 +90,11 @@ class BenchPipelineTest {
     fun `bench-signals should count the push-backs, the throttles and the rebuilds with the gate's wait`() {
         val signals = BenchSignals()
         val type = AggregateType("transfer", "account")
-        signals.observed(ObservedEvent.Backpressured("g", "onPrepared", 0, "wow.command.busy"))
-        signals.observed(ObservedEvent.Backpressured("g", "onPrepared", 1, "wow.query.busy"))
-        signals.observed(ObservedEvent.PartitionThrottled("g", "onPrepared", 0, true))
-        signals.observed(ObservedEvent.PartitionThrottled("g", "onPrepared", 0, false))
+        val group = CheckpointGroup.of(LeaseGroup.of("bench", "transfer"))
+        signals.observed(ObservedEvent.Backpressured(group, "onPrepared", 0, "wow.command.busy"))
+        signals.observed(ObservedEvent.Backpressured(group, "onPrepared", 1, "wow.query.busy"))
+        signals.observed(ObservedEvent.PartitionThrottled(group, "onPrepared", 0, true))
+        signals.observed(ObservedEvent.PartitionThrottled(group, "onPrepared", 0, false))
         signals.observed(ObservedEvent.StateRebuilt(type, true, ObservedEvent.StateRebuilt.Outcome.RAN, 120))
         signals.observed(ObservedEvent.StateRebuilt(type, true, ObservedEvent.StateRebuilt.Outcome.REFUSED, 200))
         signals.observed(ObservedEvent.StateRebuilt(type, false, ObservedEvent.StateRebuilt.Outcome.RAN, 0))

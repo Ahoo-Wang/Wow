@@ -35,10 +35,14 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.hours
 
 /**
- * #8610: the incarnation a context's intake records ([IntakeIncarnation]) is no checkpoint of the log group it shares
- * with the log's subscriptions, so a subscription that starts where its service joins the stream (`StartFrom.JOIN`)
- * does not take it for one that has read partition 0: it starts in partition 0 as in every other partition no
- * subscription has read, from the beginning.
+ * A context's intake ([IntakeIncarnation]) keeps nothing among the checkpoints of the log group it shares with the log's
+ * subscriptions, so a subscription that starts where its service joins the stream (`StartFrom.JOIN`) takes no partition
+ * for one another subscription has read because of the intake: it starts from the beginning in every partition no
+ * subscription of the log has read.
+ *
+ * - #8610: the incarnation the intake records is no checkpoint.
+ * - #8613: the intake's own checkpoints, offsets of its command topic, are kept in its own group (`intake:<context>`),
+ *   with a source that tells no incarnation as with one that tells it.
  */
 class IntakeJoinStartTest {
     private val store = InMemoryCheckpointStore()
@@ -80,11 +84,50 @@ class IntakeJoinStartTest {
         }
     }
 
+    @Test
+    fun `a JOIN subscription starts at 0 in every partition of a context whose intake, telling no incarnation, read some`():
+        Unit = runBlocking {
+        val appender = Appender(log)
+        var n = 0
+        while ((0 until PARTITIONS).any { !appender.ends.containsKey(it) }) {
+            appender.append("c-${n++}")
+        }
+        // The intake's runtime, built with the context's log group, saved its offset in partition 0 of a topic that
+        // tells no incarnation.
+        val intake = IntakeIncarnation(topics, TOPIC, GROUP, store)
+        intake.checkpoints.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0, 1)
+        intake.incarnation.assert().isNull()
+
+        val handled = Handled()
+        val joining = Subscription(NAME, SubscriptionFilter("shop"), StartFrom.JOIN) { handled.record(it) }
+        val runtime = SubscriptionRuntime(
+            CheckpointGroup.of(GROUP),
+            log,
+            store,
+            InMemoryFailureLedger(),
+            listOf(joining),
+            testOptions(checkpointInterval = 1.hours),
+        )
+        runtime.start((0 until PARTITIONS).toSet())
+        try {
+            // No subscription of the log read it before: it starts from the beginning in every partition, 0 included.
+            store.list(CheckpointGroup.of(GROUP), NAME).sortedBy { it.partition }.assert()
+                .containsExactly(*(0 until PARTITIONS).map { Checkpoint.of(NAME, it, 0) }.toTypedArray())
+            eventually { handled.size == n }
+        } finally {
+            runtime.stop()
+        }
+        // The intake's offset is in its own group, and none in the log's.
+        store.list(CheckpointGroup.of(INTAKE)).assert().containsExactly(Checkpoint.of(CommandIntake.NAME, 0, 1))
+        store.list(CheckpointGroup.of(GROUP)).map { it.subscription }.toSet().assert().containsExactly(NAME)
+    }
+
     private companion object {
         const val PARTITIONS = 2
         const val TOPIC = "test.wow.shop.commands"
         const val INCARNATION = "incarnation-a"
         const val NAME = "Report.onAdded"
         val GROUP = LeaseGroup.of("shop-service", "shop")
+        val INTAKE = LeaseGroup.of("shop-service", "intake:shop")
     }
 }

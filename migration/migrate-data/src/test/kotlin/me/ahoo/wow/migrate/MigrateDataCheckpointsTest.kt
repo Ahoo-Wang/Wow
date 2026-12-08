@@ -36,7 +36,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
             Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() }
                 .filter { it.contains("checkpoint") }.assert().isEmpty()
             // Every lease was released when its run ended.
-            leaseStore.owners("${TargetCheckpointLeases.GROUP_PREFIX}example").assert().isEmpty()
+            leaseStore.owners(TargetCheckpointLeases.groupOf("example")).assert().isEmpty()
             MigrationConfig.read(Path.of(config)).checkpoint.assert().isEqualTo("target:example")
         }
 
@@ -49,7 +49,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
                 // The import pauses here; its lease expires by the store's clock, and another run takes it and writes.
                 leaseClock.millis += TargetCheckpointLeases.TTL.inWholeMilliseconds + 1
                 val other = runBlocking {
-                    leaseStore.acquire("${TargetCheckpointLeases.GROUP_PREFIX}example", 0, "tail on other", TargetCheckpointLeases.TTL)
+                    leaseStore.acquire(TargetCheckpointLeases.groupOf("example"), 0, "tail on other", TargetCheckpointLeases.TTL)
                 }!!
                 val stored = checkpointTable.load("example")
                 checkpointTable.write(

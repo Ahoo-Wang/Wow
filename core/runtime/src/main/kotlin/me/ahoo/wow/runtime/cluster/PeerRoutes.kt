@@ -93,9 +93,9 @@ internal class PeerRoutes(
         if (steppedOut) {
             membership.refresh()
         }
-        val members = membership.membersOf(group.leaseKey)
+        val members = membership.membersOf(group)
         val byNode = members.associateBy { it.node }
-        val leased = leases.owners(group.leaseKey)
+        val leased = leases.owners(group)
         val owners = leased.mapNotNull { lease -> byNode[lease.owner]?.let { lease.partition to it } }.toMap()
         routes = RouteTable(owners, members)
         greetNew(members, upkeep)
@@ -152,7 +152,7 @@ internal class PeerRoutes(
      * reconciler.
      */
     fun membersRead() {
-        val nodes = membership.membersOf(group.leaseKey).mapTo(HashSet()) { it.node }
+        val nodes = membership.membersOf(group).mapTo(HashSet()) { it.node }
         if (nodes != lastMembers) {
             lastMembers = nodes
             wake()

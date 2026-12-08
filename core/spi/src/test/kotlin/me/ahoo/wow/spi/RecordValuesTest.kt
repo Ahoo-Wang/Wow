@@ -286,8 +286,15 @@ class RecordValuesTest {
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))
         ParkedRetrySpec.of().copyWith(maxRetries = 1).assert().isEqualTo(ParkedRetrySpec.of(maxRetries = 1))
         valueSemantics({ parked() }, parked().copyWith(revision = 1))
-        valueSemantics({ Lease.of("g", 0, "node-1", 1L, 9L) }, Lease.of("g", 0, "node-1", 2L, 9L))
-        Lease.of("g", 0, "node-1", 1L, 9L).copyWith(epoch = 2L).assert().isEqualTo(Lease.of("g", 0, "node-1", 2L, 9L))
+        val group = LeaseGroup.of("", "g")
+        valueSemantics({ Lease.of(group, 0, "node-1", 1L, 9L) }, Lease.of(group, 0, "node-1", 2L, 9L))
+        Lease.of(
+            group,
+            0,
+            "node-1",
+            1L,
+            9L
+        ).copyWith(epoch = 2L).assert().isEqualTo(Lease.of(group, 0, "node-1", 2L, 9L))
         valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
         valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
         valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))

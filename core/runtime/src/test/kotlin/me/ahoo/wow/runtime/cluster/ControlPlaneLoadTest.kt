@@ -117,20 +117,20 @@ class ControlPlaneLoadTest {
             store,
             context = StandardTestDispatcher(testScheduler),
         )
-        membership.join("$SERVICE/a") {}
-        membership.join("$SERVICE/b") {}
-        store.members(SERVICE).single().groups.assert().containsExactly("$SERVICE/a", "$SERVICE/b")
-        membership.stuck("$SERVICE/a", true)
-        store.members(SERVICE).single().groups.assert().containsExactly("$SERVICE/b")
+        membership.join(LeaseGroup.of(SERVICE, "a")) {}
+        membership.join(LeaseGroup.of(SERVICE, "b")) {}
+        store.members(SERVICE).single().groups.assert().containsExactly("a", "b")
+        membership.stuck(LeaseGroup.of(SERVICE, "a"), true)
+        store.members(SERVICE).single().groups.assert().containsExactly("b")
         membership.refresh()
-        membership.membersOf("$SERVICE/a").assert().isEmpty()
-        membership.membersOf("$SERVICE/b").map { it.node }.assert().containsExactly("node-1")
-        membership.stuck("$SERVICE/a", false)
-        membership.leave("$SERVICE/b")
-        store.members(SERVICE).single().groups.assert().containsExactly("$SERVICE/a")
-        membership.stuck("$SERVICE/a", true)
+        membership.membersOf(LeaseGroup.of(SERVICE, "a")).assert().isEmpty()
+        membership.membersOf(LeaseGroup.of(SERVICE, "b")).map { it.node }.assert().containsExactly("node-1")
+        membership.stuck(LeaseGroup.of(SERVICE, "a"), false)
+        membership.leave(LeaseGroup.of(SERVICE, "b"))
+        store.members(SERVICE).single().groups.assert().containsExactly("a")
+        membership.stuck(LeaseGroup.of(SERVICE, "a"), true)
         store.members(SERVICE).assert().isEmpty()
-        membership.leave("$SERVICE/a")
+        membership.leave(LeaseGroup.of(SERVICE, "a"))
         store.members(SERVICE).assert().isEmpty()
     }
 
@@ -146,20 +146,24 @@ class ControlPlaneLoadTest {
                 context = StandardTestDispatcher(testScheduler),
             )
             var reads = 0
-            membership.join("$SERVICE/a") { reads++ }
-            org.junit.jupiter.api.assertThrows<IllegalStateException> { membership.join("$SERVICE/a") {} }
-            membership.join("$SERVICE/b") {}
+            membership.join(LeaseGroup.of(SERVICE, "a")) { reads++ }
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                membership.join(
+                    LeaseGroup.of(SERVICE, "a")
+                ) {}
+            }
+            membership.join(LeaseGroup.of(SERVICE, "b")) {}
             delay(5.seconds)
             reads.assert().isGreaterThan(1)
-            membership.abort("$SERVICE/b")
-            membership.abort("$SERVICE/b")
-            membership.abort("$SERVICE/a")
+            membership.abort(LeaseGroup.of(SERVICE, "b"))
+            membership.abort(LeaseGroup.of(SERVICE, "b"))
+            membership.abort(LeaseGroup.of(SERVICE, "a"))
             // As a crash: no leave, the record stays until it expires.
             store.members(SERVICE).single().node.assert().isEqualTo("node-1")
             delay(ClusterOptions().memberTtl + 1.seconds)
             store.members(SERVICE).assert().isEmpty()
-            membership.leave("$SERVICE/a")
-            membership.stuck("$SERVICE/a", true)
+            membership.leave(LeaseGroup.of(SERVICE, "a"))
+            membership.stuck(LeaseGroup.of(SERVICE, "a"), true)
         }
 
     private fun within(fraction: Double) = org.assertj.core.data.Percentage.withPercentage(fraction * 100)
@@ -183,16 +187,16 @@ class ControlPlaneLoadTest {
             counts.computeIfAbsent(name) { AtomicLong() }.incrementAndGet()
         }
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
             delegate.acquire(group, partition, owner, ttl).also { count("acquire") }
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
             delegate.renew(group, partitions, owner, ttl).also { count("renew") }
 
-        override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
             delegate.release(group, partition, owner).also { count("release") }
 
-        override suspend fun owners(group: String): List<Lease> = delegate.owners(group).also { count("owners") }
+        override suspend fun owners(group: LeaseGroup): List<Lease> = delegate.owners(group).also { count("owners") }
 
         override suspend fun heartbeat(
             service: String,

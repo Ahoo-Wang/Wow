@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.node.SubscriptionsView
 import me.ahoo.wow.runtime.node.subscriptionsView
 import me.ahoo.wow.runtime.subscription.OrphanCheckpoints
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
@@ -46,11 +47,13 @@ import org.springframework.web.reactive.function.server.coRouter
 /**
  * The operator's read of the node's subscriptions, `GET /wow/ops/subscriptions` ([OpsPaths.SUBSCRIPTIONS]), served
  * with the parked routes ([parkedRoutes]) and read-only: the node's id (`node`); each subscription (`subscriptions`) by
- * its key, `<context>.<name>` ([me.ahoo.wow.runtime.subscription.SubscriptionId.key]), its `group`, its `source`
+ * its key, `<context>.<name>` ([me.ahoo.wow.runtime.subscription.SubscriptionId.key]), the group it runs in by its
+ * parts ([putGroup]: `service`, `group`, and `incarnation` when it reads a topic's), its `source`
  * (`log` or `topic`), its `parked` entries as the node's [sampler] last counted them (up to its
  * [NodeSampler.maxParked]; null when it has not), and its `partitions`, each with its `position` and, in one this node
  * runs, `runs`, the `head` and `lag` the sample read, and whether it is `paused` or `throttled`; and the checkpoints its
- * groups hold under names they no longer have (`orphans`: `group`, `name`, `partitions`, `parked`).
+ * groups hold under names they no longer have (`orphans`: `service`, `group`, `incarnation`, `name`, `partitions`,
+ * `parked`).
  * [ServiceNode.subscriptionsView][me.ahoo.wow.runtime.node.subscriptionsView] says what each holds.
  *
  * The caller is authenticated with [callerResolver] (401 otherwise) and must reach every tenant
@@ -126,13 +129,13 @@ internal fun viewOf(view: SubscriptionsView): Map<String, Any?> = linkedMapOf(
     "orphans" to view.orphans.map(::viewOf),
 )
 
-private fun viewOf(view: SubscriptionView): Map<String, Any?> = linkedMapOf(
-    "subscription" to view.id.key,
-    "group" to view.group,
-    "source" to WireNames.of(view.source),
-    "parked" to view.parked,
-    "partitions" to view.partitions.map(::viewOf),
-)
+private fun viewOf(view: SubscriptionView): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
+    put("subscription", view.id.key)
+    putGroup(view.group)
+    put("source", WireNames.of(view.source))
+    put("parked", view.parked)
+    put("partitions", view.partitions.map(::viewOf))
+}
 
 private fun viewOf(view: PartitionView): Map<String, Any?> = buildMap {
     put("partition", view.partition)
@@ -146,9 +149,22 @@ private fun viewOf(view: PartitionView): Map<String, Any?> = buildMap {
     view.throttled?.let { put("throttled", mapOf("limit" to it.limit, "since" to it.since)) }
 }
 
-private fun viewOf(orphan: OrphanCheckpoints): Map<String, Any?> = linkedMapOf(
-    "group" to orphan.group,
-    "name" to orphan.name,
-    "partitions" to orphan.positions.map { mapOf("partition" to it.partition, "position" to it.position) },
-    "parked" to orphan.parked,
-)
+private fun viewOf(orphan: OrphanCheckpoints): Map<String, Any?> = linkedMapOf<String, Any?>().apply {
+    putGroup(orphan.group)
+    put("name", orphan.name)
+    put("partitions", orphan.positions.map { mapOf("partition" to it.partition, "position" to it.position) })
+    put("parked", orphan.parked)
+}
+
+/**
+ * The checkpoint [group] a subscription runs in, as the ops routes and the webhook write it, by its parts, each as its
+ * store keeps it: `service`, `group` (its name within the service) and `incarnation`, the topic's incarnation it reads,
+ * left out when it reads none.
+ */
+internal fun MutableMap<String, Any?>.putGroup(group: CheckpointGroup) {
+    put("service", group.group.service)
+    put("group", group.group.name)
+    if (group.incarnation.isNotEmpty()) {
+        put("incarnation", group.incarnation)
+    }
+}

@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.WowVersion
@@ -33,13 +34,14 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The [LeaseStore] contract (documentation/designs/04-subscriptions.md §1) every backend
  * passes. A backend's test extends it and supplies a store whose time comes from [clock]; each test uses its own
- * group, so the tests may share one table.
+ * service, so the tests may share one table.
  */
 @WowSpi
 abstract class LeaseStoreSpec {
     protected abstract fun createStore(clock: Clock): LeaseStore
 
-    private val group = "tck_" + UUID.randomUUID().toString().replace("-", "").take(GROUP_SUFFIX)
+    private val service = "tck_" + UUID.randomUUID().toString().replace("-", "").take(GROUP_SUFFIX)
+    private val group = LeaseGroup.of(service, "order")
     private val clock = MutableClock()
     private val store by lazy { createStore(clock) }
 
@@ -153,7 +155,7 @@ abstract class LeaseStoreSpec {
 
     @Test
     fun `owners lists the live leases of one group in partition order`(): Unit = runBlocking {
-        val other = group + "_other"
+        val other = LeaseGroup.of(service, "order_other")
         store.acquire(group, 2, "node-a", TTL * 2)
         store.acquire(group, 0, "node-b", TTL)
         store.acquire(group, 1, "node-a", TTL)
@@ -165,75 +167,109 @@ abstract class LeaseStoreSpec {
         store.owners(other).assert().isEmpty()
     }
 
+    /**
+     * A lease is keyed by its group's service and name apart, never by the two joined: groups that differ in either
+     * keep their leases apart, those whose parts would join into one string (`a` and `b/c` against `a/b` and `c`, a
+     * tool's group of service `''` against a node's) included.
+     */
+    @Test
+    fun `groups that differ only in service or name keep their leases apart`(): Unit = runBlocking {
+        val groups = listOf(
+            group,
+            LeaseGroup.of("$service.x", "order"),
+            LeaseGroup.of(service, "order.x"),
+            LeaseGroup.of("${service}a", "b/c"),
+            LeaseGroup.of("${service}a/b", "c"),
+            LeaseGroup.of("", "$service/order"),
+        )
+        val leases = groups.mapIndexed { index, each -> store.acquire(each, 0, "node-$index", TTL) }
+        leases.forEachIndexed { index, lease -> lease?.group.assert().isEqualTo(groups[index]) }
+        groups.forEachIndexed { index, each -> store.owners(each).assert().containsExactly(leases[index]) }
+        // The first group's owner reaches no lease of the group of the same name in another service, nor of another
+        // name in the same service, and its own lease keeps its expiry.
+        clock.advance(1.seconds)
+        listOf(groups[1], groups[2]).forEach { other ->
+            store.renew(other, listOf(0), "node-0", TTL).assert().isEmpty()
+            store.release(other, 0, "node-0").assert().isFalse()
+        }
+        store.owners(group).assert().containsExactly(leases[0])
+        store.renew(groups[4], listOf(0), "node-3", TTL).assert().isEmpty()
+        store.release(groups[4], 0, "node-3").assert().isFalse()
+        store.release(groups[3], 0, "node-3").assert().isTrue()
+        store.owners(groups[3]).assert().isEmpty()
+        groups.drop(4).forEachIndexed { index, each -> store.owners(each).assert().containsExactly(leases[index + 4]) }
+    }
+
     @Test
     fun `members are the nodes whose heartbeat is live`(): Unit = runBlocking {
-        val other = group + "_other"
-        val written = store.heartbeat(group, "node-b", address("node-b"), TTL)
+        val other = service + "_other"
+        val written = store.heartbeat(service, "node-b", address("node-b"), TTL)
         val expiresAt = clock.millis() + TTL.inWholeMilliseconds
         written.assert().isEqualTo(
-            Member(group, "node-b", address("node-b"), expiresAt, wowVersion = written.wowVersion),
+            Member(service, "node-b", address("node-b"), expiresAt, wowVersion = written.wowVersion),
         )
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
         store.heartbeat(other, "node-c", address("node-c"), TTL)
-        store.members(group).map { it.node }.assert().containsExactly("node-a", "node-b")
+        store.members(service).map { it.node }.assert().containsExactly("node-a", "node-b")
         clock.advance(TTL - 1.seconds)
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
         clock.advance(1.seconds)
-        store.members(group).map { it.node }.assert().containsExactly("node-a")
-        store.heartbeat(group, "node-b", address("node-b"), TTL)
-        store.members(group).map { it.node }.assert().containsExactly("node-a", "node-b")
+        store.members(service).map { it.node }.assert().containsExactly("node-a")
+        store.heartbeat(service, "node-b", address("node-b"), TTL)
+        store.members(service).map { it.node }.assert().containsExactly("node-a", "node-b")
     }
 
     @Test
     fun `a node that leaves is no longer a member but keeps its leases`(): Unit = runBlocking {
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
-        store.heartbeat(group, "node-b", address("node-b"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-b", address("node-b"), TTL)
         val lease = store.acquire(group, 0, "node-a", TTL)
-        store.leave(group, "node-a")
-        store.leave(group, "node-missing")
-        store.members(group).map { it.node }.assert().containsExactly("node-b")
+        store.leave(service, "node-a")
+        store.leave(service, "node-missing")
+        store.members(service).map { it.node }.assert().containsExactly("node-b")
         store.owners(group).assert().containsExactly(lease)
     }
 
     @Test
     fun `members carry the address of their last heartbeat`(): Unit = runBlocking {
-        store.heartbeat(group, "node-a", "10.0.0.1:7070", TTL)
-        store.heartbeat(group, "node-b", "10.0.0.2:7070", TTL)
-        store.members(group).map { it.node to it.address }
+        store.heartbeat(service, "node-a", "10.0.0.1:7070", TTL)
+        store.heartbeat(service, "node-b", "10.0.0.2:7070", TTL)
+        store.members(service).map { it.node to it.address }
             .assert().containsExactly("node-a" to "10.0.0.1:7070", "node-b" to "10.0.0.2:7070")
         clock.advance(1.seconds)
-        val moved = store.heartbeat(group, "node-a", "10.0.0.9:7071", TTL)
+        val moved = store.heartbeat(service, "node-a", "10.0.0.9:7071", TTL)
         val expiresAt = clock.millis() + TTL.inWholeMilliseconds
         moved.assert().isEqualTo(
-            Member(group, "node-a", "10.0.0.9:7071", expiresAt, wowVersion = moved.wowVersion),
+            Member(service, "node-a", "10.0.0.9:7071", expiresAt, wowVersion = moved.wowVersion),
         )
-        store.members(group).first().assert().isEqualTo(moved)
+        store.members(service).first().assert().isEqualTo(moved)
     }
 
     /** A member record carries the node's version of Wow ([WowVersion.CURRENT]), or none, read back as written. */
     @Test
     fun `a member records the node's version of Wow, or none`(): Unit = runBlocking {
-        val written = store.heartbeat(group, "node-a", address("node-a"), TTL)
+        val written = store.heartbeat(service, "node-a", address("node-a"), TTL)
         written.wowVersion.assert().isIn(null, WowVersion.CURRENT)
-        store.members(group).single().wowVersion.assert().isEqualTo(written.wowVersion)
+        store.members(service).single().wowVersion.assert().isEqualTo(written.wowVersion)
     }
 
     /**
-     * Membership is recorded per service, with the lease groups a node serves on its one record: a
-     * heartbeat replaces them, and a record without groups lists none.
+     * Membership is recorded per service, with the lease groups a node serves on its one record, each by its name
+     * within the service, read back as written whatever characters it holds: a heartbeat replaces them, and a record
+     * without groups lists none.
      */
     @Test
-    fun `a member records the lease groups it serves, and a heartbeat replaces them`(): Unit = runBlocking {
-        val service = group
-        val first = store.heartbeat(service, "node-a", address("node-a"), TTL, setOf("svc/order", "svc/topic:a.b"))
-        first.groups.assert().containsExactly("svc/order", "svc/topic:a.b")
+    fun `a member records the lease groups it serves by name, and a heartbeat replaces them`(): Unit = runBlocking {
+        val served = setOf("order", "topic:a.b", "intake:order", "order#snapshot/order.order@1", "b/c")
+        val first = store.heartbeat(service, "node-a", address("node-a"), TTL, served)
+        first.groups.assert().isEqualTo(served)
         store.heartbeat(service, "node-b", address("node-b"), TTL)
         store.members(service).associate { it.node to it.groups }.assert().isEqualTo(
-            mapOf("node-a" to setOf("svc/order", "svc/topic:a.b"), "node-b" to emptySet()),
+            mapOf("node-a" to served, "node-b" to emptySet()),
         )
-        val narrowed = store.heartbeat(service, "node-a", address("node-a"), TTL, setOf("svc/topic:a.b"))
+        val narrowed = store.heartbeat(service, "node-a", address("node-a"), TTL, setOf("topic:a.b"))
         store.members(service).first().assert().isEqualTo(narrowed)
-        narrowed.groups.assert().containsExactly("svc/topic:a.b")
+        narrowed.groups.assert().containsExactly("topic:a.b")
     }
 
     /**
@@ -243,17 +279,17 @@ abstract class LeaseStoreSpec {
      */
     @Test
     fun `a heartbeat deletes the member records long expired, and keeps the others`(): Unit = runBlocking {
-        val other = group + "_other"
+        val other = service + "_other"
         val start = clock.millis()
-        store.heartbeat(group, "node-old", address("node-old"), TTL)
+        store.heartbeat(service, "node-old", address("node-old"), TTL)
         store.heartbeat(other, "node-x", address("node-x"), TTL)
         clock.advance(60.seconds)
-        store.heartbeat(group, "node-recent", address("node-recent"), TTL)
+        store.heartbeat(service, "node-recent", address("node-recent"), TTL)
         // node-old has been expired for the multiple and a second more, node-recent for less.
         clock.set(start + (TTL * (LeaseStore.EXPIRED_MEMBER_TTLS + 1)).inWholeMilliseconds + 1_000)
-        store.heartbeat(group, "node-live", address("node-live"), TTL)
+        store.heartbeat(service, "node-live", address("node-live"), TTL)
         clock.set(start)
-        store.members(group).map { it.node }.assert().containsExactly("node-live", "node-recent")
+        store.members(service).map { it.node }.assert().containsExactly("node-live", "node-recent")
         store.members(other).map { it.node }.assert().containsExactly("node-x")
     }
 
@@ -262,19 +298,19 @@ abstract class LeaseStoreSpec {
         val now = clock.millis()
         val long = (TTL * (LeaseStore.EXPIRED_MEMBER_TTLS + 1)).inWholeMilliseconds
         // The first heartbeat of the key deletes; then a record written long ago, by a clock behind.
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
         clock.set(now - long)
-        store.heartbeat(group, "node-old", address("node-old"), TTL)
+        store.heartbeat(service, "node-old", address("node-old"), TTL)
         // Less than a TTL after the last delete, a heartbeat deletes nothing.
         clock.set(now + (TTL - 1.seconds).inWholeMilliseconds)
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
         clock.set(now - long)
-        store.members(group).map { it.node }.assert().contains("node-old")
+        store.members(service).map { it.node }.assert().contains("node-old")
         // A TTL after it, the next one does.
         clock.set(now + TTL.inWholeMilliseconds)
-        store.heartbeat(group, "node-a", address("node-a"), TTL)
+        store.heartbeat(service, "node-a", address("node-a"), TTL)
         clock.set(now - long)
-        store.members(group).map { it.node }.assert().doesNotContain("node-old")
+        store.members(service).map { it.node }.assert().doesNotContain("node-old")
     }
 
     protected companion object {

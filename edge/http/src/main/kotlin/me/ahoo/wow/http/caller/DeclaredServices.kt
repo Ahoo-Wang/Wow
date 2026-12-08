@@ -16,6 +16,7 @@ package me.ahoo.wow.http.caller
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.runtime.node.ServiceName
 import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
@@ -23,21 +24,15 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * no token and no principal, the internal port being reachable by the platform's own pods alone. A request that names
  * a service is that service's [Caller]: its subject `service:<name>`, in the [tenantId], without scope, a
  * [service][Caller.service] identity, so the call routes take its `Wow-Call` and [CallPermits] what it may call or
- * read. A name is letters, digits, `.`, `_` and `-`, at most [MAX_NAME_LENGTH] characters; any other value names no
- * service.
+ * read. A name is a service's name ([ServiceName]); any other value names no service.
  */
 @InternalWowApi
 object DeclaredServices {
     /** The prefix of a service identity's subject, and of the operator it would record on a command of its own. */
     const val SUBJECT_PREFIX: String = Caller.SERVICE_SUBJECT_PREFIX
 
-    /** The most characters of a service name, a DNS name's. */
-    const val MAX_NAME_LENGTH: Int = 253
-
-    private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
-
-    /** Whether [name] is a service name a request may state. */
-    fun isName(name: String): Boolean = name.length <= MAX_NAME_LENGTH && NAME.matches(name)
+    /** Whether [name] is a service name a request may state: a service's name ([ServiceName]). */
+    fun isName(name: String): Boolean = ServiceName.isName(name)
 
     /** The service [request] names, or null when it names none. */
     fun nameOf(request: ServerRequest): String? =

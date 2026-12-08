@@ -25,6 +25,7 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
@@ -55,8 +56,8 @@ class PostgresLeaseLifecycleTest {
     fun `each store closed should give back the one connection its leases kept, once`(): Unit = runBlocking {
         repeat(3) { index ->
             val store = PostgresStore(StoreConfig.of("lease-$index", "postgres"), source)
-            store.leases.owners("service").assert().isEmpty()
-            store.leases.owners("service").assert().isEmpty()
+            store.leases.owners(LeaseGroup.of("", "service")).assert().isEmpty()
+            store.leases.owners(LeaseGroup.of("", "service")).assert().isEmpty()
             store.close()
             store.close()
         }
@@ -70,7 +71,11 @@ class PostgresLeaseLifecycleTest {
         val store = PostgresStore(StoreConfig.of("lease", "postgres"), source)
         val leases = store.leases
         store.close()
-        assertThrows<IllegalStateException> { leases.owners("service") }.message.assert().contains("closed")
+        assertThrows<IllegalStateException> {
+            leases.owners(
+                LeaseGroup.of("", "service")
+            )
+        }.message.assert().contains("closed")
         borrowed.assert().isEmpty()
     }
 
@@ -100,7 +105,7 @@ class PostgresLeaseLifecycleTest {
             every { hung.abort(any()) } answers { aborted.countDown() }
             val source = mockk<DataSource> { every { connection } returns hung }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO, closeTimeout = 50.milliseconds)
-            val owners = async(Dispatchers.Default) { runCatching { leases.owners("service") } }
+            val owners = async(Dispatchers.Default) { runCatching { leases.owners(LeaseGroup.of("", "service")) } }
             running.await()
             leases.close()
             // Aborted, then given back; the operation fails as on a broken connection, and a later one is refused.
@@ -109,7 +114,11 @@ class PostgresLeaseLifecycleTest {
                 hung.close()
             }
             owners.await().exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
-            assertThrows<IllegalStateException> { leases.owners("service") }.message.assert().contains("closed")
+            assertThrows<IllegalStateException> {
+                leases.owners(
+                    LeaseGroup.of("", "service")
+                )
+            }.message.assert().contains("closed")
         }
 
     @Test
@@ -128,7 +137,7 @@ class PostgresLeaseLifecycleTest {
             }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO, closeTimeout = 50.milliseconds)
             val claim = async(Dispatchers.Default) {
-                runCatching { leases.acquire("service", 0, "node-a", 30.seconds) }
+                runCatching { leases.acquire(LeaseGroup.of("", "service"), 0, "node-a", 30.seconds) }
             }
             borrowing.await()
             leases.close()
@@ -158,7 +167,7 @@ class PostgresLeaseLifecycleTest {
             }
             val source = mockk<DataSource> { every { connection } returns hung }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO, closeTimeout = 50.milliseconds)
-            val owners = async(Dispatchers.Default) { runCatching { leases.owners("service") } }
+            val owners = async(Dispatchers.Default) { runCatching { leases.owners(LeaseGroup.of("", "service")) } }
             running.await()
             leases.close()
             verifyOrder {
@@ -187,7 +196,7 @@ class PostgresLeaseLifecycleTest {
             val source = mockk<DataSource> { every { connection } returns broken }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
-            val failure = assertThrows<StorageUnavailableException> { leases.owners("service") }
+            val failure = assertThrows<StorageUnavailableException> { leases.owners(LeaseGroup.of("", "service")) }
             causesOf(failure).firstOrNull { it === primary }.assert().isSameAs(primary)
             primary.suppressed.toList().assert().containsExactly(closeError)
             verify(exactly = 1) { broken.close() }
@@ -201,7 +210,7 @@ class PostgresLeaseLifecycleTest {
             val source = mockk<DataSource> { every { connection } returns manual }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
-            leases.owners("service").assert().isEmpty()
+            leases.owners(LeaseGroup.of("", "service")).assert().isEmpty()
             leases.close()
             verifyOrder {
                 manual.autoCommit = true
@@ -226,7 +235,7 @@ class PostgresLeaseLifecycleTest {
             }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO, closeTimeout = 50.milliseconds)
             val claim = async(Dispatchers.Default) {
-                runCatching { leases.acquire("service", 0, "node-a", 30.seconds) }
+                runCatching { leases.acquire(LeaseGroup.of("", "service"), 0, "node-a", 30.seconds) }
             }
             borrowing.await()
             leases.close()
@@ -251,7 +260,7 @@ class PostgresLeaseLifecycleTest {
             val source = mockk<DataSource> { every { connection } returns failing }
             val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
-            assertThrows<StorageUnavailableException> { leases.owners("service") }
+            assertThrows<StorageUnavailableException> { leases.owners(LeaseGroup.of("", "service")) }
             verifyOrder {
                 failing.autoCommit = true
                 failing.autoCommit = false
@@ -271,7 +280,7 @@ class PostgresLeaseLifecycleTest {
         val source = mockk<DataSource> { every { connection } returns manual }
         val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
-        leases.owners("service").assert().isEmpty()
+        leases.owners(LeaseGroup.of("", "service")).assert().isEmpty()
         val thrown: Throwable = assertThrows<SQLException> { leases.close() }
         thrown.assert().isSameAs(restoreError)
         verify(exactly = 1) { manual.close() }
@@ -289,7 +298,7 @@ class PostgresLeaseLifecycleTest {
                 mockk { every { connection } returns autoTrue },
                 dispatcher = Dispatchers.IO,
             )
-            storeTrue.owners("service").assert().isEmpty()
+            storeTrue.owners(LeaseGroup.of("", "service")).assert().isEmpty()
             storeTrue.close()
             verify(exactly = 0) { autoTrue.autoCommit = false }
             verify(exactly = 1) { autoTrue.close() }
@@ -298,7 +307,7 @@ class PostgresLeaseLifecycleTest {
                 mockk { every { connection } returns closedAlready },
                 dispatcher = Dispatchers.IO,
             )
-            storeClosed.owners("service").assert().isEmpty()
+            storeClosed.owners(LeaseGroup.of("", "service")).assert().isEmpty()
             storeClosed.close()
             verify(exactly = 0) { closedAlready.autoCommit = false }
             verify(exactly = 1) { closedAlready.close() }
@@ -319,7 +328,7 @@ class PostgresLeaseLifecycleTest {
         }
         leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
-        assertThrows<IllegalStateException> { leases.owners("service") }
+        assertThrows<IllegalStateException> { leases.owners(LeaseGroup.of("", "service")) }
         verify(exactly = 1) { late.autoCommit = true }
         verify(exactly = 0) { late.autoCommit = false }
         verify(exactly = 1) { late.close() }
@@ -335,7 +344,7 @@ class PostgresLeaseLifecycleTest {
             mockk { every { connection } returns openFailing },
             dispatcher = Dispatchers.IO,
         )
-        assertThrows<SQLException> { openStore.owners("service") }
+        assertThrows<SQLException> { openStore.owners(LeaseGroup.of("", "service")) }
         verify(exactly = 0) { openFailing.close() }
         openStore.close()
         verifyOrder {
@@ -352,7 +361,7 @@ class PostgresLeaseLifecycleTest {
             mockk { every { connection } returns closedFailing },
             dispatcher = Dispatchers.IO,
         )
-        assertThrows<SQLException> { closedStore.owners("service") }
+        assertThrows<SQLException> { closedStore.owners(LeaseGroup.of("", "service")) }
         verify(exactly = 0) { closedFailing.autoCommit = false }
         verify(exactly = 1) { closedFailing.close() }
         closedStore.close()

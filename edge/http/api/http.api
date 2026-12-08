@@ -51,8 +51,8 @@ public final class me/ahoo/wow/http/ops/OpsPaths {
 
 public final class me/ahoo/wow/http/ops/WebhookNotifier : java/lang/AutoCloseable, me/ahoo/wow/runtime/subscription/ParkedNotifier {
 	public static final field Companion Lme/ahoo/wow/http/ops/WebhookNotifier$Companion;
-	public synthetic fun <init> (Ljava/net/URI;Lme/ahoo/wow/http/ops/WebhookNotifier$Format;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;JLjava/net/http/HttpClient;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/net/URI;Lme/ahoo/wow/http/ops/WebhookNotifier$Format;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;JLjava/net/http/HttpClient;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/net/URI;Lme/ahoo/wow/http/ops/WebhookNotifier$Format;Ljava/util/Set;Ljava/util/Map;JLjava/net/http/HttpClient;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/net/URI;Lme/ahoo/wow/http/ops/WebhookNotifier$Format;Ljava/util/Set;Ljava/util/Map;JLjava/net/http/HttpClient;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun bodyOf (Lme/ahoo/wow/runtime/subscription/ParkedNotice;)Ljava/util/Map;
 	public fun close ()V
 	public fun notify (Lme/ahoo/wow/runtime/subscription/ParkedNotice;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

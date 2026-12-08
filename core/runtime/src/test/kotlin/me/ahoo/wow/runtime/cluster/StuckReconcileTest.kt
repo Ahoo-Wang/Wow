@@ -94,13 +94,13 @@ class StuckReconcileTest {
                 other.accepts(partition).assert().isFalse()
                 store.members(
                     GROUP.service
-                ).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert().containsExactly(OTHER, STUCK)
+                ).filter { GROUP.name in it.groups }.map { it.node }.assert().containsExactly(OTHER, STUCK)
 
                 // Past the reconcile timeout: the stuck node is no member, and the other runs the partition.
                 delay(ClusterOptions().reconcileTimeout)
                 store.members(
                     GROUP.service
-                ).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert().containsExactly(OTHER)
+                ).filter { GROUP.name in it.groups }.map { it.node }.assert().containsExactly(OTHER)
                 other.accepts(partition).assert().isTrue()
                 stuck.owned.assert().doesNotContain(partition)
 
@@ -110,7 +110,7 @@ class StuckReconcileTest {
                 delay(30.seconds)
                 store.members(
                     GROUP.service
-                ).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert().containsExactly(OTHER, STUCK)
+                ).filter { GROUP.name in it.groups }.map { it.node }.assert().containsExactly(OTHER, STUCK)
                 stuck.accepts(partition).assert().isTrue()
                 other.accepts(partition).assert().isFalse()
             } finally {
@@ -146,16 +146,16 @@ class StuckReconcileTest {
                     (0 until PARTITIONS).filter { stuck.accepts(it) && other.accepts(it) }.assert().isEmpty()
                 }
                 // The stuck node holds and accepts nothing; the other node runs every partition, its own share kept.
-                store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert()
+                store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }.assert()
                     .containsExactly(OTHER)
                 kept.forEach { stuck.accepts(it).assert().describedAs("partition $it on the stuck node").isFalse() }
                 (0 until PARTITIONS).forEach { other.accepts(it).assert().describedAs("partition $it").isTrue() }
-                store.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(OTHER)
+                store.owners(GROUP).map { it.owner }.toSet().assert().containsExactly(OTHER)
                 // A command the stuck node is still given goes to the owner now.
                 kept.forEach { stuck.forwardTarget(it)?.node.assert().isEqualTo(OTHER) }
                 // The fence is observed once, after a minute without a step.
                 val fenced = events.map { it.second }.filterIsInstance<ObservedEvent.OwnershipFenced>().single()
-                fenced.group.assert().isEqualTo(GROUP.display)
+                fenced.group.assert().isEqualTo(GROUP)
                 (fenced.stalledMillis > options.reconcileTimeout.inWholeMilliseconds).assert().isTrue()
 
                 // Once the hand-off ends, the node is a member again and takes its share back.
@@ -164,7 +164,7 @@ class StuckReconcileTest {
                 kept.forEach { stuck.accepts(it).assert().describedAs("partition $it back").isTrue() }
                 other.accepts(handed).assert().isTrue()
                 events.map { it.second }.filterIsInstance<ObservedEvent.OwnershipRecovered>().single().group.assert()
-                    .isEqualTo(GROUP.display)
+                    .isEqualTo(GROUP)
             } finally {
                 log.release.complete(Unit)
                 other.stop()
@@ -196,7 +196,7 @@ class StuckReconcileTest {
                 // Fenced: the partition takes no command, but its lease is kept while the command runs.
                 stuck.accepts(kept).assert().isFalse()
                 delay(ClusterOptions().drainTimeout - 2.seconds)
-                store.owners(GROUP.leaseKey).single { it.partition == kept }.owner.assert().isEqualTo(STUCK)
+                store.owners(GROUP).single { it.partition == kept }.owner.assert().isEqualTo(STUCK)
                 other.accepts(kept).assert().isFalse()
 
                 // The command ends: the lease is left to expire, and the other node takes the partition.
@@ -243,7 +243,7 @@ class StuckReconcileTest {
                 repeat((20.seconds * share.size + 30.seconds).inWholeSeconds.toInt()) {
                     delay(1.seconds)
                     node.reconcilingFor?.let { longest = maxOf(longest, it) }
-                    store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert()
+                    store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }.assert()
                         .containsExactly(STUCK)
                 }
                 (longest > options.reconcileTimeout).assert().describedAs("the reconcile ran $longest").isTrue()
@@ -275,7 +275,7 @@ class StuckReconcileTest {
                 // Alone, the node's first reconcile takes every lease, and every start hangs: no step finishes.
                 val start = backgroundScope.launch { starting.start() }
                 delay(5.seconds)
-                store.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(STUCK)
+                store.owners(GROUP).map { it.owner }.toSet().assert().containsExactly(STUCK)
                 other.start()
 
                 // Watched from its first reconcile: fenced, out of the members, its leases left to expire.
@@ -283,7 +283,7 @@ class StuckReconcileTest {
                 delay(options.reconcileTimeout + options.heartbeatInterval + options.drainTimeout + options.leaseTtl)
                 starting.fenced.assert().isTrue()
                 (starting.stalledFor!! > options.reconcileTimeout).assert().isTrue()
-                store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert()
+                store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }.assert()
                     .containsExactly(OTHER)
                 delay(10.seconds)
                 (0 until PARTITIONS).forEach { other.accepts(it).assert().describedAs("partition $it").isTrue() }
@@ -296,7 +296,7 @@ class StuckReconcileTest {
                 hanging.release.complete(Unit)
                 start.join()
                 delay(30.seconds)
-                store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }.assert()
+                store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }.assert()
                     .containsExactlyInAnyOrder(OTHER, STUCK)
                 starting.owned.assert().isNotEmpty()
             } finally {
@@ -403,7 +403,7 @@ class StuckReconcileTest {
         @Volatile
         var losing = false
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
             delegate.renew(group, if (losing) partitions - partition else partitions, owner, ttl)
     }
 

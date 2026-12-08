@@ -45,11 +45,12 @@ class EntryHandlingStopTest {
     private val attempts = AtomicInteger()
     private val subscription = Subscription("projection", SubscriptionFilter("shop")) { attempts.incrementAndGet() }
     private val options = testOptions()
-    private val pause = PartitionPause("group", "projection", 0, options.systemic, Clock.systemUTC())
-    private val throttle = PartitionThrottle("group", "projection", 0, 2, options.backpressure, Clock.systemUTC())
+    private val pause = PartitionPause(testGroup("group"), "projection", 0, options.systemic, Clock.systemUTC())
+    private val throttle =
+        PartitionThrottle(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC())
     private val running = RunningHandlings()
     private val handling = EntryHandling(
-        "group",
+        testGroup("group"),
         subscription,
         0,
         LogSource(InMemoryEventLog(partitions = 1)),
@@ -106,7 +107,7 @@ class EntryHandlingStopTest {
         // Certain as every step here: one thread, coroutines in start order. The pause's probe backoff is a minute,
         // so the handling waits there from its start, and only the stop ends that wait.
         val paused = PartitionPause(
-            "group",
+            testGroup("group"),
             "projection",
             0,
             SystemicFailureOptions(initialBackoff = 1.minutes, maxBackoff = 1.minutes),
@@ -114,7 +115,7 @@ class EntryHandlingStopTest {
         )
         paused.failed(cart("y"), FailureClass.SYSTEMIC, IllegalStateException("down"), probing = false)
         val behind = EntryHandling(
-            "group",
+            testGroup("group"),
             subscription,
             0,
             LogSource(InMemoryEventLog(partitions = 1)),
@@ -145,7 +146,7 @@ class EntryHandlingStopTest {
             // Pause with a 1ms backoff so the first lane acquires the probe mutex and then suspends on the full
             // throttle. Cancelling that lane must release PartitionPause.probe so a later lane can still probe.
             val paused = PartitionPause(
-                "group",
+                testGroup("group"),
                 "projection",
                 0,
                 SystemicFailureOptions(
@@ -158,7 +159,7 @@ class EntryHandlingStopTest {
             throttle.backpressure(cart("y"))
             throttle.acquire(never).assert().isTrue()
             val behind = EntryHandling(
-                "group",
+                testGroup("group"),
                 subscription,
                 0,
                 LogSource(InMemoryEventLog(partitions = 1)),
