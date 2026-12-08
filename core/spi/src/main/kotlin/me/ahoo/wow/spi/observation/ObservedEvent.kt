@@ -349,7 +349,7 @@ sealed class ObservedEvent {
         val group: LeaseGroup,
         val stalledMillis: Long
     ) : ObservedEvent() {
-        override fun fields() = listOf("group" to group.display, "stalledMillis" to stalledMillis)
+        override fun fields() = listOf("group" to group, "stalledMillis" to stalledMillis)
     }
 
     /**
@@ -360,7 +360,7 @@ sealed class ObservedEvent {
         val group: LeaseGroup,
         val fencedMillis: Long
     ) : ObservedEvent() {
-        override fun fields() = listOf("group" to group.display, "fencedMillis" to fencedMillis)
+        override fun fields() = listOf("group" to group, "fencedMillis" to fencedMillis)
     }
 
     /**
@@ -420,7 +420,7 @@ sealed class ObservedEvent {
     ) : ObservedEvent() {
         override fun fields() =
             listOf(
-                "group" to group.display,
+                "group" to group,
                 "subscription" to subscription,
                 "partition" to partition,
                 "reason" to reason
@@ -435,7 +435,7 @@ sealed class ObservedEvent {
         val pausedMillis: Long,
     ) : ObservedEvent() {
         override fun fields() = listOf(
-            "group" to group.display,
+            "group" to group,
             "subscription" to subscription,
             "partition" to partition,
             "pausedMillis" to pausedMillis,
@@ -454,7 +454,7 @@ sealed class ObservedEvent {
     ) : ObservedEvent() {
         override fun fields() =
             listOf(
-                "group" to group.display,
+                "group" to group,
                 "subscription" to subscription,
                 "partition" to partition,
                 "throttled" to throttled
@@ -473,7 +473,7 @@ sealed class ObservedEvent {
         val code: String,
     ) : ObservedEvent() {
         override fun fields() =
-            listOf("group" to group.display, "subscription" to subscription, "partition" to partition, "code" to code)
+            listOf("group" to group, "subscription" to subscription, "partition" to partition, "code" to code)
     }
 
     /**
