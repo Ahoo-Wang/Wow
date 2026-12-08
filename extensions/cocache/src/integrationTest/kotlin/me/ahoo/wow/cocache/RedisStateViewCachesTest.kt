@@ -168,6 +168,31 @@ class RedisStateViewCachesTest {
         coVerify(exactly = 1) { snapshots.state(key.id) }
     }
 
+    @Test
+    fun `slash and percent-encoded tenant keys should stay isolated across nodes on Redis`() = runBlocking<Unit> {
+        val run = UUID.randomUUID().toString()
+        val slashTenant = StateKey("t-$run/sub", "id")
+        val slashId = StateKey("t-$run", "sub/id")
+        val encodedTenant = StateKey("t-$run%2Fsub", "id")
+
+        writer.write(slashTenant, RedisOrderView("slash-tenant"), 1).assert().isTrue()
+        writer.write(slashId, RedisOrderView("slash-id"), 1).assert().isTrue()
+        writer.write(encodedTenant, RedisOrderView("encoded-tenant"), 1).assert().isTrue()
+
+        val expected = mapOf(
+            slashTenant to RedisOrderView("slash-tenant"),
+            slashId to RedisOrderView("slash-id"),
+            encodedTenant to RedisOrderView("encoded-tenant"),
+        )
+        first.of<RedisOrderView>().getAll(listOf(slashTenant, slashId, encodedTenant)).assert().isEqualTo(expected)
+        second.of<RedisOrderView>().getAll(listOf(slashTenant, slashId, encodedTenant)).assert().isEqualTo(expected)
+
+        writer.delete(slashTenant, 2).assert().isTrue()
+        second.of<RedisOrderView>().get(slashTenant).assert().isNull()
+        second.of<RedisOrderView>().get(slashId).assert().isEqualTo(RedisOrderView("slash-id"))
+        second.of<RedisOrderView>().get(encodedTenant).assert().isEqualTo(RedisOrderView("encoded-tenant"))
+    }
+
     private companion object {
         /** CI-only and pinned, as the other backends' images are (WowContainers). */
         const val REDIS_IMAGE = "redis:7.4-alpine"

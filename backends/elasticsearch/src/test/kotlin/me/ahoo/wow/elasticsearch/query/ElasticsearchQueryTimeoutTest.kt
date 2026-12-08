@@ -34,6 +34,7 @@ import co.elastic.clients.elasticsearch.core.search.TotalHitsRelation
 import co.elastic.clients.util.NamedValue
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -215,6 +216,66 @@ internal class ElasticsearchQueryTimeoutTest {
             val aggError =
                 assertThrows<StorageTimeoutException> { backend.aggregate(aggQuery, GroupWindow.All).toList() }
             aggError.timeout.assert().isEqualTo(timeout)
+
+            // Offset page, keyset page, and timed count (unbounded and bounded) map timedOut -> StorageTimeoutException.
+            assertThrows<StorageTimeoutException> {
+                backend.page(timedQuery, PageWindow.Offset(0, 10, withTotal = false))
+            }.timeout.assert().isEqualTo(timeout)
+            assertThrows<StorageTimeoutException> {
+                backend.page(timedQuery, PageWindow.Keyset(after = null, limit = 10))
+            }.timeout.assert().isEqualTo(timeout)
+            val timedCount = QueryAdmission.Trusted.count(CountQuery(), nativeSchema()).withTimeout(timeout)
+            assertThrows<StorageTimeoutException> { backend.count(timedCount) }.timeout.assert().isEqualTo(timeout)
+            val boundedTimedCount =
+                QueryAdmission.Trusted.count(CountQuery(limit = 50), nativeSchema()).withTimeout(timeout)
+            assertThrows<StorageTimeoutException> { backend.count(boundedTimedCount) }
+                .timeout.assert().isEqualTo(timeout)
+
+            // PIT opened for unbounded stream is still closed when the search times out.
+            verify(exactly = 1) { client.closePointInTime(any<ClosePointInTimeRequest>()) }
+        }
+
+    @Test
+    fun `aggregation pager maps timedOut responses to StorageTimeoutException and closes PIT on grouped timeout`(): Unit =
+        runBlocking {
+            val captured = mutableListOf<SearchRequest>()
+            val termSource = CompositeAggregationSource.of {
+                it.terms { terms -> terms.field("state.product").order(SortOrder.Asc) }
+            }
+            val timeout = Duration.ofMillis(600)
+            val timedOutComposite = SearchResponse.of<Map<*, *>> { response ->
+                response.took(600).timedOut(true)
+                    .shards { it.total(1).successful(1).failed(0) }
+                    .hits { it.hits(emptyList()) }
+                    .aggregations(
+                        ROOT_AGGREGATION,
+                        Aggregate.of { agg -> agg.composite { it.buckets { b -> b.array(emptyList()) } } },
+                    )
+            }
+            val client = mockClient(
+                captured,
+                aggResponse = { CompletableFuture.completedFuture(timedOutComposite) },
+            )
+            val pager = ElasticsearchAggregationPager(client, "index")
+
+            val groupedPlan = aggPlan(groupSources = listOf(NamedValue.of("product", termSource)))
+            assertThrows<StorageTimeoutException> {
+                pager.execute(groupedPlan, GroupWindow.First(5), timeout).toList()
+            }.timeout.assert().isEqualTo(timeout)
+            assertThrows<StorageTimeoutException> {
+                pager.execute(groupedPlan, GroupWindow.All, timeout).toList()
+            }.timeout.assert().isEqualTo(timeout)
+
+            val topNPlan = aggPlan(
+                groupSources = listOf(NamedValue.of("product", termSource)),
+                metricOrder = listOf(NamedValue.of("_count", SortOrder.Desc)),
+            )
+            assertThrows<StorageTimeoutException> {
+                pager.execute(topNPlan, GroupWindow.First(3), timeout).toList()
+            }.timeout.assert().isEqualTo(timeout)
+
+            // Multi-page grouped plan opened a PIT and closed it on timeout.
+            verify(exactly = 1) { client.closePointInTime(any<ClosePointInTimeRequest>()) }
         }
 
     @Test

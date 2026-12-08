@@ -33,9 +33,9 @@ class MongoTimerMergeTest {
 
     @Test
     fun `an id sorts after its prefix`() {
-        MongoTimerMerge.codePoints("a", "ab").assert().isNegative()
-        MongoTimerMerge.codePoints("ab", "a").assert().isPositive()
-        MongoTimerMerge.codePoints("ab", "ab").assert().isZero()
+        MongoTimerMerge.DUE.compare(timer("a", 0, 5), timer("ab", 0, 5)).assert().isNegative()
+        MongoTimerMerge.DUE.compare(timer("ab", 0, 5), timer("a", 0, 5)).assert().isPositive()
+        MongoTimerMerge.DUE.compare(timer("ab", 0, 5), timer("ab", 0, 5)).assert().isZero()
     }
 
     @Test

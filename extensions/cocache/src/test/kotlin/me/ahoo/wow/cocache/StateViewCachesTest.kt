@@ -100,6 +100,36 @@ class StateViewCachesTest {
     }
 
     @Test
+    fun `slash and percent-encoded tenant keys stay isolated across getAll reads and deletes`() = runBlocking<Unit> {
+        val slashTenant = StateKey("a/b", "c")
+        val slashId = StateKey("a", "b/c")
+        val encodedTenant = StateKey("a%2Fb", "c")
+        val encodedId = StateKey("a", "b%2Fc")
+
+        writer.write(slashTenant, OrderView("from-slash-tenant"), 1).assert().isTrue()
+        writer.write(slashId, OrderView("from-slash-id"), 1).assert().isTrue()
+        writer.write(encodedTenant, OrderView("from-encoded-tenant"), 1).assert().isTrue()
+        writer.write(encodedId, OrderView("from-encoded-id"), 1).assert().isTrue()
+
+        val cache = readers.of<OrderView>()
+        cache.getAll(listOf(slashTenant, slashId, encodedTenant, encodedId)).assert().isEqualTo(
+            mapOf(
+                slashTenant to OrderView("from-slash-tenant"),
+                slashId to OrderView("from-slash-id"),
+                encodedTenant to OrderView("from-encoded-tenant"),
+                encodedId to OrderView("from-encoded-id"),
+            ),
+        )
+
+        // Deleting one key leaves its slash/percent neighbours untouched.
+        writer.delete(slashTenant, 2).assert().isTrue()
+        cache.get(slashTenant).assert().isNull()
+        cache.get(slashId).assert().isEqualTo(OrderView("from-slash-id"))
+        cache.get(encodedTenant).assert().isEqualTo(OrderView("from-encoded-tenant"))
+        cache.get(encodedId).assert().isEqualTo(OrderView("from-encoded-id"))
+    }
+
+    @Test
     fun `a key should be stored as the aggregate ref escapes its tenant and its id`() {
         StateViewCaches.textOf(key).assert().isEqualTo("t/o-1")
         StateViewCaches.textOf(StateKey("a/b", "c")).assert().isEqualTo("a%2Fb/c")

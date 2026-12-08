@@ -22,7 +22,6 @@ import com.mongodb.MongoNotPrimaryException
 import com.mongodb.MongoSocketException
 import com.mongodb.MongoTimeoutException
 import com.mongodb.MongoWriteConcernException
-import com.mongodb.internal.connection.MongoWriteConcernWithResponseException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runInterruptible
@@ -83,20 +82,30 @@ internal object MongoFailures {
             TRANSIENT_LABELS.any(failure::hasErrorLabel)
 
     /**
+     * The driver's internal write-concern-with-response wrapper class name, matched by name to avoid compile-time
+     * coupling to `com.mongodb.internal.*`.
+     */
+    private const val WRITE_CONCERN_WITH_RESPONSE =
+        "com.mongodb.internal.connection.MongoWriteConcernWithResponseException"
+
+    /**
      * Whether a write that failed with [failure] may have been applied all the same: a timeout (server selection, the
      * operation's time limit) or a failed socket left its result unknown, and so did a write concern the server could
      * not confirm, such as a primary that stepped down before a majority had the write (the write is on the primary,
-     * kept if it replicated, rolled back if not; the driver reports it with the response it retries on, a
-     * [MongoWriteConcernWithResponseException], when its retry fails too). Any other failure the server answered, for
-     * the attempt it names: a retry's answer may hide an earlier attempt that was applied, which only [wroteNothing]
-     * rules out.
+     * kept if it replicated, rolled back if not; the driver reports it with the response it retries on when its retry
+     * fails too). Any other failure the server answered, for the attempt it names: a retry's answer may hide an
+     * earlier attempt that was applied, which only [wroteNothing] rules out.
      */
     fun isWriteUnknown(failure: MongoException): Boolean =
         failure is MongoTimeoutException ||
             failure is MongoSocketException ||
             failure is MongoExecutionTimeoutException ||
             failure is MongoWriteConcernException ||
-            failure is MongoWriteConcernWithResponseException
+            isWriteConcernWithResponse(failure)
+
+    private fun isWriteConcernWithResponse(failure: MongoException): Boolean =
+        generateSequence<Class<*>>(failure.javaClass) { it.superclass }
+            .any { it.name == WRITE_CONCERN_WITH_RESPONSE }
 
     /**
      * Whether a write that failed with [failure] surely applied nothing, so that its caller may answer it as having
