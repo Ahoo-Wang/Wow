@@ -92,7 +92,9 @@ class SurfaceRulesTest {
     }
 
     @Test
-    fun `doubly marked rule should catch @InternalWowApi alongside @ExperimentalWowApi or @WowSpi`(@TempDir root: File) {
+    fun `doubly marked rule should catch @InternalWowApi alongside @ExperimentalWowApi or @WowSpi`(
+        @TempDir root: File
+    ) {
         val http = ArchitectureRules.HTTP
         File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
         File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt").writeText(
@@ -108,7 +110,9 @@ class SurfaceRulesTest {
             """.trimIndent(),
         )
         SurfaceRules.doublyMarkedDeclarations(root).assert()
-            .containsExactly("${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt:5: fun hiddenExperimental() = Unit")
+            .containsExactly(
+                "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt:5: fun hiddenExperimental() = Unit"
+            )
     }
 
     @Test
