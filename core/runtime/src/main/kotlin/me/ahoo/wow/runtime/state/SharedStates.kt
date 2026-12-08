@@ -378,24 +378,26 @@ class SharedStates(
 
         val size: Int get() = lock.withLock { order.size }
 
-        fun put(ref: AggregateRef, view: SerializedState, readers: Set<String>) = lock.withLock {
-            expire()
-            val held = slots[ref]
-            if (held != null &&
-                (held.views.containsKey(view.version) || readers.all { (held.passed[it] ?: 0) > view.version })
-            ) {
-                return
-            }
-            val slot = held ?: Slot().also { slots[ref] = it }
-            val entry = Entry(view, timeSource.markNow())
-            slot.views[view.version] = entry
-            order[Key(ref, view.version)] = entry
-            heldBytes.addAndGet(entry.bytes)
-            // The view just put stays, even alone over the bytes: its readers are about to read it. A stripe evicts its
-            // own views alone, under its lock, so the sum may exceed the bound by at most each stripe's last view
-            // until those stripes' next puts.
-            while (order.size > capacity || heldBytes.get() > options.maxBytes && order.size > 1) {
-                evictEldest()
+        fun put(ref: AggregateRef, view: SerializedState, readers: Set<String>) {
+            lock.withLock {
+                expire()
+                val held = slots[ref]
+                if (held != null &&
+                    (held.views.containsKey(view.version) || readers.all { (held.passed[it] ?: 0) > view.version })
+                ) {
+                    return
+                }
+                val slot = held ?: Slot().also { slots[ref] = it }
+                val entry = Entry(view, timeSource.markNow())
+                slot.views[view.version] = entry
+                order[Key(ref, view.version)] = entry
+                heldBytes.addAndGet(entry.bytes)
+                // The view just put stays, even alone over the bytes: its readers are about to read it. A stripe evicts its
+                // own views alone, under its lock, so the sum may exceed the bound by at most each stripe's last view
+                // until those stripes' next puts.
+                while (order.size > capacity || heldBytes.get() > options.maxBytes && order.size > 1) {
+                    evictEldest()
+                }
             }
         }
 
@@ -441,16 +443,18 @@ class SharedStates(
             slots[ref]?.views?.lowerEntry(version)?.value?.view
         }
 
-        fun pass(reader: String, ref: AggregateRef, version: Int, readers: Set<String>) = lock.withLock {
-            val slot = slots[ref] ?: return
-            slot.passed.merge(reader, version, ::maxOf)
-            val passed = readers.minOf { slot.passed[it] ?: 0 }
-            val evicted = slot.views.headMap(passed, false)
-            evicted.keys.forEach { order.remove(Key(ref, it)) }
-            evicted.values.forEach { heldBytes.addAndGet(-it.bytes) }
-            evicted.clear()
-            if (slot.views.isEmpty()) {
-                slots.remove(ref)
+        fun pass(reader: String, ref: AggregateRef, version: Int, readers: Set<String>) {
+            lock.withLock {
+                val slot = slots[ref] ?: return
+                slot.passed.merge(reader, version, ::maxOf)
+                val passed = readers.minOf { slot.passed[it] ?: 0 }
+                val evicted = slot.views.headMap(passed, false)
+                evicted.keys.forEach { order.remove(Key(ref, it)) }
+                evicted.values.forEach { heldBytes.addAndGet(-it.bytes) }
+                evicted.clear()
+                if (slot.views.isEmpty()) {
+                    slots.remove(ref)
+                }
             }
         }
 

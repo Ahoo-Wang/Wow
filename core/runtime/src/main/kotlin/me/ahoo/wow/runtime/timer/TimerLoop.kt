@@ -65,6 +65,7 @@ class TimerLoop(
     context: CoroutineContext = Dispatchers.Default,
     /** Where a send records the fatal error it meets, and the handler of what escapes the loop: its node's. */
     internal val fatals: NodeFatals = NodeFatals.NONE,
+    internal val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     private val root = SupervisorJob()
     internal val scope = CoroutineScope(context + root + fatals.contextOf(Component.TIMER, TIMERS))
@@ -113,7 +114,7 @@ class TimerLoop(
         var polled = polledAt
         if (polled == null || polled.elapsedNow() >= options.pollInterval) {
             poll()
-            polled = TimeSource.Monotonic.markNow()
+            polled = timeSource.markNow()
         }
         val now = clock.millis()
         val untilNext = runners.minOfOrNull { it.dispatch(now) } ?: Duration.INFINITE

@@ -597,8 +597,11 @@ abstract class FailureLedgerSpec {
     @Test
     fun `every amendment is classified, as conditional on a revision read or as an unconditional write`() {
         // A new amendment must say which it is, so the contract above covers it.
-        (operatorAmendments() + conditionalAmendments(0)).map { it::class }.toSet().assert()
-            .isEqualTo(ParkedAmendment::class.sealedSubclasses.toSet())
+        val subtypes = ParkedAmendment::class.java.declaredClasses
+            .filter { ParkedAmendment::class.java.isAssignableFrom(it) }
+            .map { it.kotlin }
+            .toSet()
+        (operatorAmendments() + conditionalAmendments(0)).map { it::class }.toSet().assert().isEqualTo(subtypes)
         conditionalAmendments(0).forEach { classified(it).assert().isTrue() }
         operatorAmendments().forEach { classified(it).assert().isFalse() }
     }

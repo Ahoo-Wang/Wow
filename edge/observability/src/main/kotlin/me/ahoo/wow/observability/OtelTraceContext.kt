@@ -56,6 +56,7 @@ internal object MapSetter : TextMapSetter<MutableMap<String, String>> {
 
 /** Reads propagation fields from a map. */
 internal object MapGetter : TextMapGetter<Map<String, String>> {
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun keys(carrier: Map<String, String>): Iterable<String> = carrier.keys
 
     override fun get(carrier: Map<String, String>?, key: String): String? = carrier?.get(key)

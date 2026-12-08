@@ -119,9 +119,9 @@ internal object ContractDerivation {
                     pending += component
                     val feature = featureOf(component) ?: return@forEach
                     val id = component.id
-                    val local = id is ProjectComponentIdentifier && id.build.buildPath == build
                     val contract = when {
-                        local -> dependencies.project(mapOf("path" to (id as ProjectComponentIdentifier).projectPath))
+                        id is ProjectComponentIdentifier && id.build.buildPath == build ->
+                            dependencies.project(mapOf("path" to id.projectPath))
                         projectsOnly -> null
                         else -> coordinatesOf(edge)?.let { dependencies.create(it) }
                     } as ModuleDependency? ?: return@forEach

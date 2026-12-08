@@ -109,7 +109,7 @@ internal object StrictReads {
         .withCoercionConfig(LogicalType.Float) { it.fail(CoercionInputShape.String) }
         .withCoercionConfig(LogicalType.DateTime) { it.fail(CoercionInputShape.Integer) }
         .withCoercionConfig(Char::class.javaPrimitiveType!!) { it.fail(CoercionInputShape.Integer) }
-        .withCoercionConfig(Character::class.java) {
+        .withCoercionConfig(Char::class.javaObjectType) {
             it.fail(CoercionInputShape.Integer, CoercionInputShape.EmptyString)
         }
         .withCoercionConfig(URL::class.java) { it.fail(CoercionInputShape.EmptyString) }

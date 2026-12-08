@@ -194,9 +194,8 @@ class LedgerPublisher internal constructor(
         ref: AggregateRef,
         outcome: String,
         failedAt: Long? = null,
-    ): Unit = if (!open) {
-        Unit
-    } else {
+    ) {
+        if (!open) return
         lock.withLock {
             val key = ParkedKey(subscription, ref)
             val known = published.remove(key)?.record
@@ -224,9 +223,8 @@ class LedgerPublisher internal constructor(
      * Publishes every entry whose partition this node runs, and as resolved each one it published before that has
      * left the ledger since; an entry an operator's action is acting on is the action's to publish.
      */
-    suspend fun scan(): Unit = if (!open) {
-        Unit
-    } else {
+    suspend fun scan() {
+        if (!open) return
         lock.withLock {
             val seen = HashSet<ParkedKey>()
             var after: ParkedKey? = null

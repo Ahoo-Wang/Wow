@@ -103,13 +103,14 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
             }
         }
         return readers.mapValues { (topic, read) ->
+            val sources = checkNotNull(topics)
             val backends = read.first().first.backends
             TopicSubscriptions(
                 service = service,
                 topic = topic,
                 node = node,
                 addressOf = { address },
-                source = topics!!.source,
+                source = sources.source,
                 checkpoints = backends.checkpoints,
                 leases = backends.leases,
                 membership = membershipOf(backends.leases),
@@ -119,7 +120,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
                 cluster = options.cluster,
                 signals = signals,
                 notifier = notifiers,
-                partitionRefreshInterval = topics!!.partitionRefreshInterval,
+                partitionRefreshInterval = sources.partitionRefreshInterval,
                 observer = observer,
                 classification = classification,
                 catchUps = catchUps,

@@ -106,7 +106,7 @@ object DatasetAccess {
                 }
             }
             is IsEmptyFilter, is IsNullFilter, is IsNotNullFilter, is ExistsFilter ->
-                attribute(filter as FieldPredicate)
+                attribute(filter)
             else -> throw IllegalArgumentException("An access restriction compares no [${filter.operator}].")
         }
     }

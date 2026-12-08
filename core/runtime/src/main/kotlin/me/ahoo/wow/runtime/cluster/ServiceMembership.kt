@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -117,6 +118,7 @@ class ServiceMembership(
      * Takes part in [group]: heartbeats the record with it and reads the members at once, then calls [read] after each
      * read of the members until [leave]. The first group starts the heartbeats and the reads.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun join(group: String, read: () -> Unit): Unit = lock.withLock {
         check(!ended.isCompleted) { "$node takes part in $service no more: ${ended.getCompleted()}." }
         check(joined.putIfAbsent(group, read) == null) { "$node already takes part in $group." }

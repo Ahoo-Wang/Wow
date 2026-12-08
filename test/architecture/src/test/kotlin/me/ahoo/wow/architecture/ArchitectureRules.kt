@@ -222,8 +222,8 @@ object ArchitectureRules {
         // manifest: the node is built from the Manifest (decision D231 ③). manifest-tools only for the tests, which
         // hold every hop the contract generator names to one the node and a peer accept (#6661).
         RUNTIME to setOf("kernel", "manifest", "manifest-tools"),
-        // The kernel only: a domain module with Reactor handlers depends on the kernel and this (decision D149).
-        REACTOR to setOf("kernel"),
+        // The SPI only for main code (DecidingCommand / DecidingCarrier); the kernel only for the tests (decision D149).
+        REACTOR to setOf("spi", "kernel"),
         // The query engine and its backend SPI (decision D126).
         QUERY to setOf("query-api", "spi", "manifest"),
         // query for the snapshot query backends (decision D126).
@@ -436,6 +436,8 @@ object ArchitectureRules {
         RUNTIME to setOf("kernel", "manifest"),
         // The tools a worker runs over a module's classes: the kernel and the compiler are their tests' alone.
         MANIFEST_TOOLS to setOf("manifest", "spi", "query-api", "openapi"),
+        // Main code bridges Reactor contexts with :spi's DecidingCarrier alone; :kernel is for tests alone.
+        REACTOR to setOf("spi"),
     )
 
     private val CONFIGURED_PROJECT_DEPENDENCY =

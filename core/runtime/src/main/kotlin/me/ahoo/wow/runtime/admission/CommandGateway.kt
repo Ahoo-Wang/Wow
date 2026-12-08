@@ -576,7 +576,7 @@ class CommandGateway @InternalWowApi constructor(
         }
         // 6. Validation.
         // A derived command keeps its root's operator; a request's is its caller's, as admission recorded it.
-        val operator = if (derived) call?.operator else origin.operator
+        val operator = if (derived) call.operator else origin.operator
         // A saga's call, the service's own, is derived and carries no caller: the access policies trust it. A request,
         // the caller's own or one a service makes for a caller, records that caller, which they decide (#7692).
         val caller = if (derived) null else actingCaller(sender, facts.ref, scope)

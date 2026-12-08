@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
@@ -160,6 +161,7 @@ class Executor(
      * [own]'s caller was cancelled: it leaves the queue, and hands the lane on when it was handed it. A batch that took
      * it gives its outcome to nobody, and does not put it back when it did not finish it: nobody would lead it.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun abandon(lane: Lane, own: Queued) = synchronized(lane) {
         if (!own.turn.isCompleted) {
             if (!lane.queue.remove(own)) own.abandoned = true
