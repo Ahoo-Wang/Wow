@@ -74,28 +74,6 @@ internal class LocalExecution(
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
      * reply.
      */
-    /**
-     * The settlement of [command], whose handling failed with [failure] having committed nothing: a decision that did
-     * not finish in time ([DecideTimeoutException]) is [ResultCodes.DECIDE_TIMEOUT], with its message, logged as a
-     * warning (#8484); any other is [ResultCodes.FAILED], logged with its cause and answered without it.
-     */
-    private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
-        val result = reachedResult(command, function, hop, clock.millis())
-        if (failure is DecideTimeoutException) {
-            logger.warn { "Command ${command.id} on ${command.ref} failed: ${failure.message}" }
-            return Settlement(result.failed(ResultCodes.DECIDE_TIMEOUT, failure.message!!), cause = failure)
-        }
-        logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
-        return Settlement(
-            result.failed(
-                ResultCodes.FAILED,
-                "The command failed with an unexpected error in ${function.processor}.${function.name}; " +
-                    "it committed nothing.",
-            ),
-            cause = failure,
-        )
-    }
-
     @Suppress("TooGenericExceptionCaught") // Whatever else the handling throws, the command committed nothing.
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement {
         val function = commandFunction(model, command)
@@ -145,6 +123,28 @@ internal class LocalExecution(
             else -> null
         }
         return Settlement(committed, listOfNotNull(reached), outcome)
+    }
+
+    /**
+     * The settlement of [command], whose handling failed with [failure] having committed nothing: a decision that did
+     * not finish in time ([DecideTimeoutException]) is [ResultCodes.DECIDE_TIMEOUT], with its message, logged as a
+     * warning (#8484); any other is [ResultCodes.FAILED], logged with its cause and answered without it.
+     */
+    private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
+        val result = reachedResult(command, function, hop, clock.millis())
+        if (failure is DecideTimeoutException) {
+            logger.warn { "Command ${command.id} on ${command.ref} failed: ${failure.message}" }
+            return Settlement(result.failed(ResultCodes.DECIDE_TIMEOUT, failure.message!!), cause = failure)
+        }
+        logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
+        return Settlement(
+            result.failed(
+                ResultCodes.FAILED,
+                "The command failed with an unexpected error in ${function.processor}.${function.name}; " +
+                    "it committed nothing.",
+            ),
+            cause = failure,
+        )
     }
 
     /** [command] settled FAILED as a bug of its model: it produced an event its function does not declare. */
