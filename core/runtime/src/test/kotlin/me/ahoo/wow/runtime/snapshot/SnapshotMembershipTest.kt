@@ -35,10 +35,12 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -104,7 +106,9 @@ class SnapshotMembershipTest {
         }
     }
 
-    private suspend fun LeaseStore.membersOf(revision: Int) = members("$GROUP#snapshot/${type.name}@$revision")
+    private suspend fun LeaseStore.membersOf(revision: Int) = members(
+        "${GROUP.leaseKey}#snapshot/${type.name}@$revision"
+    )
 
     private fun TestScope.maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
         SnapshotMaintenance(
@@ -294,6 +298,6 @@ class SnapshotMembershipTest {
 
     private companion object {
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
     }
 }

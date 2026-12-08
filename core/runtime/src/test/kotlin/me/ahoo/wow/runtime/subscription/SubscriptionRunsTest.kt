@@ -147,7 +147,7 @@ class SubscriptionRunsTest {
         ledger: FailureLedger = this.ledger,
     ) =
         SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             source,
             checkpoints,
             ledger,
@@ -257,7 +257,7 @@ class SubscriptionRunsTest {
                 }
             }
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 LogSource(watched),
                 checkpoints,
                 gated,
@@ -364,7 +364,7 @@ class SubscriptionRunsTest {
                 if (entries.first().entry.version == 1) awaitCancellation() else RunHandled(entries.size, null)
             }
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 LogSource(watched),
                 checkpoints,
                 ledger,

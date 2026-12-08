@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
 import java.util.concurrent.ConcurrentHashMap
@@ -31,12 +32,12 @@ import java.util.concurrent.ConcurrentHashMap
  * of each partition; the runtime opens the workers.
  */
 internal class WorkerStarts(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
     private val options: SubscriptionOptions,
     /** The checkpoint group of the log's import cut-over; null for a topic. */
-    private val cutover: String?,
+    private val cutover: CheckpointGroup?,
     /** Subscriptions with checkpoints in an earlier named incarnation of this topic (#8086); empty otherwise. */
     private val earlierReaders: Set<String> = emptySet(),
 ) {

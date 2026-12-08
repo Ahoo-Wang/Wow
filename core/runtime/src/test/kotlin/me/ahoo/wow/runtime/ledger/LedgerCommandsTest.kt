@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -87,7 +88,7 @@ class LedgerCommandsTest {
     }
     private val spec = ParkedRetrySpec(maxRetries = 2, initialBackoff = 1.hours, claimTtl = 1.seconds)
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,

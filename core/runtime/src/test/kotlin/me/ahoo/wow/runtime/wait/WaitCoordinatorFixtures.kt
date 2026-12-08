@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
@@ -188,7 +189,7 @@ abstract class WaitCoordinatorFixtures {
     protected fun itemsOf(orderId: String): Int = synchronized(itemsByOrder) { itemsByOrder[orderId] ?: 0 }
 
     protected val runtime = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         InMemoryCheckpointStore(),
         ledger,

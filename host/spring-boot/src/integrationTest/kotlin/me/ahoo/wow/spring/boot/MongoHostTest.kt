@@ -18,6 +18,7 @@ import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.spring.boot.query.QueryIndexesLifecycle
 import me.ahoo.wow.spring.boot.store.HostBackends
@@ -102,16 +103,22 @@ class MongoHostTest {
     @Test
     fun `the snapshots should be queried over HTTP on MongoDB, the declared index created at startup`() {
         val account = AggregateType(BANK, "account")
-        host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account).created.assert()
-            .contains("ix_account_owner")
+
+        // Each managed index is named by its declared name, then the fingerprint of its definition.
+        fun stems(names: Collection<String>) = names.onEach { QueryIndexNames.isManaged(it).assert().isTrue() }
+            .map { it.substringBefore(QueryIndexNames.MARK) }
+        val created = host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account).created
+        stems(created).assert().contains("ix_account_owner")
+        val owner = created.single { it.startsWith("ix_account_owner" + QueryIndexNames.MARK) }
         host.context.getBean(MongoClient::class.java).getDatabase("host_test")
             .getCollection("wow_snapshot__bank__account").listIndexes().map { it.getString("name") }.toList()
-            .assert().contains("ix_account_owner")
+            .assert().contains(owner)
         // The log's access indexes: the owner's and the space's.
-        host.context.getBean(QueryIndexesLifecycle::class.java).eventReports.getValue(account).created.assert()
-            .containsExactlyInAnyOrder("access_owner", "access_space")
+        stems(host.context.getBean(QueryIndexesLifecycle::class.java).eventReports.getValue(account).created)
+            .assert().containsExactlyInAnyOrder("access_owner", "access_space")
         host.context.getBean(MongoClient::class.java).getDatabase("host_test")
             .getCollection("wow_log__bank__account").listIndexes().map { it.getString("name") }.toList()
+            .filter(QueryIndexNames::isManaged).map { it.substringBefore(QueryIndexNames.MARK) }
             .assert().contains("access_owner", "access_space")
         val opened = host.post("/bank/account/open-account", """{"owner":"query-mona"}""")
         opened.status.assert().isEqualTo(200)

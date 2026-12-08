@@ -19,14 +19,16 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.FlakyLeases
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.Test
@@ -83,7 +85,7 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
     fun `the offset after the last record completed should be the checkpoint, and a restart go on from it`(): Unit =
         runBlocking {
             val partition = partitionOf("o-1")
-            val group = LeaseGroup.topic(SERVICE, ORDER_TOPIC).name
+            val group = CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC))
             topics.publish(*(1..3).map { orderRecord("o-1", it) }.toTypedArray())
             val first = start("node-1")
             eventually { checkpoints.load(group, BOARD, partition) == 3L }
@@ -101,7 +103,7 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
     fun `a record published twice should be handled once`(): Unit = runBlocking {
         start("node-1")
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 1), orderRecord("o-1", 2), orderRecord("o-1", 1))
-        eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 4L }
+        eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == 4L }
         handled.versionsOf("o-1").assert().containsExactly(1, 2)
     }
 

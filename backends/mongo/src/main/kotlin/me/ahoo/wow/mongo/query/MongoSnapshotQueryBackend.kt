@@ -79,7 +79,6 @@ class MongoSnapshotQueryBackend internal constructor(
     private val options: MongoQueryOptions,
     private val dispatcher: CoroutineDispatcher,
     private val documents: MongoQueryDocuments = MongoSnapshotDocuments,
-    private val nullsMarked: () -> Boolean = { true },
 ) : QueryBackend {
     override val cursorPositions: CursorPositionCodec = MongoCursorCodec
 
@@ -171,7 +170,7 @@ class MongoSnapshotQueryBackend internal constructor(
     )
 
     private fun useNullMarker(filter: FilterExpression, query: AdmittedQuery<*>): Boolean =
-        query.model == QueryModel.SNAPSHOT && MongoMatchCompiler.hasDeclaredNulls(filter, query) && nullsMarked()
+        query.model == QueryModel.SNAPSHOT && MongoMatchCompiler.hasDeclaredNulls(filter, query)
 
     /**
      * The documents' [MongoQueryDocuments.scope] and, under a [pinned][AdmittedQuery.pinnedTenant] [tenant], that

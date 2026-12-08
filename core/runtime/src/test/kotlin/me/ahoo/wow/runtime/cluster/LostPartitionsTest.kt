@@ -38,7 +38,9 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -164,7 +166,7 @@ class LostPartitionsTest {
     }
 
     private fun TestScope.runtime() = SubscriptionRuntime(
-        GROUP.name,
+        CheckpointGroup.of(GROUP),
         reading,
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

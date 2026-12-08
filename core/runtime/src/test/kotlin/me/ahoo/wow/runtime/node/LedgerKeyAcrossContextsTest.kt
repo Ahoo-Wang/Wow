@@ -63,6 +63,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.runtime.timer.TimerFirer
@@ -444,7 +445,7 @@ class LedgerKeyAcrossContextsTest {
             loop.close()
         }
         val runtime = { group: String ->
-            SubscriptionRuntime(group, InMemoryEventLog(1), InMemoryCheckpointStore(), one, emptyList())
+            SubscriptionRuntime(testGroup(group), InMemoryEventLog(1), InMemoryCheckpointStore(), one, emptyList())
         }
         val ops = ParkedOps.of(emptyList(), mapOf(sales to (runtime(SALES) to 1), stock to (runtime(STOCK) to 1)))
         val stockTimers = SubscriptionId(STOCK, TimerOptions.PARKED_SUBSCRIPTION)

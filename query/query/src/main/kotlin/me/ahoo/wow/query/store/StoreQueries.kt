@@ -95,20 +95,25 @@ object StoreQueryBounds {
  *
  * - **Names.** Each planned index is a managed index ([QueryIndexNames]): its name carries its definition's
  *   fingerprint, so a changed definition is another index, and a valid index under a planned name is the planned one.
+ *   Where a store holds one index of one specification, an index exactly as planned is the planned one whatever its
+ *   name: it is not built again, never unplanned nor dropped, and a report names it as it stands.
  * - **`manageIndexes`.** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
- *   first), one at a time and without blocking the reads and writes of the table or collection: what it built is
+ *   first), one at a time, holding the reads and writes of the table or collection back for no longer than a short
+ *   bound of the store's, or, where the store may not see its own step wait, for no longer than the transaction it
+ *   waits behind, which only an operator opens: what it built is
  *   [created][QueryIndexReport.created], what it found [missing][QueryIndexReport.missing] or
  *   [invalid][QueryIndexReport.invalid]. A valid one is never built again; one another session builds (another node's,
- *   or a session's that outlived its node), or keeps this call from building, is not waited for: it is answered
- *   [building][QueryIndexReport.building], and the caller asks again. It never drops an index that stands. Under `validate`, builds nothing and answers as
- *   `inspectIndexes`.
+ *   or a session's that outlived its node), or keeps this call from building, is not waited for where the store sees
+ *   it: it is answered [building][QueryIndexReport.building], and the caller asks again. It never drops an index that
+ *   stands. Under `validate`, builds nothing and answers as `inspectIndexes`.
  * - **`inspectIndexes`.** What stands, changing nothing and cheaply: each planned index missing, invalid or building
  *   (with the store's progress), and each managed index the plan does not name,
  *   [unplanned][QueryIndexReport.unplanned].
- * - **`dropUnplannedIndexes`.** Under `auto`, once every planned index is valid, drops each unplanned one without
- *   blocking the reads and writes, and answers their names; nothing while a planned index is not valid or a build runs
- *   on the table or collection, and nothing under `validate`. An index whose name is not managed (an operator's own, a
- *   store's structure) is never dropped. Whether a running node still plans what it drops is its caller's to know.
+ * - **`dropUnplannedIndexes`.** Under `auto`, once every planned index is valid, drops each unplanned one, holding
+ *   the reads and writes back for no longer than that bound, and answers their names; nothing while a planned index
+ *   is not valid or a build runs on the table or collection, and nothing under `validate`. An index whose name is not
+ *   managed (an operator's own, a store's structure) is never dropped. Whether a running node still plans what it
+ *   drops is its caller's to know.
  *
  * A store that does not manage indexes ([managesIndexes] false) answers nothing.
  */

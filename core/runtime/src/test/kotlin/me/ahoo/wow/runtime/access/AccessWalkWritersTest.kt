@@ -57,7 +57,9 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -132,7 +134,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
     ) : CheckpointStore by delegate {
         val listCalls = AtomicInteger()
 
-        override suspend fun list(group: String, subscription: String): List<Checkpoint> {
+        override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> {
             listCalls.incrementAndGet()
             return delegate.list(group, subscription)
         }
@@ -282,10 +284,10 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             val empty = 1 - nonEmpty
             val head = checkNotNull(log.head(nonEmpty))
             val checkpoints = CountingCheckpoints()
-            val progress = LogProgress("service/office", log, checkpoints, InMemoryFailureLedger())
+            val progress = LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                OFFICE,
                 "n-1",
                 listOf(model),
                 Kernel(log),
@@ -312,7 +314,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                         .doesNotContain("p$empty=")
 
                     // Saving checkpoint only for the non-empty partition suffices (empty partition has no checkpoint row).
-                    checkpoints.save("service/office", AccessStamping.NAME, nonEmpty, head)
+                    checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, nonEmpty, head)
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isFalse()
                     history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
@@ -331,10 +333,10 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "sales", "legal")
             val head = checkNotNull(log.head(0))
             val checkpoints = CountingCheckpoints()
-            val progress = LogProgress("service/office", log, checkpoints, InMemoryFailureLedger())
+            val progress = LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                OFFICE,
                 "n-1",
                 listOf(model),
                 Kernel(log),
@@ -361,7 +363,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     }
 
                     // wow.access passes; only the Sink remains lagging -> updated warning logged once.
-                    checkpoints.save("service/office", AccessStamping.NAME, 0, head)
+                    checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isTrue()
                     synchronized(events) { events.list.filter { it.level == Level.WARN } }.let { warnings ->
@@ -372,7 +374,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                     }
 
                     // Sink passes -> walk stamps and completes.
-                    checkpoints.save("service/office", "wow.events.search.document", 0, head)
+                    checkpoints.save(CheckpointGroup.of(OFFICE), "wow.events.search.document", 0, head)
                     walking.maintain().assert().isFalse()
                     walking.pending(type).assert().isFalse()
                     history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
@@ -385,7 +387,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         runBlocking {
             val log = InMemoryEventLog(partitions = 1)
             val checkpoints = CountingCheckpoints()
-            val progress = LogProgress("service/office", log, checkpoints, InMemoryFailureLedger())
+            val progress = LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
             val writers = AccessWalkWriters { progress }
 
             // All-zero / empty heads are immediately ready without querying checkpoints.
@@ -394,7 +396,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             checkpoints.listCalls.get().assert().isEqualTo(0)
 
             // Once passed, repeated checks for the same heads hit cache.
-            checkpoints.save("service/office", AccessStamping.NAME, 0, 5L)
+            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, 5L)
             val walk = AccessWalk("s", mapOf(0 to 5L))
             writers.ready(type, walk).assert().isTrue()
             val callsAfterPass = checkpoints.listCalls.get()
@@ -405,7 +407,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             // Registering a new target clears the cached ready heads so the new writer is checked.
             writers.register(type, "wow.events.search.document")
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save("service/office", "wow.events.search.document", 0, 5L)
+            checkpoints.save(CheckpointGroup.of(OFFICE), "wow.events.search.document", 0, 5L)
             writers.ready(type, walk).assert().isTrue()
 
             // A type with no LogProgress wired is immediately ready.
@@ -419,20 +421,22 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "a", "b", "c", "d", "e")
             val head = checkNotNull(log.head(0))
             val checkpoints = CountingCheckpoints()
-            val writers = AccessWalkWriters { LogProgress("service/office", log, checkpoints, InMemoryFailureLedger()) }
+            val writers = AccessWalkWriters {
+                LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
+            }
             // Claimed at a frontier below the head (MongoDB, #8429): the streams between them committed before the
             // claim, and a writer that has not written them yet must not write them after the walk stamps.
             val walk = AccessWalk("s", mapOf(0 to head - 2))
-            checkpoints.save("service/office", AccessStamping.NAME, 0, head - 2)
+            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head - 2)
             writers.ready(type, walk).assert().isFalse()
             // The barrier is read once for the walk: a later commit does not move it on.
             unstamped(log, listOf("d-2"), "f")
-            checkpoints.save("service/office", AccessStamping.NAME, 0, head)
+            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
             writers.ready(type, walk).assert().isTrue()
             // Claimed again at the same frontiers: the log moved on above them, and the barrier is read anew.
             writers.forget(type)
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save("service/office", AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, checkNotNull(log.head(0)))
             writers.ready(type, walk).assert().isTrue()
             // Another walk's barrier is read for it, not taken from the one before.
             unstamped(log, listOf("d-3"), "g")
@@ -446,12 +450,14 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "a", "b")
             val head = checkNotNull(log.head(0))
             val checkpoints = CountingCheckpoints()
-            val writers = AccessWalkWriters { LogProgress("service/office", log, checkpoints, InMemoryFailureLedger()) }
+            val writers = AccessWalkWriters {
+                LogProgress(OFFICE, log, checkpoints, InMemoryFailureLedger())
+            }
             // The first sequence still in flight with streams committed above it (MongoDB, #8429): not completed, and
             // its history reads hold those streams.
             val walk = AccessWalk("s", mapOf(0 to 0L))
             writers.ready(type, walk).assert().isFalse()
-            checkpoints.save("service/office", AccessStamping.NAME, 0, head)
+            checkpoints.save(CheckpointGroup.of(OFFICE), AccessStamping.NAME, 0, head)
             writers.ready(type, walk).assert().isTrue()
         }
 
@@ -490,15 +496,16 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
 
         val docCheckpoints = InMemoryCheckpointStore()
         val memoCheckpoints = InMemoryCheckpointStore()
-        memoCheckpoints.save("service/office#memo", AccessStamping.NAME, 0, checkNotNull(memoLog.head(0)))
+        val memoGroup = LeaseGroup.of("service", "office#memo")
+        memoCheckpoints.save(CheckpointGroup.of(memoGroup), AccessStamping.NAME, 0, checkNotNull(memoLog.head(0)))
         val progressByType = mapOf(
-            type to LogProgress("service/office", docLog, docCheckpoints, InMemoryFailureLedger()),
-            memoModel.type to LogProgress("service/office#memo", memoLog, memoCheckpoints, InMemoryFailureLedger()),
+            type to LogProgress(OFFICE, docLog, docCheckpoints, InMemoryFailureLedger()),
+            memoModel.type to LogProgress(memoGroup, memoLog, memoCheckpoints, InMemoryFailureLedger()),
         )
         val logs = mapOf(type to docLog, memoModel.type to memoLog)
         val walking = AccessWalking(
             "office",
-            "service/office",
+            OFFICE,
             "n-1",
             listOf(model, memoModel),
             Kernel(docLog),
@@ -514,5 +521,10 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         walking.pending(memoModel.type).assert().isFalse()
         memoLog.read(memoRef).toList().map { it.access }
             .assert().containsExactly(AccessValues.ofStream(mapOf("label" to "urgent"), Scope("alice")))
+    }
+
+    private companion object {
+        /** The office context's log group, whose checkpoints the walks wait for. */
+        val OFFICE = LeaseGroup.of("service", "office")
     }
 }

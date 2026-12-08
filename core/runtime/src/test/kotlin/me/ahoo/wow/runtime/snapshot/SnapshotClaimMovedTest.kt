@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.hours
@@ -451,7 +452,7 @@ class SnapshotClaimMovedTest {
 
     private companion object {
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
 
         /** The runs a node is given to rebuild a table in these tests. */
         const val RUNS = 10

@@ -101,7 +101,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                 val liveness = health.liveness()
                 liveness.details["stalled"].assert().isEqualTo(NodeHealth.STALLED_RECONCILE)
                 liveness.details["stalls"].assert().isEqualTo(listOf(NodeHealth.STALLED_RECONCILE))
-                liveness.details["group"].assert().isEqualTo(node.context(BANK).ownership.group.name)
+                liveness.details["group"].assert().isEqualTo(node.context(BANK).ownership.group.display)
                 ((liveness.details["stalledMillis"] as Long) >= 500).assert().isTrue()
                 // Past the reconcile timeout the fence falls on the start's group too, and the readiness says so.
                 fun group() = health.readiness().component(NodeHealth.OWNERSHIP)!!.components.single()
@@ -226,7 +226,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                     NodeHealth.STALLED_RECONCILE in liveness.details["stalls"] as List<*>
             }
             val liveness = health.liveness()
-            liveness.details["group"].assert().isEqualTo(ownership.group.name)
+            liveness.details["group"].assert().isEqualTo(ownership.group.display)
             ((liveness.details["reconcilingMillis"] as Long) >= 300).assert().isTrue()
             leases.acquiring = null
             gate.complete(Unit)
@@ -300,7 +300,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
                         NodeHealth.STALLED_RECONCILE in liveness.details["stalls"] as List<*>
                 }
                 val stalled = health.liveness()
-                stalled.details["group"].assert().isEqualTo(ownership.group.name)
+                stalled.details["group"].assert().isEqualTo(ownership.group.display)
                 ((stalled.details["reconcilingMillis"] as Long) >= stallTimeout.inWholeMilliseconds).assert().isTrue()
             } finally {
                 gating.set(false)

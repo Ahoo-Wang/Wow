@@ -28,7 +28,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.cluster.ClusterOptions
-import me.ahoo.wow.runtime.cluster.LeaseGroup
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.kafka.clients.admin.Admin
@@ -184,9 +185,9 @@ class KafkaRecreatedTopicTest {
         recreated.forEach { versionsOf(it).assert().containsExactly(1) }
     }
 
-    /** The checkpoint group of [topic]'s incarnation now: the lease group's name and the topic's id. */
-    private suspend fun groupOf(topic: String): String =
-        "${LeaseGroup.topic(SERVICE, topic).name}#${topicAdmin.topicId(topic)}"
+    /** The checkpoint group of [topic]'s incarnation now: the lease group and the topic's id. */
+    private suspend fun groupOf(topic: String): CheckpointGroup =
+        CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
 
     /** Deletes [topic], waits until the broker no longer has it, and creates it again with as many partitions. */
     private suspend fun recreate(topic: String) {

@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -263,7 +264,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
 
     private suspend fun checkpointOf(partition: Int): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            nodes.single().context(STOCK).group.name,
+            CheckpointGroup.of(nodes.single().context(STOCK).group),
             CommandIntake.NAME,
             partition,
         ) ?: 0L

@@ -23,6 +23,8 @@ import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -143,7 +145,7 @@ class PostgresSnapshotDurabilityTest {
     }
 
     private companion object {
-        const val GROUP = "durability"
+        val GROUP = CheckpointGroup.of(LeaseGroup.of("svc", "durability"))
         const val SUBSCRIPTION = "wow.snapshot"
         const val COVERED_POSITION = 3L
         const val READY_MILLIS = 60_000L

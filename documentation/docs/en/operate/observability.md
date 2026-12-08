@@ -89,7 +89,7 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.subscription.stalled` | Gauge | How long, in seconds, a subscription's oldest attempt in a partition has run, once that is its stalled-after or longer |
 | `wow.subscription.throttled.partitions` | Gauge | The partitions a subscription throttles on backpressure |
 | `wow.subscription.undecodable.messages` | Counter | Messages of a topic this version cannot decode |
-| `wow.reservation.losses` | Counter | Unique keys a committed fact lost to another owner after its pending reservation expired |
+| `wow.reservation.losses` | Counter | Unique keys a committed fact lost to another owner |
 | `wow.timer.delay` | Timer | How late a timer fires after its due time |
 | `wow.query.duration` | Timer | A query, from its admission to its end |
 | `wow.query.limit.current` | Gauge | A store's current bound on concurrent queries |
@@ -126,6 +126,6 @@ A rejection a saga's `@OnRejected` handler accepts, deriving nothing, is logged 
 | `wow.subscription.backlog` growing | A subscription falls behind | Its lag, its handler's latency, the node's executor |
 | `wow.timer.delay` growing | Timers fire late | The node's load, the timers' store |
 | `wow.subscription.offset.gaps` above 0 | A subscription skipped or stopped at retained data | The topic's retention |
-| `wow.reservation.losses` above 0 | A unique key two aggregates now both rely on | The error log naming the key's scope and both owners; a stalled append, or a release replayed late |
+| `wow.reservation.losses` above 0 | A unique key two aggregates now both rely on | The error log naming the key's scope and both owners; a release replayed late, or two facts that committed the key (a stalled append no longer: its request is voided before the key is taken) |
 | `wow.node.fatal.errors` above 0 | A node ran out of memory, or met another fatal error of the JVM, and handed its partitions off; it waits for its restart | Its ERROR log; the heap's size ([Kubernetes](./kubernetes#memory)) |
 | `wow.command.refusals` with `error.type=wow.command.busy` | Nodes refuse commands under load | The number of nodes, the store's latency |

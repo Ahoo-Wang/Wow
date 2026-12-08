@@ -13,16 +13,21 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.StorageBusyException
@@ -49,7 +54,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Decision D50, #8436: a committed fact never loses its key because its pending reservation expired before anything
- * confirmed it; a key is another owner's only once the attempts that held it are known not to have committed it.
+ * confirmed it; a key is another owner's only once the attempts that held it are known not to have committed it, and
+ * never will: their requests are voided first (#8491).
  */
 class KernelReservationExpiryTest {
     data class Register(val name: String)
@@ -107,10 +113,14 @@ class KernelReservationExpiryTest {
      * The log, with one-shot gates: the next append commits ([next]) or not, and is answered unknown either way, and
      * the read that would settle it fails, so the outcome stays unknown, as after a lost reply; [beforeLookup] runs
      * once in the next request lookup of its aggregate (a holder's, not the command's own request check), before it
-     * reads, and [emptyNextRead] makes the next entry read find nothing.
+     * reads, and [emptyNextRead] makes the next entry read find nothing; [beforeAppend] and [afterAppend] run once
+     * around the next append, as while it is in flight, and [beforeVoid] once in the next void, before it writes.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
+        var beforeAppend: (suspend () -> Unit)? = null
+        var afterAppend: (suspend () -> Unit)? = null
+        var beforeVoid: (suspend () -> Unit)? = null
         var beforeLookup: Pair<AggregateRef, suspend () -> Unit>? = null
         var emptyNextRead = false
         private var failNextRead = false
@@ -121,13 +131,20 @@ class KernelReservationExpiryTest {
         }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            beforeAppend?.also { beforeAppend = null }?.invoke()
             val commits = next ?: return delegate.append(stream, transport)
+                .also { afterAppend?.also { afterAppend = null }?.invoke() }
             next = null
             if (commits) {
                 delegate.append(stream, transport).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             }
             failNextRead = true
             return AppendOutcome.Unknown(IOException("The reply was lost."))
+        }
+
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+            beforeVoid?.also { beforeVoid = null }?.invoke()
+            return delegate.voidRequest(ref, requestId)
         }
 
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
@@ -304,6 +321,96 @@ class KernelReservationExpiryTest {
 
         refused("u-2", "ahoo")
         keptBy("u-1", "ahoo")
+        // The key went back to its owner, so none of the owner's attempts was voided: they may still commit with it.
+        log.findByRequestId(user("u-1"), "r-never").assert().isNull()
+    }
+
+    @Test
+    fun `an append of the holder in flight past its key's takeover meets the void, and the key stays the taker's`() =
+        runTest {
+            crashing.crashing = false
+            // The holder's append is held past its reservation's time to live; another owner takes the key meanwhile.
+            log.beforeAppend = {
+                expire()
+                register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            listOf("the held append", "a retry of its request").forEach { attempt ->
+                val voided = register("u-1", "ahoo", request = "r-held") as CommandOutcome.Rejected
+                voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+                find("ahoo").assert().describedAs(attempt)
+                    .isEqualTo(Reservation(SCOPE, "ahoo", user("u-2"), null, version = 1))
+            }
+            log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
+        }
+
+    @Test
+    fun `a holder's append that lands between the takeover's lookup and its void keeps the key`() = runTest {
+        // The holder's node crashes after its append: nothing but the void's answer keeps the key for its fact.
+        val go = CompletableDeferred<Unit>()
+        val landed = CompletableDeferred<Unit>()
+        // Bounded in virtual time: a takeover that voids nothing never opens the gate, and the row then fails, not hangs.
+        log.beforeAppend = { withTimeoutOrNull(TTL) { go.await() } }
+        log.afterAppend = { landed.complete(Unit) }
+        val holder = async { register("u-1", "ahoo", request = "r-late") }
+        runCurrent()
+        expire()
+        // The takeover's lookup finds nothing committed; the holder's append lands before the void, which finds it.
+        log.beforeVoid = {
+            go.complete(Unit)
+            landed.await()
+        }
+
+        refused("u-2", "ahoo")
+        holder.await().assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        crashing.crashing = false
+        keptBy("u-1", "ahoo")
+    }
+
+    @Test
+    fun `every hold's request is voided before the key is taken, and a void that fails takes nothing`() = runTest {
+        crashing.crashing = false
+        listOf("r-a", "r-b").forEachIndexed { index, request ->
+            reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request, index + 1), TTL)
+                .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        }
+        expire()
+        val expired = find("ahoo")
+
+        log.beforeVoid = { throw IOException("The log did not answer.") }
+        runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
+        find("ahoo").assert().isEqualTo(expired)
+
+        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        listOf("r-a", "r-b").forEach { request ->
+            log.findByRequestId(user("u-1"), request).assert().describedAs(request).isEqualTo(RequestLookup.Voided)
+        }
+    }
+
+    @Test
+    fun `a retry of a request under another id takes over its own earlier attempt's key, voiding nothing`() = runTest {
+        crashing.crashing = false
+        // The first attempt of a creation, under the id its admission aimed, reserved the key and crashed; the retry
+        // is aimed another id. Both meet at the request key, so one commits at most.
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-retried", 1), TTL)
+            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        expire()
+
+        register("u-2", "ahoo", request = "r-retried").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        find("ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-2"), null, version = 1))
+        (log.findByRequestId(user("u-1"), "r-retried") as EventStreamRecord).ref.assert().isEqualTo(user("u-2"))
+    }
+
+    @Test
+    fun `a hold of the taker's request id in another tenant is voided, its request key another`() = runTest {
+        crashing.crashing = false
+        // A system key's scope spans tenants: the holder's request key is in its own tenant.
+        val holder = model.type.ref("t-other", "u-1")
+        reservations.reserve(SCOPE, "ahoo", holder, Holds.of("r-shared", 1), TTL)
+            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        expire()
+
+        register("u-2", "ahoo", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        log.findByRequestId(holder, "r-shared").assert().isEqualTo(RequestLookup.Voided)
     }
 
     @Test

@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -78,7 +79,9 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
 
     private fun rev2Walking(log: InMemoryEventLog, leases: InMemoryLeaseStore, node: String = "n-1") =
         AccessWalking(
-            "office", "service/office", node, listOf(rev2), Kernel(log), { log }, leases, options, time = walkTime,
+            "office", LeaseGroup.of("service", "office"), node, listOf(rev2), Kernel(log), {
+                log
+            }, leases, options, time = walkTime,
         )
 
     private fun rev2Stamping(log: InMemoryEventLog, walking: AccessWalking) =

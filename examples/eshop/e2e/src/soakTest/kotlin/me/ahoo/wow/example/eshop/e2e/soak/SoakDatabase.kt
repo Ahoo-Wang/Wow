@@ -33,10 +33,12 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         "eshop-$context",
     ) { it.getString(1) to it.getString(2) }.toMap()
 
-    /** The checkpoints: `group|subscription|partition` to position. */
+    /** The checkpoints: `service|group|incarnation|subscription|partition` to position. */
     fun checkpoints(): Map<String, Long> = query(
-        "SELECT lease_group, subscription, partition, position FROM wow_checkpoint",
-    ) { "${it.getString(1)}|${it.getString(2)}|${it.getInt(3)}" to it.getLong(4) }.toMap()
+        "SELECT service, lease_group, incarnation, subscription, partition, position FROM wow_checkpoint",
+    ) {
+        "${it.getString(1)}|${it.getString(2)}|${it.getString(3)}|${it.getString(4)}|${it.getInt(5)}" to it.getLong(6)
+    }.toMap()
 
     /** The leases (`wow_lease`): `group|partition` to its owner and when it expires (epoch milliseconds, 0 released). */
     fun leases(): Map<String, Pair<String, Long>> = query(

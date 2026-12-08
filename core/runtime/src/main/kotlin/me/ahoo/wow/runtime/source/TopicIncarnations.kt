@@ -20,19 +20,22 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
+import java.time.Clock
 
 /**
  * The incarnations of one topic its subscriptions read ([PartitionedSource.incarnation]): a topic deleted and created
  * again under its name is another incarnation, whose offsets name other messages, so its subscriptions keep their
  * checkpoints per incarnation, in the group [groupOf] names, and never apply an offset of one to another.
  *
- * Each incarnation a node joins is recorded in the topic's lease group, [base], as the checkpoint of a marker
- * subscription ([MARKER] and the incarnation), so a node that starts after the topic was created again finds the
- * incarnations before it ([earlier]) and reports their checkpoints, which are kept and no longer read.
+ * Each incarnation a node joins is recorded for the topic's lease group, [base] ([CheckpointStore.recordIncarnation]),
+ * so a node that starts after the topic was created again finds the incarnations before it ([earlier]) and reports
+ * their checkpoints, which are kept and no longer read.
  *
  * The checkpoints it reports are only those of the topic's [readers]: every subscription's for a topic subscription,
  * whose lease group nothing else writes under; the intake's alone for a context's command topic, whose [base] is the
@@ -40,37 +43,46 @@ import me.ahoo.wow.spi.transport.SourceMessage
  */
 internal class TopicIncarnations(
     private val topic: String,
-    private val base: String,
+    private val base: LeaseGroup,
     private val checkpoints: CheckpointStore,
     /**
      * The subscriptions that read the topic, when [base] is a group other subscriptions keep their checkpoints in too;
      * null when every checkpoint of [base] and of its incarnations' groups is of a subscription of the topic.
      */
     private val readers: Set<String>? = null,
+    /** Whether the topic is a context's command topic, read by its intake: what a refusal's wording names. */
+    private val intake: Boolean = false,
+    /** When an incarnation is recorded ([record]). */
+    private val clock: Clock = Clock.systemUTC(),
 ) {
-    /** The checkpoint group of [incarnation]: [base] itself for a source that cannot tell its incarnations. */
-    fun groupOf(incarnation: String?): String = incarnation?.let { "$base$SEPARATOR$it" } ?: base
+    /** The checkpoints of [base] under no incarnation: those of a source that tells none, or told none then. */
+    private val unnamed: CheckpointGroup = CheckpointGroup.of(base)
+
+    /** The checkpoint group of [incarnation]: [base]'s under no incarnation for a source that cannot tell them. */
+    fun groupOf(incarnation: String?): CheckpointGroup = CheckpointGroup.of(base, named(incarnation).orEmpty())
 
     /** Records [incarnation] as one the topic's subscriptions have read; nothing for a source that tells none. */
     suspend fun record(incarnation: String?) {
-        incarnation ?: return
-        checkpoints.save(base, MARKER + incarnation, 0, 0L)
+        val named = named(incarnation) ?: return
+        checkpoints.recordIncarnation(base, named, clock.millis())
     }
+
+    /** The incarnations recorded ([record]) other than [current], by name. */
+    private suspend fun recordedOtherThan(current: String): List<String> =
+        checkpoints.incarnations(base).map { it.incarnation }.filter { it != current }.distinct().sorted()
 
     /**
      * The checkpoints of the topic's [readers] left under incarnations other than [current], by incarnation: each one
-     * recorded ([record]) and the checkpoints of a source that told none (under [base], the empty name), those of a
-     * pre-release among them. Empty for a source that tells no incarnation, whose checkpoints are [base]'s own.
+     * recorded ([record]) and the checkpoints of a source that told none (under [base], the empty name). Empty for a
+     * source that tells no incarnation, whose checkpoints are [base]'s own.
      */
     suspend fun earlier(current: String?): Map<String, List<Checkpoint>> {
-        current ?: return emptyMap()
-        val recorded = checkpoints.list(base)
-        val (markers, rows) = recorded.partition { it.subscription.startsWith(MARKER) }
-        val unnamed = rows.filter(::ofReader)
-        val others = markers.map { it.subscription.removePrefix(MARKER) }.filter { it != current }.distinct().sorted()
+        val now = named(current) ?: return emptyMap()
+        val kept = checkpoints.list(unnamed).filter(::ofReader)
+        val others = recordedOtherThan(now)
         return buildMap {
-            if (unnamed.isNotEmpty()) {
-                put("", unnamed)
+            if (kept.isNotEmpty()) {
+                put("", kept)
             }
             others.forEach { incarnation ->
                 checkpoints.list(groupOf(incarnation)).filter(::ofReader).takeIf { it.isNotEmpty() }?.let {
@@ -83,7 +95,7 @@ internal class TopicIncarnations(
     /**
      * The checkpoints of [readers] (the topic's [readers] by default) kept under no incarnation, while the topic names
      * [current] and that `(subscription, partition)` has no checkpoint under [current] nor under any incarnation
-     * recorded ([record]): a pre-release's, or those of a source that told no incarnation then. Nothing tells whether
+     * recorded ([record]): those of a source that told no incarnation then. Nothing tells whether
      * the topic was created again since they were saved, so they are neither read nor passed over ([requireAdopted]),
      * including in a mixed state where other readers or partitions already have named checkpoints (#8086). Empty
      * otherwise, and for a source that tells no incarnation. A checkpoint of a subscription that no longer reads the
@@ -99,14 +111,8 @@ internal class TopicIncarnations(
      * partition, rather than skipping to the end where another subscription saved a checkpoint first (#8086).
      */
     suspend fun earlierReaders(current: String?): Set<String> {
-        current ?: return emptySet()
-        val others = checkpoints.list(base)
-            .asSequence()
-            .filter { it.subscription.startsWith(MARKER) }
-            .map { it.subscription.removePrefix(MARKER) }
-            .filter { it != current }
-            .distinct()
-            .toList()
+        val now = named(current) ?: return emptySet()
+        val others = recordedOtherThan(now)
         if (others.isEmpty()) {
             return emptySet()
         }
@@ -120,19 +126,18 @@ internal class TopicIncarnations(
     private class UnadoptedState(val unadopted: List<Checkpoint>, val mixed: Boolean)
 
     private suspend fun unadoptedState(current: String?, readers: Set<String>?): UnadoptedState {
-        current ?: return UnadoptedState(emptyList(), false)
+        val now = named(current) ?: return UnadoptedState(emptyList(), false)
         val of = { checkpoint: Checkpoint -> readers?.contains(checkpoint.subscription) ?: true }
-        val (markers, rows) = checkpoints.list(base).partition { it.subscription.startsWith(MARKER) }
-        val unnamed = rows.filter(of)
-        if (unnamed.isEmpty()) {
+        val kept = checkpoints.list(unnamed).filter(of)
+        if (kept.isEmpty()) {
             return UnadoptedState(emptyList(), false)
         }
-        val named = (markers.map { it.subscription.removePrefix(MARKER) } + current).distinct()
+        val named = (checkpoints.incarnations(base).map { it.incarnation } + now).distinct()
         val adopted = named
             .flatMap { checkpoints.list(groupOf(it)) }
             .filter(of)
             .mapTo(mutableSetOf()) { it.subscription to it.partition }
-        val missing = unnamed.filter { (it.subscription to it.partition) !in adopted }
+        val missing = kept.filter { (it.subscription to it.partition) !in adopted }
         return UnadoptedState(missing, mixed = adopted.isNotEmpty())
     }
 
@@ -166,10 +171,10 @@ internal class TopicIncarnations(
     }
 
     private suspend fun refusalOf(current: String?, readers: Set<String>?): UnadoptedCheckpointsException? {
-        current ?: return null
-        val state = unadoptedState(current, readers)
+        val now = named(current) ?: return null
+        val state = unadoptedState(now, readers)
         return state.unadopted.takeIf { it.isNotEmpty() }?.let {
-            UnadoptedCheckpointsException(topic, base, current, it, mixed = state.mixed)
+            UnadoptedCheckpointsException(topic, base, now, it, mixed = state.mixed, intake = intake)
         }
     }
 
@@ -192,7 +197,7 @@ internal class TopicIncarnations(
      * new incarnation: what it reads then is handled again in the new one, and nothing is lost.
      */
     fun guarded(source: PartitionedSource, incarnation: String?): PartitionedSource =
-        if (incarnation == null) source else Guarded(source, topic, AT_REFRESH) { incarnation }
+        named(incarnation)?.let { Guarded(source, topic, AT_REFRESH) { it } } ?: source
 
     /**
      * [source] guarded as [guarded] does, for an incarnation known only once [incarnation] answers it, which it is
@@ -228,8 +233,8 @@ internal class TopicIncarnations(
     ) : PartitionedSource by source {
         private suspend fun check(topic: String) {
             if (topic != this.topic) return
-            val joined = incarnation() ?: return
-            val current = source.incarnation(topic)
+            val joined = named(incarnation()) ?: return
+            val current = named(source.incarnation(topic))
             if (current != joined) {
                 throw TopicIncarnationException(topic, joined, current, joins)
             }
@@ -256,11 +261,11 @@ internal class TopicIncarnations(
     companion object {
         private val logger = KotlinLogging.logger {}
 
-        /** Between the lease group's name and the incarnation in a checkpoint group's. */
-        const val SEPARATOR = "#"
-
-        /** The marker subscription of an incarnation recorded in the lease group ([record]). */
-        const val MARKER = "wow.incarnation#"
+        /**
+         * [incarnation] as a name, null for none: a source never answers a blank one
+         * ([PartitionedSource.incarnation]), and one that did would name the group's checkpoints of no incarnation.
+         */
+        fun named(incarnation: String?): String? = incarnation?.takeUnless { it.isBlank() }
 
         /** When a topic's subscriptions join its new incarnation ([TopicIncarnationException.joins]). */
         const val AT_REFRESH = "at the next refresh of the topic's partitions"
@@ -288,48 +293,49 @@ internal class TopicIncarnationException(
 
 /**
  * The checkpoints a topic's subscriptions keep in their lease [group] under no incarnation ([checkpoints]), while the
- * [topic] is its incarnation [incarnation] now and they keep none under any of its incarnations: saved by a pre-release
- * of Wow, which kept no incarnation, or while the broker told none. Nothing tells whether the topic was created again
+ * [topic] is its incarnation [incarnation] now and they keep none under any of its incarnations: saved while the
+ * broker told none. Nothing tells whether the topic was created again
  * since, so they are neither read, which would apply another topic's offsets, nor passed over, which would read the
  * topic again from where each subscription starts (its whole history for a saga of another service's stream). None of
  * the topic's subscriptions starts until an operator decides, every node of the service stopped. A node's start
- * refuses every such group at once: this one, then [others] ([refused]).
+ * refuses every such group at once: this one, then [others] ([refused]). [intake] tells a context's command topic,
+ * read by its intake, from a topic its subscriptions read, for the wording.
  */
 @InternalWowApi
 class UnadoptedCheckpointsException(
     val topic: String,
-    val group: String,
+    val group: LeaseGroup,
     val incarnation: String,
     val checkpoints: List<Checkpoint>,
     val others: List<UnadoptedCheckpointsException> = emptyList(),
     val mixed: Boolean = false,
+    val intake: Boolean = false,
 ) : IllegalStateException() {
     /** Every group refused, each decided on its own: this one first. */
     val refused: List<UnadoptedCheckpointsException> get() = listOf(this) + others
 
-    /** The group the guide's stamp moves [checkpoints] to: the one this version reads in [incarnation]. */
-    val adopted: String = "$group#$incarnation"
+    /** The checkpoint group the stamp moves [checkpoints] to: the one this version reads in [incarnation]. */
+    val adopted: CheckpointGroup = CheckpointGroup.of(group, incarnation)
 
     private val kept: String = "Topic $topic is its incarnation $incarnation, and ${checkpoints.size} checkpoints of " +
         "its subscriptions (${checkpoints.map { it.subscription }.distinct().sorted().joinToString()}) are kept in " +
-        "group $group under no incarnation, " +
+        "group ${group.display} under no incarnation, " +
         (if (mixed) "with no checkpoint for those partitions under any incarnation of the topic" else "none under any incarnation of the topic") +
-        ": the guide's statements for " +
-        "${if ("/topic:" in group) "a topic" else "an intake"} take group '$group', and the stamp's group '$adopted'."
+        ": the statements for ${if (intake) "an intake" else "a topic"} take service '${group.service}' and " +
+        "group '${group.name}', and the stamp's incarnation '$incarnation'."
 
     /** What is kept, group by group, and why the node does not start on it. */
-    val reason: String = (listOf(kept) + others.map { it.kept }).joinToString(" ") + " A pre-release of Wow saved " +
-        "them, or a broker that told no topic id then. Nothing tells whether a topic was created again since, so none " +
-        "of its subscriptions starts on them."
+    val reason: String = (listOf(kept) + others.map { it.kept }).joinToString(" ") + " A broker that told no topic " +
+        "id then saved them. Nothing tells whether a topic was created again since, so none of its subscriptions " +
+        "starts on them."
 
-    /** The ways out, each an operator's for each group, in the order the upgrade guide gives them. */
-    val fix: String = "With every node of the service stopped, one of three ways for each group (the upgrade guide, " +
-        "Stores and formats, $GUIDE): 1. adopt them, only if the topic was never created again since and every node " +
+    /** The ways out, each an operator's for each group, in the order the Kafka page gives them. */
+    val fix: String = "With every node of the service stopped, one of three ways for each group (Kafka, Checkpoints " +
+        "of no incarnation, $GUIDE): 1. adopt them, only if the topic was never created again since and every node " +
         "of the service and of the topic's publishers stopped cleanly after the subscriptions caught up (backlog 0, " +
-        "parked 0): the guide's stamp moves them to the stamp's group named, and each subscription goes on from its " +
-        "own; else each record of the pre-release past one parks its aggregate, skip-only, and an entry " +
-        "parked before the upgrade is skip-only too; 2. read from each subscription's start: delete the group's with " +
-        "the guide's statement, and each subscription reads the topic from where it starts, its beginning for a saga " +
+        "parked 0): the stamp moves them to the incarnation named, and each subscription goes on from its own; " +
+        "2. read from each subscription's start: delete them with the page's statement, and each subscription " +
+        "reads the topic from where it starts, its beginning for a saga " +
         "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. start at the " +
         "end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
         "topic's end."
@@ -338,11 +344,19 @@ class UnadoptedCheckpointsException(
 
     @InternalWowApi
     companion object {
-        private const val GUIDE = "operate/upgrades#stores-and-formats"
+        private const val GUIDE = "operate/kafka#checkpoints-of-no-incarnation"
 
         /** One refusal of every group in [refused], in their order. */
         fun of(refused: List<UnadoptedCheckpointsException>): UnadoptedCheckpointsException = refused.first().let {
-            UnadoptedCheckpointsException(it.topic, it.group, it.incarnation, it.checkpoints, refused.drop(1), it.mixed)
+            UnadoptedCheckpointsException(
+                it.topic,
+                it.group,
+                it.incarnation,
+                it.checkpoints,
+                refused.drop(1),
+                it.mixed,
+                it.intake,
+            )
         }
     }
 }

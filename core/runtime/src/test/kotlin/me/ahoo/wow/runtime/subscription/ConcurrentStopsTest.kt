@@ -31,6 +31,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -62,7 +63,7 @@ class ConcurrentStopsTest {
     }
 
     private fun TestScope.runtime(vararg subscriptions: String) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         source,
         checkpoints,
         InMemoryFailureLedger(),
@@ -240,21 +241,25 @@ class ConcurrentStopsTest {
         @Volatile
         var slowLoads = false
 
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? {
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
             if (slowLoads) {
                 delay(1.seconds)
             }
             return inner.load(group, subscription, partition)
         }
 
-        suspend fun savedOf(subscription: String, partition: Int): Long? = inner.load("group", subscription, partition)
+        suspend fun savedOf(subscription: String, partition: Int): Long? = inner.load(
+            testGroup("group"),
+            subscription,
+            partition
+        )
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
             saves += Checkpoint.of(subscription, partition, position)
             inner.save(group, subscription, partition, position)
         }
 
-        override suspend fun saveAll(group: String, checkpoints: List<Checkpoint>) {
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             val failed = checkpoints.filter { it.partition in failing }
             attempts += failed
             check(failed.isEmpty()) { "The checkpoint store is down." }

@@ -36,7 +36,7 @@ class PositionInFlightTest {
         runBlocking {
             val slow = CompletableDeferred<Unit>()
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 InMemoryCheckpointStore(),
                 InMemoryFailureLedger(),

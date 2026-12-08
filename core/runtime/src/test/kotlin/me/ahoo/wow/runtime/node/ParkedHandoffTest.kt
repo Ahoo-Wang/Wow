@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -80,7 +81,7 @@ class ParkedHandoffTest {
             handled += "${entry.ref.id}@${entry.version}"
         }
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = scan))
-        return SubscriptionRuntime("group", log, checkpoints, ledger, listOf(subscription), options, clock)
+        return SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, listOf(subscription), options, clock)
             .also { started += it }
     }
 

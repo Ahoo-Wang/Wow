@@ -58,7 +58,6 @@ class MongoSnapshotTableUpgradeTest {
                         Updates.combine(
                             Updates.unset("generation"),
                             Updates.unset("removed"),
-                            Updates.unset(MongoSnapshotTables.NULLS_MARKED),
                         ),
                     )
                     assertThrownBy<IllegalStateException> {

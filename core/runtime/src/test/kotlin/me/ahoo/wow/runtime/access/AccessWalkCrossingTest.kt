@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -98,7 +99,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             }
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-1",
                 listOf(model),
                 Kernel(stepping),
@@ -145,7 +146,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val first = walking(log, leases)
             val second = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-2",
                 listOf(model),
                 Kernel(log),
@@ -239,7 +240,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         }
         val first = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-1",
             listOf(model),
             Kernel(stepping),
@@ -251,7 +252,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         )
         val second = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-2",
             listOf(model),
             Kernel(log),

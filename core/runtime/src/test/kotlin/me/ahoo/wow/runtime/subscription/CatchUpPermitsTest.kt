@@ -62,7 +62,7 @@ class CatchUpPermitsTest {
         log: EventLog = this.log,
     ) =
         SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             InMemoryCheckpointStore(),
             InMemoryFailureLedger(),
@@ -249,7 +249,7 @@ class CatchUpPermitsTest {
         val ids = (0 until partitions).map { idsIn(it, SMALL_BACKLOG + ENTRIES, partitions) }
         val two = Semaphore(2)
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             wide,
             InMemoryCheckpointStore(),
             InMemoryFailureLedger(),

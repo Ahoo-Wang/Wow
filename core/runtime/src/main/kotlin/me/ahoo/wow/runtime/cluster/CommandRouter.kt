@@ -125,12 +125,12 @@ class PartitionedRouter(
     private val observer: Observer = Observer.NONE,
     private val clock: Clock = Clock.systemUTC(),
 ) : CommandRouter {
-    private val groups: Map<String, PartitionOwnership> = groups.associateBy { it.group.context }
+    private val groups: Map<String, PartitionOwnership> = groups.associateBy { it.group.name }
     private val inFlight = ConcurrentHashMap<String, AtomicInteger>()
 
     /** Each group's reads of its routes before a command runs without the lease. */
     private val lookups: Map<String, RouteLookup> = this.groups.mapValues { (_, ownership) ->
-        RouteLookup(ownership.group.name, ownership::refreshRoutes, ownership::forwardTarget, { ownership.routes })
+        RouteLookup(ownership.group.display, ownership::refreshRoutes, ownership::forwardTarget, { ownership.routes })
     }
 
     /** The reads of [context]'s routes made before commands ran without the lease, and the commands sent on after. */
@@ -408,7 +408,7 @@ class ForwardEndpoint(
     private val observer: Observer = Observer.NONE,
 ) : ClusterChannelHandler {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
-    private val groups: Map<String, PartitionOwnership> = groups.associateBy { it.group.context }
+    private val groups: Map<String, PartitionOwnership> = groups.associateBy { it.group.name }
 
     override suspend fun forward(request: ForwardCommand): ForwardReply {
         val trace = observer.resuming(request.transport?.trace.orEmpty())

@@ -65,7 +65,7 @@ class ParkedRetryRunTest {
     }
 
     private fun runtime(filter: SubscriptionFilter = SubscriptionFilter("shop")) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,
@@ -187,7 +187,7 @@ class ParkedRetryRunTest {
             handled.record(entry)
         }
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             InMemoryCheckpointStore(),
             raceLedger,

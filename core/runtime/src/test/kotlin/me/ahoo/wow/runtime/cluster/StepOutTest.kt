@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -91,7 +92,7 @@ class StepOutTest {
             // Alone in its view of the members, it would take every partition.
             ownership.reconcile()
             ownership.owned.assert().isEmpty()
-            store.owners(GROUP.name).assert().isEmpty()
+            store.owners(GROUP.leaseKey).assert().isEmpty()
         } finally {
             ownership.abort()
         }
@@ -175,7 +176,7 @@ class StepOutTest {
                 ended.isSteppedOut.assert().isTrue()
                 ended.owned.assert().isEmpty()
                 members(store).assert().containsExactly(OTHER)
-                store.owners(GROUP.name).map { it.owner }.toSet().assert().containsExactly(OTHER)
+                store.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(OTHER)
                 other.owned.assert().isEqualTo((0 until PARTITIONS).toSet())
             } finally {
                 other.stop()
@@ -270,7 +271,7 @@ class StepOutTest {
                     it.isSteppedOut.assert().isTrue()
                     it.owned.assert().isEmpty()
                 }
-                (store.owners(GROUP.name) + store.owners(PAYMENTS.name)).assert().isEmpty()
+                (store.owners(GROUP.leaseKey) + store.owners(PAYMENTS.leaseKey)).assert().isEmpty()
                 runCatching { membership.join("${GROUP.service}/audit") {} }.exceptionOrNull()?.message.assert()
                     .contains("takes part in ${GROUP.service} no more: its membership heartbeats ended")
             } finally {
@@ -295,10 +296,12 @@ class StepOutTest {
         membership = membership,
     )
 
-    private suspend fun owners(store: LeaseStore): Set<String> = store.owners(GROUP.name).mapTo(HashSet()) { it.owner }
+    private suspend fun owners(store: LeaseStore): Set<String> = store.owners(
+        GROUP.leaseKey
+    ).mapTo(HashSet()) { it.owner }
 
     private suspend fun members(store: LeaseStore): List<String> =
-        store.members(GROUP.service).filter { GROUP.name in it.groups }.map { it.node }
+        store.members(GROUP.service).filter { GROUP.leaseKey in it.groups }.map { it.node }
 
     /** The store's clock follows the test's virtual time. */
     private fun TestScope.virtualClock(): Clock = object : Clock() {
