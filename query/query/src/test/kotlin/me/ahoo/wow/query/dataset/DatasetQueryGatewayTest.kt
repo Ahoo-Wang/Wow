@@ -56,6 +56,7 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorageAdapter
 import me.ahoo.wow.query.policy.AccessFixtures
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -84,7 +85,10 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     fun `the caller's tenant pins the dataset's tenant column`() = runTest {
         val backend = RecordingBackend()
         val caller = QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
-        gateway(backend, policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
+        gateway(
+            backend,
+            policies = listOf(scopePolicy())
+        )
             .list(ListQuery(EqualFilter(QueryField("city"), "Hangzhou"), limit = 10), caller).toList()
             .assert().hasSize(1)
         val admitted = backend.admitted.single()
@@ -107,7 +111,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
                     backend,
                     dataset,
                     listOf(
-                        ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access),
+                        scopePolicy(access),
                         AccessQueryPolicy(access)
                     ),
                     adapter = adapter
@@ -155,7 +159,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             missingAtRead = "pass the policy.",
         )
         val policies = listOf(
-            ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access),
+            scopePolicy(access),
             AccessQueryPolicy(access)
         )
         assertThrows<IllegalStateException> {
@@ -177,7 +181,10 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val gateway = gateway(
             backend,
             bound(AccessFixtures.DOCUMENT),
-            listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access), AccessQueryPolicy(access)),
+            listOf(
+                scopePolicy(access),
+                AccessQueryPolicy(access)
+            ),
             adapter = ACCESS_ADAPTER,
         )
         val city = QueryField("city")
@@ -261,7 +268,9 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
 
     @Test
     fun `an HTTP caller built directly reaches no further than the read side's rules (R5-C-1)`() = runTest {
-        val gateway = gateway(policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
+        val gateway = gateway(
+            policies = listOf(scopePolicy())
+        )
         val operator = Caller(tenantId = "t1", crossScope = true)
         val across = QueryCaller(operator, QueryEntry.HTTP, crossTenant = CrossTenant.ALL)
         assertThrows<QueryTargetException> { gateway.count(CountQuery(MatchAllFilter), across) }
@@ -279,7 +288,9 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         )
         assertThrows<QuerySchemaValidationException> {
             gateway(
-                policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+                policies = listOf(
+                    scopePolicy()
+                )
             ).count(CountQuery(MatchAllFilter), caller)
         }.message.assert().contains("[spaceId]")
     }
@@ -365,7 +376,11 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val backend = RecordingBackend()
         val city = EqualFilter(QueryField("city"), "Hangzhou")
         suspend fun count(tenant: String) {
-            gateway(backend, tenantless, listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
+            gateway(
+                backend,
+                tenantless,
+                listOf(scopePolicy())
+            )
                 .count(CountQuery(city), QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP))
                 .assert().isEqualTo(CountResult(1, exact = true))
         }
@@ -421,4 +436,12 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             ),
         )
     }
+
+    /** The scope policy of a dataset with no reserved target: every type its owner's, none governed. */
+    private fun scopePolicy(access: AccessPolicies = AccessPolicies.NONE): ScopeQueryPolicy =
+        ScopeQueryPolicy(
+            ownerships = QueryOwnership.OWNERS,
+            restrictions = OwnerRestrictions.BY_OWNERSHIP,
+            access = access
+        )
 }

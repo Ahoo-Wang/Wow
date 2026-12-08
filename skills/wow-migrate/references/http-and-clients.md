@@ -54,7 +54,7 @@ Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list ever
 | `useListStreamQuery`, a stream executor over `stream` | `useStreamQuery` with `execute: (query, options) => client.streamRows(query, options)`; it also returns `position`, which `requestOptions: { resume: { lastEventId } }` resumes after |
 | A cursor page through `useSingleQuery` and `setQuery({ ...query, cursor })`; `client.aggregate` in an effect | `useCursorQuery` (`items`, `hasMore`, `fetchNext()`; its query has no `cursor`) and `useAggregateQuery` |
 | A hook's error type argument `E` (`useSingleQuery<R, F, MyError>`) | Gone: `error` is an `Error`, and `problem` the `WowProblemError` when the service answered with one |
-| A failed command resolving with an error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (`code`, `result`), anything else with a `WowProblemError` |
+| A failed command resolving with an error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (`code`, `error`, `violations`, `result`), anything else with a `WowProblemError` |
 
 ### `@ahoo-wang/wow-client` names (V10 pre-release)
 

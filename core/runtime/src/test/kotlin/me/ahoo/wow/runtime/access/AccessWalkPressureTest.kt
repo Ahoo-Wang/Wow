@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.runtime.access
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -21,6 +24,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageBusyException
@@ -35,14 +39,23 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A walk under the writes' pressure: one aggregate read and stamped after another, each read under the replay gate,
  * giving way while the writes press and never stopping for them, and the lease renewed within a long page.
  */
+@OptIn(ExperimentalCoroutinesApi::class) // The pace's, the lease's and the lease store's time are the scheduler's.
 class AccessWalkPressureTest : AccessWalkingFixtures() {
-    /** A gate that counts the walk's reads by aggregate id, refuses the first [refusals] and says whether [pressed]. */
-    private class Gate(var refusals: Int = 0, val pressed: Boolean = false) : ReplayGate {
+    /**
+     * A gate that counts the walk's reads by aggregate id, refuses the first [refusals], says whether [pressed], and
+     * takes [takes] for each read it lets through.
+     */
+    private class Gate(
+        var refusals: Int = 0,
+        val pressed: Boolean = false,
+        val takes: Duration = Duration.ZERO,
+    ) : ReplayGate {
         val replayed = CopyOnWriteArrayList<String>()
 
         override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
@@ -55,13 +68,19 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
                 )
             }
             replayed += ref.id
+            delay(takes)
             return read()
         }
 
         override fun pressed(type: AggregateType): Boolean = pressed
     }
 
-    private fun gated(log: EventLog, gate: ReplayGate, options: AccessStampOptions = this.options) = AccessWalking(
+    private fun gated(
+        log: EventLog,
+        gate: ReplayGate,
+        options: AccessStampOptions = this.options,
+        time: TimeSource = walkTime,
+    ) = AccessWalking(
         "office",
         "service/office",
         "n-1",
@@ -72,6 +91,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         options,
         observer = observer,
         gate = gate,
+        time = time,
     )
 
     @Test
@@ -134,11 +154,17 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a read the gate refuses presses the walk, which reads that aggregate again and goes on`(): Unit = runBlocking {
+    fun `a read the gate refuses presses the walk, which reads that aggregate again and goes on`() = runTest {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2"), "sales")
         val gate = Gate(refusals = 1)
-        val walking = gated(log, gate, AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, walkShare = 0.8))
+        // On the test's virtual time: the period the refused read waits passes, and the next sense comes after it.
+        val walking = gated(
+            log,
+            gate,
+            AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, walkShare = 0.8),
+            testScheduler.timeSource,
+        )
         walking.maintain().assert().isFalse()
         gate.replayed.assert().containsExactly("d-1", "d-2")
         log.walk(type)!!.let {
@@ -162,12 +188,18 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
     }
 
     @Test
-    fun `a walk ends however long the writes press, at an eighth of its share`(): Unit = runBlocking {
+    fun `a walk ends however long the writes press, at an eighth of its share`() = runTest {
         val log = InMemoryEventLog()
         val ids = (1..6).map { "d-$it" }
         unstamped(log, ids, "sales")
-        val walking =
-            gated(log, Gate(pressed = true), AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, walkShare = 1.0))
+        // On the test's virtual time, each read taking 250 ms: the pace's pauses grow as its share halves once a
+        // second, four times in the walk, down to an eighth, where it stays; the walk ends at 8 s.
+        val walking = gated(
+            log,
+            Gate(pressed = true, takes = 250.milliseconds),
+            AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, walkShare = 1.0),
+            testScheduler.timeSource,
+        )
         withTimeout(10.seconds) {
             while (log.walk(type)?.completed != true) walking.maintain()
         }
@@ -176,10 +208,11 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
     }
 
     @Test
-    fun `a page that takes longer than a third of the lease renews the lease within it`(): Unit = runBlocking {
+    fun `a page that takes longer than a third of the lease renews the lease within it`() = runTest {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
-        val leases = InMemoryLeaseStore()
+        // The lease expires on the test's virtual time too, as the walk measures it.
+        val leases = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
         // The aggregates the walk had stamped at each renewal of its lease.
         val renewals = CopyOnWriteArrayList<Int>()
         val renewing = object : LeaseStore by leases {
@@ -195,7 +228,8 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
             interval = 200.milliseconds,
             leaseTtl = 240.milliseconds,
         )
-        val walking = walkingOf(log, options = options, leases = renewing)
+        // On the test's virtual time: the pace's pauses and the lease's third pass as the test scheduler says.
+        val walking = walkingOf(log, options = options, leases = renewing, time = testScheduler.timeSource)
         withTimeout(10.seconds) {
             while (walking.maintain()) continue
         }

@@ -206,6 +206,8 @@ class ElasticsearchSnapshotQueriesTest {
         // A schema compiled without mapping anything (`none`), as the host compiles one before it manages the indexes.
         val report = queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE)), emptyList()))
         report.created.assert().contains("state.name", "state.lines", "state.lines.sku")
+        // What it mapped was missing, as every store reports what it built.
+        report.missing.assert().containsAll(report.created)
         queries.manageIndexes(type, QueryIndexPlan.of(schema(queries), emptyList()))
             .assert().isEqualTo(QueryIndexReport.NONE)
         val schema = schema(queries)
@@ -246,6 +248,10 @@ class ElasticsearchSnapshotQueriesTest {
         report.invalid.assert().containsExactly("state.name")
         val none = queries(Ddl.NONE)
         none.managesIndexes.assert().isFalse()
+        none.manageIndexes(type, QueryIndexPlan.of(schema(none), emptyList())).assert().isEqualTo(QueryIndexReport.NONE)
+        validating.inspectIndexes(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEqualTo(report)
+        // A field once mapped stays mapped: nothing to drop.
+        validating.dropUnplannedIndexes(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEmpty()
         none.prepare(type)
         schema(none).field(QueryField("state.status"))?.binding(QueryCapability.EXACT_MATCH).assert().isNull()
         // Auto adds what is missing and keeps the field mapped otherwise.

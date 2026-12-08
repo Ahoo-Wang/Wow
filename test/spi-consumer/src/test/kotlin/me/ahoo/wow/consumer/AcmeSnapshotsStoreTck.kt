@@ -35,6 +35,8 @@ class AcmeSnapshotsStoreTck : StoreTck() {
 
     @Test
     fun `the provider should never be the one wow-backend auto takes`() {
-        AcmeSnapshotsProvider().available(config()).assert().isFalse()
+        val provider = AcmeSnapshotsProvider()
+        provider.available(config()).assert().isFalse()
+        provider.open(config()).use { it.durable.assert().isFalse() }
     }
 }

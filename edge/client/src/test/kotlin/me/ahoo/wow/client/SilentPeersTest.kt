@@ -293,12 +293,12 @@ class SilentPeersTest {
     fun `a command a node takes and never answers should not be sent again to it`() {
         val held = peer(Reply.HELD)
         listed = listOf(held.base)
-        val client = WowClient.builder()
-            .endpoints(endpoints)
-            .service("reader-service")
-            .contracts(contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java))
-            .retry(RetryPolicy.of(maxAttempts = 3, backoff = 1.milliseconds))
-            .build()
+        val client = WowClient.openService(
+            "reader-service",
+            endpoints,
+            WowClientOptions(retry = RetryPolicy.of(maxAttempts = 3, backoff = 1.milliseconds)),
+            contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+        )
         val deliver = CommandRequest.builder(BOX.ref("t1", "box-1"), HttpCommandClientTest.DeliverItems(emptyList()))
             .timeout(300.milliseconds)
             .build()

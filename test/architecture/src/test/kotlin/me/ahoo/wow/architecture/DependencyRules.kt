@@ -164,7 +164,7 @@ object DependencyRules {
         "policy.QueryPolicy",
         // The stores' query ports and the bounds wow-query composes from the host's settings (review R5.C-2).
         "store.StoreQueries", "store.StoreQueryOptions", "store.SnapshotStoreQueries", "store.EventStoreQueries",
-        "store.QueryIndexReport", "store.QueryStores", "store.QueryStoreSettings", "store.QueryStoreLimits",
+        "store.QueryIndexReport", "store.QueryIndexBuild", "store.QueryStores", "store.QueryStoreSettings", "store.QueryStoreLimits",
         "store.DatasetQueryLimits", "admission.QueryBulkhead", "admission.AdaptiveQueryLimit", "admission.AdaptiveQueryLimits", "admission.AdaptiveLimitOptions",
         "backend.QueryBackend", "backend.QueryBindings", "backend.QueryBackendBinding", "events.UnpinnedEvents",
         "memory.InMemoryQueryStorage", "memory.InMemoryEventQueryStorage",
@@ -182,6 +182,23 @@ object DependencyRules {
         modules = listOf(SPRING_BOOT.dir),
         forbidden = listOf("me.ahoo.wow.query"),
         allowed = HOST_QUERY_TYPES,
+    )
+
+    /**
+     * The host reaches a store's query indexes only through the stores' query ports ([HOST_QUERY_TYPES]:
+     * `SnapshotStoreQueries`, `EventStoreQueries` and what they answer, #8435): it names nothing of a backend's own
+     * query package, so how a backend builds, inspects or drops an index, and how it reads a build's progress, stays in
+     * the backend, and the host holds no branch per backend.
+     */
+    val HOST_MANAGES_INDEXES_THROUGH_PORTS = DependencyRule(
+        name = "wow-spring-boot names nothing of a backend's query package: indexes go through the stores' query ports",
+        modules = listOf(SPRING_BOOT.dir),
+        forbidden = listOf(
+            "me.ahoo.wow.postgres.query",
+            "me.ahoo.wow.mongo.query",
+            "me.ahoo.wow.elasticsearch.query",
+            "me.ahoo.wow.clickhouse.query",
+        ),
     )
 
     /**
@@ -292,6 +309,7 @@ object DependencyRules {
         CLIENT_IGNORES_HTTP,
         HTTP_READS_ADAPT_ONLY,
         HOST_ASSEMBLES_THE_READ_SIDE,
+        HOST_MANAGES_INDEXES_THROUGH_PORTS,
         ENTRIES_READ_THROUGH_FACADE,
         ONLY_OBSERVABILITY_OBSERVES,
         ONLY_HOST_USES_SPRING_BOOT,

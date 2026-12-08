@@ -27,7 +27,7 @@ outline: deep
 | `secondaryStores` | 从不：写入路径之外的每个存储实例（额外的快照存储、查询或搜索存储）按与 `stores` 相同的规则变为 `DOWN`，但它的故障只降级它所服务的读取，不影响节点，所以就绪检查不包含它 | 它在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
 | `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中 |
-| `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，或暂停了某个分区 |
+| `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，或在某个分区停滞：一次尝试已运行 `wow.subscription.stalled-after`（1 分钟）及以上，列在 `stalled` 下，带分区与 `stalledMillis` |
 | `executor` | | 执行器的在途量达到其上限的 `saturation`（90%） |
 | `liveness` | 节点卡住超过 `wow.health.liveness.stall-timeout`（3 分钟）：它的调度器没有运转，后端驱动调用的线程什么也不运行，分区的一次协调没有完成任何一步，或者在每个日志都有响应的情况下在途的命令没有完成。正在启动的节点只在它分区的一次调和这么久没有完成任何一步时失败，也就是一次永不返回的调用（失败的存储调用算一步，它让启动失败），详情为 `stalled: reconcile`、`group` 和 `stalledMillis`。或者节点遇到了[致命错误](#fatal-errors)，或者它的某个循环结束了（[见下文](#a-loop-that-ends)）：此后直到进程结束。只有这一项会让存活探针失败 | |
 
@@ -86,6 +86,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.subscription.progress` | Gauge | 订阅的位置相对于日志头部的比例，0 到 1：重建的进度 |
 | `wow.subscription.parked.aggregates` | Gauge | 订阅停放的聚合数 |
 | `wow.subscription.paused.partitions` | Gauge | 订阅因系统性故障暂停的分区数 |
+| `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |
 | `wow.subscription.throttled.partitions` | Gauge | 订阅因背压限流的分区数 |
 | `wow.subscription.undecodable.messages` | Counter | 这个版本无法解码的主题消息 |
 | `wow.reservation.losses` | Counter | 待定预留过期后被另一个所有者占用、已提交事实丢失的唯一键 |
@@ -120,7 +121,8 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | --- | --- | --- |
 | 某个节点的就绪状态持续几分钟为 down | 某个存储不可用，或者某个节点失去了它的分区 | `/actuator/health/wow` |
 | `wow.subscription.parked.aggregates` 大于 0 | 有聚合在等待修复和运维人员处理 | [ops 服务与控制台](./ops-console) |
-| `wow.subscription.paused.partitions` 长时间大于 0 | 订阅所依赖的存储或服务对它出现系统性故障：不可用、拒绝，或在负载下超时，例如 Sink 的存储跟不上流量。暂停的分区每次只处理一个探测，直到某次处理成功；或者在 1 分钟内没有失败被分类为系统性时，把失败的聚合计入失败并停放（`wow.subscription.systemic.max-inferred-pause`）：超时是可恢复的，只是超时的存储因计数而暂停，过了这 1 分钟就会被停放。只是变慢、写入仍然成功的存储会触发限流（`wow.subscription.throttled.partitions`），而不是暂停 | 订阅的日志，其中写明暂停的原因；存储的健康状态；对照流量看它的错误和延迟；`wow.subscription.backlog`，看落后了多少 |
+| `wow.subscription.paused.partitions` 长时间大于 0 | 订阅所依赖的存储或服务对它出现系统性故障：不可用、拒绝，或在负载下超时，例如 Sink 的存储跟不上流量。暂停的分区每次只处理一个探测，直到某次处理成功；或者在 1 分钟内没有失败被分类为系统性时，把失败的聚合计入失败并停放（`wow.subscription.systemic.max-inferred-pause`）：存储的超时是可恢复的，只是超时的存储因计数而暂停，过了这 1 分钟就会被停放；处理函数的一次尝试超过 `timeout` 则不会暂停分区：它的聚合按自己的预算被停放。只是变慢、写入仍然成功的存储会触发限流（`wow.subscription.throttled.partitions`），而不是暂停 | 订阅的日志，其中写明暂停的原因；存储的健康状态；对照流量看它的错误和延迟；`wow.subscription.backlog`，看落后了多少 |
+| `wow.subscription.stalled` 大于 0 | 处理函数的一次尝试已运行超过 `wow.subscription.stalled-after`（1 分钟；单个订阅的 `wow.subscriptions.[<context>.<name>].stalled-after`，任务的 `wow.schedules.<job>.stalled-after`）：一次不应答的调用，或确实需要更久的工作。分区的检查点在等它，排在它后面的条目达到 `wow.subscription.max-in-flight` 时分区不再取新条目。它的超时（默认 5 分钟）会结束它，重试用尽后停放它的聚合；吞掉中断的处理函数、或没有超时的处理函数不会结束 | 节点日志：停滞时一条 WARN 写明订阅、分区与聚合，恢复时一条；处理函数的下游；确实需要运行更久的处理函数同时调高超时与 stalled-after |
 | `wow.subscription.backlog` 持续增长 | 某个订阅落后了 | 它的落后量、处理函数的延迟、节点的执行器 |
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |

@@ -38,6 +38,8 @@ outline: deep
 
 - **用同一个请求 ID** 再发一次：确实已经提交的命令会被当作重复请求回答，带着它原来的结果。
 - 等待较后的阶段（`HANDLED`、Saga 的那一跳、`SNAPSHOT`）也就是在等待订阅。链上有被停放或落后的订阅时，等待就会超时（[等待结果](../concepts/waits)）。
+
+`wow.command.decide-timeout`（504）是另一种应答：命令的决策运行超过了 `wow.executor.decide-timeout`（2 分钟），或存储停止了它的某条语句，或它发出的查询用完了时间，或它用 `withTimeout` 限定的调用没有按时应答。**什么都没有提交**；节点记一行 WARN，写明命令和原因。找出决策函数在等待的调用；决策本就需要运行更久的聚合类型调高自己的 `wow.aggregates.[<context>.<aggregate>].decide-timeout`（[聚合](../guide/aggregates)）。
 - `wow.command.unknown`（503）表示不知道命令是否已提交：转发给属主的命令没有及时得到回答、命令主题没有确认它，或者存储没有给出追加的结果；用同一个请求 ID 重试是安全的。
 
 ## 命令被拒绝 {#commands-are-refused}
@@ -71,6 +73,10 @@ outline: deep
 ## 订阅对每个聚合都停下了 {#a-subscription-stops-for-every-aggregate}
 
 `wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。探测失败而没有失败被分类为系统性的暂停（例如日志说明因 3 个聚合失败而暂停的），在 1 分钟内没有处理成功时结束（`wow.subscription.systemic.max-inferred-pause`）：失败的聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
+
+## 订阅在某个分区停滞 {#a-subscription-is-stalled-in-a-partition}
+
+`wow.subscription.stalled` 大于 0，订阅的健康状态在 `stalled` 下列出该分区：它的某次尝试已运行 `wow.subscription.stalled-after`（1 分钟）及以上。节点记一条 WARN，写明订阅、分区与聚合，恢复时再记一条。分区的检查点在等这次尝试，排在它后面的条目达到 `wow.subscription.max-in-flight` 时分区不再取新条目。它的超时（默认 5 分钟）会结束它，重试用尽后停放它的聚合；每次尝试各自报告，所以两次尝试之间信号会清除。不会结束的尝试（吞掉中断、或没有超时的处理函数）一直停滞：按日志写明的聚合去找它等待的调用。确实需要运行更久的处理函数或任务同时调高它的 stalled-after 与超时（[失败与重试](../guide/failures)）。
 
 ## 订阅落后 {#a-subscription-falls-behind}
 

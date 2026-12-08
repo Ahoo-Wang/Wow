@@ -5,7 +5,7 @@ description: 'Programmatic API — @ahoo-wang/wow-generator'
 
 # Programmatic API
 
-The package root exports `CodeGenerator`, `DEFAULT_CONFIG_PATH`, the loggers `ConsoleLogger` and `SilentLogger`, `GeneratorError` and `EXIT_CODES`, and the types `GeneratorOptions`, `GenerationResult`, `GeneratorConfiguration`, `ApiClientConfiguration`, `SchemaDocs`, `Logger`, `ConsoleLoggerOptions`, `LogLevel` and `GeneratorErrorKind`. The executable is separately exposed as the `wow-generator` binary. Do not import internal analyze, the emitters, OutputStore, setupCLI or parser helpers from undocumented subpaths. Both ESM `import` and CommonJS `require` work.
+The package root exports `CodeGenerator`, `DEFAULT_CONFIG_PATH`, the loggers `ConsoleLogger` and `SilentLogger`, `GeneratorError` and `EXIT_CODES`, and the types `GeneratorOptions`, `GenerationResult`, `GeneratorConfiguration`, `ApiClientConfiguration`, `SchemaDocs`, `Logger`, `ConsoleLoggerOptions`, `LogLevel` and `GeneratorErrorKind`. The executable is separately exposed as the `wow-generator` binary. Do not import internal analyze, the emitters, OutputStore, setupCLI or parser helpers from undocumented subpaths. The package ships ES modules only; CommonJS code on Node.js 22.12+ can still load it through `require()`.
 
 ## CodeGenerator
 

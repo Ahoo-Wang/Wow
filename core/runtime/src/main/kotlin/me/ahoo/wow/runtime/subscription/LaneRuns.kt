@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.observation.Observation
 import kotlin.coroutines.CoroutineContext

@@ -72,6 +72,38 @@ class OpenApiOptionsTest {
     }
 
     @Test
+    fun `of should build options equal to the internal constructor, with defaults and all fields`() {
+        OpenApiOptions.of().assert().isEqualTo(OpenApiOptions())
+        val schemes = mapOf("bearer" to OpenApiSecurityScheme.bearer("JWT"))
+        val built = OpenApiOptions.of(
+            title = "Shop",
+            servers = listOf("https://api.example.com"),
+            datasets = false,
+            manifestEndpoint = false,
+            openApiEndpoint = false,
+            errorStatuses = mapOf("wow.aggregate.not-found" to 410),
+            securitySchemes = schemes,
+            requestFacts = setOf("X-Region"),
+            requestIdHeaders = listOf("CoSec-Request-Id"),
+            filterCodes = listOf("wow.request.rate-limited"),
+        )
+        built.assert().isEqualTo(
+            OpenApiOptions(
+                title = "Shop",
+                servers = listOf("https://api.example.com"),
+                datasets = false,
+                manifestEndpoint = false,
+                openApiEndpoint = false,
+                errorStatuses = mapOf("wow.aggregate.not-found" to 410),
+                securitySchemes = schemes,
+                requestFacts = setOf("X-Region"),
+                requestIdHeaders = listOf("CoSec-Request-Id"),
+                filterCodes = listOf("wow.request.rate-limited"),
+            ),
+        )
+    }
+
+    @Test
     fun `a security scheme equals another of the same fields, and prints them`() {
         valueSemantics(
             OpenApiSecurityScheme.bearer("JWT"),

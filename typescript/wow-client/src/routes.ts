@@ -23,9 +23,11 @@
 import type { TextNumbers } from './exactJson.js';
 import {
   type Call,
+  newRequestId,
   pathSegment,
   type RequestOptions,
   send,
+  withRequestId,
   WowHeaders,
   type WowClientOptions,
 } from './http.js';
@@ -41,7 +43,16 @@ export interface ServiceRouteCall {
   >;
   /** The body, for a route that takes one. */
   readonly body?: unknown;
-  /** The request's id (`Wow-Request-Id`); the service makes one without it. */
+}
+
+/** What a call of a service route may carry beside its parameters. */
+export interface ServiceRouteOptions extends RequestOptions {
+  /**
+   * The request id (`Wow-Request-Id`): a retry with the same one passes the
+   * same id to the route handler (`RouteCall.requestId`). When absent, the
+   * client generates one (`newRequestId`), which a failure carries
+   * (`requestIdOf`).
+   */
   readonly requestId?: string;
 }
 
@@ -73,8 +84,10 @@ const VARIABLE = /\{([A-Za-z][A-Za-z0-9]*)}/g;
 /**
  * Calls a service's routes by the names its Manifest gives them. The answer
  * is the route's JSON, `undefined` for one that answers `204 No Content`; a
- * refusal rejects with the {@link WowProblemError} of its code, a parameter
- * that does not read with `wow.route.malformed`.
+ * refusal rejects with the `WowProblemError` of its code, a parameter
+ * that does not read with `wow.route.malformed`. Every call carries a request
+ * id (`Wow-Request-Id`), the options' or a generated one, and whatever it
+ * rejects with carries that id (`requestIdOf`).
  */
 export class ServiceRoutes {
   private readonly manifest: ManifestSource;
@@ -98,7 +111,8 @@ export class ServiceRoutes {
    * @param context - The bounded context whose route it is
    * @param name - The route's name in the Manifest
    * @param call - Its path variables, query parameters and body
-   * @param options - The scope or space to act in, headers and cancellation
+   * @param options - The request id, scope or space to act in, headers and
+   *   cancellation
    * @throws TypeError when the Manifest lists no such route, or a path
    *   variable is missing
    */
@@ -106,48 +120,51 @@ export class ServiceRoutes {
     context: string,
     name: string,
     call: ServiceRouteCall = {},
-    options: RequestOptions = {},
+    options: ServiceRouteOptions = {},
   ): Promise<T | undefined> {
-    const route = (await this.manifest.read(options.signal)).contexts
-      .find(item => item.name === context)
-      ?.routes?.find(item => item.name === name)?.route;
-    if (route === undefined) {
-      throw new TypeError(
-        `The Manifest lists no service route ${name} of ${context}.`,
-      );
-    }
-    const path = route.path.replace(VARIABLE, (_, variable: string) => {
-      const value = call.path?.[variable];
-      if (value === undefined) {
+    const requestId = options.requestId ?? newRequestId();
+    return withRequestId(requestId, async () => {
+      const route = (await this.manifest.read(options.signal)).contexts
+        .find(item => item.name === context)
+        ?.routes?.find(item => item.name === name)?.route;
+      if (route === undefined) {
         throw new TypeError(
-          `The service route ${context}.${name} needs its path variable ${variable}.`,
+          `The Manifest lists no service route ${name} of ${context}.`,
         );
       }
-      return pathSegment(
-        String(value),
-        `The path variable ${variable} of ${context}.${name}`,
-      );
+      const path = route.path.replace(VARIABLE, (_, variable: string) => {
+        const value = call.path?.[variable];
+        if (value === undefined) {
+          throw new TypeError(
+            `The service route ${context}.${name} needs its path variable ${variable}.`,
+          );
+        }
+        return pathSegment(
+          String(value),
+          `The path variable ${variable} of ${context}.${name}`,
+        );
+      });
+      const query = call.query
+        ? Object.fromEntries(
+            Object.entries(call.query).map(([key, value]) => [
+              key,
+              value === undefined ? undefined : String(value),
+            ]),
+          )
+        : undefined;
+      const numbers = this.numbers[`${context}.${name}`];
+      const answer = await send(this.options, {
+        method: route.method as Call['method'],
+        path,
+        ...(query === undefined ? {} : { query }),
+        ...(call.body === undefined ? {} : { body: call.body }),
+        headers: { [WowHeaders.REQUEST_ID]: requestId },
+        numbers: { body: numbers?.request, answer: numbers?.response },
+        options,
+      });
+      return answer.response.status === 204
+        ? undefined
+        : await answer.json<T>();
     });
-    const query = call.query
-      ? Object.fromEntries(
-          Object.entries(call.query).map(([key, value]) => [
-            key,
-            value === undefined ? undefined : String(value),
-          ]),
-        )
-      : undefined;
-    const numbers = this.numbers[`${context}.${name}`];
-    const answer = await send(this.options, {
-      method: route.method as Call['method'],
-      path,
-      ...(query === undefined ? {} : { query }),
-      ...(call.body === undefined ? {} : { body: call.body }),
-      ...(call.requestId === undefined
-        ? {}
-        : { headers: { [WowHeaders.REQUEST_ID]: call.requestId } }),
-      numbers: { body: numbers?.request, answer: numbers?.response },
-      options,
-    });
-    return answer.response.status === 204 ? undefined : answer.json<T>();
   }
 }

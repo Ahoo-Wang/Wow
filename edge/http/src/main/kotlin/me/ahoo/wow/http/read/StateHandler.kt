@@ -81,10 +81,12 @@ import java.time.format.DateTimeParseException
  *   Of an aggregate whose id is its owner's, `GET /{context}/{aggregate}/state` (and `…/state/trace`) reads the
  *   caller's own, its id the owner of the scope it reads in; a caller with no owner names the id (400
  *   `wow.query.malformed` without; 401 `wow.auth.unauthenticated` for an unauthenticated caller).
- * - `GET /{context}/{aggregate}/{id}/state/trace?from=&to=&limit=` ([trace]): `{"ref", "commits"}`, the commits from
- *   version `from` (default 1) up to `to` (default the last), at most `limit` of them (default [DEFAULT_TRACE_LIMIT],
- *   at most [MAX_TRACE_LIMIT]: replaying is not free), each with its events and the state after it. The
- *   next page starts after the last commit's version.
+ * - `GET /{context}/{aggregate}/{id}/state/trace?from=&to=&limit=` ([trace]): `{"ref", "commits", "next"}`, the commits
+ *   from version `from` (default 1) up to `to` (default the last), at most `limit` of them (default
+ *   [DEFAULT_TRACE_LIMIT], at most [MAX_TRACE_LIMIT]: replaying is not free), each with its events and the state after
+ *   it, and `next`, the next page's `from` version or null at the end of the trace (the head, or `to` when earlier).
+ *   For a visible aggregate, a `from` past its head answers 200 with `commits: []` and `next: null`, rather than the
+ *   404 `wow.aggregate.not-found` of a missing or hidden aggregate.
  *
  * A read that replays the log (a state at a version or a time, a trace, the latest state before the first snapshot or
  * with snapshots off, the catch-up of a minimum version or of a history read) runs under the replay gate of [reads],
@@ -99,8 +101,10 @@ import java.time.format.DateTimeParseException
  * parameter of the read, #7661).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
- * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which opens no
- * aggregate of its tenant in another tenant than the caller's (403 `wow.auth.forbidden` for another, #8454), unless
+ * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which in another
+ * tenant than the caller's opens only an aggregate its owner restricts for the caller: none of an aggregate of its
+ * tenant, and a governed one only when its policy requires that owner (403 `wow.auth.forbidden` for another, #8454,
+ * #8499; a node without the query engine reads no policy, and holds its state reads to the default rule), unless
  * the aggregate type's tenant is fixed: then it is that tenant, and a `Wow-Scope` that names another
  * is 400 `wow.query.malformed`, as on the query routes. Whatever the caller may not see is 404 `wow.aggregate.not-found`, as a missing state is:
  * a state outside the caller's scope (an owner or a space it names and the state does not have; the
@@ -182,23 +186,21 @@ internal class StateHandler(
     suspend fun trace(request: ServerRequest, type: AggregateType): ServerResponse {
         val reader = reader(request, type, TRACE_PARAMETERS)
         val ref = reader.ref
-        val masked = answering(type) {
-            facade.observed(type, StateRead.TRACE, reader.caller, rows = { it.size.toLong() }) {
+        val (masked, next) = answering(type) {
+            facade.observed(type, StateRead.TRACE, reader.caller, rows = { it.first.size.toLong() }) {
                 val observed = this
                 val from = request.number(WowPaths.FROM, min = 1) ?: 1
                 val to = request.number(WowPaths.TO, min = from) ?: Int.MAX_VALUE
                 val limit = request.number(WowPaths.LIMIT, min = 1, max = MAX_TRACE_LIMIT) ?: DEFAULT_TRACE_LIMIT
-                val (head, commits) = replaying(WowPaths.FROM) {
+                val (head, last, commits) = replaying(WowPaths.FROM) {
                     // The caller is checked on the aggregate at its log's head before its log is replayed: the history
                     // is read as the aggregate is now, and no further than that head.
                     val (head, _) = reader.current()
                     val last = minOf(to, head.version)
-                    head to if (from > last) emptyList() else reads.trace(ref, from, last, limit)
+                    val commits = if (from > last) emptyList() else reads.trace(ref, from, last, limit)
+                    Triple(head, last, commits)
                 }
-                if (commits.isEmpty()) {
-                    throw StateNotFoundException(ref, Reason.MISSING, "No commit of $ref from version $from.")
-                }
-                commits.map { commit ->
+                val masked = commits.map { commit ->
                     commit.copy(
                         state = facade.history(reader.caller, commit.committed(ref, head)),
                         events = commit.events.map {
@@ -206,10 +208,12 @@ internal class StateHandler(
                         }
                     )
                 }
+                val next = commits.lastOrNull()?.version?.takeIf { it < last }?.let { it + 1 }
+                masked to next
             }
         }
         return ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
-            .bodyValueAndAwait(HttpJson.write(mapOf("ref" to ref, "commits" to masked)))
+            .bodyValueAndAwait(HttpJson.write(mapOf("ref" to ref, "commits" to masked, "next" to next)))
     }
 
     /**

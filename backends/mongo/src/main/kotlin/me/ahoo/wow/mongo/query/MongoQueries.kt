@@ -68,14 +68,29 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
         logOf(type)?.createCollection(type.name)
     }
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        manage(type, plan, create = true)
+
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        manage(type, plan, create = false)
+
+    // No index of a log collection is managed under a name of its own yet (#8435): none is unplanned, none dropped.
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
+
+    private fun manage(type: AggregateType, plan: QueryIndexPlan, create: Boolean): QueryIndexReport {
+        if (!indexDdl.checks) return QueryIndexReport.NONE
         // The database as the stores write it, primary and majority, without a call's bound: a build over a large log
         // collection outlasts any, and is waited for as long as it takes, as the snapshot queries' are.
         val database = MongoDatabases.of(store.client, store.database, store.operationTimeout)
             .withTimeout(0, TimeUnit.MILLISECONDS)
         val indexes = MongoQueryIndexes.planLog(type.context, type.name, plan)
-        val report = MongoQueryIndexes.manage(database, indexDdl, indexes) { logOf(type)?.createCollection(type.name) }
-        return QueryIndexReport(report.created, report.missing, report.invalid)
+        return MongoQueryIndexes.manage(
+            database,
+            indexDdl,
+            indexes,
+            create
+        ) { logOf(type)?.createCollection(type.name) }
+            .toPort()
     }
 
     private fun logOf(type: AggregateType): MongoEventLog? = store.openedLog(type.context) as? MongoEventLog
@@ -105,7 +120,16 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
     override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
         // The scope indexes come first, then the declared ones; auto makes sure of the collection.
         val indexes = MongoQueryIndexes.plan(type.context, type.name, plan)
-        val report = storage(type.context).manageIndexes(indexes)
-        return QueryIndexReport(report.created, report.missing, report.invalid)
+        if (!queryOptions.indexDdl.checks) return QueryIndexReport.NONE
+        return storage(type.context).manageIndexes(indexes).toPort()
     }
+
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        val indexes = MongoQueryIndexes.plan(type.context, type.name, plan)
+        if (!queryOptions.indexDdl.checks) return QueryIndexReport.NONE
+        return storage(type.context).inspectIndexes(indexes).toPort()
+    }
+
+    // No index of a snapshot collection is managed under a name of its own yet (#8435): none is unplanned, none dropped.
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
 }

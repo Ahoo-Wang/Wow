@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -124,8 +125,13 @@ class RetiredEventsTest {
     @Test
     fun `the test DSL gives a history holding retired events`() = aggregateSpec(model) {
         given(CartCreated("ahoo"))
-        givenRecords(added("apple", 1), removed())
-        givenRecords(removed())
+        val addedRecord = added("apple", 1)
+        val removedRecord = removed()
+        givenRecords(
+            PublishedEvent.of(addedRecord.name, addedRecord.revision, addedRecord.body),
+            PublishedEvent.of(removedRecord.name, removedRecord.revision, removedRecord.body),
+        )
+        givenRecords(PublishedEvent.of(removedRecord.name, removedRecord.revision, removedRecord.body))
         whenCommand(AddItem("apple", 2), expectedVersion = 3) {
             expectEvents(ItemAdded("apple", 2))
             expectState { items.assert().isEqualTo(mapOf("apple" to 3)) }

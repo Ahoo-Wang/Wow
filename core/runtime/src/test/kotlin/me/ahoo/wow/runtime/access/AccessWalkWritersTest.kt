@@ -294,6 +294,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 options,
                 observer = observer,
                 progressOf = { progress },
+                time = walkTime,
             )
             withCapturedLogs { events ->
                 runBlocking {
@@ -341,6 +342,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
                 InMemoryLeaseStore(),
                 options,
                 progressOf = { progress },
+                time = walkTime,
             )
             // Register a named target twice (deduplicated) and an unnamed target (ignored by barrier).
             walking.target(type, NoOpStamps, "wow.events.search.document")
@@ -504,6 +506,7 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             InMemoryLeaseStore(),
             options,
             progressOf = progressByType::get,
+            time = walkTime,
         )
         // Document waits on wow.access; memo is ready and completes in the same maintain() run.
         walking.maintain().assert().isFalse()

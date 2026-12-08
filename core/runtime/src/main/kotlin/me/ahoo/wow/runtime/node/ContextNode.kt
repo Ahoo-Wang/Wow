@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -133,6 +134,8 @@ class ContextNode internal constructor(
      * holds one outside the platform tenant, as its edge refuses that caller (#7786).
      */
     platformRoles: PlatformRoles,
+    /** The access policies the node's kernel holds each command to: its intake admits a relayed request by them. */
+    policies: WritePolicies,
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one
@@ -146,7 +149,7 @@ class ContextNode internal constructor(
      * its id by [creations].
      */
     internal val admission: ServiceCommandAdmission =
-        ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles)
+        ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles, policies)
 
     /**
      * Reads the state after a commit as the state consumer [reader] of [views] ([SharedStateReader]), from the

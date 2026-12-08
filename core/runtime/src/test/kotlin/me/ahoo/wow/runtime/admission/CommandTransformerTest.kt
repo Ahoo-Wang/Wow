@@ -33,6 +33,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
@@ -157,6 +158,7 @@ class CommandTransformerTest {
         },
         transformers = transformers,
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private fun request(command: String, body: String, aggregateId: String? = null, requestId: String? = null) =

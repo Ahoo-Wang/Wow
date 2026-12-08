@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.api.access
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+
 /**
  * A reference to an access attribute of the aggregate whose state is [S]: a [Single] value or [Multiple] ones of
  * [type], under its published [name]. The state declares its attributes with `@Access`, and the compiler generates a
@@ -60,6 +62,7 @@ sealed class AccessAttribute<in S : Any, V : Any>(val name: String, val type: Cl
         val SPACE: Single<Any, String> = Single("space", String::class.java)
 
         /** The names of the built-in attributes, which no declared attribute takes. */
+        @InternalWowApi
         @JvmField
         val BUILT_IN: Set<String> = setOf(OWNER.name, SPACE.name)
 
@@ -71,6 +74,7 @@ sealed class AccessAttribute<in S : Any, V : Any>(val name: String, val type: Cl
         )
 
         /** Whether an attribute's values may be of [type]: `String`, `Integer`, `Long`, `Boolean` or an enum class. */
+        @InternalWowApi
         @JvmStatic
         fun isValueType(type: Class<*>): Boolean = type in VALUE_TYPES || type.isEnum
 

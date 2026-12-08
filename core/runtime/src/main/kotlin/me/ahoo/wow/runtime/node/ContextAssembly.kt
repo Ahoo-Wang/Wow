@@ -243,6 +243,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         inFlight,
         clock = clock,
         fatals = fatals,
+        decideTimeout = options.executor::decideTimeoutOf,
     )
 
     /** The context's snapshot maintenance in its lease [group], when it keeps snapshots, parking with [skips]. */
@@ -567,6 +568,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 admission.tenants,
                 admission.authorizer ?: CommandAuthorizer.ALLOW_ALL,
                 admission.platformRoles,
+                admission.policies,
             ).also {
                 firing.firer = ContextTimerFirer(models, coordinator, it.admission, sender, observer)
                 jobs?.forward = { model, command -> coordinator.forward(model, command, null) }

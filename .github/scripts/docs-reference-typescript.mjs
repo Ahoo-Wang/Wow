@@ -10,17 +10,20 @@ import { join } from 'node:path';
 // The experimental declarations of the published TypeScript packages, read
 // from their sources as docs-reference-kotlin.mjs reads the Kotlin ones
 // (D486 ②): a declaration whose TSDoc carries `@experimental`. Kotlin marks
-// the dataset queries, the aggregation queries and their expressions
-// `@ExperimentalWowApi`; the TypeScript declarations of the same name carry
-// `@experimental`, which `unmarkedCounterparts` holds. The compatibility page
-// lists them between `<!-- experimental:begin -->` and
-// `<!-- experimental:end -->`.
+// the dataset queries, the aggregation queries and their expressions, and the
+// query schema types `@ExperimentalWowApi`; the TypeScript declarations of the
+// same name carry `@experimental` (`unmarkedCounterparts`), and any exported
+// declaration or member that depends on an imported `@experimental` symbol
+// from another package carries `@experimental` too
+// (`unmarkedExperimentalDependencies`). The compatibility page lists them
+// between `<!-- experimental:begin -->` and `<!-- experimental:end -->`.
 
 /** The packages whose sources are read, each with its source directory and API reports. */
 export const TYPESCRIPT_PACKAGES = [
   { name: '@ahoo-wang/wow-client', dir: 'typescript/wow-client' },
   { name: '@ahoo-wang/wow-react', dir: 'typescript/wow-react' },
   { name: '@ahoo-wang/wow-view-store', dir: 'typescript/wow-view-store' },
+  { name: '@ahoo-wang/wow-view-engine', dir: 'typescript/wow-view-engine' },
 ];
 
 /**
@@ -30,8 +33,8 @@ export const TYPESCRIPT_PACKAGES = [
  */
 export const BUILDER_OWNERS = { expressionFilters: 'filter' };
 
-/** The Kotlin modules whose experimental declarations the TypeScript packages mirror: the query language and the read API. */
-export const MIRRORED_MODULES = ['wow-api', 'wow-query-api'];
+/** The Kotlin modules whose experimental declarations the TypeScript packages mirror: the query language, schema and read API. */
+export const MIRRORED_MODULES = ['wow-api', 'wow-query-api', 'wow-query'];
 
 export const BEGIN = '<!-- experimental:begin -->';
 export const END = '<!-- experimental:end -->';
@@ -133,6 +136,22 @@ const reportedNames = report =>
     ].map(match => match[1]),
   );
 
+const packageApiReports = (root, read, pkg, dir) =>
+  readdirSync(join(root, dir, 'test/api'))
+    .filter(file => file.endsWith('.api.md'))
+    .sort((a, b) =>
+      a === 'root.api.md' ? -1 : b === 'root.api.md' ? 1 : a.localeCompare(b),
+    )
+    .map(file => {
+      const report = file.slice(0, -'.api.md'.length);
+      const text = read(`${dir}/test/api/${file}`);
+      return {
+        entry: report === 'root' ? pkg : `${pkg}/${report}`,
+        text,
+        names: reportedNames(text),
+      };
+    });
+
 /**
  * The declarations of each package in `packages`, `{ name, kind, marked,
  * entry }`, with the entry that exports each (`@ahoo-wang/wow-client/dsl`),
@@ -146,18 +165,7 @@ export function typescriptPackageDeclarations(
   packages = TYPESCRIPT_PACKAGES,
 ) {
   return packages.flatMap(({ name: pkg, dir }) => {
-    const reports = readdirSync(join(root, dir, 'test/api'))
-      .filter(file => file.endsWith('.api.md'))
-      .sort((a, b) =>
-        a === 'root.api.md' ? -1 : b === 'root.api.md' ? 1 : a.localeCompare(b),
-      )
-      .map(file => {
-        const report = file.slice(0, -'.api.md'.length);
-        return {
-          entry: report === 'root' ? pkg : `${pkg}/${report}`,
-          names: reportedNames(read(`${dir}/test/api/${file}`)),
-        };
-      });
+    const reports = packageApiReports(root, read, pkg, dir);
     const declarations = new Map();
     for (const file of sourceFiles(root, `${dir}/src`))
       for (const declaration of typescriptDeclarations(read(file))) {
@@ -200,6 +208,185 @@ export function unmarkedCounterparts(kotlin, declarations) {
   return declarations.filter(
     ({ name, marked }) => !marked && experimental.has(name),
   );
+}
+
+const REPORT_CODE = /```ts\n([\s\S]*?)\n```/;
+const REPORT_IMPORT =
+  /^import\s+(?:type\s+)?\{([\s\S]*?)\}\s+from\s+'([^']+)';/gm;
+const REPORT_MEMBER =
+  /^ {4}(?:(?:public|static|readonly|async|abstract|declare|get|set)\s+)*([A-Za-z_$][\w$]*)\??\s*([<(:])/;
+const REPORT_NON_EXPORT =
+  /^(?:declare\s+)?(?:abstract\s+)?(?:interface|type|const|let|function|class|enum|namespace)\s/;
+
+const stripNonReferences = text =>
+  text
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/"(?:\\.|[^"\\])*"/g, ' ')
+    .replace(/'(?:\\.|[^'\\])*'/g, ' ')
+    .replace(
+      /(^|[{;,([])(\s*)(?:(?:readonly|public|static|abstract|declare)\s+|\.\.\.)*[A-Za-z_$][\w$]*\??:/gm,
+      '$1$2:',
+    );
+
+function referencedExperimental(text, importedExperimental) {
+  const clean = stripNonReferences(text);
+  const refs = [];
+  for (const [local, source] of importedExperimental) {
+    const pattern = new RegExp(`(?<![.\\w$])${local}(?![\\w$])`);
+    if (pattern.test(clean)) refs.push(source);
+  }
+  return refs.sort();
+}
+
+function recordDependent(found, name, entry, references) {
+  if (references.length === 0) return;
+  const known = found.get(name);
+  if (known) {
+    for (const ref of references) known.references.add(ref);
+  } else {
+    found.set(name, { name, entry, references: new Set(references) });
+  }
+}
+
+/**
+ * Unmarked exported declarations (or members of exported interfaces/classes)
+ * in one API `report` for `entry` whose signature references an `@experimental`
+ * declaration imported from another entry in `markedByEntry`.
+ */
+export function unmarkedReportDependencies(report, entry, markedByEntry) {
+  const match = REPORT_CODE.exec(report);
+  if (!match) return [];
+  const code = match[1];
+  const importedExperimental = new Map();
+  for (const imp of code.matchAll(REPORT_IMPORT)) {
+    const target = markedByEntry.get(imp[2]);
+    if (!target) continue;
+    for (const part of imp[1].split(',')) {
+      const cleaned = part.trim().replace(/^type\s+/, '');
+      if (!cleaned) continue;
+      const alias = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(
+        cleaned,
+      );
+      const imported = alias ? alias[1] : cleaned;
+      const local = alias ? alias[2] : cleaned;
+      if (target.has(imported))
+        importedExperimental.set(local, `${imp[2]} ${imported}`);
+    }
+  }
+  if (importedExperimental.size === 0) return [];
+  const localMarked = markedByEntry.get(entry) ?? new Set();
+  const lines = code.split('\n');
+  const found = new Map();
+  for (let i = 0; i < lines.length; i++) {
+    const top = TOP_LEVEL.exec(lines[i]);
+    if (!top) continue;
+    const [, kind, name] = top;
+    const block = [lines[i]];
+    let j = i + 1;
+    while (j < lines.length) {
+      const line = lines[j];
+      if (
+        line === '' ||
+        /^\/\/\s*@public/.test(line) ||
+        /^export\s/.test(line) ||
+        REPORT_NON_EXPORT.test(line)
+      )
+        break;
+      block.push(line);
+      if (line === '}') {
+        j++;
+        break;
+      }
+      j++;
+    }
+    i = j - 1;
+    if (localMarked.has(name)) continue;
+    if ((kind === 'interface' || kind === 'class') && block[0].includes('{')) {
+      const header = block[0].slice(0, block[0].indexOf('{'));
+      recordDependent(
+        found,
+        name,
+        entry,
+        referencedExperimental(header, importedExperimental),
+      );
+      for (let k = 1; k < block.length; k++) {
+        const member = REPORT_MEMBER.exec(block[k]);
+        if (!member) continue;
+        const memberName = member[1];
+        const memberLines = [block[k]];
+        let p = k + 1;
+        while (
+          p < block.length &&
+          block[p] !== '}' &&
+          !/^ {4}(?:\/\/|[A-Za-z_$])/.test(block[p])
+        ) {
+          memberLines.push(block[p]);
+          p++;
+        }
+        k = p - 1;
+        const fullName =
+          memberName === 'constructor' ? name : `${name}.${memberName}`;
+        if (localMarked.has(fullName)) continue;
+        const signature = memberLines
+          .join('\n')
+          .slice(memberLines[0].indexOf(memberName) + memberName.length);
+        recordDependent(
+          found,
+          fullName,
+          entry,
+          referencedExperimental(signature, importedExperimental),
+        );
+      }
+    } else {
+      const body = block.join('\n').slice(top[0].length);
+      recordDependent(
+        found,
+        name,
+        entry,
+        referencedExperimental(body, importedExperimental),
+      );
+    }
+  }
+  return [...found.values()]
+    .map(({ name, entry: itemEntry, references }) => ({
+      name,
+      entry: itemEntry,
+      references: [...references].sort(),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Exported declarations (or members of exported interfaces/classes) in
+ * `packages` that are not `@experimental` even though their public API report
+ * references an `@experimental` declaration imported from another entry.
+ */
+export function unmarkedExperimentalDependencies(
+  root,
+  read,
+  declarations,
+  packages = TYPESCRIPT_PACKAGES,
+) {
+  const markedByEntry = new Map();
+  for (const { entry, name, marked } of declarations) {
+    if (!marked) continue;
+    let names = markedByEntry.get(entry);
+    if (!names) {
+      names = new Set();
+      markedByEntry.set(entry, names);
+    }
+    names.add(name);
+  }
+  return packages
+    .flatMap(({ name: pkg, dir }) =>
+      packageApiReports(root, read, pkg, dir).flatMap(({ entry, text }) =>
+        unmarkedReportDependencies(text, entry, markedByEntry),
+      ),
+    )
+    .sort(
+      (a, b) => a.entry.localeCompare(b.entry) || a.name.localeCompare(b.name),
+    );
 }
 
 const WORDS = {

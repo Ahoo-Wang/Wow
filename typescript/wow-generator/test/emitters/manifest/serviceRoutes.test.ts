@@ -48,7 +48,7 @@ describe('the service routes of a context', () => {
     });
     const routes = read('probe/routes.ts');
     expect(routes).toContain(
-      'page(number: 1, options?: RequestOptions): Promise<string>',
+      'page(number: 1, options?: ServiceRouteOptions): Promise<string>',
     );
     expect(routes).not.toMatch(/from '\.\/types\.js'/);
   });

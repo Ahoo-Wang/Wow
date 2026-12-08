@@ -44,19 +44,12 @@ class HttpCommandTargetsTest {
 
     private val alice = Caller.of(tenantId = "t1", scope = Scope("alice"), subject = "alice", crossScope = true)
 
-    private fun client(mode: ClientMode, caller: Caller = alice) = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .apply {
-            when (mode) {
-                is ClientMode.Service -> service(checkNotNull(mode.service))
-                is ClientMode.User -> user(mode.credential)
-            }
-        }
-        .retry(RetryPolicy.of(backoff = 1.milliseconds))
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .build()
-        .commands
-        .of(caller)
+    private fun client(mode: ClientMode, caller: Caller = alice) = WowClient.open(
+        mode,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+    ).commands.of(caller)
 
     private fun request(target: TargetScope) =
         CommandRequest.builder(DeliverItems(emptyList())).aggregateId("x").targetScope(target).build()

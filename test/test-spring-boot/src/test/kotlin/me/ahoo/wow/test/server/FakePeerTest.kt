@@ -74,10 +74,10 @@ data class MoveParcel(val depot: String, val number: String, val day: String) {
 class FakePeerTest {
     private val shipping = fakePeer("shipping")
     private val returns = fakePeer("returns")
-    private val client = WowClient.builder()
-        .endpoints(EndpointResolver.of(emptyMap(), mapOf("shipping" to shipping.url)))
-        .service("shop-service")
-        .build()
+    private val client = WowClient.service(
+        "shop-service",
+        EndpointResolver.of(emptyMap(), mapOf("shipping" to shipping.url)),
+    )
 
     @AfterAll
     fun close() {

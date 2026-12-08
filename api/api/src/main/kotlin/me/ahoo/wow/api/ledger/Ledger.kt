@@ -71,6 +71,7 @@ object Ledger {
     const val RESOLUTION: String = "resolution"
 
     /** The ledger's system commands, by their names. */
+    @InternalWowApi
     @JvmField
     val COMMANDS: Map<String, Class<out LedgerCommand>> = mapOf(
         RETRY_PARKED to RetryParked::class.java,
@@ -82,6 +83,7 @@ object Ledger {
     private val NAMES: Map<Class<*>, String> = COMMANDS.entries.associate { (name, type) -> type to name }
 
     /** The system name of [type], a ledger command, or null when it is none. */
+    @InternalWowApi
     @JvmStatic
     fun nameOf(type: Class<*>): String? = NAMES[type]
 

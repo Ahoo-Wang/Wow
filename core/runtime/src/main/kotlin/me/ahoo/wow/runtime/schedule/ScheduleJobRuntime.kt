@@ -33,18 +33,21 @@ import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
+import me.ahoo.wow.runtime.subscription.checkStalledAfter
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import kotlin.time.Duration
 
 /**
  * The host's settings of a job, `wow.schedules.<job>.*`, the only place a job is configured: its rule ([cron],
  * [timeZone], [misfire]), each part null to keep the annotation's; [enabled] false disables a [JobScope.SYSTEM] or a
  * [JobScope.SHARDED] job's instances as a node acquires their partitions (a [JobScope.TENANT] job's instances are
- * each tenant's to enable or disable); and the in-process [retry] and the [parked] retries of the subscriptions that
- * run it, null to keep the handler's `@Retry` and the global parked retries.
+ * each tenant's to enable or disable); the in-process [retry] and the [parked] retries of the subscriptions that run
+ * it, null to keep the handler's `@Retry` and the global parked retries; and how long one of its runs goes before its
+ * partition is reported stalled ([stalledAfter]), null to keep `wow.subscription.stalled-after`.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -56,7 +59,12 @@ class JobOptions @InternalWowApi constructor(
     val enabled: Boolean = true,
     val retry: HandlerRetry? = null,
     val parked: ParkedRetrySpec? = null,
+    val stalledAfter: Duration? = null,
 ) {
+    init {
+        stalledAfter?.let(::checkStalledAfter)
+    }
+
     /** The parts it overrides, as a rule over the annotation's. */
     val rule: JobRule get() = JobRule(cron, timeZone, misfire)
 
@@ -66,9 +74,10 @@ class JobOptions @InternalWowApi constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "JobOptions(cron=$cron, timeZone=$timeZone, misfire=$misfire, enabled=$enabled, retry=$retry, parked=$parked)"
+        "JobOptions(cron=$cron, timeZone=$timeZone, misfire=$misfire, enabled=$enabled, retry=$retry, parked=$parked, " +
+            "stalledAfter=$stalledAfter)"
 
-    private fun valueFields(): List<Any?> = listOf(cron, timeZone, misfire, enabled, retry, parked)
+    private fun valueFields(): List<Any?> = listOf(cron, timeZone, misfire, enabled, retry, parked, stalledAfter)
 }
 
 /**
@@ -123,7 +132,8 @@ internal object ScheduleJobRuntime {
     }
 
     /**
-     * [subscription] with each job's own settings in [options] (`wow.schedules.<job>.retry.*` and `.parked.*`) as
+     * [subscription] with each job's own settings in [options] (`wow.schedules.<job>.retry.*`, `.parked.*` and
+     * `.stalled-after`) as
      * those of the subscriptions that run it: [declared] are the jobs of each context, by the name of the subscription
      * that runs each. A job is configured under its name alone: its subscription configured under
      * `wow.subscriptions.[<context>.<name>]` fails.
@@ -137,24 +147,28 @@ internal object ScheduleJobRuntime {
         val jobs = declared.flatMap { (context, jobs) ->
             jobs.map { (name, job) -> SubscriptionId(context, name) to job.name }
         }.toMap()
-        val configured = subscription.starts.keys + subscription.retries.keys + subscription.parked.specs.keys
+        val configured = subscription.starts.keys + subscription.retries.keys + subscription.parked.specs.keys +
+            subscription.stalledAfters.keys
         configured.firstOrNull { it in jobs }?.let {
             val job = jobs.getValue(it)
             throw WowConfigurationException(
                 "wow.subscriptions.[$it]",
                 null,
                 "The subscription $it runs the job $job, which is configured under wow.schedules.$job alone.",
-                "Move its settings to wow.schedules.$job.retry.* and wow.schedules.$job.parked.*.",
+                "Move its settings to wow.schedules.$job.retry.*, wow.schedules.$job.parked.* and " +
+                    "wow.schedules.$job.stalled-after.",
             )
         }
         val retries = jobs.mapNotNull { (id, job) -> options[job]?.retry?.let { id to it } }.toMap()
         val specs = jobs.mapNotNull { (id, job) -> options[job]?.parked?.let { id to it } }.toMap()
-        if (retries.isEmpty() && specs.isEmpty()) {
+        val stalls = jobs.mapNotNull { (id, job) -> options[job]?.stalledAfter?.let { id to it } }.toMap()
+        if (retries.isEmpty() && specs.isEmpty() && stalls.isEmpty()) {
             return subscription
         }
         return subscription.copyWith(
             retries = subscription.retries + retries,
             parked = subscription.parked.copyWith(specs = subscription.parked.specs + specs),
+            stalledAfters = subscription.stalledAfters + stalls,
         )
     }
 

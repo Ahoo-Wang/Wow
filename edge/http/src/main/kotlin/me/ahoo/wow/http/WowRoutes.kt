@@ -143,11 +143,11 @@ fun wowRoutes(
     // The public port: its commands carry the default request facts.
     val headers = RequestHeaders(statuses, publicPort = true, clientFacts = options.clientFacts)
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
-    // The read side's scope rules are:query's, over the tenants commands act in and the Manifest's ownerships (a
-    // governed aggregate's for a dataset of its rows), which the reserved targets' rule and the state reads' scope
-    // check both read, as the query engine's do (#8454).
-    val ownerships = QueryOwnership.of(manifest).withDatasets({ queries.datasets[it]?.dataset }, queries.access)
-    val targets = QueryTargets(gateway.tenants, ownerships, queries.crossTenant)
+    // The read side's scope rules are:query's, over the tenants commands act in, the Manifest's ownerships, which the
+    // reserved targets' rule and the state reads' scope check both read, and what a reserved target of another tenant
+    // opens of each type, by its access policy (a dataset's by its rows' aggregate's), as the query engine's do (#8499).
+    val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
+    val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)
     val states = StateHandler(reads, authenticator, headers, statuses, targets, queries, masks)
     val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, options)

@@ -114,8 +114,9 @@ describe('StateClient', () => {
     expect((await states.readOwn({ version: 2 })).notModified).toBe(false);
     expect((await states.findOwn({ minVersion: 3 }))?.state.name).toBe('n');
     await states.get('p1');
-    answer = () => jsonResponse({ ref, commits: [] });
-    await states.traceOwn({ limit: 3 });
+    answer = () => jsonResponse({ ref, commits: [], next: null });
+    const ownTrace = await states.traceOwn({ limit: 3 });
+    expect(ownTrace.next).toBeNull();
     expect(requests.map(r => r.url)).toEqual([
       `${BASE_URL}/eshop-catalog/product/state`,
       `${BASE_URL}/eshop-catalog/product/state?version=2`,
@@ -132,16 +133,56 @@ describe('StateClient', () => {
     });
   });
 
-  it('reads a trace', async () => {
-    const { requests } = stubFetch(() => jsonResponse({ ref, commits: [] }));
-    await new StateClient(PRODUCT, client()).trace('p1', {
-      from: 2,
+  it('reads a trace and pages through next until null', async () => {
+    const pages = [
+      {
+        ref,
+        commits: [
+          {
+            version: 1,
+            commitTime: 1000,
+            commandId: 'c1',
+            requestId: 'r1',
+            commandType: 'eshop-catalog.product.CreateProduct',
+            events: [],
+            scope: {},
+            deleted: false,
+            access: {},
+            state: {},
+          },
+          {
+            version: 2,
+            commitTime: 2000,
+            commandId: 'c2',
+            requestId: 'r2',
+            commandType: 'eshop-catalog.product.RenameProduct',
+            events: [],
+            scope: {},
+            deleted: false,
+            access: {},
+            state: {},
+          },
+        ],
+        next: 3,
+      },
+      { ref, commits: [], next: null },
+    ];
+    let index = 0;
+    const { requests } = stubFetch(() => jsonResponse(pages[index++]!));
+    const states = new StateClient(PRODUCT, client());
+    const first = await states.trace('p1', { from: 1, to: 5, limit: 2 });
+    expect(first.next).toBe(3);
+    const end = await states.trace('p1', {
+      from: first.next ?? undefined,
       to: 5,
-      limit: 3,
+      limit: 2,
     });
-    expect(requests[0].url).toBe(
-      `${BASE_URL}/eshop-catalog/product/p1/state/trace?from=2&to=5&limit=3`,
-    );
+    expect(end.commits).toEqual([]);
+    expect(end.next).toBeNull();
+    expect(requests.map(r => r.url)).toEqual([
+      `${BASE_URL}/eshop-catalog/product/p1/state/trace?from=1&to=5&limit=2`,
+      `${BASE_URL}/eshop-catalog/product/p1/state/trace?from=3&to=5&limit=2`,
+    ]);
   });
   it("types the system events a trace carries beside the aggregate's own", async () => {
     // The shape edge/http's HistoryRoutesTest reads from a trace after
@@ -190,6 +231,7 @@ describe('StateClient', () => {
             },
           ]),
         ],
+        next: null,
       }),
     );
     const trace = await new StateClient<unknown, ProductEvent>(

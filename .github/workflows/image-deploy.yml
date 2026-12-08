@@ -155,11 +155,10 @@ jobs:
           fi
           echo "description=${description}" >> "$GITHUB_OUTPUT"
 
-      # No pnpm store cache: a release's jobs that run unpinned code (npm-check,
-      # or the package and fetcher-floor jobs of the ci.yml run admission
-      # dispatches on the tag) can save an entry into the tag's scope, and a
-      # restore on a tag falls back to main's, which ci.yml's runs on main
-      # write. The console goes into the pushed image, beside the registry
+      # No pnpm store cache: a release's jobs that run unpinned code on the
+      # runner (npm-check, #8532) can save an entry into the tag's scope, and a
+      # restore on a tag falls back to main's, which every ci.yml run on main
+      # writes (its unpinned code runs in a container since #8470). The console goes into the pushed image, beside the registry
       # credentials; its store is filled from the registry, checked against the
       # lockfile's integrity.
       - name: Set up Node.js
@@ -220,14 +219,21 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         # Its default caches the binfmt image in the Actions cache (restored in 10.0.0-rc.1's run) and loads it, as
         # root, when a pull fails: an entry planted in the tag's or main's scope would run beside the credentials.
+        # The image it runs privileged is named by digest, not its default's floating tonistiigi/binfmt:latest (#8474).
         with:
           cache-image: false
+          # renovate: datasource=docker
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         # Its default caches a downloaded buildx binary in the Actions cache; the runner's own is used today.
+        # BuildKit, which builds and pushes with the registries' credentials, is named by digest, not its default's
+        # floating moby/buildkit:buildx-stable-1 (#8474).
         with:
           cache-binary: false
+          # renovate: datasource=docker
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -65,7 +65,6 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `Operator` | interface | Who sent a command: the opaque id of the authenticated subject, its own tenant, and whether it acted in another tenant or scope. | — |
 | `OwnStateClient` | class | Reads the states of an aggregate type whose id is its owner's (`@AggregateRoot(idSource = OWNER)`, the Manifest's `idSource: "owner"`): by id as `StateClient` does, for a caller with no owner, and the caller's own by no id, `GET /{context}/{aggregate}/state` and `…/state/trace`, its id the owner the caller reads as. | — |
 | `OwnerTransferred` | interface | The body of `wow.lifecycle.OwnerTransferred`: the aggregate's new owner. | — |
-| `Ownership` | type | How an aggregate belongs to its callers. | — |
 | `Positioned` | interface | One row of a streamed list, with its position. | — |
 | `Problem` | interface | An RFC 9457 problem as a Wow service writes it: `type` is `urn:wow:error:<code>`, or `about:blank` for an error that is only HTTP's (a missing route, 406, 415). | — |
 | `PublishedManifest` | interface | A stream a context publishes of an aggregate's events, and its topic. | — |
@@ -99,7 +98,7 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `StateManifest` | interface | An aggregate's state: its schema and the fingerprint of its shape. | — |
 | `StateReadOptions` | type | Which state a read asks for, one way at most: the latest; the committed state at a `version`; the committed state as of a time, `at`; or the latest at `minVersion` or later. | — |
 | `StateReadResult` | type | A state read: the snapshot and its entity tag, or `notModified` when the state held is current, with its tag and the version the tag names. | — |
-| `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate and its commits in version order. | — |
+| `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate, its commits in version order, and the next page's `from` version. | — |
 | `StateTraceOptions` | interface | Which commits a trace reads. | — |
 | `StreamAccess` | type | The `access` of an event stream: the aggregate's current owner and space beside its declared access attributes `A`. | — |
 | `StreamOptions` | interface | How a list is streamed: the request's options, and how it resumes. | — |
@@ -131,7 +130,7 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
-| `requestIdOf` | function | The request id (`Wow-Request-Id`) a command that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the command can be retried with the same id and the service answers a commit that did happen as a duplicate. | — |
+| `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
 | `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or a gateway's 502 or 504: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
 | `stringifyJson` | function | `value` written as `JSON.stringify` writes it, but each string `marks` marks goes on the wire as the JSON number it spells, unquoted: `{"price": "19.99"}` marked `{price: true}` is `{"price":19.99}`. | — |
 | `textNumbersBy` | function | The marks of an object chosen by the string value of its member `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body: { price: true } } })` reads an event by its name. | — |

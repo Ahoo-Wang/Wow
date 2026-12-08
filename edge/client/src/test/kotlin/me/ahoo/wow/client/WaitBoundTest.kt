@@ -206,12 +206,12 @@ class WaitBoundTest {
     @Test
     fun `a client's command to a peer that never answers ends at its wait and the grace`() {
         peer.reply(Reply.HELD)
-        val client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service("reader-service")
-            .contracts(contracts)
-            .retry(RetryPolicy.of(maxAttempts = 1, backoff = 1.milliseconds))
-            .build()
+        val client = WowClient.openService(
+            "reader-service",
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(retry = RetryPolicy.of(maxAttempts = 1, backoff = 1.milliseconds)),
+            contracts = contracts,
+        )
         val request = CommandRequest.builder(ref, HttpCommandClientTest.DeliverItems(emptyList()))
             .timeout(300.milliseconds)
             .build()
@@ -231,12 +231,12 @@ class WaitBoundTest {
         peer.reply(
             Reply(200, mapOf("Content-Type" to "application/json"), chunks = listOf("{"), holdAfterChunks = true),
         )
-        val client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service("reader-service")
-            .contracts(contracts)
-            .retry(RetryPolicy.of(maxAttempts = 1, backoff = 1.milliseconds))
-            .build()
+        val client = WowClient.openService(
+            "reader-service",
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(retry = RetryPolicy.of(maxAttempts = 1, backoff = 1.milliseconds)),
+            contracts = contracts,
+        )
         val request = CommandRequest.builder(ref, HttpCommandClientTest.DeliverItems(emptyList()))
             .timeout(300.milliseconds)
             .build()

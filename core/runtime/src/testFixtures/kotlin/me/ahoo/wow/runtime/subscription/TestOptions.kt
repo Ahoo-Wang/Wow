@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import me.ahoo.wow.kernel.AttemptWatch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds

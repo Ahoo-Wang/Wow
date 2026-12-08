@@ -21,6 +21,10 @@ import {
   peerFetchers,
 } from './fetcher-floor.mjs';
 import { ROOT, readProjectVersion } from './project-version.mjs';
+import {
+  moduleFormatProblems,
+  singleCopyProbe,
+} from './package-module-format.mjs';
 import { tarballUrl, waitForRegistry, waitForFiles } from './registry-wait.mjs';
 import {
   HELD_BACK,
@@ -51,7 +55,8 @@ import {
 // with no lockfile, and runs their install scripts as a user's install does.
 // The release workflow runs them apart: static in npm-pack, consumer in
 // npm-check, a job with no secret whose copy of the tarballs nothing later
-// reads. Without `--only` both run (ci.yml's package jobs).
+// reads; ci.yml's package job too, its consumer half in run-unpinned.sh's
+// container (#8470). Without `--only` both run.
 //
 // `--registry` is the release workflow's smoke test after npm-deploy. It needs
 // no build and no workspace install: it waits, a bounded number of times,
@@ -67,10 +72,11 @@ import {
 // 3. A fresh npm project installs the tarballs, or with --registry the
 //    published versions (npm adds the peers: the newest fetcher in range, or
 //    with --fetcher-floor the floor of the `peers` catalog), then:
-//    - ES module import of every entry point, and CommonJS require of those
-//      CommonJS users are promised; wow-react is ESM only and is required
-//      through Node's require(esm); the view engine and the view store are
-//      ESM only and are imported;
+//    - ES module import and CommonJS require (through Node's require(esm))
+//      of every entry point of every published package, plus a single-copy
+//      check in one process confirming require and import share one module
+//      instance (including WowViewStore's instanceof WowProblemError and
+//      requestIdOf);
 //    - each of the view engine's style sheets resolves through its exports to
 //      a non-empty file, as a host's `@import` or bundler reaches it;
 //    - the `wow-generator` bin prints the version, and
@@ -85,35 +91,24 @@ import {
 //      `any` fail the check too.
 
 /**
- * Runtime entry points, a value each must export, and whether CommonJS users
- * are promised it (the view engine and the view store are ESM only).
+ * Runtime entry points and a value each must export. Every published package
+ * is ESM-only and is checked under both ES module import and CommonJS require
+ * (via Node >=22.12.0 require(esm)).
  */
 export const ENTRIES = [
-  ['@ahoo-wang/wow-client', 'CommandClient', { require: true }],
-  ['@ahoo-wang/wow-client/dsl', 'filter', { require: true }],
-  ['@ahoo-wang/wow-client/testing', 'developmentCaller', { require: true }],
-  ['@ahoo-wang/wow-client/routes', 'ServiceRoutes', { require: true }],
-  ['@ahoo-wang/wow-react', 'usePagedQuery', { require: true }],
-  ['@ahoo-wang/wow-generator', 'CodeGenerator', { require: true }],
-  ['@ahoo-wang/wow-view-engine', 'ViewEngine', { require: false }],
-  [
-    '@ahoo-wang/wow-view-engine/react',
-    'browserRuntimeEnvironment',
-    { require: false },
-  ],
-  ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart', { require: false }],
-  [
-    '@ahoo-wang/wow-view-engine/testing',
-    'ActionRefusedError',
-    { require: false },
-  ],
-  [
-    '@ahoo-wang/wow-view-engine/react-router',
-    'useReactRouter',
-    { require: false },
-  ],
-  ['@ahoo-wang/wow-view-store', 'WowViewStore', { require: false }],
-  ['@ahoo-wang/wow-view-store', 'datasetCatalogOf', { require: false }],
+  ['@ahoo-wang/wow-client', 'CommandClient'],
+  ['@ahoo-wang/wow-client/dsl', 'filter'],
+  ['@ahoo-wang/wow-client/testing', 'developmentCaller'],
+  ['@ahoo-wang/wow-client/routes', 'ServiceRoutes'],
+  ['@ahoo-wang/wow-react', 'usePagedQuery'],
+  ['@ahoo-wang/wow-generator', 'CodeGenerator'],
+  ['@ahoo-wang/wow-view-engine', 'ViewEngine'],
+  ['@ahoo-wang/wow-view-engine/react', 'browserRuntimeEnvironment'],
+  ['@ahoo-wang/wow-view-engine/ui', 'AnalysisChart'],
+  ['@ahoo-wang/wow-view-engine/testing', 'ActionRefusedError'],
+  ['@ahoo-wang/wow-view-engine/react-router', 'useReactRouter'],
+  ['@ahoo-wang/wow-view-store', 'WowViewStore'],
+  ['@ahoo-wang/wow-view-store', 'datasetCatalogOf'],
 ];
 
 /** The view engine's style sheets a host imports (README「Styles」). */
@@ -188,6 +183,9 @@ export function fetcherPeers(args, workspaceYaml) {
 export function checkParts(args) {
   const at = args.indexOf('--only');
   if (at === -1) return { static: true, consumer: true };
+  // One --only: a second would read as the static half to whoever reads the line, and run the first (#8470).
+  if (args.indexOf('--only', at + 1) !== -1)
+    throw new Error('--only is given once: static or consumer');
   const part = args[at + 1];
   if (part !== 'static' && part !== 'consumer')
     throw new Error(
@@ -254,25 +252,32 @@ export const entries = [browserRuntimeEnvironment, ActionRefusedError, useReactR
 `;
 const CONSUMERS = {
   'client.mts': CLIENT_AND_GENERATOR,
+  // Every published package is ESM-only: CommonJS reaches them through
+  // require(esm), which TypeScript models under nodenext but not node16.
   'client.cts': CLIENT_AND_GENERATOR,
   'react.mts': REACT,
-  // ESM only: CommonJS reaches it through require(esm), which TypeScript
-  // models under nodenext but not node16.
   'react.cts': REACT,
+  'views.mts': VIEWS,
+  'views.cts': VIEWS,
   'client.ts': CLIENT_AND_GENERATOR,
   'react.ts': REACT,
-  // ESM only, and promised to ES module users only.
-  'views.mts': VIEWS,
   'views.ts': VIEWS,
 };
 const MODES = {
   node16: {
     compilerOptions: { module: 'node16', moduleResolution: 'node16' },
-    files: ['client.mts', 'client.cts', 'react.mts', 'views.mts'],
+    files: ['client.mts', 'react.mts', 'views.mts'],
   },
   nodenext: {
     compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext' },
-    files: ['client.mts', 'client.cts', 'react.mts', 'react.cts', 'views.mts'],
+    files: [
+      'client.mts',
+      'client.cts',
+      'react.mts',
+      'react.cts',
+      'views.mts',
+      'views.cts',
+    ],
   },
   bundler: {
     compilerOptions: { module: 'esnext', moduleResolution: 'bundler' },
@@ -394,15 +399,16 @@ function fail(problems) {
 function checkManifests() {
   const manifest = dir =>
     JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8'));
-  fail(
-    manifestProblems(
-      Object.fromEntries(
-        [...PUBLISHED, ...HELD_BACK].map(dir => [dir, manifest(dir)]),
-      ),
-      manifest('.').engines.node,
-    ),
+  const manifests = Object.fromEntries(
+    [...PUBLISHED, ...HELD_BACK].map(dir => [dir, manifest(dir)]),
   );
-  console.log('manifests: peers from catalog:peers, engines match the root');
+  fail([
+    ...manifestProblems(manifests, manifest('.').engines.node),
+    ...moduleFormatProblems(manifests),
+  ]);
+  console.log(
+    'manifests: ESM-only, peers from catalog:peers, engines match the root',
+  );
 }
 
 async function checkPublint(tarballs) {
@@ -515,12 +521,12 @@ function checkConsumer(plan, packages, version, peers = []) {
         );
     }
 
-    for (const [entry, exported, { require }] of ENTRIES) {
+    for (const [entry, exported] of ENTRIES) {
       const esm = `import * as m from '${entry}'; if (!m.${exported}) throw new Error('no ${exported}');`;
       const cjs = `const m = require('${entry}'); if (!m.${exported}) throw new Error('no ${exported}');`;
       for (const [kind, args] of [
         ['import', ['--input-type=module', '-e', esm]],
-        ...(require ? [['require', ['--input-type=commonjs', '-e', cjs]]] : []),
+        ['require', ['--input-type=commonjs', '-e', cjs]],
       ])
         try {
           run(process.execPath, args, { cwd: project });
@@ -529,6 +535,21 @@ function checkConsumer(plan, packages, version, peers = []) {
             `${kind} ${entry}: ${error.stderr.trim().split('\n').slice(0, 3).join(' | ')}`,
           );
         }
+    }
+
+    // One copy per package when a CommonJS application loads both require()
+    // and import(), and the ESM packages that import wow-client share its
+    // error classes and requestIdOf WeakMap.
+    try {
+      run(
+        process.execPath,
+        ['--input-type=commonjs', '-e', singleCopyProbe(ENTRIES)],
+        { cwd: project },
+      );
+    } catch (error) {
+      problems.push(
+        `single-copy: ${error.stderr.trim().split('\n').slice(0, 3).join(' | ')}`,
+      );
     }
 
     for (const stylesheet of STYLESHEETS) {

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 
@@ -44,7 +43,6 @@ object AnalyticsCatalogRoles {
     val READERS: Set<String> = setOf(ADMIN, APPROVER, EDITOR, VIEWER)
 
     /** The catalog's platform roles, every one of its roles: the node's edge refuses them outside `(platform)`. */
-    @OptIn(ExperimentalWowApi::class)
     @JvmField
     val PLATFORM: PlatformRoles = PlatformRoles.of(READERS)
 }

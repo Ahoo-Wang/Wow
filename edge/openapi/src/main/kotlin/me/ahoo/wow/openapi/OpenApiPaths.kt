@@ -255,7 +255,8 @@ internal class OpenApiPaths(
                 "tags" to listOf(tag),
                 "summary" to "The aggregate's commits",
                 "description" to "The commits from `from` to `to`, at most `limit`, each with its events and the " +
-                    "state after it; the next page starts after the last commit's version.$own",
+                    "state after it; `next` is the next page's `from` version, or null at the end of the trace, " +
+                    "and a `from` past the aggregate's head answers an empty page with `next` null.$own",
                 "operationId" to "$tag.state.trace$suffix",
                 "parameters" to traceParameters.map(OpenApiParameters::ref),
                 "responses" to ok(json(trace)) +

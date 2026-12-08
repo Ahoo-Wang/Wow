@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -110,6 +111,7 @@ class CommandValueAdmissionTest {
         transformers = transformers,
         validators = validators,
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private val alice = Caller(TENANT, Scope("alice"), subject = "alice")
@@ -256,6 +258,7 @@ class CommandValueAdmissionTest {
                 ModelRegistry(listOf(model)),
                 mapOf(CONTEXT to warm),
                 committed = CommittedRequests.NONE,
+                policies = WritePolicies.NONE,
             )
             fun retried(body: Any, requestId: String) =
                 ServerCommandRequest.of(

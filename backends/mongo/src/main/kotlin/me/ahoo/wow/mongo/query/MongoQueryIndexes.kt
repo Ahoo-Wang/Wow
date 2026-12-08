@@ -23,6 +23,7 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCardinality
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessValues
 import org.bson.Document
@@ -70,7 +71,13 @@ data class MongoQueryIndexReport(
     val created: List<String> = emptyList(),
     val missing: List<String> = emptyList(),
     val invalid: List<String> = emptyList(),
-)
+) {
+    /**
+     * This report as the stores' port says it. MongoDB lists an index once its build has finished, and names no index
+     * after its definition yet (#8435): none is answered as building or unplanned.
+     */
+    fun toPort(): QueryIndexReport = QueryIndexReport(created, missing, invalid, emptyList(), emptyList())
+}
 
 /**
  * The query indexes of an aggregate type's snapshot collection:
@@ -191,17 +198,18 @@ object MongoQueryIndexes {
     /**
      * Manages [indexes] as [mode] says, collection by collection; see [Ddl]. [ensure] makes sure of a
      * collection before `auto` creates an index on it, as the snapshot store would, so the collection is never
-     * created without its format record.
+     * created without its format record. Without [create], only reports what stands, whatever [mode] allows.
      */
     internal fun manage(
         database: MongoDatabase,
         mode: Ddl,
         indexes: List<MongoQueryIndex>,
+        create: Boolean = true,
         ensure: (index: MongoQueryIndex) -> Unit,
     ): MongoQueryIndexReport {
         if (!mode.checks) return MongoQueryIndexReport()
         val reports = indexes.groupBy { it.collection }.map { (collection, planned) ->
-            manage(database, mode, collection, planned, ensure)
+            manage(database, mode.creates && create, collection, planned, ensure)
         }
         return MongoQueryIndexReport(
             created = reports.flatMap { it.created },
@@ -212,7 +220,7 @@ object MongoQueryIndexes {
 
     private fun manage(
         database: MongoDatabase,
-        mode: Ddl,
+        creates: Boolean,
         collection: String,
         indexes: List<MongoQueryIndex>,
         ensure: (index: MongoQueryIndex) -> Unit,
@@ -225,7 +233,7 @@ object MongoQueryIndexes {
         }
         val missing = indexes.filter { it.name !in existing }
         val invalid = indexes.filter { index -> existing[index.name]?.let { !index.matches(it) } == true }
-        if (!mode.creates) {
+        if (!creates) {
             // Validating reports every missing or invalid index at once: the host refuses the startup naming them.
             return MongoQueryIndexReport(missing = missing.map { it.name }, invalid = invalid.map { it.name })
         }

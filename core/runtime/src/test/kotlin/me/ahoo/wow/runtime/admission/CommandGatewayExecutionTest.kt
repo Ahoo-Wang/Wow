@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.LocalSignalSender
@@ -150,6 +151,7 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
             ModelRegistry(listOf(model)),
             mapOf(CONTEXT to failing),
             committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE,
         )
         throwing.execute(request(wait = WaitPlan.ACCEPTED)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         throwing.close(5.seconds)

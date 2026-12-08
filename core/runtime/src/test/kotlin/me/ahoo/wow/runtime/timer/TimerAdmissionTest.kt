@@ -25,6 +25,7 @@ import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -80,6 +81,7 @@ class TimerAdmissionTest {
         TenantPolicy.fixed(mapOf(CART to SHARED)),
         CommandAuthorizer.ALLOW_ALL,
         PlatformRoles.NONE,
+        WritePolicies.NONE,
     )
     private val firer = ContextTimerFirer(listOf(cartModel(), wallet), coordinator, admission)
 

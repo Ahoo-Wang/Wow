@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.api.lifecycle
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+
 /**
  * The lifecycle of every aggregate: system commands the kernel decides for any aggregate model without
  * user code, and the system events they produce. They change the aggregate's metadata, not its state: the deleted
@@ -36,6 +38,7 @@ object Lifecycle {
     const val SPACE_TRANSFERRED = "$NAMESPACE.SpaceTransferred"
 
     /** The lifecycle commands, by their names. */
+    @InternalWowApi
     @JvmField
     val COMMANDS: Map<String, Class<*>> = mapOf(
         DELETE_AGGREGATE to DeleteAggregate::class.java,
@@ -45,6 +48,7 @@ object Lifecycle {
     )
 
     /** The lifecycle events, by their names. */
+    @InternalWowApi
     @JvmField
     val EVENTS: Map<String, Class<*>> = mapOf(
         AGGREGATE_DELETED to AggregateDeleted::class.java,
@@ -56,6 +60,7 @@ object Lifecycle {
     private val NAMES: Map<Class<*>, String> = (COMMANDS + EVENTS).entries.associate { (name, type) -> type to name }
 
     /** The system name of [type], a lifecycle command or event, or null when it is neither. */
+    @InternalWowApi
     @JvmStatic
     fun nameOf(type: Class<*>): String? = NAMES[type]
 }

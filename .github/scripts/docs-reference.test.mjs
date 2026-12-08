@@ -386,6 +386,26 @@ internal enum class Hidden {
     @WowSpi
     SECRET,
 }
+
+@WowSpi
+@InternalWowApi
+fun internalPort() = Unit
+
+@InternalWowApi
+@WowSpi
+class InternalOwner {
+    @WowSpi
+    fun nested() = Unit
+}
+
+@InternalWowApi
+enum class InternalEnum {
+    @WowSpi
+    SECRET,
+}
+
+@WowSpi
+class PublicWithInternalCtor @InternalWowApi constructor(val x: Int)
 `;
   assert.deepEqual(markedDeclarations(source, 'WowSpi'), [
     { name: 'me.ahoo.wow.q.Backend', kind: 'interface' },
@@ -396,6 +416,7 @@ internal enum class Hidden {
     { name: 'me.ahoo.wow.q.Notice.entry', kind: 'val' },
     { name: 'me.ahoo.wow.q.Notice.spec', kind: 'val' },
     { name: 'me.ahoo.wow.q.Operator.EXPRESSION', kind: 'enum entry' },
+    { name: 'me.ahoo.wow.q.PublicWithInternalCtor', kind: 'class' },
   ]);
 });
 

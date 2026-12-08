@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.node.accountsManifest
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.PausedPartition
+import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
@@ -37,6 +38,8 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The subscriptions component of a node's health: behind, parking or paused is degraded and leaves the node ready, each
@@ -90,6 +93,27 @@ class NodeSubscriptionHealthTest : NodeHealthFixtures() {
             // Subscriptions never take the node out of service.
             health.readiness().status.assert().isEqualTo(HealthStatus.UP)
             slow.complete(Unit)
+        }
+
+    @Test
+    fun `a subscription stalled in a partition should be degraded with how long, never the aggregate`(): Unit =
+        runBlocking {
+            val node = node(subscriptions = { listOf(Subscription("Slow.onDeposit", SubscriptionFilter(BANK)) {}) })
+            val alice = AggregateType(BANK, "account").ref("t", "alice")
+            val stalled = StalledPartition("g", "Slow.onDeposit", 2, 90.seconds, 1.minutes, alice)
+            val health = healthOf(node, HealthOptions(storeDownAfter = Duration.ZERO)) {
+                NodeHealth(node, it, HealthOptions(storeDownAfter = Duration.ZERO), stalledOf = { listOf(stalled) })
+            }
+            node.start()
+            health.sample()
+            val slow = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.components.single()
+                .component("Slow.onDeposit")!!
+            slow.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            val expected = mapOf<String, Any>("partition" to 2, "stalledMillis" to 90_000L)
+            slow.details["stalled"].assert().isEqualTo(listOf(expected))
+            slow.details.toString().assert().doesNotContain("alice")
+            // A stalled partition waits for its attempt: the node stays ready.
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
         }
 
     @Test

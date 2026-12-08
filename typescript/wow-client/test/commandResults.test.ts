@@ -21,10 +21,12 @@ import {
   CommandClient,
   CommandRejectedError,
   type CommandResult,
+  type ErrorInfo,
   formatWaitPlan,
   FrameworkErrorCodes,
   type RefusedResult,
   requestIdOf,
+  type Violation,
   WaitPlan,
   WowProblemError,
 } from '../src/index.js';
@@ -47,19 +49,113 @@ afterEach(() => {
 });
 
 describe('CommandClient', () => {
-  it('builds a rejection of a rejected result only, its words from what the result says', () => {
-    const bare = { ...result('rejected'), error: null };
-    const rejected = new CommandRejectedError(bare);
-    expect(rejected.code).toBe('');
-    expect(rejected.message).toBe(
-      'eshop-catalog.product/p1 rejected the command.',
-    );
-    expect(rejected.requestId).toBe('r1');
-    expect(rejected.problem).toBeUndefined();
-    expect(() => new CommandRejectedError(result('failed'))).toThrow(
+  it.each<[string, RefusedResult, string]>([
+    [
+      'failed result',
+      result('failed'),
       'A rejection has a rejected result, not failed.',
-    );
-  });
+    ],
+    [
+      'succeeded result',
+      result('succeeded'),
+      'A rejection has a rejected result, not succeeded.',
+    ],
+    [
+      'rejected result with null error',
+      { ...result('rejected'), error: null },
+      'A rejected result has an error.',
+    ],
+    [
+      'rejected result with undefined error',
+      { ...result('rejected'), error: undefined },
+      'A rejected result has an error.',
+    ],
+  ])(
+    'refuses a %s when constructing CommandRejectedError',
+    (_label, input, expectedMessage) => {
+      expect(() => new CommandRejectedError(input)).toThrow(TypeError);
+      expect(() => new CommandRejectedError(input)).toThrow(expectedMessage);
+    },
+  );
+
+  it.each<[string, ErrorInfo, readonly Violation[], string]>([
+    [
+      'error with violations',
+      {
+        code: 'wow.command.invalid',
+        message: 'Invalid.',
+        violations: [{ path: 'name', code: 'not-blank', message: 'blank' }],
+      },
+      [{ path: 'name', code: 'not-blank', message: 'blank' }],
+      'eshop-catalog.product/p1 rejected the command: wow.command.invalid Invalid.',
+    ],
+    [
+      'error without violations',
+      { code: 'eshop-catalog.product.blank-name', message: 'blank' },
+      [],
+      'eshop-catalog.product/p1 rejected the command: eshop-catalog.product.blank-name blank',
+    ],
+    [
+      'error with blank code and message',
+      { code: '', message: '' },
+      [],
+      'eshop-catalog.product/p1 rejected the command.',
+    ],
+  ])(
+    'exposes error, code, violations and message on CommandRejectedError (%s)',
+    (_label, errorInfo, expectedViolations, expectedMessage) => {
+      const rejected = new CommandRejectedError({
+        ...result('rejected'),
+        error: errorInfo,
+      });
+      expectTypeOf<CommandRejectedError['error']>().toEqualTypeOf<ErrorInfo>();
+      expectTypeOf<CommandRejectedError['violations']>().toEqualTypeOf<
+        readonly Violation[]
+      >();
+      expect(rejected.error).toEqual(errorInfo);
+      expect(rejected.code).toBe(errorInfo.code);
+      expect(rejected.violations).toEqual(expectedViolations);
+      expect(rejected.message).toBe(expectedMessage);
+      expect(rejected.requestId).toBe('r1');
+      expect(rejected.problem).toBeUndefined();
+    },
+  );
+
+  it.each<[string, null | undefined]>([
+    ['null error', null],
+    ['undefined error', undefined],
+  ])(
+    'keeps WowProblemError or raises wow.command.unknown when a wire rejected result has %s',
+    async (_label, missingError) => {
+      const broken = { ...result('rejected'), error: missingError };
+      const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+
+      // Non-2xx problem with a malformed rejected result stays a WowProblemError.
+      stubFetch(() =>
+        problemResponse(400, 'wow.command.invalid', { result: broken }),
+      );
+      const fromProblem = await commands
+        .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-prob' })
+        .catch((e: unknown) => e);
+      expect(fromProblem).toBeInstanceOf(WowProblemError);
+      expect(fromProblem).not.toBeInstanceOf(CommandRejectedError);
+      expect((fromProblem as WowProblemError).code).toBe('wow.command.invalid');
+      expect(requestIdOf(fromProblem)).toBe('r1');
+
+      // 2xx JSON body with a malformed rejected result becomes wow.command.unknown.
+      stubFetch(() => jsonResponse(broken));
+      const fromBody = await commands
+        .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-body' })
+        .catch((e: unknown) => e);
+      expect(fromBody).toBeInstanceOf(WowProblemError);
+      expect(fromBody).toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        status: 503,
+        retry: 'same-request',
+      });
+      expect(requestIdOf(fromBody)).toBe('req-body');
+    },
+  );
 
   it('remembers the request id of the first send an error failed, and none for what is not an object', () => {
     const error = new Error('down');
@@ -71,10 +167,18 @@ describe('CommandClient', () => {
   });
 
   it('rejects a rejected result with a CommandRejectedError, its problem when one came', async () => {
+    const violations: readonly Violation[] = [
+      { path: 'name', code: 'not-blank', message: 'blank' },
+    ];
+    const rejectedError: ErrorInfo = {
+      code: 'eshop-catalog.product.blank-name',
+      message: 'blank',
+      violations,
+    };
     stubFetch(() =>
       problemResponse(422, 'eshop-catalog.product.blank-name', {
-        result: result('rejected'),
-        violations: [{ path: 'name', code: 'not-blank', message: 'blank' }],
+        result: { ...result('rejected'), error: rejectedError },
+        violations,
       }),
     );
     const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
@@ -84,6 +188,8 @@ describe('CommandClient', () => {
     expect(error).toBeInstanceOf(CommandRejectedError);
     const rejected = error as CommandRejectedError;
     expect(rejected.code).toBe('eshop-catalog.product.blank-name');
+    expect(rejected.error).toEqual(rejectedError);
+    expect(rejected.violations).toEqual(violations);
     expect(rejected.result.status).toBe('rejected');
     expect(rejected.requestId).toBe('r1');
     expect(rejected.problem?.status).toBe(422);

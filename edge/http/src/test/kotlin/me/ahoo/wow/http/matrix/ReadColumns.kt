@@ -24,6 +24,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -39,6 +40,7 @@ import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.CONTEXT
+import me.ahoo.wow.http.Cart
 import me.ahoo.wow.http.HttpNode
 import me.ahoo.wow.http.ItemAdded
 import me.ahoo.wow.http.TENANT
@@ -76,6 +78,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.test.matrix.MatrixKey
 import me.ahoo.wow.test.routeCall
@@ -152,11 +155,7 @@ enum class ReadColumn(override val key: String) : MatrixKey {
 fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
     val node = ReadNode(case)
     return when (column) {
-        ReadColumn.STATE_READ_ROUTE ->
-            node.overHttp(node.http.get("/$CONTEXT/cart/$CART/state", null, headersOf(case))) { state ->
-                val admitted = case.row.ownership.scopeOf(node.admitted.single().principal)
-                Allowed(state.body!!["tenantId"].asString(), admitted.ownerId, admitted.spaceId)
-            }
+        ReadColumn.STATE_READ_ROUTE -> node.stateRead(case)
         ReadColumn.QUERY_ROUTE ->
             node.overHttp(node.http.post("/$CONTEXT/cart/snapshot/query", LIST, null, headersOf(case))) { node.asked() }
         ReadColumn.SERVICE_ROUTE_QUERIES ->
@@ -204,6 +203,10 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
     private val engine = QueryEngine.Builder(manifest)
         .snapshots(QueryBindings<AggregateType> { type -> storage.binding(type).recording(filters) })
         .tenants(case.row.tenants)
+        .accessPolicies(
+            listOfNotNull(case.row.access),
+            { state -> if (state == Cart::class.java) listOf(cartType) else emptyList() },
+        )
         .policies(
             listOf(
                 QueryPolicy { caller, _ ->
@@ -220,11 +223,28 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
         tenants = case.row.tenants,
         serviceRoutes = ServiceRoutes(listOf(reads), queries = api),
         ownership = case.row.ownership,
+        writePolicies = writePoliciesOf(case.row.access),
     ) { if (withEngine) HttpQueries.of(engine, displayShared = true) else HttpQueries.NONE }
 
     init {
         case.seededAt?.let { seed(it) }
     }
+
+    /**
+     * The state read of [case]: in the tenant of the state read, as the owner and space of the query caller the
+     * visibility check admitted, as the state handler holds the caller to them by the cart's ownership; where a policy
+     * governs the cart, which holds the caller to what it says instead, where the state it answered is.
+     */
+    fun stateRead(case: ReadCase): ReadAnswer =
+        overHttp(http.get("/$CONTEXT/cart/$CART/state", null, headersOf(case))) { state ->
+            val body = state.body!!
+            if (case.row.access != null) {
+                Allowed(body["tenantId"].asString(), body["ownerId"].stringOrNull(), body["spaceId"].stringOrNull())
+            } else {
+                val held = case.row.ownership.scopeOf(admitted.single().principal)
+                Allowed(body["tenantId"].asString(), held.ownerId, held.spaceId)
+            }
+        }
 
     /** Where the one query the store was asked reads. */
     fun asked(): Allowed = scopeOf(filters.single())
@@ -284,19 +304,20 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
         val services = DeclaredServices.resolver(TENANT)
         val internalRoutes = peerReadRoutes(http.manifest, http.gateway, services, http.httpQueries, http.reads)
         InternalServer(internalRoutes).use { internal ->
-            val client = WowClient.builder()
-                .endpoints(
-                    EndpointResolver.of(
-                        mapOf(CONTEXT to URI.create("http://${public.address}")),
-                        mapOf(CONTEXT to URI.create("http://${internal.address}")),
-                    ),
+            val endpoints = EndpointResolver.of(
+                mapOf(CONTEXT to URI.create("http://${public.address}")),
+                mapOf(CONTEXT to URI.create("http://${internal.address}")),
+            )
+            val contracts = listOf(ManifestFragment(CONTEXT, http.manifest))
+            val client = if (user) {
+                WowClient.openUser(
+                    UserCredential { mapOf(MatrixCallers.HEADER to case.row.caller) },
+                    endpoints,
+                    contracts = contracts,
                 )
-                .apply {
-                    val credential = UserCredential { mapOf(MatrixCallers.HEADER to case.row.caller) }
-                    if (user) user(credential) else service(serviceOf(case.row.sender))
-                }
-                .contracts(listOf(ManifestFragment(CONTEXT, http.manifest)))
-                .build()
+            } else {
+                WowClient.openService(serviceOf(case.row.sender), endpoints, contracts = contracts)
+            }
             val sender = case.row.sender
             answering { read(case.row.target?.let { client.queries.of(sender, it) } ?: client.queries.of(sender)) }
         }
@@ -358,16 +379,23 @@ private class Recording(private val backend: QueryBackend, private val filters: 
         backend.aggregate(query.also { filters += it.query.filter }, window)
 }
 
-/** Where [filter] reads: its tenant, owner and space restrictions, alone or ANDed at any depth. */
+/**
+ * Where [filter] reads: its tenant, owner and space restrictions, the scope's or an access policy's, alone or ANDed at
+ * any depth.
+ */
 private fun scopeOf(filter: FilterExpression): Allowed {
     val parts = generateSequence(listOf(filter)) { level ->
         level.filterIsInstance<AndFilter>().flatMap { it.operands }.takeIf { it.isNotEmpty() }
     }.flatten().toList()
     fun one(values: List<String>) =
         values.distinct().also { check(it.size <= 1) { "$filter reads in $it" } }.singleOrNull()
+
+    // An access policy's comparison of the owner or the space reads as an equality of the snapshot's field (#8499).
+    fun equalOf(field: String) =
+        parts.filterIsInstance<EqualFilter>().filter { it.field.path == field }.map { it.value as String }
     return Allowed(
         one(parts.filterIsInstance<TenantIdFilter>().map { it.value }),
-        one(parts.filterIsInstance<OwnerIdFilter>().map { it.value }),
-        one(parts.filterIsInstance<SpaceIdFilter>().map { it.value }),
+        one(parts.filterIsInstance<OwnerIdFilter>().map { it.value } + equalOf(SnapshotFields.OWNER_ID)),
+        one(parts.filterIsInstance<SpaceIdFilter>().map { it.value } + equalOf(SnapshotFields.SPACE_ID)),
     )
 }

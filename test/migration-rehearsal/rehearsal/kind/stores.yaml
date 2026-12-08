@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: mongo
-          image: mongo:8.0.38
+          image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
           args: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "1"]
           ports:
             - name: mongodb
@@ -80,7 +80,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:17-alpine
+          image: postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
           args: ["postgres", "-c", "max_connections=200"]
           env:
             - name: POSTGRES_USER

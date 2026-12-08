@@ -226,6 +226,8 @@ internal class MongoStore(
 
     override val location: Any get() = client to database
 
+    override val durable: Boolean get() = true
+
     /** Its queries ([MongoQueries]) and, when it has a [MongoPoolGauge], its pool ([MongoPool]). */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StoreQueries::class.java -> type.cast(queries)

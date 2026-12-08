@@ -29,6 +29,7 @@ import me.ahoo.wow.models.tree.command.MoveCategory
 import me.ahoo.wow.models.tree.command.UpdateCategory
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** The library's [Tree] through a domain's subclass, [Category], on the kernel (decision D187). */
 class CategorySpec {
@@ -159,6 +160,7 @@ class CategorySpec {
     }
 
     @Test
+    @Suppress("UNCHECKED_CAST")
     fun `the tree's state should come back from its snapshot`() = aggregateSpec(model) {
         given(l1, l11, l2)
         whenCommand(MoveCategory(listOf("l11", "l1"))) {
@@ -167,6 +169,27 @@ class CategorySpec {
                 val restored = codec.decodeState(model, codec.stateText(this))
                 restored.id.assert().isEqualTo(id)
                 restored.children.toList().assert().isEqualTo(children.toList())
+                assertThrows<UnsupportedOperationException> {
+                    (restored.children as MutableSet<FlatCategory>).clear()
+                }
+            }
+        }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `children should be read-only and refuse mutation outside sourcing`() = aggregateSpec(model) {
+        given(l1, l2)
+        whenCommand(UpdateCategory(name = "l1-renamed", code = l1.code)) {
+            expectState {
+                val exposed = children
+                assertThrows<UnsupportedOperationException> {
+                    (exposed as MutableSet<FlatCategory>).add(FlatCategory("forged", "forged", 99))
+                }
+                assertThrows<UnsupportedOperationException> {
+                    (exposed as MutableSet<FlatCategory>).clear()
+                }
+                children.map { it.code }.assert().containsExactly("l1", "l1-l2")
             }
         }
     }

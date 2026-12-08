@@ -21,6 +21,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -244,6 +245,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
             ModelRegistry(listOf(receiverModel())),
             mapOf(CONTEXT to two.coordinator),
             committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE,
         )
         val request = ServerCommandRequest(
             context = CONTEXT,

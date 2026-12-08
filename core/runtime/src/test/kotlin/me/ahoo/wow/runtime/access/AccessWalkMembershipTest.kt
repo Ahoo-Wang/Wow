@@ -43,7 +43,7 @@ import kotlin.time.Duration.Companion.minutes
  * schema for gone while that node sits inside one store call longer than the membership's TTL, and the walk of the new
  * schema starts once the old node stopped, over heads that include what it committed.
  */
-@OptIn(ExperimentalCoroutinesApi::class) // The lease store's clock is the test scheduler's virtual time.
+@OptIn(ExperimentalCoroutinesApi::class) // The lease store's clock and the walks' time are the scheduler's.
 class AccessWalkMembershipTest : AccessWalkingFixtures() {
     /** The defaults' interval and TTLs (5 s, 30 s, 30 s); pages of two, no pace. */
     private val defaults = AccessStampOptions(walkBatch = 2, walkRate = 1_000_000)
@@ -77,8 +77,12 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
         }
     }
 
-    private fun node(log: InMemoryEventLog, model: AggregateModel<*>, node: String, leases: LeaseStore) =
-        AccessWalking("office", "service/office", node, listOf(model), Kernel(log), { log }, leases, defaults)
+    /** A node of [model] on the test's virtual time, as its lease store is. */
+    private fun TestScope.node(log: InMemoryEventLog, model: AggregateModel<*>, node: String, leases: LeaseStore) =
+        AccessWalking(
+            "office", "service/office", node, listOf(model), Kernel(log), { log }, leases, defaults,
+            time = testScheduler.timeSource,
+        )
 
     private suspend fun LeaseStore.nodes() = members("service/office#access").map { it.node }
 

@@ -155,15 +155,35 @@ internal class ElasticsearchSnapshotQueries(
     }
 
     // Elasticsearch maps the model's values rather than indexing keys: the plan's logical definition is what it reads.
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = runBlocking {
-        val index = names.snapshots(type.context, type.name)
-        val state = stateMappings.manage(index, plan.logical, indexDdl.creates)
-        val access = accessMappings.manage(index, plan.logical, indexDdl.creates)
-        QueryIndexReport(
-            created = state.created + access.created,
-            missing = state.missing + access.missing,
-            invalid = state.invalid + access.invalid,
-        )
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        mappings(type, plan, indexDdl.creates)
+
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        mappings(type, plan, create = false)
+
+    // A field once mapped stays mapped: Elasticsearch drops no field of an index, and nothing here is unplanned.
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
+
+    /**
+     * The plan as the mapping of [type]'s index holds it, mapping what it lacks when [create]: the payload fields it
+     * mapped, and those it found missing (those it mapped among them) or mapped otherwise, by their paths. A field is
+     * mapped at once: none builds.
+     */
+    private fun mappings(type: AggregateType, plan: QueryIndexPlan, create: Boolean): QueryIndexReport {
+        if (!indexDdl.checks) return QueryIndexReport.NONE
+        return runBlocking {
+            val index = names.snapshots(type.context, type.name)
+            val state = stateMappings.manage(index, plan.logical, create)
+            val access = accessMappings.manage(index, plan.logical, create)
+            QueryIndexReport(
+                created = state.created + access.created,
+                // What it mapped was missing, as every store reports what it built.
+                missing = state.created + state.missing + access.created + access.missing,
+                invalid = state.invalid + access.invalid,
+                building = emptyList(),
+                unplanned = emptyList(),
+            )
+        }
     }
 
     /** The snapshot documents as snapshot records. */

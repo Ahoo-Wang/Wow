@@ -47,6 +47,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.AccessFilters
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -259,7 +260,10 @@ abstract class DatasetAccessSpec {
                 datasets,
                 catalog,
                 bindings,
-                policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS), policy)
+                policies = listOf(
+                    ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP),
+                    policy,
+                ),
             )
             return checkNotNull(gateways[dataset.name])
         }

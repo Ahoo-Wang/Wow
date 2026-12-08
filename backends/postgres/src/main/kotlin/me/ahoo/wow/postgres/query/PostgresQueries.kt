@@ -61,11 +61,19 @@ private class PostgresEventQueries(private val store: PostgresStore, options: St
         (store.openedLog(type.context) as? PostgresEventLog)?.createTable(type.name)
     }
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        val indexes = PostgresQueryIndexes.planLog(type.context, type.name, plan)
-        val report = PostgresQueryIndexes.manage(store.dataSource, indexDdl, indexes)
-        return QueryIndexReport(report.created, report.missing, report.invalid)
-    }
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        PostgresQueryIndexes.manage(store.dataSource, indexDdl, table(type), indexes(type, plan))
+
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        PostgresQueryIndexes.inspect(store.dataSource, indexDdl, table(type), indexes(type, plan))
+
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
+        PostgresQueryIndexes.dropUnplanned(store.dataSource, indexDdl, table(type), indexes(type, plan))
+
+    private fun table(type: AggregateType) = PostgresQueryIndexes.logTable(type.context, type.name)
+
+    private fun indexes(type: AggregateType, plan: QueryIndexPlan) =
+        PostgresQueryIndexes.planLog(type.context, type.name, plan)
 }
 
 /**
@@ -142,13 +150,24 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
         (store.snapshots(type.context) as? PostgresSnapshotStore)?.createTable(type.name)
     }
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        // A table removed under its record is not created again, nor indexed.
-        if ((store.snapshots(type.context) as? PostgresSnapshotStore)?.removed(type.name) == true) {
-            return QueryIndexReport.NONE
+    // A table removed under its record is not created again, nor indexed.
+    private fun removed(type: AggregateType): Boolean =
+        (store.snapshots(type.context) as? PostgresSnapshotStore)?.removed(type.name) == true
+
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        if (removed(type)) {
+            QueryIndexReport.NONE
+        } else {
+            storage(type.context).manageIndexes(type.name, indexes(type, plan))
         }
-        val indexes = PostgresQueryIndexes.plan(type.context, type.name, plan)
-        val report = storage(type.context).manageIndexes(indexes)
-        return QueryIndexReport(report.created, report.missing, report.invalid)
-    }
+
+    // Read from the catalog alone, which makes nothing: a table not made yet, or removed, holds no index.
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        storage(type.context).inspectIndexes(type.name, indexes(type, plan))
+
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
+        storage(type.context).dropUnplannedIndexes(type.name, indexes(type, plan))
+
+    private fun indexes(type: AggregateType, plan: QueryIndexPlan) =
+        PostgresQueryIndexes.plan(type.context, type.name, plan)
 }

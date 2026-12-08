@@ -259,11 +259,11 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
 
     private fun clientOf(credential: UserCredential): WowClient = clients.computeIfAbsent(credential) {
         val contracts = bean<ContractDirectory>()
-        WowClient.builder()
-            .endpoints(EndpointResolver.of(contracts.localContexts.associateWith { http.base }))
-            .user(credential)
-            .contracts(contracts.fragments)
-            .build()
+        WowClient.openUser(
+            credential,
+            EndpointResolver.of(contracts.localContexts.associateWith { http.base }),
+            contracts = contracts.fragments,
+        )
     }
 
     /**

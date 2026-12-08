@@ -420,6 +420,7 @@ object Schedules {
     const val SCHEDULE_CANCELLED: String = "wow.schedule.ScheduleCancelled"
 
     /** The schedule system commands, by their names. */
+    @InternalWowApi
     @JvmField
     val COMMANDS: Map<String, Class<*>> = mapOf(
         SET_SCHEDULE to SetSchedule::class.java,
@@ -427,6 +428,7 @@ object Schedules {
     )
 
     /** The schedule system events, by their names. */
+    @InternalWowApi
     @JvmField
     val EVENTS: Map<String, Class<*>> =
         mapOf(SCHEDULE_SET to ScheduleSet::class.java, SCHEDULE_CANCELLED to ScheduleCancelled::class.java)
@@ -434,6 +436,7 @@ object Schedules {
     private val NAMES: Map<Class<*>, String> = (COMMANDS + EVENTS).entries.associate { (name, type) -> type to name }
 
     /** The system name of [type], a schedule command or event, or null when it is neither. */
+    @InternalWowApi
     @JvmStatic
     fun nameOf(type: Class<*>): String? = NAMES[type]
 }

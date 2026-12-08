@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.RetryDefaults
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -139,9 +140,13 @@ class RetryPolicy @InternalWowApi constructor(
  *   A partition whose subscriptions start behind the head of its source by more than 512 entries (a history
  *   migrate-data imported, a long stop, a node that died with its subscriptions lagging) waits for a permit before it
  *   reads, in the order the partitions asked, and gives it back once each of its subscriptions has taken every entry
- *   up to that head, paused on a systemic failure, or stalled. So a node catching up on a large backlog keeps its
- *   store for its commands. One behind by 512 or less is not catching up and reads at once: the gap a hand-over or a
- *   fail-over leaves fits, so such a partition never waits for another's catch-up.
+ *   up to that head, paused on a systemic failure, or taken nothing for 30 seconds. So a node catching up on a large
+ *   backlog keeps its store for its commands. One behind by 512 or less is not catching up and reads at once: the gap
+ *   a hand-over or a fail-over leaves fits, so such a partition never waits for another's catch-up.
+ * - [stalledAfter]: how long one attempt of a handler runs before its partition is reported stalled
+ *   ([StalledPartition]): its age in `wow.subscription.stalled`, a `stalled` detail in the health, one log line as it
+ *   starts and one as it clears. By subscription ([SubscriptionId]), [stalledAfters] gives it apart, as
+ *   `wow.subscriptions.[<context>.<name>].stalled-after` and a job's `wow.schedules.<job>.stalled-after` configure it.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -163,9 +168,12 @@ class SubscriptionOptions @InternalWowApi constructor(
     val systemic: SystemicFailureOptions = SystemicFailureOptions(),
     val backpressure: BackpressureOptions = BackpressureOptions(),
     val maxCatchUps: Int = DEFAULT_MAX_CATCH_UPS,
+    val stalledAfter: Duration = DEFAULT_STALLED_AFTER,
+    val stalledAfters: Map<SubscriptionId, Duration> = emptyMap(),
 ) {
     init {
         require(maxInFlight >= 1) { "A subscription holds at least one entry in flight." }
+        (stalledAfters.values + stalledAfter).forEach(::checkStalledAfter)
         require(maxCatchUps >= 0) { "The partitions a node catches up at once are never negative; 0 bounds none." }
         require(checkpointInterval.isPositive()) { "The checkpoint interval is positive." }
         require(!stopTimeout.isNegative()) { "The stop timeout is never negative." }
@@ -189,6 +197,10 @@ class SubscriptionOptions @InternalWowApi constructor(
         }
     }
 
+    /** How long one attempt of [subscription]'s handler runs before its partition is reported stalled. */
+    @InternalWowApi
+    fun stalledAfterOf(subscription: SubscriptionId): Duration = stalledAfters[subscription] ?: stalledAfter
+
     /** This SubscriptionOptions with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
@@ -203,6 +215,8 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic: SystemicFailureOptions = this.systemic,
         backpressure: BackpressureOptions = this.backpressure,
         maxCatchUps: Int = this.maxCatchUps,
+        stalledAfter: Duration = this.stalledAfter,
+        stalledAfters: Map<SubscriptionId, Duration> = this.stalledAfters,
     ): SubscriptionOptions = SubscriptionOptions(
         maxInFlight,
         retry,
@@ -215,6 +229,8 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic,
         backpressure,
         maxCatchUps,
+        stalledAfter,
+        stalledAfters,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -225,7 +241,8 @@ class SubscriptionOptions @InternalWowApi constructor(
     override fun toString(): String =
         "SubscriptionOptions(maxInFlight=$maxInFlight, retry=$retry, checkpointInterval=$checkpointInterval, " +
             "stopTimeout=$stopTimeout, readRetry=$readRetry, starts=$starts, parked=$parked, retries=$retries, " +
-            "systemic=$systemic, backpressure=$backpressure, maxCatchUps=$maxCatchUps)"
+            "systemic=$systemic, backpressure=$backpressure, maxCatchUps=$maxCatchUps, stalledAfter=$stalledAfter, " +
+            "stalledAfters=$stalledAfters)"
 
     private fun valueFields(): List<Any?> = listOf(
         maxInFlight,
@@ -239,11 +256,20 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic,
         backpressure,
         maxCatchUps,
+        stalledAfter,
+        stalledAfters,
     )
 }
 
 /** The partitions a node catches up at once by default ([SubscriptionOptions.maxCatchUps]). */
 private const val DEFAULT_MAX_CATCH_UPS = 2
+
+/**
+ * How long an attempt runs before its partition is reported stalled by default ([SubscriptionOptions.stalledAfter]):
+ * well past what a handler that keeps up takes, and well before the handler's timeout (5 minutes) ends it, so an
+ * operator sees an attempt that hangs minutes before it is retried, and about 24 minutes before its aggregate parks.
+ */
+private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
 
 /**
  * How long one attempt of a subscription's handler runs by default before it is cancelled and counts as a failed,
@@ -255,10 +281,10 @@ private const val DEFAULT_MAX_CATCH_UPS = 2
  * context) waits for the broker up to the producer's `delivery.timeout.ms` (2 minutes, Kafka's default, which Wow
  * keeps) plus up to `max.block.ms` (1 minute): about 3 minutes before the send fails as the transport's systemic
  * failure, which pauses the partition for as long as the broker is out. A handler timeout below that ends the attempt
- * first, as a recoverable failure: the partition pauses only on the count of failing aggregates, that pause runs out
- * after `wow.subscription.systemic.max-inferred-pause` (1 minute), and every aggregate of the sink parks during the
- * outage. The rest of Wow's work in a handler is bounded lower: a store call at 30 seconds (`operation-timeout`), a
- * saga's call to a peer at 30 seconds (`wow.peer.timeout`), a wait at 60 seconds (`wow.wait.max-timeout`).
+ * first, as its aggregate's own failure ([me.ahoo.wow.kernel.AggregateOwnFailure]), which pauses nothing: every
+ * aggregate of the sink parks on its own budget during the outage. The rest of Wow's work in a handler is bounded
+ * lower: a store call at 30 seconds (`operation-timeout`), a saga's call to a peer at 30 seconds (`wow.peer.timeout`),
+ * a wait at 60 seconds (`wow.wait.max-timeout`).
  *
  * What it costs: a handler that hangs parks its aggregate after its attempts, 5 × 5 minutes and the backoffs, about
  * 25 minutes, during which its entry holds the watermark (the partition stops taking entries once `maxInFlight` wait
@@ -320,10 +346,11 @@ class BackpressureOptions @InternalWowApi constructor(
 
 /**
  * When a subscription pauses a partition on a systemic failure: at once on a failure classified
- * [me.ahoo.wow.spi.subscription.FailureClass.SYSTEMIC]; and when [failingAggregates] different aggregates failed with
- * a recoverable one within [window], with no handling succeeding since (0 turns that off). While paused, one attempt
- * at a time probes whether what failed is back, the first [initialBackoff] after the pause, each next one twice as long
- * after the previous one failed, at most [maxBackoff].
+ * [me.ahoo.wow.spi.subscription.FailureClass.SYSTEMIC]; and when [failingAggregates] different aggregates failed with a
+ * recoverable one within [window], with no handling succeeding since (0 turns that off), a failure Wow has established
+ * is its aggregate's own not counted ([me.ahoo.wow.kernel.AggregateOwnFailure]: a handler's timeout, say). While
+ * paused, one attempt at a time probes whether what failed is back, the first [initialBackoff] after the pause, each
+ * next one twice as long after the previous one failed, at most [maxBackoff].
  *
  * No pause rests on inference alone for longer than [maxInferredPause]: a handler defect that several aggregates meet
  * looks like an outage, and no success may come to end it. Once [maxInferredPause] has passed with no handling

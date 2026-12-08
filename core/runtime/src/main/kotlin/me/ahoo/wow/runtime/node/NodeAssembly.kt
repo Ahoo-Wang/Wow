@@ -277,10 +277,12 @@ internal class NodeAssembly(
         val served = models.mapTo(HashSet()) { it.type.context }
         NodeChecks.commandsAcross(node, contracts, served, sender)
         NodeChecks.calls(node, contracts, served, caller)
+        NodeChecks.timers(node, contracts, manifest, opened, jobs)
     }
 
     init {
         NodeChecks.topicRouted(node, options.topicRouted, registry, topics?.producer != null)
+        NodeChecks.decideTimeouts(node, options.executor.decideTimeouts.keys, registry)
     }
 
     /** The node's one firing loop of every context's timers. */
@@ -382,6 +384,7 @@ internal class NodeAssembly(
         ids = admission.ids,
         tenants = admission.tenants,
         committed = CommittedRequests.of { type -> contexts[type.context]?.log },
+        policies = admission.policies,
         observer = observer,
         peers = PeerCommands(contracts, sender).takeIf { contexts.isNotEmpty() },
         clock = clock,

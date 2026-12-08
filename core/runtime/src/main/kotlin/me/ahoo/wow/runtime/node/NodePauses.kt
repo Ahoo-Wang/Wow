@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionPauses
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
 
@@ -37,3 +38,13 @@ val ServiceNode.throttled: List<ThrottledPartition>
     get() = contexts.values.flatMap { context ->
         (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).flatMap { it.throttled() }
     } + topicSubscriptions.values.flatMap { it.throttled() }
+
+/**
+ * The partitions where an attempt of the node's subscriptions has run its stalled-after or longer now, the built-in
+ * ones, the intakes' and those of other contexts' topics included.
+ */
+@InternalWowApi
+val ServiceNode.stalled: List<StalledPartition>
+    get() = contexts.values.flatMap { context ->
+        (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).flatMap { it.stalled() }
+    } + topicSubscriptions.values.mapNotNull { it.runtime }.flatMap { it.stalled() }

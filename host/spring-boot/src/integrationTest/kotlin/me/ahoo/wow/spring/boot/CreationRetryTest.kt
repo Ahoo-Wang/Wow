@@ -34,6 +34,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.runtime.Executor
@@ -196,6 +197,7 @@ abstract class CreationRetrySpec {
             mapOf(context to coordinator),
             ids = IdGenerators(aggregates = generator),
             committed = CommittedRequests.of(recorded),
+            policies = WritePolicies.NONE,
         )
     }
 

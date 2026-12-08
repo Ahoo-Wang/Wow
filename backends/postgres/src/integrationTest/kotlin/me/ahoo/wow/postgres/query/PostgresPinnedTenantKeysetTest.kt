@@ -64,9 +64,9 @@ class PostgresPinnedTenantKeysetTest {
         }
         val schema = QueryFixtures.schema(type, PostgresSnapshotStorageAdapter)
         val declared = QueryIndexDeclaration("status", listOf("state.status"))
-        storage.manageIndexes(
-            PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declared)))
-        )
+        val status = PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declared)))
+            .single()
+        storage.manageIndexes(type.name, listOf(status))
         val table = storage.table(type.name)
         // Five statuses, every tenth snapshot without one: 6 000 of each status in tenant t1 (i % 3 == 1).
         statement(
@@ -93,7 +93,7 @@ class PostgresPinnedTenantKeysetTest {
         // order, sought to whole. With the tenant in the row the scan reads S2's index entries down to the position
         // and drops them in the index (no rows "removed by filter", but every one read): the buffers tell.
         val values = analyze(keyset(pinned, "S2", 7))
-        values.assert().contains("Index Scan Backward using").contains("_status")
+        values.assert().contains("Index Scan Backward using").contains(status.name)
             .contains("aggregate_id) < ROW(").doesNotContain("tenant_id, aggregate_id) < ROW(").doesNotContain("Sort")
         removed(values).assert().isLessThanOrEqualTo(PAGE.toLong())
         buffers(values).assert().isLessThanOrEqualTo(PAGE.toLong())

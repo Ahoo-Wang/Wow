@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 160 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -131,7 +131,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `QueryFieldRole` | type | A system field's role: one of `QueryFieldRoles`, or one a server added. | — |
 | `QueryFieldRoles` | const | The system roles Wow names in a field's `role`: the system fields a root operator targets, and the model's times. | — |
 | `QueryModel` | type | A query model's name: one of `QueryModels`, or one a server added. | — |
-| `QueryModelDescriptor` | interface | How a query model can be queried over HTTP: the answer `GET {aggregate}/snapshot/schema` and `GET {aggregate}/event/schema` give. | — |
+| `QueryModelDescriptor` | interface | How a query model can be queried over HTTP: the answer `GET` on a query route (`/{context}/{aggregate}/{snapshot\|events}/query`, `/wow/dataset/{context}/{dataset}/query`) gives. | — |
 | `QueryModels` | const | The query models Wow names in a descriptor's `model`. | — |
 | `QuerySemanticType` | type | What a field's value means beyond its type, sent as its `semantic`: one of the three temporal kinds, which the relative time filters (`TODAY`, `RECENT_DAYS`, …) and date histograms need; one of the two numeric formats, which say how a number is read and displayed; a duration; or a reference to an aggregate. | — |
 | `QuerySemanticTypes` | const | The semantics Wow names in a field's `semantic.type`, one per member of `QuerySemanticType`: read a descriptor's semantic by these rather than by its spelling. | — |
@@ -154,6 +154,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `SingleQuery` | interface | The body of a `single` query: the first match of the filter, or nothing; Kotlin's `SingleQuery`. | — |
 | `SortCapable` | interface | Interface for objects that support sorting. | — |
 | `SortDirection` | type, const | A `SortDirection` value. | — |
+| `StreamDescriptor` | interface | How a `list` streamed as server-sent events behaves. | — |
 | `StringComparison` | type, const | A `StringComparison` value. | — |
 | `StringFilter` | type | Literal substring, prefix or suffix match on a string field. | — |
 | `TemporalDate` | interface | A field that holds a calendar date. | — |
@@ -163,8 +164,6 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `TermsAggregationOptions` | interface | The options of `aggregation.terms`. | — |
 | `TimeUnit` | type, const | A `TimeUnit` value. | — |
 | `TotalMode` | type | How a paged query counts its total (`TotalMode`). | — |
-| `VariantDescriptor` | interface | One variant of an element: the value of its discriminator and the fields that variant has. | — |
-| `VariantsDescriptor` | interface | An element of every record whose fields differ by variant: an event stream record's `body` holds events whose payload fields depend on `bodyType`. | — |
 | `WindowFunction` | type, const | A `WindowFunction` value. | — |
 | `aggregation` | const | Builders of an `AggregationQuery`: its elements, groups, metrics and the arithmetic expressions metrics compute over. | — |
 | `asc` | function | Creates a sort object with ascending direction for the specified field. | — |

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+
 /**
  * What the document says beyond the Manifest: the routes the host serves or not, and its error statuses.
  *
@@ -30,9 +32,9 @@ package me.ahoo.wow.openapi
  *   command; and the [filterCodes] a filter before the routes answers (CoSec's 429 `wow.request.rate-limited` and
  *   503 `wow.auth.unavailable`), listed on every operation.
  *
- * Fields may be added: pass the constructor's arguments by name.
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-class OpenApiOptions(
+class OpenApiOptions @InternalWowApi constructor(
     val title: String = DEFAULT_TITLE,
     val servers: List<String> = emptyList(),
     val datasets: Boolean = true,
@@ -90,5 +92,33 @@ class OpenApiOptions(
     companion object {
         /** The title of a document whose Manifest names no service. */
         const val DEFAULT_TITLE: String = "Wow service"
+
+        /** An [OpenApiOptions] of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        @Suppress("LongParameterList")
+        fun of(
+            title: String = DEFAULT_TITLE,
+            servers: List<String> = emptyList(),
+            datasets: Boolean = true,
+            manifestEndpoint: Boolean = true,
+            openApiEndpoint: Boolean = true,
+            errorStatuses: Map<String, Int> = emptyMap(),
+            securitySchemes: Map<String, OpenApiSecurityScheme> = emptyMap(),
+            requestFacts: Set<String> = emptySet(),
+            requestIdHeaders: List<String> = emptyList(),
+            filterCodes: List<String> = emptyList(),
+        ): OpenApiOptions = OpenApiOptions(
+            title = title,
+            servers = servers,
+            datasets = datasets,
+            manifestEndpoint = manifestEndpoint,
+            openApiEndpoint = openApiEndpoint,
+            errorStatuses = errorStatuses,
+            securitySchemes = securitySchemes,
+            requestFacts = requestFacts,
+            requestIdHeaders = requestIdHeaders,
+            filterCodes = filterCodes,
+        )
     }
 }

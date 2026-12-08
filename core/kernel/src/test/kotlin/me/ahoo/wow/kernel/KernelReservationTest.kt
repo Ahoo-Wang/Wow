@@ -558,7 +558,7 @@ class KernelReservationTest {
         caller.cancelAndJoin()
         failure.assert().isInstanceOf(CancellationException::class.java)
         failure.assert().isNotInstanceOf(PortFailureException::class.java)
-        failure.assert().isNotInstanceOf(CancelledDecisionException::class.java)
+        failure.assert().isNotInstanceOf(DecideTimeoutException::class.java)
     }
 
     private companion object {

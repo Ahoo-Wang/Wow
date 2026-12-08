@@ -77,7 +77,9 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
     }
 
     private fun rev2Walking(log: InMemoryEventLog, leases: InMemoryLeaseStore, node: String = "n-1") =
-        AccessWalking("office", "service/office", node, listOf(rev2), Kernel(log), { log }, leases, options)
+        AccessWalking(
+            "office", "service/office", node, listOf(rev2), Kernel(log), { log }, leases, options, time = walkTime,
+        )
 
     private fun rev2Stamping(log: InMemoryEventLog, walking: AccessWalking) =
         AccessStamping("office", listOf(rev2), Kernel(log), { log }, options, walking)

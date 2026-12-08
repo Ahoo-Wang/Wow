@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -100,6 +101,7 @@ class OwnerIdAdmissionTest {
         mapOf(CONTEXT to coordinator),
         transformers = listOf(toBasket),
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private fun request(

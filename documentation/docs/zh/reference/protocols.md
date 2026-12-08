@@ -64,7 +64,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `ref` | 聚合。 |
 | `version` | 这次提交之后聚合的版本：第一次提交为 1，之后每次加一。 |
 | `commandId`、`requestId` | 产生它的命令，以及该命令的幂等键。 |
-| `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型时被拒绝；用于同一类型时视为重试。 |
+| `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型时被拒绝；用于同一类型时无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
@@ -379,6 +379,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | 争用 | `failed` | `wow.command.contended`；用同一请求 ID 重试 |
 | 未知 | `failed` | `wow.command.unknown`；用同一请求 ID 重试，它不可能提交两次 |
 | 等待超时 | `failed` | `wow.wait.timeout`；等待者不再等待，并不表示命令失败 |
+| 决策超时 | `failed` | `wow.command.decide-timeout`；决策没有按时完成，什么都没有提交；用同一请求 ID 重试 |
 
 在 HTTP 上，成功的命令以 200 返回结果。拒绝或失败返回 `application/problem+json`（RFC 9457）：`type` 设为 `urn:wow:error:<code>`，扩展成员 `code`、`retry`、`violations` 和 `version`（problem 所回答的聚合版本：拒绝的版本，或低于最小版本的状态读取时的当前版本；扩展不会占用这个名字），整个结果放在 `result` 下，所以客户端无论哪种情况都只解析一种形状。带 `Accept: text/event-stream` 时，每个结果是一个事件，最后一个之后关闭流。
 

@@ -105,7 +105,8 @@ images() {
   done
 }
 
-# The third-party images are not loaded: the node pulls each by its digest, as the manifests pin them.
+# The third-party images are not loaded: the node pulls each by its digest, as the manifests pin them, but for
+# Calico's: its manifest, checked against CALICO_SHA256, names its images by tag (#8514).
 network() {
   local entry image
   curl -fsSLo /tmp/calico.yaml "https://raw.githubusercontent.com/projectcalico/calico/$CALICO_VERSION/manifests/calico.yaml"

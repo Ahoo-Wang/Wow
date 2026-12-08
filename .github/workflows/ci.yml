@@ -82,6 +82,8 @@ jobs:
       helm: ${{ steps.scope.outputs.helm }}
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
       migrate-data-image: ${{ steps.scope.outputs.migrateDataImage }}
+      image-platforms: ${{ steps.scope.outputs.imagePlatforms }}
+      image-pins: ${{ steps.scope.outputs.imagePins }}
       # The eShop web UI builds on the JVM services and the client packages.
       web: ${{ steps.scope.outputs.jvm == 'true' || steps.scope.outputs.sdk == 'true' }}
     steps:
@@ -455,15 +457,33 @@ jobs:
   # under node16, nodenext and bundler resolution, and a fresh npm project that
   # installs, imports and requires them and runs the bins. Node 22.12.0 is the
   # floor engines.node promises; the release's npm-pack and npm-check run the
-  # same check, split in two (package-check.mjs --only static, --only consumer).
-  # The scope turns it on with sdk and for any change inside a PUBLISHED
-  # package (view-engine's too), without the unit matrix.
+  # same check, split in two (package-check.mjs --only static, --only consumer),
+  # as this job does. The scope turns it on with sdk and for any change inside a
+  # PUBLISHED package (view-engine's too), without the unit matrix.
+  #
+  # The consumer's npm install resolves from the registry with no lockfile and
+  # runs every dependency's install scripts, so it runs in run-unpinned.sh's
+  # container (#8470), last: on a copy of the sources without .git and the
+  # tarballs, both read-only, with no environment of the runner's but the
+  # tarballs' SHA-256. Nothing it does reaches the run's cache token or a file a
+  # later step runs. Everything lockfile-pinned (the frozen install, the build,
+  # the pack, the static checks) runs before it, on the runner. The job restores
+  # and saves no cache: the pnpm store is filled from the registry, checked
+  # against the lockfile's integrity.
   package:
     name: Package / Node ${{ matrix.node-version }}
     needs: scope
     if: needs.scope.outputs.package == 'true'
     timeout-minutes: 20
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # The consumer's Node in the container, by tag and digest: the matrix's 24 and its floor.
+      # renovate: datasource=docker
+      NODE_24_IMAGE: node:24.23.0@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
+      # renovate: datasource=docker
+      NODE_22_IMAGE: node:22.12.0@sha256:0e910f435308c36ea60b4cfd7b80208044d77a074d16b768a81901ce938a62dc
     strategy:
       fail-fast: false
       matrix:
@@ -477,7 +497,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ matrix.node-version }}
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       # Every package in PUBLISHED and its workspace dependencies, from the
       # list package-check.mjs checks, so a newly published package is built.
@@ -488,8 +508,35 @@ jobs:
             filters+=(--filter "$pkg...")
           done
           pnpm "${filters[@]}" build
-      - name: Check the packages
-        run: node .github/scripts/package-check.mjs
+      # The tarballs, packed once, and their SHA-256, as the release's npm-pack.
+      - name: Pack the packages
+        id: pack
+        run: |
+          digests=$(node .github/scripts/publish-npm.mjs --pack "$RUNNER_TEMP/npm-tarballs")
+          printf '%s\n' "$digests"
+          {
+            echo 'sha256<<EOF'
+            printf '%s\n' "$digests"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Check the packages (manifests and publint)
+        env:
+          NPM_TARBALL_SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs" --only static
+      # The last step: nothing on the runner reads what the container could write.
+      - name: Check the packages as a consumer, in a container
+        env:
+          NPM_TARBALL_SHA256: ${{ steps.pack.outputs.sha256 }}
+          NODE_VERSION: ${{ matrix.node-version }}
+        run: |
+          image=$NODE_24_IMAGE
+          if [ "$NODE_VERSION" = 22.12.0 ]; then image=$NODE_22_IMAGE; fi
+          mkdir "$RUNNER_TEMP/unpinned"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/unpinned"
+          .github/scripts/run-unpinned.sh --image "$image" \
+            --ro "$RUNNER_TEMP/unpinned:/work" --ro "$RUNNER_TEMP/npm-tarballs:/tarballs" \
+            --env NPM_TARBALL_SHA256 \
+            -- node .github/scripts/package-check.mjs --tarballs /tarballs --only consumer
 
   # fetcher's floor. The workspace develops on the newest fetcher (the default
   # catalog), while the published packages accept the whole `peers` range, so
@@ -497,41 +544,33 @@ jobs:
   # (.github/scripts/fetcher-floor.mjs), reruns the tests of the packages with
   # a fetcher peer, and checks the tarballs as a consumer on the floor. One
   # job, not a matrix: unit and package cover the newest fetcher.
+  #
+  # The overrides change resolution, so the install cannot be frozen: all of it
+  # runs code the lockfile does not pin, and all of it runs in run-unpinned.sh's
+  # container (#8470), on a copy of the sources without .git under RUNNER_TEMP
+  # that nothing on the runner reads afterwards (fetcher-floor-check.sh). No
+  # Node.js, pnpm or cache on the runner.
   fetcher-floor:
     name: Fetcher floor
     needs: scope
     if: needs.scope.outputs.package == 'true'
     timeout-minutes: 30
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=docker
+      NODE_IMAGE: node:24.23.0@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.23.0
-          cache: pnpm
-      - name: Pin fetcher to the floor of the peers range
-        run: node .github/scripts/fetcher-floor.mjs pin
-      # The overrides change resolution, so the lockfile cannot be frozen.
-      - run: pnpm install --no-frozen-lockfile
-      - name: Check that every package resolves the floor
-        run: node .github/scripts/fetcher-floor.mjs verify
-      - name: Build the published packages
+      - name: Check the packages on fetcher's floor, in a container
         run: |
-          filters=()
-          for pkg in $(node .github/scripts/publish-npm.mjs --list); do
-            filters+=(--filter "$pkg...")
-          done
-          pnpm "${filters[@]}" build
-      - name: Test the packages with a fetcher peer
-        run: >-
-          pnpm --filter @ahoo-wang/wow-client --filter @ahoo-wang/wow-react
-          --filter @ahoo-wang/wow-generator --filter @ahoo-wang/wow-view-store
-          test
-      - name: Check the packages on the floor
-        run: node .github/scripts/package-check.mjs --fetcher-floor
+          mkdir "$RUNNER_TEMP/unpinned"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/unpinned"
+          .github/scripts/run-unpinned.sh --image "$NODE_IMAGE" --rw "$RUNNER_TEMP/unpinned:/work" \
+            -- bash .github/scripts/fetcher-floor-check.sh
 
   # View-engine's suite (`vitest run --coverage && pnpm test:type`) split in
   # four: each shard collects its quarter of the coverage as a blob report, and
@@ -737,11 +776,11 @@ jobs:
 
   # actionlint (with shellcheck) over every workflow: the static checks read
   # only the TypeScript ones, and nothing else reads the release and deploy
-  # workflows before they run.
+  # workflows before they run. Then the image pins (workflow-images.test.mjs).
   workflow-lint:
     name: Workflow lint
     needs: scope
-    if: needs.scope.outputs.workflows == 'true'
+    if: needs.scope.outputs.workflows == 'true' || needs.scope.outputs.image-pins == 'true'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     env:
@@ -760,6 +799,11 @@ jobs:
       - name: Lint workflows
         run: |
           "$RUNNER_TEMP/actionlint" -color
+      # Every image a workflow job pulls is named by its tag and digest, and Renovate keeps the digest current
+      # (#8474): on the pull request that touches a workflow, a manifest, a compose file, a script, a Dockerfile or
+      # Renovate's configuration (the imagePins scope), not later on another's. Node and git are the runner's own.
+      - name: Hold every image to its pin
+        run: node --test .github/scripts/workflow-images.test.mjs
 
   # The wow-service Helm chart (deploy/helm/wow-service, D395) on Helm 3 and 4: helm lint --strict of every CI value
   # set, its unit tests (helm-unittest), the schema's refusals, every rendered set validated by kubeconform against the
@@ -904,7 +948,7 @@ jobs:
         shell: bash
     services:
       mongo:
-        image: mongo:8.0.38
+        image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
         ports:
           - 27017:27017
         options: >-
@@ -953,6 +997,41 @@ jobs:
             -v "$PWD/migration/migrate-data/src/test/resources/image-smoke:/config:ro" \
             wow-migrate-data:ci check --config /config/migrate-data.json | tee check.txt
           grep -q 'Mapping check passed.' check.txt
+
+  # The proof that the binfmt and BuildKit images image-deploy.yml's push job names build both platforms the release
+  # pushes (#8474): the same two pinned references, set up as that job sets them up, build .github/image-platforms for
+  # linux/amd64 and linux/arm64, the arm64 RUN through the emulator binfmt installed, into the builder's cache, never
+  # pushed. Its scope (imagePlatforms) turns it on for a change to image-deploy.yml, to its Dockerfile or to this
+  # workflow: a Renovate bump of either reference is exercised here before a release meets it.
+  # workflow-images.test.mjs holds that the two jobs name the same references and that this one holds no secret.
+  image-platforms:
+    name: Image platforms
+    needs: scope
+    if: needs.scope.outputs.image-platforms == 'true'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
+          # renovate: datasource=docker
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+          # renovate: datasource=docker
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Build both platforms
+        run: |
+          docker buildx build --progress plain --platform linux/amd64,linux/arm64 --output type=cacheonly \
+            .github/image-platforms
 
   storybook-build:
     name: Build Storybook
@@ -1741,6 +1820,7 @@ jobs:
         catalog-console-e2e,
         axon-server,
         migrate-data-image,
+        image-platforms,
         coverage,
       ]
     if: always()

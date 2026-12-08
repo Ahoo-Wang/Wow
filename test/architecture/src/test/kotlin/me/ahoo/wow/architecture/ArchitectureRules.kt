@@ -332,8 +332,9 @@ object ArchitectureRules {
         TCK_CONTAINERS to emptySet(),
         // The frame knows nothing of what a cell does.
         TEST_MATRIX to emptySet(),
-        // The scheduler, the tape and the history need the programming model's ids alone.
-        SIMULATION to setOf("api"),
+        // The nodes it runs (the kernel, the runtime's executor and state cache) over the ports it fakes; the TCK only for
+        // the tests, which hold its log to the event log's contract.
+        SIMULATION to setOf("kernel", "runtime", "tck"),
         // A platform domain is an application's domain (decision D149): its API on wow-api, its domain on the kernel,
         // compiled by the compiler; never the runtime. The ops domain declares its state's times to the query engine
         // (`@QueryTemporal`, roadmap 7.1c), as the eShop's catalog declares its indexes.

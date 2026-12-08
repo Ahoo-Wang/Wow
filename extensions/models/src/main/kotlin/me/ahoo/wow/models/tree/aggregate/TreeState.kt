@@ -21,7 +21,9 @@ import me.ahoo.wow.models.tree.command.Created
 import me.ahoo.wow.models.tree.command.Deleted
 import me.ahoo.wow.models.tree.command.Moved
 import me.ahoo.wow.models.tree.command.Updated
+import java.util.Collections
 import java.util.SortedSet
+import java.util.TreeSet
 
 /**
  * The state of a [Tree]: its nodes as flat [F]s. Subclass it with the concrete events ([C], [U], [D], [M]) and
@@ -35,25 +37,30 @@ import java.util.SortedSet
  * ```
  */
 abstract class TreeState<F : CopySortIdFlat<F>, C : Created, U : Updated, D : Deleted, M : Moved> : ITreeState<F> {
-    override val children: SortedSet<F> = sortedSetOf()
+    final override var children: Set<F> = emptySet()
+        private set(value) {
+            field = if (value.isEmpty()) emptySet() else Collections.unmodifiableSet(TreeSet(value))
+        }
 
     /** This node as the state keeps it. */
     protected abstract fun Flat.toFlat(): F
 
     @OnSourcing
     open fun onCreated(event: C) {
-        children.add(event.toFlat())
+        updateChildren { it.add(event.toFlat()) }
     }
 
     @OnSourcing
     open fun onUpdated(event: U) {
-        children.removeIf { it.code == event.code }
-        children.add(event.toFlat())
+        updateChildren { nodes ->
+            nodes.removeIf { it.code == event.code }
+            nodes.add(event.toFlat())
+        }
     }
 
     @OnSourcing
     open fun onDeleted(event: D) {
-        children.removeIf { it.code == event.code }
+        updateChildren { nodes -> nodes.removeIf { it.code == event.code } }
     }
 
     /**
@@ -63,11 +70,19 @@ abstract class TreeState<F : CopySortIdFlat<F>, C : Created, U : Updated, D : De
      */
     @OnSourcing
     open fun onMoved(event: M) {
-        val moved = event.codes.mapIndexedNotNull { index, code ->
-            val flat = children.firstOrNull { it.code == code } ?: return@mapIndexedNotNull null
-            children.remove(flat)
-            flat.withSortId(sortId = index)
+        updateChildren { nodes ->
+            val moved = event.codes.mapIndexedNotNull { index, code ->
+                val flat = nodes.firstOrNull { it.code == code } ?: return@mapIndexedNotNull null
+                nodes.remove(flat)
+                flat.withSortId(sortId = index)
+            }
+            nodes.addAll(moved)
         }
-        children.addAll(moved)
+    }
+
+    private fun updateChildren(update: (SortedSet<F>) -> Unit) {
+        val next = TreeSet(children)
+        update(next)
+        children = next
     }
 }

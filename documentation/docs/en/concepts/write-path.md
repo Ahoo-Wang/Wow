@@ -59,7 +59,7 @@ When the owner cannot take a forwarded command, the receiving node runs it local
 
 ## Execution
 
-On the executing node, each aggregate with commands in flight has one lane. Its commands run one at a time, in the order they arrived. Lanes do not block each other: a command waiting on I/O holds up only its own aggregate. A lane has a bounded queue, and the node has a bound on all commands in flight. When either is full, the command is refused at once as busy (429) instead of waiting. When the node shuts down, it refuses new commands and finishes the ones in flight.
+On the executing node, each aggregate with commands in flight has one lane. Its commands run one at a time, in the order they arrived. Lanes do not block each other: a command waiting on I/O holds up only its own aggregate. Its decision is bounded (`wow.executor.decide-timeout`, 2 minutes, each attempt), when what it waits on answers a cancellation or an interrupt. A lane has a bounded queue, and the node has a bound on all commands in flight. When either is full, the command is refused at once as busy (429) instead of waiting. When the node shuts down, it refuses new commands and finishes the ones in flight.
 
 ## Duplicates are found before deciding
 
@@ -67,7 +67,7 @@ Decide may do I/O, so a duplicate request must not run it again. Before deciding
 
 The kernel keeps, with each cached aggregate state, the requests that aggregate committed most recently, derived from the log (32 by default). A request it finds there needs no extra read. When the set cannot answer for certain, the kernel asks storage. The unique key on the request id is still the guarantee: whatever the set says, a request commits at most once.
 
-The log also records the command type each request id was used for. The same request id with a different command type is refused (`wow.command.request-id-reused`). The same request id with the same type is treated as a retry. So a request id belongs to one business request, and a client generates a new one for each.
+The log also records the command type each request id was used for. The same request id with a different command type is refused (`wow.command.request-id-reused`). The same request id with the same type is treated as a retry and answered with the first outcome whatever its body: the command body is not compared, and no digest of it is stored. So a request id identifies one business request, and a client sends a changed command under a new id.
 
 ## The kernel
 

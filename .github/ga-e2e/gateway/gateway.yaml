@@ -167,7 +167,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: cosec-gateway
-          image: ghcr.io/ahoo-wang/cosec-gateway:8.0.0@sha256:ebcd28d18351fe5b0c5e2f56e791a7bf4d7e14aa035681003ef4c2a5714c4d5d
+          image: ghcr.io/ahoo-wang/cosec-gateway:8.0.1@sha256:ded66be87c70a717ebdee6191572dc64735e5ce5bd95e6711a4109b5676df606
           imagePullPolicy: IfNotPresent
           envFrom:
             - secretRef:

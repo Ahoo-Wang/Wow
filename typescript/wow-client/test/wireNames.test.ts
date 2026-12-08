@@ -33,12 +33,7 @@ import {
   WindowFunction,
   type TotalMode,
 } from '../src/dsl.js';
-import {
-  CommandResultStatus,
-  FunctionKind,
-  Stage,
-  type Ownership,
-} from '../src/wire.js';
+import { CommandResultStatus, FunctionKind, Stage } from '../src/wire.js';
 
 /**
  * The wire names the JVM writes for each Wow enumeration this client declares,
@@ -51,10 +46,6 @@ const fixture = JSON.parse(
 
 // The values of a type that has no value of its own, each named once: a value
 // the type lacks, or one left out here, fails the type check.
-const OWNERSHIP = { owner: true, tenant: true } satisfies Record<
-  Ownership,
-  true
->;
 const TOTAL_MODE = { exact: true, bounded: true, none: true } satisfies Record<
   TotalMode,
   true
@@ -65,7 +56,6 @@ const DECLARED: Record<string, readonly string[]> = {
   'CommandResult.Status': Object.values(CommandResultStatus),
   Stage: Object.values(Stage),
   FunctionKind: Object.values(FunctionKind),
-  Ownership: Object.keys(OWNERSHIP),
   FilterOperator: Object.values(FilterOperator),
   StringComparison: Object.values(StringComparison),
   SearchMode: Object.values(SearchMode),

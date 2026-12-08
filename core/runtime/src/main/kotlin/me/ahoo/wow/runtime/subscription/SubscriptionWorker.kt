@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.ZeroAwaitingCounter
@@ -181,6 +182,9 @@ internal class SubscriptionWorker(
     private val outstanding = ZeroAwaitingCounter()
     private val lanesName = "${subscription.name} partition $partition"
     private val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
+
+    /** Its lane whose attempt has run longest at [now] ([System.nanoTime]), with how long; null while none runs. */
+    fun oldestAttempt(now: Long): Pair<AggregateLanes.Lane<LaneItem>, Long>? = queued.oldestAttempt(now)
 
     /** What the worker writes to the ledger: a park, and a retry's repark or resolution. */
     private val writes = ParkWrites(

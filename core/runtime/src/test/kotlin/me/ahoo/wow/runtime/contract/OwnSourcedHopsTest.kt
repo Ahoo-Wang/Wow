@@ -56,7 +56,7 @@ class OwnSourcedHopsTest {
     private val own = ContractDirectory(manifest, ContractFixtures.peers).over(SubscriptionDirectory.NONE, SHOP)
 
     /** A peer's directory, which knows the shop's subscriptions from its contract alone. */
-    private val peer = ContractDirectory(manifest, ContractFixtures.peers)
+    private val peer = ContractDirectory(manifest, ContractFixtures.peers).asSubscriptionDirectory()
 
     /** One row: a hop of the shop context, and the kind the shop node and a peer know it as. */
     private data class Row(val subscription: String, val kind: FunctionKind?)
@@ -173,7 +173,7 @@ class OwnSourcedHopsTest {
         val node = contracts.over(runtime, SHOP)
         val board = Hop.handled("StockBoard.onStock", SHOP)
 
-        listOf(node, contracts).forEach { directory ->
+        listOf(node, contracts.asSubscriptionDirectory()).forEach { directory ->
             fun reason(vararg hops: Hop): String? =
                 (WaitChain.of(WaitPlan.of(*hops), cart, directory, MAX_HOPS) as? WaitChain.Invalid)?.reason
 
@@ -192,7 +192,8 @@ class OwnSourcedHopsTest {
             Hop.handled("LocalOnlySaga.onCart", SHOP),
             Hop.handled("CartProjector.onCart", SHOP),
         )
-        (WaitChain.of(localChain, cart, contracts, MAX_HOPS) as? WaitChain.Invalid).assert().isNull()
+        (WaitChain.of(localChain, cart, contracts.asSubscriptionDirectory(), MAX_HOPS) as? WaitChain.Invalid).assert()
+            .isNull()
     }
 
     @Test
@@ -214,7 +215,7 @@ class OwnSourcedHopsTest {
         val rootPlan = WaitPlan.of(Hop.handled("OrderSaga.onReserved", SHOP))
         val chainedPlan = WaitPlan.of(Hop.handled("OrderSaga.onCart", SHOP), Hop.handled("OrderSaga.onReserved", SHOP))
 
-        listOf(node, contracts, receiptHops).forEach { directory ->
+        listOf(node, contracts.asSubscriptionDirectory(), receiptHops).forEach { directory ->
             (WaitChain.of(rootPlan, cart, directory, MAX_HOPS) as WaitChain.Invalid).reason.assert()
                 .contains("handles command receipts, not a root command's commits")
             (WaitChain.of(chainedPlan, cart, directory, MAX_HOPS) as? WaitChain.Invalid).assert().isNull()

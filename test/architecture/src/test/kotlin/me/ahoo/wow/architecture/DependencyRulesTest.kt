@@ -218,4 +218,26 @@ class DependencyRulesTest {
             "$bad:9: me.ahoo.wow.query.SomeNewBulkheadComposition",
         )
     }
+
+    @Test
+    fun `host rule should refuse a backend's own query package, its index classes among them`(@TempDir root: File) {
+        root.writeSource(
+            ArchitectureRules.SPRING_BOOT.dir,
+            "me/ahoo/wow/spring/boot/Bad.kt",
+            """
+            package me.ahoo.wow.spring.boot
+
+            import me.ahoo.wow.postgres.query.PostgresQueryIndexes
+            import me.ahoo.wow.mongo.MongoPoolGauge
+
+            val indexes = me.ahoo.wow.mongo.query.MongoQueryIndexes::class
+            val report = me.ahoo.wow.query.store.QueryIndexReport::class
+            """.trimIndent(),
+        )
+        val bad = "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin/me/ahoo/wow/spring/boot/Bad.kt"
+        DependencyRules.HOST_MANAGES_INDEXES_THROUGH_PORTS.violations(root).assert().containsExactly(
+            "$bad:3: me.ahoo.wow.postgres.query.PostgresQueryIndexes",
+            "$bad:6: me.ahoo.wow.mongo.query.MongoQueryIndexes",
+        )
+    }
 }

@@ -46,6 +46,7 @@ import me.ahoo.wow.client.RoutedQueryApi
 import me.ahoo.wow.client.SilentPeers
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestTree
@@ -107,16 +108,12 @@ class HostClientsTest {
         mapOf(BANK to URI.create("http://127.0.0.1:${bank.internalPort}")),
     )
 
-    private fun client(mode: WowClient.Builder.() -> Unit) = lazy {
-        WowClient.builder().endpoints(endpoints).contracts(contracts.fragments).apply(mode).build()
-    }
-
     private fun peers(mode: PeerMode = PeerMode.SERVICE) = PeerClients(
         mapOf(BANK to mode),
         contracts.localContexts,
         contracts.peerContexts,
-        client { service(SERVICE) },
-        client { user(UserCredential.FORWARDED) },
+        lazy { WowClient.openService(SERVICE, endpoints, contracts = contracts.fragments) },
+        lazy { WowClient.openUser(UserCredential.FORWARDED, endpoints, contracts = contracts.fragments) },
         mode,
         SERVICE,
     )
@@ -310,17 +307,14 @@ class HostClientsTest {
     fun `a peer described by its Manifest alone should take named commands, in either mode`(): Unit = runBlocking {
         // No contract of the bank on the class path: its Manifest, read from the bank, is all the client knows.
         val none = ContractDirectory(Manifest(), emptyList())
-        fun client(mode: WowClient.Builder.() -> Unit) = lazy {
-            WowClient.builder().endpoints(endpoints).contracts(none.fragments).manifestPeers(setOf(BANK)).apply(mode)
-                .build()
-        }
+        val options = WowClientOptions(manifestPeers = setOf(BANK))
         listOf(PeerMode.SERVICE, PeerMode.USER).forEach { mode ->
             val peers = PeerClients(
                 mapOf(BANK to mode),
                 none.localContexts,
                 none.peerContexts,
-                client { service(SERVICE) },
-                client { user(UserCredential.FORWARDED) },
+                lazy { WowClient.openService(SERVICE, endpoints, options, contracts = none.fragments) },
+                lazy { WowClient.openUser(UserCredential.FORWARDED, endpoints, options, contracts = none.fragments) },
                 mode,
                 SERVICE,
                 described = setOf(BANK),

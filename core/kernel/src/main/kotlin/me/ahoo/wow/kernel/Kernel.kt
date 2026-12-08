@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.id.Ids
 import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
@@ -193,16 +194,24 @@ class Kernel(
      * the append starts: the runtime keeps that state as the view a local subscription reads if
      * the log hands it the commit before [execute] returns. It is called once per attempt, so a stream
      * it was given may never commit; it must not throw.
+     *
+     * [bound], the executor's lane of the aggregate, bounds each decision of a command that is not pure: its decide
+     * function and after hooks run in the lane's slot ([DecideBound.slot], [AttemptWatch.watched]), and once the lane's
+     * watch ends them for running past [DecideSlot.timeout], the command fails with [DecideTimeoutException] having
+     * appended nothing (#8484). The append,
+     * the after-append actions and the compensations run past it: never cut, so a command is never answered timed out
+     * once it committed. A pure command's decision, which does no I/O and no cancellation could end, is not bounded.
      */
     suspend fun <S : Any> execute(
         model: AggregateModel<S>,
         admitted: Command<*>,
         wait: WaitContext? = null,
+        bound: DecideBound? = null,
         appending: ((EventStreamRecord, CachedState) -> Unit)? = null,
     ): CommandOutcome {
         requireExecutable(model, admitted)
         val executing = observer.executing(admitted, observedTypeOf(model, admitted))
-        return executeObserved(model, admitted, wait, appending, executing)
+        return executeObserved(model, admitted, wait, appending, executing, bound)
     }
 
     private fun requireExecutable(model: AggregateModel<*>, admitted: Command<*>) {
@@ -225,11 +234,12 @@ class Kernel(
         wait: WaitContext?,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         executing: Observation,
+        bound: DecideBound?,
     ): CommandOutcome {
         var committed: CommandOutcome.Committed? = null
         return try {
             executing.observe {
-                executeAdmitted(model, admitted, wait, appending).also {
+                executeAdmitted(model, admitted, wait, appending, bound).also {
                     committed = it as? CommandOutcome.Committed
                     executing.outcome(it.observedName)
                 }
@@ -269,10 +279,13 @@ class Kernel(
      * its decision to its outcome (the first command's from the start of the batch), its decision and its stream's
      * append, in the trace of its caller ([QueuedCommand.trace]); what its stream carries for delivery holds its own
      * append's trace. A command the batch hands back is observed by the run that settles it ([Batching]).
+     *
+     * A batch's members are pure, so [bound] bounds only a command that runs alone, as [execute] bounds it.
      */
     suspend fun <S : Any> executeBatch(
         model: AggregateModel<S>,
         queued: List<QueuedCommand>,
+        bound: DecideBound? = null,
         appending: ((EventStreamRecord, CachedState) -> Unit)? = null,
     ): List<BatchOutcome> {
         require(queued.isNotEmpty()) { "A batch holds at least one command." }
@@ -300,7 +313,7 @@ class Kernel(
             throw failure
         }
         if (members.streams.isEmpty()) {
-            return listOf(alone(model, first, appending, leading)) + List(queued.size - 1) { BatchOutcome.Again }
+            return listOf(alone(model, first, appending, leading, bound)) + List(queued.size - 1) { BatchOutcome.Again }
         }
         val outcomes = batching.commitBatch(members) + List(queued.size - members.streams.size) { BatchOutcome.Again }
         // The first stream did not commit and is decided again: alone, within execute's attempts, so the lane always
@@ -308,7 +321,7 @@ class Kernel(
         // A command that failed deciding may have evolved the state part way: it is dropped, and reloaded.
         if (members.tainted) states.take(ref)
         return if (outcomes.first() is BatchOutcome.Again) {
-            listOf(alone(model, first, appending, leading)) + outcomes.drop(1)
+            listOf(alone(model, first, appending, leading, bound)) + outcomes.drop(1)
         } else {
             outcomes
         }
@@ -320,8 +333,9 @@ class Kernel(
         entry: QueuedCommand,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         executing: Observation,
+        bound: DecideBound?,
     ): BatchOutcome = try {
-        BatchOutcome.Done(executeObserved(model, entry.command, entry.wait, appending, executing))
+        BatchOutcome.Done(executeObserved(model, entry.command, entry.wait, appending, executing, bound))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (
@@ -336,6 +350,7 @@ class Kernel(
         admitted: Command<*>,
         wait: WaitContext?,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
+        bound: DecideBound?,
     ): CommandOutcome {
         val command = admitted.narrowedTo(model)
         val decider = model.decider(command.body.javaClass)
@@ -343,9 +358,10 @@ class Kernel(
         val commandType = model.commandType(command.body.javaClass)
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
-        requests.beforeWaiting()?.let { return it }
-        awaitScheduled(command, requests)
-        return runAdmitted(model, decider, command, commandType, requests, wait, appending)
+        command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
+        // A pure decision does no I/O, and nothing would end it: it is not bounded, and asks for no slot.
+        val bounding = if (requests.pure) null else bound?.slot()?.takeIf { it.bounded }
+        return runAdmitted(model, decider, command, commandType, requests, wait, appending, bounding)
     }
 
     // One loop of attempts: each branch is an exit with its own outcome, or the next attempt; split, each attempt would
@@ -359,6 +375,7 @@ class Kernel(
         requests: RequestCheck,
         wait: WaitContext?,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
+        bound: DecideSlot?,
     ): CommandOutcome {
         val reach = requests.reach
         val waitBeyondCommitted = wait.beyondCommitted()
@@ -367,7 +384,16 @@ class Kernel(
         val deciding = DecidingCommand(command.ref, command.requestId)
         var attempts = 0
         while (attempts < maxAttempts) {
-            val (loaded, cached) = source.load(model, requests)
+            val (loaded, cached) = try {
+                source.load(model, requests)
+            } catch (unavailable: StorageUnavailableException) {
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Thrown unless the request is already committed.
+                failure: Throwable,
+            ) {
+                return requests.loadFailed(failure)
+            }
             // Checked after every load: a reload may hold the request another node committed meanwhile.
             requests.beforeDeciding(loaded)?.let { return it }
             val refused = try {
@@ -382,11 +408,14 @@ class Kernel(
                 return requests.standing(loaded, cached, it) ?: continue
             }
             // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
-            val attempt =
-                attemptOn(command, requests, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
-                    ?: continue
+            val attempt = try {
+                attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+            } catch (notDue: ScheduleNotDueException) {
+                // Its late wait would hold the queue too long: answered as a failure, unless the request is committed.
+                return requests.failed(notDue)
+            } ?: continue
             val prepared = try {
-                preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
+                preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding, bound)
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Compensated, then thrown unless committed.
                 failure: Throwable,
@@ -430,22 +459,6 @@ class Kernel(
     }
 
     /**
-     * Waits for the slot [command] was sent for, when a schedule sent it ([SlotWaits.awaitDue]); one no schedule sent goes on at
-     * once. A command that waited has its request id looked up again before it is decided ([RequestCheck.waited]):
-     * another node may have committed it meanwhile. Inlined, so a command that is not scheduled makes no call for it.
-     */
-    @Suppress("NOTHING_TO_INLINE")
-    private suspend inline fun awaitScheduled(command: Command<*>, requests: RequestCheck) {
-        command.schedule?.let {
-            val now = clock()
-            if (now < it.due) {
-                slots.awaitDue(command, it.due, now)
-                requests.waited()
-            }
-        }
-    }
-
-    /**
      * An attempt of [command] on [loaded], at this kernel's time read once, as for any command ([AttemptScopes.openDue]);
      * null when that reading finds a scheduled command before its slot's due time (the clock stepped back while the
      * state loaded), once it waited for the slot ([SlotWaits.awaitLate]). Inlined, so a command that is not scheduled makes no
@@ -454,13 +467,12 @@ class Kernel(
     @Suppress("NOTHING_TO_INLINE")
     private suspend inline fun attemptOn(
         command: Command<*>,
-        requests: RequestCheck,
         loaded: CachedState,
         wait: WaitContext?,
         noinline encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
     ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt)
-        ?: slots.awaitLate(command, requests)
+        ?: slots.awaitLate(command)
 
     /**
      * The committed state of [ref] at [version], read-only (the state a subscription hands over when

@@ -398,6 +398,14 @@ object WowMetrics {
         tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
     )
 
+    val STALLED: MetricSpec = MetricSpec.gauge(
+        "wow.subscription.stalled",
+        "How long a subscription's oldest attempt in a partition has run, once that is its stalled-after " +
+            "(wow.subscription.stalled-after, 1 minute) or longer, else 0: the partition's checkpoint waits for it.",
+        tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
+        unit = "seconds",
+    )
+
     val PARKED_AGGREGATES: MetricSpec = MetricSpec.gauge(
         "wow.subscription.parked.aggregates",
         "The entries a subscription has parked, counted up to the sampler's cap.",
@@ -520,7 +528,7 @@ object WowMetrics {
         STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS, FENCE_NOTICES,
         PEER_BYPASS_NOTICES, RESERVATION_LOSSES, ACCESS_STAMPED, ACCESS_STAMP_DURATION,
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
-        SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, PARKED_AGGREGATES,
+        SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,
         PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
         BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, FATAL_ERRORS, TIMER_DELAY, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,

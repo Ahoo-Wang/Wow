@@ -15,6 +15,7 @@ package me.ahoo.wow.ops.api.parked
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 
 /*
  * The records an owning service publishes of its failure ledger, read from their JSON:
@@ -46,8 +47,10 @@ data class EntryRetrySpec(
  * [retrySpec] it is retried by and its [nextRetryAt], what an operator marked it ([recoverable]) or asked of it
  * ([request]), its [status] (`scheduled`, `exhausted` or `unrecoverable`) and when the service published it
  * ([recordedAt]); the entry's command topic is [context]'s.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-data class ParkedEntry(
+class ParkedEntry @InternalWowApi constructor(
     val service: String,
     val context: String,
     val subscription: String,
@@ -66,9 +69,82 @@ data class ParkedEntry(
     val nextRetryAt: Long? = null,
     val recordedAt: Long,
 ) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is ParkedEntry && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "ParkedEntry(service=$service, context=$context, subscription=$subscription, aggregate=$aggregate, " +
+            "fromVersion=$fromVersion, fromPosition=$fromPosition, skipOnly=$skipOnly, reason=$reason, " +
+            "failedAt=$failedAt, retries=$retries, lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, " +
+            "recoverable=$recoverable, request=$request, status=$status, nextRetryAt=$nextRetryAt, " +
+            "recordedAt=$recordedAt)"
+
+    private fun valueFields(): List<Any?> = listOf(
+        service,
+        context,
+        subscription,
+        aggregate,
+        fromVersion,
+        fromPosition,
+        skipOnly,
+        reason,
+        failedAt,
+        retries,
+        lastRetryAt,
+        retrySpec,
+        recoverable,
+        request,
+        status,
+        nextRetryAt,
+        recordedAt,
+    )
+
     companion object {
         /** What an entry nobody marked is. */
         const val UNKNOWN: String = "unknown"
+
+        /** A [ParkedEntry] of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            service: String,
+            context: String,
+            subscription: String,
+            aggregate: EntryAggregate,
+            fromVersion: Int,
+            fromPosition: Long? = null,
+            skipOnly: Boolean = false,
+            reason: String,
+            failedAt: Long,
+            retries: Int = 0,
+            lastRetryAt: Long? = null,
+            retrySpec: EntryRetrySpec,
+            recoverable: String = UNKNOWN,
+            request: String? = null,
+            status: String,
+            nextRetryAt: Long? = null,
+            recordedAt: Long,
+        ): ParkedEntry = ParkedEntry(
+            service = service,
+            context = context,
+            subscription = subscription,
+            aggregate = aggregate,
+            fromVersion = fromVersion,
+            fromPosition = fromPosition,
+            skipOnly = skipOnly,
+            reason = reason,
+            failedAt = failedAt,
+            retries = retries,
+            lastRetryAt = lastRetryAt,
+            retrySpec = retrySpec,
+            recoverable = recoverable,
+            request = request,
+            status = status,
+            nextRetryAt = nextRetryAt,
+            recordedAt = recordedAt,
+        )
     }
 }
 

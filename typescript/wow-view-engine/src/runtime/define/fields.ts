@@ -256,22 +256,11 @@ function fieldDescriptor(
   path: string,
   scope: string | undefined,
 ): RawField | undefined {
-  const own = descriptor.fields.find(
-    entry => entry.path === path && entry.scope === scope,
+  return (
+    descriptor.fields.find(
+      entry => entry.path === path && entry.scope === scope,
+    ) ?? dynamicField(descriptor, path)
   );
-  if (own) return own;
-  if (scope === undefined) return dynamicField(descriptor, path);
-  // A variant's fields are listed relative to the element, by path or alias,
-  // as `describedField` reads them.
-  const relative = path.slice(scope.length + 1);
-  const variants = descriptor.variants;
-  if (variants?.element !== scope) return undefined;
-  return variants.values
-    .flatMap(variant => variant.fields)
-    .find(
-      entry =>
-        entry.path === relative || (entry.aliases ?? []).includes(relative),
-    );
 }
 
 /**

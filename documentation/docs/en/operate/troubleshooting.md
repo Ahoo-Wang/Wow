@@ -38,6 +38,8 @@ The host refuses to start rather than run with a setting that would quietly do t
 
 - Send it again **with the same request id**: a command that did commit is answered as a duplicate, with its original result.
 - A wait for a later stage (`HANDLED`, a saga's hop, `SNAPSHOT`) waits for subscriptions too. A parked or lagging subscription on the chain makes it time out ([Waiting for Outcomes](../concepts/waits)).
+
+`wow.command.decide-timeout` (504) is another answer: the command's decision ran past `wow.executor.decide-timeout` (2 minutes), a store stopped one of its statements, a query it made ran out of time, or a call it bounded with `withTimeout` did not answer. **Nothing was committed**; the node logs a WARN line naming the command and the cause. Find the call the decide function waits on; an aggregate type whose decisions legitimately run longer raises its own `wow.aggregates.[<context>.<aggregate>].decide-timeout` ([Aggregates](../guide/aggregates)).
 - `wow.command.unknown` (503) means whether the command committed is unknown: a forward to the owner got no answer in time, the command topic did not acknowledge it, or a store did not say how its append ended. A retry with the same request id is safe.
 
 ## Commands are refused
@@ -71,6 +73,10 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 ## A subscription stops for every aggregate
 
 `wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself. A pause whose probes fail with no failure classified systemic, such as one the log says 3 aggregates failed for, ends once 1 minute passes with no handling succeeding (`wow.subscription.systemic.max-inferred-pause`): the failing aggregates are then charged and parked, so a handler bug shows up in the ledger.
+
+## A subscription is stalled in a partition
+
+`wow.subscription.stalled` is above zero, and the subscription's health lists the partition under `stalled`: one of its attempts has run `wow.subscription.stalled-after` (1 minute) or longer. The node logs one WARN line naming the subscription, the partition and the aggregate, and one line once it clears. The partition's checkpoint waits for the attempt, and once `wow.subscription.max-in-flight` entries wait behind it the partition stops taking more. Its timeout (5 minutes by default) ends it and its aggregate parks once its retries are spent; each attempt is reported on its own, so the signal clears between them. One that does not end, a handler that swallows its interrupt or has no timeout, stays stalled: find the call it waits on from the aggregate the log names. A handler or a job that legitimately runs longer raises its stalled-after with its timeout ([Failures and Retries](../guide/failures)).
 
 ## A subscription falls behind
 

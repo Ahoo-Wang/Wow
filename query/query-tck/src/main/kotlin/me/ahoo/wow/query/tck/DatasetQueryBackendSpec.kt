@@ -30,6 +30,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import org.junit.jupiter.api.Test
@@ -57,7 +58,9 @@ abstract class DatasetQueryBackendSpec : DatasetMatrixCases() {
             datasets,
             catalog(datasets),
             bindings,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            )
         )
         val gateway = checkNotNull(gateways[orders.dataset.name])
         val t2 = QueryCaller(Caller(tenantId = "t2"), entry = QueryEntry.HTTP)

@@ -36,6 +36,7 @@ import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -225,7 +226,9 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             datasets,
             catalog,
             factory,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            )
         )
         gateways[orders.name]!!.count(
             CountQuery(MatchAllFilter),

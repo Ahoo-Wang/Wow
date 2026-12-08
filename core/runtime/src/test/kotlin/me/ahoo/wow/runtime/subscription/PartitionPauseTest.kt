@@ -20,6 +20,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -86,6 +89,64 @@ class PartitionPauseTest {
         pause.failed(cart("y"), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
         pause.failed(cart("z"), FailureClass.RECOVERABLE, failure, probing = false).assert().isTrue()
         pause.state!!.reason.assert().startsWith("3 aggregates failed within 10s, the last (")
+    }
+
+    @Test
+    fun `a handler's timeouts on different aggregates pause nothing, a store's timeouts do`() {
+        val pause = pause()
+        listOf("x", "y", "z", "w").forEach {
+            val timedOut = HandlerTimeoutException("projection", cart(it), 1, 5.minutes)
+            pause.failed(cart(it), FailureClass.RECOVERABLE, timedOut, probing = false).assert().isFalse()
+        }
+        pause.isPaused.assert().isFalse()
+        val storeTimedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))
+        pause.failed(cart("x"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("y"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("z"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isTrue()
+    }
+
+    @Test
+    fun `a handler's timeout between store timeouts neither counts nor clears the count`() {
+        val pause = pause()
+        val storeTimedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))
+        pause.failed(cart("x"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("y"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        val timedOut = HandlerTimeoutException("projection", cart("z"), 1, 5.minutes)
+        pause.failed(cart("z"), FailureClass.RECOVERABLE, timedOut, probing = false).assert().isFalse()
+        // x and y still count: the third different aggregate a store's timeout fails pauses.
+        pause.failed(cart("w"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isTrue()
+    }
+
+    @Test
+    fun `an aggregate's own failure while paused should be charged to it and be no failed probe`() {
+        LoggedEvents.of<PartitionPause>().use { logged ->
+            val pause = pause()
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+            val timedOut = HandlerTimeoutException("projection", cart("z"), 1, 5.minutes)
+            // The hung aggregate's probe is its own failure: charged, and the pause stays.
+            pause.failed(cart("z"), FailureClass.RECOVERABLE, timedOut, probing = true).assert().isFalse()
+            pause.isPaused.assert().isTrue()
+            pause.failed(cart("y"), FailureClass.SYSTEMIC, failure, probing = true).assert().isTrue()
+            pause.succeeded(cart("y"))
+            // One failed probe, y's: z's was no probe of the partition's.
+            logged.messages.single { "resumes partition" in it }.assert().contains("(1 failed probes)")
+        }
+    }
+
+    @Test
+    fun `an aggregate's own failure while paused should neither end the pause nor hold it`() {
+        val pause = pause(SLOW_PROBES)
+        listOf("x", "y", "z").forEach { pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false) }
+        val timedOut = HandlerTimeoutException("projection", cart("w"), 1, 5.minutes)
+        clock.advance(BOUND - 1)
+        pause.failed(cart("w"), FailureClass.RECOVERABLE, timedOut, probing = true).assert().isFalse()
+        clock.advance(1)
+        // Past the bound, the own failure does not end the pause: it is the aggregate's, not the partition's.
+        pause.failed(cart("w"), FailureClass.RECOVERABLE, timedOut, probing = true).assert().isFalse()
+        pause.isPaused.assert().isTrue()
+        // Nor did it hold it: the bound runs from the pause, so the next failure of the partition's ends it.
+        pause.failed(cart("x"), FailureClass.RECOVERABLE, failure, probing = true).assert().isFalse()
+        pause.isPaused.assert().isFalse()
     }
 
     @Test

@@ -19,8 +19,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.store.QueryIndexNames
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.QueryBackendSpec
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -47,8 +50,30 @@ class AcmeQueryBackendTck : QueryBackendSpec() {
     @Test
     fun `a declared index should be created once and kept`(): Unit = runBlocking {
         val status = indexPlan("ix_status" to listOf("state.status"))
-        queries.manageIndexes(type, status).created.assert().containsExactly("ix_status")
-        queries.manageIndexes(type, status).created.assert().isEmpty()
+        val name = queries.inspectIndexes(type, status).missing.single()
+        name.assert().startsWith("ix_status" + QueryIndexNames.MARK)
+        queries.manageIndexes(type, status).created.assert().containsExactly(name)
+        queries.manageIndexes(type, status).assert().isEqualTo(QueryIndexReport.NONE)
+        queries.dropUnplannedIndexes(type, status).assert().isEmpty()
+        // Another definition is another index; the one it replaces goes only once it is there.
+        val replaced = indexPlan("ix_status" to listOf("state.status", "state.amount"))
+        queries.dropUnplannedIndexes(type, replaced).assert().isEmpty()
+        val built = queries.manageIndexes(type, replaced)
+        built.unplanned.assert().containsExactly(name)
+        queries.dropUnplannedIndexes(type, replaced).assert().containsExactly(name)
+        queries.inspectIndexes(type, replaced).assert().isEqualTo(QueryIndexReport.NONE)
+    }
+
+    @Test
+    fun `validate and none should build, drop and answer as the ddl says`(): Unit = runBlocking {
+        val status = indexPlan("ix_status" to listOf("state.status"))
+        val validating = checkNotNull(AcmeQueries(storage).snapshots(StoreQueryOptions.of(Ddl.VALIDATE)))
+        val name = validating.manageIndexes(type, status).missing.single()
+        validating.inspectIndexes(type, status).missing.assert().containsExactly(name)
+        validating.dropUnplannedIndexes(type, status).assert().isEmpty()
+        val none = checkNotNull(AcmeQueries(storage).snapshots(StoreQueryOptions.of(Ddl.NONE)))
+        none.manageIndexes(type, status).assert().isEqualTo(QueryIndexReport.NONE)
+        none.inspectIndexes(type, status).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test

@@ -271,7 +271,7 @@ class RuntimeValuesTest {
         val checkpoints = InMemoryCheckpointStore()
         val leases = InMemoryLeaseStore()
         val ledger = InMemoryFailureLedger()
-        val backends = ContextBackends.of(log, checkpoints, leases, ledger)
+        val backends = ContextBackends.of(log, checkpoints, leases, ledger, null, null, null)
         backends.store.assert().isEqualTo(ContextBackends.DEFAULT_STORE)
         val invoices = setOf(AggregateType("sales", "invoice"))
         val group = LogGroupBackends("other", invoices, InMemoryEventLog(2), checkpoints, ledger)

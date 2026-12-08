@@ -47,7 +47,9 @@ class PostgresStoreProbeAndDdlTimeoutTest {
             every { dataSource.connection } returns connection
             every { connection.isValid(1) } returns true
 
-            store(dataSource).probe()
+            val store = store(dataSource)
+            store.durable.assert().isTrue()
+            store.probe()
             verify(exactly = 1) { connection.close() }
 
             every { connection.isValid(1) } returns false
@@ -124,6 +126,28 @@ class PostgresStoreProbeAndDdlTimeoutTest {
             PostgresTimeouts.ddl(connection) { Unit }
         }
         (cleanupFailure as Any).assert().isSameAs(closed)
+    }
+
+    @Test
+    fun `PostgresEventLog appendedElsewhere reads heads and handedOff checks partition bounds`(): Unit = runBlocking {
+        val connection = mockk<Connection>(relaxed = true)
+        val statement = mockk<PreparedStatement>(relaxed = true)
+        val rows = mockk<ResultSet>(relaxed = true)
+        val dataSource = mockk<DataSource>()
+        every { dataSource.connection } returns connection
+        every { connection.autoCommit } returns true
+        every { connection.prepareStatement(any()) } returns statement
+        every { statement.executeQuery() } returns rows
+        every { rows.next() } returnsMany listOf(true, true, true, false)
+        every { rows.getInt(1) } returnsMany listOf(0, 1, 2)
+        every { rows.getLong(2) } returnsMany listOf(5L, 2L, 0L)
+        every { rows.wasNull() } returns false
+
+        val log = PostgresEventLog(dataSource, "shop", partitions = 4)
+        log.appendedElsewhere(mapOf(0 to 3L, 1 to 2L, 2 to 0L)).assert().containsExactly(0)
+        log.handedOff(0)
+        assertThrows<IllegalArgumentException> { log.handedOff(-1) }
+        assertThrows<IllegalArgumentException> { log.handedOff(4) }
     }
 
     @Test
