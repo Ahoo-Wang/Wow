@@ -32,6 +32,8 @@ class PostgresEventLogArraysTest : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = true
 
+    override val requestKeySpansType: Boolean = true
+
     /** Another node's log binding arrays, its append statements held before they run, as [PostgresEventLogTest]'s. */
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog = PostgresEventLog(
         holdingWrites(PostgresFixture.dataSource, hold),

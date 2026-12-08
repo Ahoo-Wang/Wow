@@ -64,7 +64,7 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `ref` | 聚合。 |
 | `version` | 这次提交之后聚合的版本：第一次提交为 1，之后每次加一。 |
 | `commandId`、`requestId` | 产生它的命令，以及该命令的幂等键。 |
-| `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型时被拒绝；用于同一类型时无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
+| `commandType` | 那条命令的类型名。请求 ID 用于另一种命令类型或另一个聚合时被拒绝；在同一聚合上用于同一类型时，无论命令体是什么都按重试回答（不比较命令体，也不保存其摘要）。 |
 | `commitTime` | 提交的时间。 |
 | `events` | 每个事件的 `name`、`revision` 和 `body`（事件的数据），按顺序。设置或取消的定时也在其中，即系统事件 `wow.schedule.ScheduleSet` 和 `wow.schedule.ScheduleCancelled`；`ScheduleSet` 的 `command` 是所定时命令的命令体，一个 JSON 对象。 |
 | `scope` | 这次提交之后聚合的所有者和空间。 |
@@ -193,6 +193,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 | `actingTenant` | 发送方代行的租户：请求没有指名租户时是调用方的；saga 的命令是执行的租户；定时器的命令是设定计划的聚合的租户。目标根据它和 `ref` 所写的租户决定命令的租户：`ref` 在代行租户里时不算指名，所以目标固定了租户的类型会落在那个租户。发送方没有说明时为 null（请求指名了租户，或来自旧版本的写入方），此时 `ref` 的租户算作指名。 |
 | `target` | 另一个服务转发的调用方请求所指名的目标，照请求所写：`{tenantId, scope}`，请求没有指名的部分为 null。此时 `caller` 是转发节点认证的调用方，没有移到它行事的地方；目标服务按它自己的固定租户和保留目标准入命令，就像它的端口准入这个调用方一样，并按 `relayed` 所说为它授权。其他命令都为 null，来自旧版本写入方时也为 null，那时转发的 `caller` 已移到它行事的地方。`tenantId` 为空白的目标使记录无法解码，记录让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
 | `relayed` | 是否由转发节点为调用方请求写入，只有那个节点的转发会设置它：目标的接收端对这样的内部命令（`@InternalCommand`）记录，按它没有的命令类型回答，即 `wow.command.unhandled`，在读取命令体之前按 `type` 判定：这是命令主题上对应它的公开端口对没有路由的路径给出的 `404`。对其他命令，它在准入调用方之后、读取命令体之前询问它自己的命令授权器：调用方照 `caller` 所写，并被告知是调用服务为之担保的（`CommandAction.vouched`，打开 `wow.cosec.authorizer.enabled` 时 CoSec 的授权器拒绝这样的调用方），所在的租户和作用域是它的准入决定的；拒绝以授权器自己的码和文字回答。生产者设置它时也这样处理；没有它的记录，或不带 `caller` 的记录，在那里不授权。携带其他服务身份（`caller.service = true`，非提供服务自己的 `service:<name>`）的非转发记录，改为在读取命令体之前按提供服务的 `wow.callers.<service>.commands` 检查，未允许的命令（包括 `@InternalCommand` 与未列出的 `wow.*` 系统命令）以 `wow.call.command-forbidden` 拒绝，与内部端口一致。授权器出错时只让这个请求失败：`FAILED`，存储不可用时为 `wow.storage.unavailable`，和在端口上一样；其他失败为 `wow.command.failed`，而端口把它当作意外错误回答，即不带 Wow 码的 500（或应用自己的映射）；不会因此重试、暂停或停放任何东西。计划止于 `ACCEPTED` 的转发请求，在授权器出错期间不会执行，并留下一行 WARN，和被拒绝时一样。只有订阅自己为 `wow.commands` 设置的单次尝试超时（如果设置了）会因授权器而重试并停放一个条目，针对卡住的授权器；节点停止时，条目留待再次投递。一条请求已答复 `FAILED` 的记录被再次投递时，会再次询问授权器，并可能提交；该聚合在主题上的下一条命令要等到接收端的检查点越过失败的那一条，所以它不会排在主题上之后的命令后面被再次决定，而经其他途径到达该聚合的提交不受约束。服务自己的记录（按主题路由的命令、saga 的、账本的）不论带什么调用方都为 `false`，来自旧版本写入方时也为 `false`。为 `null` 时记录无法解码，让它的聚合停放（[读取其他上下文的事件流](../operate/kafka#reading-other-contexts-streams)）。 |
+| `assigned` | 是否由准入为一个没有指定 ID 的创建命令选定了 ID：同一请求的另一次尝试可能拿到了另一个 ID，所以在另一个聚合上找到这个请求已提交时，回答它是这个请求的创建，而不是在那里复用了请求 ID（`wow.command.request-id-reused`）。只有准入会设置它，调用方发送的内容都不会。生产者设置了它时，对一个已在另一个聚合上提交的请求，只有调用方能触及那个聚合，才以那次提交回答，与每次重试相同。其他命令以及旧版本写入方的命令为 `false`。`null` 使记录无法解码，会停放它的聚合（[读取其他上下文的流](../operate/kafka#reading-other-contexts-streams)）。 |
 
 主题的分区就是目标上下文的日志分配给 `ref` 的那个分区，所以主题的分区数与那份日志相同。不是 Wow 节点的生产者要在记录上自己设置分区，因为 Kafka 自带的分区器会选另一个：对 UTF-8 文本 `context.aggregate/tenant/id` 取 64 位 FNV-1a 哈希（偏移基数 `0xcbf29ce484222325`，质数 `0x100000001b3`），取它的低位 `hash & (partitions - 1)`，分区数是 2 的幂。这个哈希是日志存储格式的一部分，各版本之间不会改变。等待计划不随命令传递；未结束的等待的等待上下文放在 `transport` 里：
 
@@ -251,7 +252,8 @@ Wow 写入 Kafka 的每条消息都是一个信封。
     "caller": null,
     "actingTenant": null,
     "target": null,
-    "relayed": false
+    "relayed": false,
+    "assigned": false
   },
   "transport": {
     "wait": {

@@ -120,6 +120,9 @@ class CommandMessagesTest {
         EnvelopeCodec.decode(CommandMessages.command(wire, 0, wait, trace).value).transport.assert()
             .isEqualTo(Transport(wait, trace = trace))
         EnvelopeCodec.decode(CommandMessages.command(wire, 0).value).transport.assert().isNull()
+        // A creation whose id admission chose keeps its mark on the topic (#8545).
+        val marked = CommandMessages.command(wire.copyWith(assigned = true), 0)
+        CommandMessages.commandOf(EnvelopeCodec.decode(marked.value)).assigned.assert().isTrue()
     }
 
     @Test

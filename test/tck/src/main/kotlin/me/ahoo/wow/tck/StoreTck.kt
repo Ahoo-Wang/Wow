@@ -109,6 +109,13 @@ abstract class StoreTck {
      */
     protected open val facets: List<Class<*>> = emptyList()
 
+    /**
+     * Whether the store's log keys a request across the aggregate type, true by default; a store whose request key is
+     * narrower, unique within a partition as MongoDB's, says false, or its log's case of a request reused in another
+     * partition fails (#8545).
+     */
+    protected open val requestKeySpansType: Boolean = true
+
     /** The stores the test opened, which it closes once it ran, as the host closes the stores it opened. */
     private val opened = CopyOnWriteArrayList<Store>()
 
@@ -237,6 +244,8 @@ abstract class StoreTck {
          * or failed by a hook, run in the backend's own [EventLogSpec], which reaches its store's driver.
          */
         override val opensOneStorePerContext: Boolean = false
+
+        override val requestKeySpansType: Boolean get() = this@StoreTck.requestKeySpansType
 
         override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog? = null
 

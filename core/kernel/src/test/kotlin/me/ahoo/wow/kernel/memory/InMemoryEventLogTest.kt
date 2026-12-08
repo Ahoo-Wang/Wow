@@ -31,6 +31,9 @@ class InMemoryEventLogTest : EventLogSpec() {
     /** Each log in memory is a store of its own, one node's: no other node appends to it. */
     override val opensOneStorePerContext: Boolean = false
 
+    /** Its request index is keyed by type, tenant and request id. */
+    override val requestKeySpansType: Boolean = true
+
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog? = null
 
     /** It keeps the records as they are: every stream is stored. */

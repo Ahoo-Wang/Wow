@@ -31,6 +31,8 @@ internal abstract class HooklessLogSpec : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = false
 
+    override val requestKeySpansType: Boolean = true
+
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog? = null
 
     override fun createSnapshots(context: String): SnapshotStore? = null

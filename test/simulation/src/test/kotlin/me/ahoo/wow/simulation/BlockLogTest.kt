@@ -52,6 +52,9 @@ class BlockLogTest {
 
         override val opensOneStorePerContext: Boolean = true
 
+        /** A node that keeps its creation claims keys a request within a partition, as MongoDB does. */
+        override val requestKeySpansType: Boolean = rules != Rules.NODE_CLAIMS
+
         override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
             BlockLog(store(context), nodes.incrementAndGet(), partitions, if (holds) hold else ({}))
 
@@ -150,6 +153,14 @@ class BlockLogTest {
         assertThrows<AssertionError> {
             spec(Rules.NODE_CLAIMS)
                 .`the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim`()
+        }
+    }
+
+    @Test
+    fun `a request id reused in another partition meets the first commit, or commits where a partition keys it`() {
+        listOf(Rules.CORRECT, Rules.NODE_CLAIMS).forEach { rules ->
+            spec(rules)
+                .`a request id reused by aggregates of two partitions meets the first commit as far as the request key spans`()
         }
     }
 
