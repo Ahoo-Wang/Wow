@@ -1,0 +1,203 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ObjectNode
+import java.io.File
+import java.net.URI
+import java.net.URL
+
+/**
+ * Declarative schema overrides packaged on the classpath at [RESOURCE] by api modules (`me.ahoo.wow.api`), and the
+ * shared validation for both classpath and explicit `wow { schemaOverrides }` declarations.
+ *
+ * - Producer ([write]): validates every entry (non-blank key, valid JSON Schema object, no non-object schema where
+ *   Wow's reader takes a schema object) and writes them deterministically (sorted keys, UTF-8) to [RESOURCE].
+ * - Consumer ([resolve]): scans every [RESOURCE] on the classpath in deterministic order, merges them with the
+ *   consumer's explicit `wow { schemaOverrides }`, allows identical duplicates across jars, lets explicit consumer
+ *   overrides win, and fails cleanly when two classpath sources declare conflicting schemas for a key the consumer did
+ *   not explicitly override.
+ */
+internal object SchemaOverrideResources {
+    /** Classpath resource packaged inside api jars holding declarative schema overrides. */
+    const val RESOURCE: String = "META-INF/wow/schema-overrides.json"
+
+    private val defaultMapper: JsonMapper = JsonMapper.builder().build()
+
+    /**
+     * Validates each entry of [overrides] and writes them deterministically (sorted keys, UTF-8) to [RESOURCE] under
+     * [outputDirectory], clearing [outputDirectory] first. Writes no file when [overrides] is empty.
+     */
+    fun write(overrides: Map<String, String>, outputDirectory: File, mapper: JsonMapper = defaultMapper) {
+        outputDirectory.deleteRecursively()
+        outputDirectory.mkdirs()
+        if (overrides.isEmpty()) return
+        val sorted = linkedMapOf<String, ObjectNode>()
+        overrides.entries.sortedBy { it.key }.forEach { (key, schema) ->
+            sorted[key] = parse(key, schema, mapper)
+        }
+        val target = File(outputDirectory, RESOURCE)
+        target.parentFile.mkdirs()
+        target.writeText(ManifestJson.pretty(sorted) + "\n", Charsets.UTF_8)
+    }
+
+    /**
+     * Resolves the effective schema overrides from all [RESOURCE] entries visible to [classLoader] merged with the
+     * consumer's [explicit] overrides. Explicit entries take precedence over classpath entries; identical entries
+     * across classpath sources are accepted; conflicting classpath entries for a key not in [explicit] fail naming
+     * every conflicting source and the key.
+     */
+    fun resolve(
+        classLoader: ClassLoader,
+        explicit: Map<String, String>,
+        mapper: JsonMapper = defaultMapper,
+    ): Map<String, ObjectNode> {
+        val parsedExplicit = explicit.entries.sortedBy { it.key }.associate { (key, schema) ->
+            key to parse(key, schema, mapper)
+        }
+        val fromClasspath = linkedMapOf<String, MutableList<Pair<String, ObjectNode>>>()
+        val urls = classLoader.getResources(RESOURCE).asSequence()
+            .distinctBy { it.toExternalForm() }
+            .sortedBy { it.toExternalForm() }
+            .toList()
+        for (url in urls) {
+            val source = sourceName(url)
+            read(url, source, mapper).forEach { (key, schema) ->
+                fromClasspath.computeIfAbsent(key) { mutableListOf() }.add(source to schema)
+            }
+        }
+        val conflicts = fromClasspath.entries
+            .filter { (key, declarations) ->
+                key !in parsedExplicit && declarations.map { it.second }.distinct().size > 1
+            }
+            .sortedBy { it.key }
+        check(conflicts.isEmpty()) {
+            "Conflicting schema overrides in $RESOURCE on the classpath:\n" +
+                conflicts.joinToString("\n") { (key, declarations) ->
+                    val sources = declarations.map { it.first }.distinct().sorted().joinToString(" and ")
+                    "- $key is declared differently by $sources"
+                } +
+                "\nAlign the producing api modules or declare an explicit override in " +
+                "wow { schemaOverrides.put(\"<key>\", \"<JSON Schema>\") }."
+        }
+        val merged = linkedMapOf<String, ObjectNode>()
+        fromClasspath.entries.sortedBy { it.key }.forEach { (key, declarations) ->
+            merged[key] = declarations.first().second
+        }
+        merged.putAll(parsedExplicit)
+        return merged
+    }
+
+    /** Parses and validates one explicit schema override entry ([type] -> [schema]). */
+    fun parse(type: String, schema: String, mapper: JsonMapper = defaultMapper): ObjectNode {
+        require(type.isNotBlank()) { "A schema override key must not be blank." }
+        val node = try {
+            mapper.readTree(schema)
+        } catch (failure: JacksonException) {
+            throw IllegalArgumentException(
+                "The schema override of $type is not valid JSON: ${failure.originalMessage}",
+                failure,
+            )
+        }
+        return validateSchemaObject(type, node, schema, mapper)
+    }
+
+    /** Reads and validates one classpath [RESOURCE] file from [url], naming [source] in any error. */
+    private fun read(url: URL, source: String, mapper: JsonMapper): Map<String, ObjectNode> {
+        val text = url.openStream().use { it.reader(Charsets.UTF_8).readText() }
+        val root = try {
+            mapper.readTree(text)
+        } catch (failure: JacksonException) {
+            throw IllegalArgumentException(
+                "The classpath schema overrides resource $source is not valid JSON: ${failure.originalMessage}",
+                failure,
+            )
+        }
+        require(root is ObjectNode) {
+            "The classpath schema overrides resource $source is not a JSON object."
+        }
+        val parsed = linkedMapOf<String, ObjectNode>()
+        root.properties().sortedBy { it.key }.forEach { (key, value) ->
+            require(key.isNotBlank()) {
+                "A schema override key in $source must not be blank."
+            }
+            parsed[key] = validateSchemaObject(key, value, value.toString(), mapper, source)
+        }
+        return parsed
+    }
+
+    private fun validateSchemaObject(
+        type: String,
+        node: JsonNode,
+        rawDescription: String,
+        mapper: JsonMapper,
+        source: String? = null,
+    ): ObjectNode {
+        val location = source?.let { " in $it" }.orEmpty()
+        require(node is ObjectNode) {
+            "The schema override of $type$location is not a JSON object: $rawDescription"
+        }
+        val other = otherThanSchemaIn(schemaMap(node, mapper), "")
+        require(other == null) {
+            "The schema override of $type$location holds $other where Wow's reader takes a schema object: write {} " +
+                "for true (any value) and {\"not\": {}} for false (no value)."
+        }
+        return node
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun schemaMap(schema: ObjectNode, mapper: JsonMapper): Map<String, Any?> =
+        mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
+
+    /**
+     * The first place of [schema] where Wow's reader takes a schema object and the override holds another value, a
+     * boolean schema say, with that value (`properties.note (true)`); null when it holds none. The reader takes one for
+     * a property, a member of the lists of schemas ([SchemaShapes.BRANCHES]) and what it reads below them and the
+     * contained schemas ([SchemaShapes.CONTAINED]); a map's values may be `true` or `false`. It looks further than the
+     * reader reads: below a `writeOnly` property, a property whose name is no query path segment, and the keywords a
+     * `type` excludes, which the reader leaves unread. That is a refusal too many there, never one too few.
+     */
+    private fun otherThanSchemaIn(schema: Map<*, *>, place: String): String? {
+        val properties = (schema[SchemaShapes.PROPERTIES] as? Map<*, *>).orEmpty()
+            .map { (name, child) -> "${place}properties.$name" to child }
+        val members = SchemaShapes.BRANCHES.flatMap { keyword ->
+            (schema[keyword] as? List<*>).orEmpty().mapIndexed { index, child -> "$place$keyword[$index]" to child }
+        }
+        val contained = SchemaShapes.CONTAINED.keys.map { "$place$it" to schema[it] }.filter { it.second is Map<*, *> }
+        return (properties + members).firstOrNull { it.second !is Map<*, *> }?.let { (at, value) -> "$at ($value)" }
+            ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
+                otherThanSchemaIn(child as Map<*, *>, "$at.")
+            }
+    }
+
+    /** Human-readable source path for a classpath resource [url] (jar entry or file path). */
+    internal fun sourceName(url: URL): String = when (url.protocol) {
+        "jar" -> {
+            val raw = url.toExternalForm().removePrefix("jar:")
+            val separator = raw.indexOf("!/")
+            if (separator > 0 && raw.startsWith("file:")) {
+                val jar = runCatching { File(URI(raw.substring(0, separator))).path }
+                    .getOrElse { raw.substring(0, separator).removePrefix("file:") }
+                jar + raw.substring(separator)
+            } else {
+                raw
+            }
+        }
+        "file" -> runCatching { File(url.toURI()).path }.getOrElse { url.toExternalForm().removePrefix("file:") }
+        else -> url.toExternalForm()
+    }
+}

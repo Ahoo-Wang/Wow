@@ -34,6 +34,16 @@ import java.util.function.Consumer
  */
 object ManifestTools {
     /**
+     * Validates each declared schema in [schemaOverrides] and writes them deterministically (sorted keys, UTF-8) to
+     * [SchemaOverrideResources.RESOURCE] under [output], which it clears first; with no overrides, writes no file.
+     * What the Gradle plugin's `generateWowSchemaOverrides` does.
+     */
+    @JvmStatic
+    fun writeSchemaOverrides(schemaOverrides: Map<String, String>, output: File) {
+        SchemaOverrideResources.write(schemaOverrides, output)
+    }
+
+    /**
      * Completes the compiler's [fragment] into [output] ([SchemaIntrospector]). The classes it refers to are loaded
      * from this object's class loader, the worker's, which holds the module's classes. A completed fragment that holds
      * a reference whose schema it does not fails, naming it ([SchemaReferences]), and so does a state whose query

@@ -102,4 +102,31 @@ class ManifestToolsWorkTest {
         service.exists().assert().isFalse()
         manifest.isFile.assert().isTrue()
     }
+
+    @Test
+    fun `the api plugin's schema overrides task should write validated JSON via its work action`() {
+        val api = project(kotlin = false, id = WowPlugin.API_ID)
+        val extension = api.extensions.getByType(WowApiExtension::class.java)
+        val task = api.tasks.getByName(WowPlugin.GENERATE_SCHEMA_OVERRIDES_TASK) as GenerateSchemaOverrides
+        val queue = inProcessQueue(api)
+
+        // Empty overrides clear stale files without starting a worker or resolving wowTools.
+        val stale = File(directory, "build/wow/schema-overrides/${ApiRole.SCHEMA_OVERRIDES_RESOURCE}")
+        stale.apply { parentFile.mkdirs() }.writeText("{}")
+        task.tools.files.assert().isEmpty()
+        task.generate()
+        stale.exists().assert().isFalse()
+
+        stale.apply { parentFile.mkdirs() }.writeText("{}")
+        task.submit(queue)
+        stale.exists().assert().isFalse()
+
+        val toolsJar = File(directory, "fake-tools.jar").apply { writeBytes(ByteArray(0)) }
+        api.dependencies.add(WowPlugin.TOOLS_CONFIGURATION, api.files(toolsJar))
+        extension.schemaOverrides.put("sample.Money", """{"type":"string","pattern":"^[0-9]+$"}""")
+        task.tools.files.assert().containsExactly(toolsJar)
+        task.submit(queue)
+        stale.isFile.assert().isTrue()
+        stale.readText(Charsets.UTF_8).assert().contains("\"sample.Money\"", "\"pattern\" : \"^[0-9]+$\"")
+    }
 }

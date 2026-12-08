@@ -147,6 +147,28 @@ abstract class WowExtension {
 }
 
 /**
+ * The `wow { }` block of a module that applies `me.ahoo.wow.api`: schema overrides packaged with the api module's
+ * types in `META-INF/wow/schema-overrides.json`, discovered automatically by downstream domain and service modules
+ * that depend on it.
+ *
+ * ```kotlin
+ * wow {
+ *     schemaOverrides.put("sample.Money", """{"type":"string"}""")
+ * }
+ * ```
+ */
+abstract class WowApiExtension {
+    /**
+     * JSON Schemas (2020-12, as JSON text) that replace the introspected schema of a class, by its JVM binary name, or
+     * of a property, by the binary name of the class that declares the accessor Jackson writes it by, `#` and the
+     * property's declared name (`sample.Order#id`). Validated at build time and packaged into
+     * `META-INF/wow/schema-overrides.json` of this api module's jar so downstream consumer modules do not have to
+     * repeat them; an explicit entry in a downstream module's `wow { schemaOverrides }` takes precedence.
+     */
+    abstract val schemaOverrides: MapProperty<String, String>
+}
+
+/**
  * The `wow { }` block of a module that applies `me.ahoo.wow.service`: a domain module's, and the baseline of the
  * service's Manifest. The service's name comes from the contracts of the contexts it hosts ([WowExtension.service]),
  * its version from the project's.
