@@ -97,7 +97,10 @@ class PostgresReservationExpiryTest {
     private val model = aggregate<User>(context, "user") {
         initial { User() }
         decideSuspending<Register>(Creation.ALLOWED) { _, body ->
-            if (reserve(NAMES, body.name)) Decision.events(Registered(body.name)) else Decision.reject("taken", body.name)
+            when {
+                reserve(NAMES, body.name) -> Decision.events(Registered(body.name))
+                else -> Decision.reject("taken", body.name)
+            }
         }
         evolve<Registered> { name = it.name }
     }
@@ -122,14 +125,14 @@ class PostgresReservationExpiryTest {
     @Test
     fun `a key whose fact committed but was never confirmed stays the fact's after its pending reservation expired`():
         Unit = runBlocking {
-            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            clock.advance(TTL)
-            reservations.find(scope, "ahoo").assert().isNull()
-            crashing.crashing = false
+        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        clock.advance(TTL)
+        reservations.find(scope, "ahoo").assert().isNull()
+        crashing.crashing = false
 
-            refused("u-2", "ahoo")
-            confirmedBy("u-1", "ahoo")
-        }
+        refused("u-2", "ahoo")
+        confirmedBy("u-1", "ahoo")
+    }
 
     @Test
     fun `a key whose append was answered unknown but committed stays the fact's, its request retried or not`(): Unit =

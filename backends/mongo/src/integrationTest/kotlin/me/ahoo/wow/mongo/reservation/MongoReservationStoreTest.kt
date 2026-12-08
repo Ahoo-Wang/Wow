@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -67,8 +68,10 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val type = AggregateType("ctx", "\$aggregate")
         val scope = ReservationScope(type, "\$tenant", "field-path-" + System.nanoTime())
         val owner = type.ref("\$tenant.x", "\$id")
-        suspend fun reserved(hold: String) = (store.reserve(scope, "\$key", owner, hold, TTL) as ReserveOutcome.Reserved)
-            .reservation
+        suspend fun reserved(hold: String): Reservation {
+            val outcome = store.reserve(scope, "\$key", owner, hold, TTL)
+            return (outcome as ReserveOutcome.Reserved).reservation
+        }
         reserved("\$hold").owner.assert().isEqualTo(owner)
         reserved("\$hold.2").holds.assert().isEqualTo(setOf("\$hold", "\$hold.2"))
         store.abandon(scope, "\$key", owner, "\$hold").assert().isTrue()

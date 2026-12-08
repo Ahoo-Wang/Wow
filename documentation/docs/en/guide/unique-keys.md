@@ -36,6 +36,8 @@ private suspend fun take(name: String, scope: DecideScope) {
 
 An expired reservation does not free the key by itself. The attempt behind it may have committed and died before confirming, or its append may have been answered unknown. So another aggregate that asks for the key first looks that attempt's request up in the log. If it committed with the key, the key is confirmed for it and refused to the asker. Only an attempt that did not commit lets the key go.
 
+One window remains: an attempt whose append is still in flight when another aggregate looks it up, and commits after that lookup. It needs an attempt still alive past the reservation's 30-second time to live, a stalled append. On PostgreSQL an append has no total time bound, so the window has no upper limit there. The committed fact then loses its key: Wow logs it as an error and counts it in `wow.reservation.losses`.
+
 A key the aggregate already holds stays held whatever an attempt does, so deciding a command again never loses it. A decision that reserves a key the aggregate already holds confirms it again for its own commit, so that the release of an earlier rename, applied late, never frees it: that costs one write to the reservation store when the command commits, so a domain that reserves on every update pays it on every command. Reserve a key when the value changes.
 
 ## Release a key

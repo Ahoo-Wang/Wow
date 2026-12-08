@@ -60,7 +60,10 @@ class KernelReservationExpiryTest {
     private val model = aggregate<User>("test", "user") {
         initial { User(it.id) }
         decideSuspending<Register>(Creation.ALLOWED) { _, body ->
-            if (reserve(NAMES, body.name)) Decision.events(Registered(body.name)) else Decision.reject("taken", body.name)
+            when {
+                reserve(NAMES, body.name) -> Decision.events(Registered(body.name))
+                else -> Decision.reject("taken", body.name)
+            }
         }
         evolve<Registered> { name = it.name }
     }
@@ -156,7 +159,11 @@ class KernelReservationExpiryTest {
             expire()
             crashing.crashing = false
             // The caller retries: the request is found committed, and nothing of the retry gives the key up.
-            register("u-1", "ahoo", request = "r-first").assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+            register(
+                "u-1",
+                "ahoo",
+                request = "r-first"
+            ).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
 
             (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")
             find("ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-1"), null, version = 1))
@@ -202,7 +209,8 @@ class KernelReservationExpiryTest {
                 if (event is ObservedEvent.ReservationLost) lost += event.context
             }
         }
-        val kernel = Kernel(log, reservations = raced, observer = observer, options = KernelOptions(reservationTtl = TTL))
+        val kernel =
+            Kernel(log, reservations = raced, observer = observer, options = KernelOptions(reservationTtl = TTL))
 
         val refused = kernel.execute(model, Command("c-u2", "r-u2", user("u-2"), Register("ahoo")))
         (refused as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("test.user.taken")

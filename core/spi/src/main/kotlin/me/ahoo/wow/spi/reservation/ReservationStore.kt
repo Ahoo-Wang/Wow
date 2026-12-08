@@ -39,7 +39,7 @@ import kotlin.time.Duration
  *
  * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
  * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
- * key to an expiry (decision D50). So [reserve] never hands another owner's expired pending reservation over: it
+ * key to an expiry. So [reserve] never hands another owner's expired pending reservation over: it
  * reports it ([ReserveOutcome.Expired]), the caller finds out from the log whether the attempts that hold it committed,
  * and only then [takeOver]s the key from exactly that reservation, or confirms it for the owner that committed it.
  *
@@ -269,8 +269,8 @@ class Reservation @InternalWowApi constructor(
 /**
  * How a [ReservationStore.reserve] ended.
  *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch, which reads a case as the key not
- * reserved.
+ * Cases may be added in a minor release, so a `when` over it keeps an `else` branch. The `else` reads a case as the key
+ * not reserved, as Wow's callers do.
  */
 @WowSpi
 sealed interface ReserveOutcome {

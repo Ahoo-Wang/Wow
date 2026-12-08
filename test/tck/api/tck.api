@@ -260,15 +260,18 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public final fun a reservation is pending until its time to live passes ()V
 	public final fun a reservation is refused a time to live that is not positive and an owner of another type ()V
 	public final fun a system key is unique across tenants and apart from the tenants' own keys ()V
+	public final fun a takeover misses a reservation that was renewed, confirmed, given up or is still live ()V
+	public final fun a takeover replaces exactly the expired reservation it names ()V
 	public final fun abandoning never frees a confirmed key ()V
 	public final fun abandoning removes only the attempt's own hold ()V
 	public final fun aggregate types are separate, even with the same namespace ()V
-	public final fun an expired pending reservation is taken over by another owner ()V
+	public final fun an expired pending reservation of another owner is reported, never taken, by a reserve ()V
 	public final fun an owner is its fields, not a joined name ()V
 	public final fun an owner may still confirm its expired reservation while no one took the key ()V
 	public final fun an unknown hold abandons nothing ()V
 	public final fun concurrent reservations and abandons of one owner keep the holds still in flight ()V
 	public final fun concurrent reservations of one key let exactly one owner win ()V
+	public final fun concurrent takeovers of one expired reservation let exactly one owner win ()V
 	public final fun confirming a free key reinstates it for the committed fact ()V
 	public final fun confirming keeps the version of the latest fact ()V
 	public final fun confirming takes the key over from another owner's expired pending reservation only ()V

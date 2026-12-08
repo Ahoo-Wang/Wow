@@ -30,13 +30,17 @@ import java.util.UUID
 import kotlin.time.Duration
 
 /**
- * How an attempt takes a key of [store] (decisions D50, D225): pending for [ttl] by a hold of its own ([Holds]), and
+ * How an attempt takes a key of [store]: pending for [ttl] by a hold of its own ([Holds]), and
  * never from another owner's expired pending reservation whose attempts may have committed. The store reports such a
  * reservation ([ReserveOutcome.Expired]); its holds name their requests, and [log] says whether one of them committed
  * a stream that reserved the key. One did: the key is that fact's, confirmed for it here as the `reservation`
  * subscription would, and refused to this attempt. None did: the key is taken over from exactly that reservation
  * ([ReservationStore.takeOver]). The lookups are paid on that path only: a free key, or the owner's own, costs the one
  * reserve it always did.
+ *
+ * The lookup reads the log as it stands: an append of a holder still in flight then, which commits after it, is not
+ * seen, and that fact loses its key ([lostIf] reports it). It takes an attempt alive past [ttl], a stalled append; an
+ * append has no declared bound to rule it out (#8491).
  */
 internal class KeyReservations(
     val store: ReservationStore,

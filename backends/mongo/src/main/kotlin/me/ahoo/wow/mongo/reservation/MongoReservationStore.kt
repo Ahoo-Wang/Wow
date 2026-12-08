@@ -166,7 +166,11 @@ class MongoReservationStore(
             if (expiresAt > now) {
                 return@mongo null
             }
-            val stillExpired = Filters.and(keyFilter(scope, key), ownerFilter(expired.owner), Filters.eq(EXPIRES_AT, expiresAt))
+            val stillExpired = Filters.and(
+                keyFilter(scope, key),
+                ownerFilter(expired.owner),
+                Filters.eq(EXPIRES_AT, expiresAt)
+            )
             val take = Updates.combine(
                 Updates.set(OWNER, Document(TENANT_ID, owner.tenantId).append(ID, owner.id)),
                 Updates.set(EXPIRES_AT, now + ttl.inWholeMilliseconds),

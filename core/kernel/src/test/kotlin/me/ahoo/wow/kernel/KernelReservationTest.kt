@@ -281,7 +281,13 @@ class KernelReservationTest {
             ): ConfirmOutcome {
                 if (key == "ahoo" && version == 3) {
                     reservations.release(scope, key, owner, 2).assert().isTrue()
-                    reservations.reserve(scope, key, thief, "thief", 30.seconds).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+                    reservations.reserve(
+                        scope,
+                        key,
+                        thief,
+                        "thief",
+                        30.seconds
+                    ).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
                 }
                 return reservations.confirm(scope, key, owner, version)
             }

@@ -374,17 +374,17 @@ class ReservationSubscriptionTest {
     @Test
     fun `a committed key whose pending reservation expired before the subscription reached it is refused to others`():
         Unit = runBlocking {
-            // The node commits and crashes before confirming; the subscription is parked or behind (#8436).
-            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            clock.now += (TTL * 2).inWholeMilliseconds
-            find("ahoo").assert().isNull()
-            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        // The node commits and crashes before confirming; the subscription is parked or behind (#8436).
+        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        clock.now += (TTL * 2).inWholeMilliseconds
+        find("ahoo").assert().isNull()
+        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
 
-            runtime().start(setOf(0, 1))
-            eventually { confirmedBy("ahoo", "u-1") }
-            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
-            lost.toList().assert().isEmpty()
-        }
+        runtime().start(setOf(0, 1))
+        eventually { confirmedBy("ahoo", "u-1") }
+        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+        lost.toList().assert().isEmpty()
+    }
 
     @Test
     fun `a key taken over while its fact's append was in flight stays with whoever took it`(): Unit = runBlocking {

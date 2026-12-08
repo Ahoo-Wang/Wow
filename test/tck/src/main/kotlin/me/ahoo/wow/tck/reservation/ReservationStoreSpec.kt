@@ -432,7 +432,13 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `a pending key is released by any fact, and any version frees a confirmed one`(): Unit = runBlocking {
-        store.reserve(scope, "alice", user1, H1, TTL).reserved()?.version.assert().isEqualTo(ReservationStore.UNVERSIONED)
+        store.reserve(
+            scope,
+            "alice",
+            user1,
+            H1,
+            TTL
+        ).reserved()?.version.assert().isEqualTo(ReservationStore.UNVERSIONED)
         store.release(scope, "alice", user1, 1).assert().isTrue()
         store.confirm(scope, "bob", user1, 7)
         store.reserve(scope, "bob", user1, H1, TTL).reserved()?.version.assert().isEqualTo(7)

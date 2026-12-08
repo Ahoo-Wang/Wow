@@ -34,7 +34,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  * because the process crashed between the append and them, they failed, or the append was answered unknown, so a
  * committed fact keeps a key it gave up for no longer than the subscription takes to reach it. Its pending
  * reservation's expiry does not free the key meanwhile: a reservation of another owner looks the holder's request up
- * in the log first, and confirms the key for the fact it finds (decision D50).
+ * in the log first, and confirms the key for the fact it finds.
  *
  * Register [subscription] in the context's [me.ahoo.wow.runtime.subscription.SubscriptionRuntime]: it then runs on
  * each partition's owner, checkpoints and parks like any subscription. A store that keeps failing parks the
