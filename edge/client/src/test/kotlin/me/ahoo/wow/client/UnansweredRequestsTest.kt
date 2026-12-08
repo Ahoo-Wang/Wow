@@ -194,7 +194,7 @@ class UnansweredRequestsTest {
                     "state" to mapOf("items" to 1),
                 )
                 peer.reply(Reply.problem(404, mapOf("code" to FrameworkCodes.ROUTE_NOT_FOUND), retryAfter = "1"))
-                newer.reply(Reply.json(listOf(record)))
+                newer.reply(Reply.json(mapOf("list" to listOf(record), "limited" to false)))
                 val resolver = object : EndpointResolver {
                     override suspend fun resolve(context: String, port: Port): URI? = peer.base
                     override suspend fun resolveAll(context: String, port: Port): List<URI> =
