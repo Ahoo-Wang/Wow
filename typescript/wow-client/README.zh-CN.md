@@ -110,7 +110,7 @@ Manifest（`GET /wow/manifest`）。
 
 `send` 和 `wait` 只以成功的结果 resolve，其余按结果的状态区分，与 Kotlin 的
 `CommandClient` 一致：被拒绝的命令（聚合拒绝或在准入时拒绝）以 `CommandRejectedError`
-reject（它的 `code`、`result`，服务回答了问题时还有 `problem`）；其他情况以
+reject（它的 `code`、`error`、`violations`、`result`，服务回答了问题时还有 `problem`）；其他情况以
 `WowProblemError` reject：原样的 RFC 9457 `problem`、`status`、Wow 的 `code`、
 `violations`，服务发送了结果时还有 `result`。`stream` 发出准入之后的每个结果，不论
 状态；在准入时被拒绝的命令，让 `stream` 调用本身以 `result.status` 为 `rejected` 的

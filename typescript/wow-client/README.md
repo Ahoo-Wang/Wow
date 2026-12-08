@@ -129,7 +129,7 @@ any other 404 still rejects; `fetchManifest` reads the service's Manifest (`GET 
 `send` and `wait` resolve only a result that succeeded, and map the rest by
 the result's status, as Kotlin's `CommandClient`: a rejected command, by its
 aggregate or at admission, rejects with a `CommandRejectedError` (its `code`,
-its `result`, and the `problem` when the service answered one); anything
+its `error`, its `violations`, its `result`, and the `problem` when the service answered one); anything
 else with a `WowProblemError`: the RFC 9457 `problem` as written, its
 `status`, its Wow `code`, its `violations`, and the `result` when the
 service sent one. `stream` emits every result after admission, whatever

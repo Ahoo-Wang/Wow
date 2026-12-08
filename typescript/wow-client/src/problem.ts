@@ -14,6 +14,7 @@
 import { FRAMEWORK_RETRIES, type RetryAdvice } from './frameworkErrors.js';
 import {
   CommandResultStatus,
+  type ErrorInfo,
   type RefusedResult,
   type Violation,
 } from './wire.js';
@@ -46,9 +47,11 @@ export interface Problem {
   readonly code?: string;
   /**
    * What a retry may do, as the error catalog declares it for the code: every
-   * problem a Wow service writes carries it.
+   * problem a Wow service writes carries it. Open because a newer service may
+   * write a value this client does not know, which {@link retryOf} reads as
+   * absent; {@link WowProblemError.retry} holds the normalised value.
    */
-  readonly retry?: RetryAdvice;
+  readonly retry?: RetryAdvice | (string & {});
   readonly violations?: readonly Violation[];
   /**
    * The whole result of a command that has a ref; its id is null when
@@ -107,6 +110,10 @@ const KNOWN_RETRIES: ReadonlySet<string> = new Set<RetryAdvice>([
   'new-request',
 ]);
 
+function isRetryAdvice(value: string): value is RetryAdvice {
+  return KNOWN_RETRIES.has(value);
+}
+
 /**
  * What a retry of `problem` may do: its `retry` member, which every problem a
  * Wow service writes carries, when it is one this client knows (a value a
@@ -121,7 +128,7 @@ const KNOWN_RETRIES: ReadonlySet<string> = new Set<RetryAdvice>([
  * @param problem - The problem a request was answered with
  */
 export function retryOf(problem: Problem): RetryAdvice {
-  if (problem.retry !== undefined && KNOWN_RETRIES.has(problem.retry)) {
+  if (problem.retry !== undefined && isRetryAdvice(problem.retry)) {
     return problem.retry;
   }
   const known =
@@ -250,39 +257,48 @@ export class CommandRejectedError extends Error {
   override readonly name = 'CommandRejectedError';
   /** The rejected result; its ref names no aggregate id when none was decided. */
   readonly result: RefusedResult;
+  /** Why the command was rejected: the result's error, which a rejected result always has. */
+  readonly error: ErrorInfo;
+  /** The fields the command broke, each with its path, code and message: its error's, none when it names none. */
+  readonly violations: readonly Violation[];
   /** The problem the service answered with, when it answered one. */
   readonly problem?: Problem;
   /** The error this one explains. */
   readonly cause?: unknown;
 
   /**
-   * @param result - The rejected result
+   * @param result - The rejected result (must have status `rejected` and a non-null `error`)
    * @param options - The problem it came in, and the error this one explains
    */
   constructor(
     result: RefusedResult,
     options: { problem?: Problem; cause?: unknown } = {},
   ) {
-    const said = [result.error?.code, result.error?.message]
+    if (result.status !== CommandResultStatus.REJECTED) {
+      throw new TypeError(
+        `A rejection has a rejected result, not ${result.status}.`,
+      );
+    }
+    if (result.error == null) {
+      throw new TypeError('A rejected result has an error.');
+    }
+    const said = [result.error.code, result.error.message]
       .filter(Boolean)
       .join(' ');
     super(
       `${result.ref.type.context}.${result.ref.type.name}/${result.ref.id ?? '(no id)'} rejected the command` +
         (said ? `: ${said}` : '.'),
     );
-    if (result.status !== CommandResultStatus.REJECTED) {
-      throw new TypeError(
-        `A rejection has a rejected result, not ${result.status}.`,
-      );
-    }
     this.result = result;
+    this.error = result.error;
+    this.violations = result.error.violations ?? [];
     if (options.problem !== undefined) this.problem = options.problem;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 
   /** The rejection's error code. */
   get code(): string {
-    return this.result.error?.code ?? '';
+    return this.error.code;
   }
 
   /** The request id (`Wow-Request-Id`) of the rejected command. */

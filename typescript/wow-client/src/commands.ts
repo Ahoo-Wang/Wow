@@ -512,7 +512,8 @@ export class CommandClient {
       } catch (error) {
         if (
           error instanceof WowProblemError &&
-          error.result?.status === CommandResultStatus.REJECTED
+          error.result?.status === CommandResultStatus.REJECTED &&
+          error.result.error != null
         ) {
           throw new CommandRejectedError(error.result, {
             problem: error.problem,
@@ -545,7 +546,7 @@ export class CommandClient {
           requestId,
         );
       }
-      return settled(result as CommandResult<R>);
+      return settled(result as CommandResult<R>, requestId);
     });
   }
 
@@ -657,8 +658,17 @@ export class CommandClient {
  * rejected result rejects with a {@link CommandRejectedError}, a status this
  * client does not know (a newer service's) with a {@link WowProblemError}.
  */
-function settled<R>(result: CommandResult<R>): CommandResult<R> {
+function settled<R>(
+  result: CommandResult<R>,
+  requestId: string,
+): CommandResult<R> {
   if (result.status === CommandResultStatus.REJECTED) {
+    if (result.error == null) {
+      throw unknownOutcome(
+        "The command's rejected answer has no error: whether it committed is unknown.",
+        requestId,
+      );
+    }
     throw new CommandRejectedError(result as RefusedResult);
   }
   if (!KNOWN_STATUSES.has(result.status)) {
