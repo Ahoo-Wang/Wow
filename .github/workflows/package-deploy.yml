@@ -123,21 +123,21 @@ jobs:
           ADMISSION_REF: ${{ github.ref }}
         run: node .github/scripts/release-admission.mjs
 
-  # Builds, signs and checks what the deploy jobs publish, and packs and
-  # checks the npm tarballs. It runs no tests: admission's full ci.yml run on
-  # this very commit is the release's test gate (`:check :integrationTest`
-  # over its shards, on JDK 25 and 21). Run here again, on one runner, the
-  # container-backed tests overloaded it (10.0.0-beta.13's run 44970598998
-  # lost its runner after 70 minutes). Its steps took 2.5 to 3.5 minutes
-  # besides those tests in 10.0.0-beta.9 to beta.12, and publicationCheck
-  # about 1.5 in ci.yml with the build cache; the timeout leaves room for a
-  # build without it.
-  preflight:
+  # Builds and packs the npm tarballs npm-deploy publishes, and prints the
+  # SHA-256 of each in the step that packs them, as this job's output: an
+  # output no later job can change, which npm-check and npm-deploy check their
+  # copies against. Then the checks that install nothing (the manifests and
+  # publint) and the publish dry run. Everything it runs is pinned by the
+  # lockfile (--frozen-lockfile, no restored cache), and it holds no secret.
+  npm-pack:
     needs: admission
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,11 +149,13 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # No pnpm store cache: one restored from this tag's scope could have been
+      # written by unpinned code; the store is filled from the registry,
+      # checked against the lockfile's integrity.
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
-          cache: pnpm
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
@@ -161,25 +163,103 @@ jobs:
       - name: Build TypeScript packages
         run: pnpm build:typescript
 
-      # The tarballs npm-deploy publishes, packed once here.
+      # The tarballs npm-deploy publishes, packed once here, and their SHA-256.
       - name: Pack npm packages
-        run: node .github/scripts/publish-npm.mjs --pack "$RUNNER_TEMP/npm-tarballs"
-
-      # publint, types under node16/nodenext/bundler, and a fresh project that
-      # installs, imports and requires these very tarballs and runs the bins.
-      - name: Check npm packages
-        run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs"
-
-      - name: Verify npm publish
-        run: node .github/scripts/publish-npm.mjs --dry-run --tarballs "$RUNNER_TEMP/npm-tarballs"
+        id: pack
+        run: |
+          digests=$(node .github/scripts/publish-npm.mjs --pack "$RUNNER_TEMP/npm-tarballs")
+          printf '%s\n' "$digests"
+          {
+            echo 'sha256<<EOF'
+            printf '%s\n' "$digests"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload npm packages
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-tarballs
           path: ${{ runner.temp }}/npm-tarballs/*.tgz
           if-no-files-found: error
           overwrite: true
+
+      # The manifests and publint (package-check.mjs --only static).
+      - name: Check npm packages
+        env:
+          NPM_TARBALL_SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs" --only static
+
+      - name: Verify npm publish
+        env:
+          NPM_TARBALL_SHA256: ${{ steps.pack.outputs.sha256 }}
+        run: node .github/scripts/publish-npm.mjs --dry-run --tarballs "$RUNNER_TEMP/npm-tarballs"
+
+  # A fresh npm project installs npm-pack's tarballs, their peers and
+  # TypeScript from the registry, with no lockfile, as a user does at release
+  # time; then imports and requires every entry, resolves the style sheets,
+  # runs the bins and type-checks consumers (package-check.mjs --only
+  # consumer). The install runs the install scripts of every dependency, as a
+  # user's does, so that code runs in a job with no secret that uploads
+  # nothing, on a copy of the tarballs checked against npm-pack's SHA-256
+  # before the install. What it could still reach with the run's own token is
+  # closed off where it is read: the later jobs download npm-pack's and
+  # preflight's artifacts by ID, which nothing uploaded from here can replace,
+  # and the jobs that hold a secret, and npm-pack, restore no cache.
+  npm-check:
+    needs: npm-pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.23.0
+
+      - name: Download npm packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.npm-pack.outputs.artifact-id }}
+          path: ${{ runner.temp }}/npm-tarballs
+
+      - name: Check npm packages as a consumer
+        env:
+          NPM_TARBALL_SHA256: ${{ needs.npm-pack.outputs.sha256 }}
+        run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs" --only consumer
+
+  # Builds, signs and checks what the Maven deploy jobs publish. It runs no
+  # Node.js, installs nothing from npm and restores no cache, so no code a
+  # release resolves from the npm registry, or writes into a cache, runs
+  # beside the signing key. It runs no tests: admission's full
+  # ci.yml run on this very commit is the release's test gate (`:check
+  # :integrationTest` over its shards, on JDK 25 and 21). Run here again, on
+  # one runner, the container-backed tests overloaded it (10.0.0-beta.13's run
+  # 44970598998 lost its runner after 70 minutes). publicationCheck takes
+  # about 1.5 minutes in ci.yml with the build cache. This build is cold (no
+  # cache: the Gradle home, the dependencies, every published module with its
+  # sources and javadoc jars, signing, two publishes), and its time on a
+  # hosted runner is unmeasured until the first release run: the timeout is a
+  # bound, as central-deploy's.
+  preflight:
+    needs: admission
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # JDK 21: the toolchain's and Gradle's; nothing here runs a test on 25.
       - name: Set up JDK 21
@@ -188,10 +268,14 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
       # Builds and signs every publication the deploy jobs upload, publishes
       # them into a scratch repository and checks them: jars, sources,
@@ -207,6 +291,7 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
 
       - name: Upload release artifacts
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-artifacts
@@ -216,8 +301,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # The Maven deploy jobs wait for the npm checks too: a release reaches no
+  # registry before every check of it passed.
   github-deploy:
-    needs: preflight
+    needs: [preflight, npm-pack, npm-check]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -237,15 +324,20 @@ jobs:
           server-id: github
           settings-path: ${{ github.workspace }}
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
+      # By ID: the files preflight uploaded, which no later upload replaces.
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-artifacts
+          artifact-ids: ${{ needs.preflight.outputs.artifact-id }}
           path: .
 
       # Uploads the files the preflight built, signed and checked, with their
@@ -261,7 +353,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   central-deploy:
-    needs: preflight
+    needs: [preflight, npm-pack, npm-check]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -278,15 +370,20 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
+      # By ID: the files preflight uploaded, which no later upload replaces.
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-artifacts
+          artifact-ids: ${{ needs.preflight.outputs.artifact-id }}
           path: .
 
       # Uploads the files the preflight built, signed and checked, with their
@@ -331,13 +428,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: node .github/scripts/release-published.mjs --version "${TAG#v}" --only maven
 
-  # Publishes the tarballs preflight packed and checked; nothing is installed
-  # or built here. It starts once both Maven publications have succeeded, so
-  # a release never reaches npm without its JVM artifacts. The npm-publish
-  # environment (v* tags only, no reviewer) is what npm's trusted publisher
-  # is bound to.
+  # Publishes the tarballs npm-pack packed and npm-check checked, once each
+  # has the SHA-256 npm-pack recorded (publish-npm.mjs refuses any other);
+  # nothing is installed or built here. It starts once both Maven
+  # publications have succeeded, so a release never reaches npm without its
+  # JVM artifacts. The npm-publish environment (v* tags only, no reviewer) is
+  # what npm's trusted publisher is bound to.
   npm-deploy:
-    needs: [preflight, github-deploy, central-deploy]
+    needs: [npm-pack, npm-check, preflight, github-deploy, central-deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: npm-publish
@@ -365,16 +463,20 @@ jobs:
       - name: Set up npm
         run: npm install --global "npm@$NPM_VERSION"
 
-      # Outside the checkout, which must stay clean for the publish.
+      # Outside the checkout, which must stay clean for the publish; by ID,
+      # the tarballs npm-pack uploaded, which no later upload replaces.
       - name: Download npm packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: npm-tarballs
+          artifact-ids: ${{ needs.npm-pack.outputs.artifact-id }}
           path: ${{ runner.temp }}/npm-tarballs
 
-      # Publishes every package in PUBLISHED (publish-npm.mjs); skips versions
-      # already on npm, so re-running after a partial failure is safe.
+      # Publishes every package in PUBLISHED (publish-npm.mjs) once every
+      # tarball has the SHA-256 npm-pack recorded; skips versions already on
+      # npm, so re-running after a partial failure is safe.
       - name: Publish to npm
+        env:
+          NPM_TARBALL_SHA256: ${{ needs.npm-pack.outputs.sha256 }}
         run: node .github/scripts/publish-npm.mjs --tarballs "$RUNNER_TEMP/npm-tarballs"
 
   # What a user gets from npm, minutes after the publish: waits (bounded) until

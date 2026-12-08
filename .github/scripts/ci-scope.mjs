@@ -29,8 +29,8 @@ const WORKFLOWS = 'workflows';
 // ci.yml: the Package job, which packs the PUBLISHED npm packages and
 // checks them as a consumer gets them. On with sdk, and for any path inside a
 // PUBLISHED package, view-engine's included, without rerunning the unit
-// matrix: a change to what a tarball holds is checked before the release
-// preflight finds it.
+// matrix: a change to what a tarball holds is checked before the release's
+// npm-pack and npm-check find it.
 const PACKAGE = 'package';
 // ci.yml's JVM jobs: `:check` and the integration
 // tests. Not a TypeScript scope. Decided apart from RULES, by JVM_PATH: the
