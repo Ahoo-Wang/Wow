@@ -25,7 +25,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 NAME=wow-mongo-cluster
-IMAGE=${MONGO_IMAGE:-mongo:8.0.38}
+# renovate: datasource=docker
+DEFAULT_IMAGE=mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+IMAGE=${MONGO_IMAGE:-$DEFAULT_IMAGE}
 
 url() {
   case $1 in
