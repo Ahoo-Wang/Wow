@@ -64,7 +64,7 @@ internal class PostgresSnapshotSqlCompiler(
             .append(" WHERE ").append(compiler.filter(query.query.filter))
             .append(" ORDER BY ").append(order(query, compiler, query.query.sort, total = true))
             .append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(window.limit.toLong())))
-            .append(" OFFSET ").append(parameters.bind(SqlParameter.Int8(window.offset.toLong())))
+            .append(" OFFSET ").append(parameters.bind(SqlParameter.Int8(window.offset)))
         return parameters.statement(sql.toString())
     }
 

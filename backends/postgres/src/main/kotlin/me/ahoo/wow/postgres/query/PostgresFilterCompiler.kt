@@ -260,7 +260,7 @@ internal class PostgresFilterCompiler(
     private fun nulRange(field: ResolvedField, operator: String, operand: Any?): String? {
         val node = operand.json()
         if (!node.isString || !node.holdsNul()) return null
-        return range(field, operator, nodes.textNode(node.stringValue().substringBefore(NUL)))
+        return range(field, operator, nodes.stringNode(node.stringValue().substringBefore(NUL)))
     }
 
     /** Admission lowers an `EQ` or `NE` of `null` to `IS_NULL` / `IS_NOT_NULL`, so [operand] is never null here. */

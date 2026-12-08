@@ -83,9 +83,9 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             var last: Stage? = null
             var saga: Hop? = null
             hops.forEachIndexed { index, hop ->
-                val order = last?.let { hop.stage > it } ?: true
-                if (!order) {
-                    return Invalid("Hop $hop cannot follow a ${last!!.name} hop of the same command.")
+                val previous = last
+                if (previous != null && hop.stage <= previous) {
+                    return Invalid("Hop $hop cannot follow a ${previous.name} hop of the same command.")
                 }
                 last = hop.stage
                 if (hop.stage == Stage.HANDLED) {

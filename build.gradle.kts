@@ -130,6 +130,11 @@ val userProjects = exampleProjects + includedProjects(
     ":analytics-catalog-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
     ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
 )
+// Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers
+// to their Kotlin compilation only emits unresolved-marker warnings. `:gradle-plugin` adds `:manifest`/`:kernel` in its
+// tests alone, so only its main compilation skips them.
+val noAnnotationsProjects = includedProjects(":cocache-api", ":tck-containers", ":test-matrix")
+val gradlePluginProjects = includedProjects(":gradle-plugin")
 
 // D87: a project's name and directory carry no `wow-` prefix (`:kernel` in core/kernel); its jar, Kotlin module and
 // Maven artifactId do (`wow-kernel`), so the coordinates users see are unchanged. A project whose name cannot be its
@@ -620,10 +625,12 @@ configure(libraryProjects) {
     }
     tasks.withType<KotlinCompile> {
         compilerOptions {
-            freeCompilerArgs.addAll("-Xjsr305=strict", "-Xannotation-default-target=param-property")
+            freeCompilerArgs.add("-Xjsr305=strict")
+            val hasAnnotations =
+                project !in noAnnotationsProjects && (project !in gradlePluginProjects || name != "compileKotlin")
             // Wow's own modules share internal declarations and build on its experimental ones; a user module
             // (`userProjects`, the end-to-end benchmark) does not (D216).
-            if (project !in userProjects && project !in e2eBenchmarkProjects) {
+            if (hasAnnotations && project !in userProjects && project !in e2eBenchmarkProjects) {
                 optIn.addAll(
                     "me.ahoo.wow.api.annotation.InternalWowApi",
                     "me.ahoo.wow.api.annotation.ExperimentalWowApi",
@@ -633,7 +640,7 @@ configure(libraryProjects) {
             // and benchmark code of Wow's own projects exercises the SPI directly. A user module does not, its tests
             // included: it opts in where it implements or calls an SPI seam, as an application does (D483 ⑬).
             val wowModule = project in moduleProjects && project !in userProjects
-            if (wowModule || project !in userProjects && name != "compileKotlin") {
+            if (hasAnnotations && (wowModule || project !in userProjects && name != "compileKotlin")) {
                 optIn.add("me.ahoo.wow.api.annotation.WowSpi")
             }
             javaParameters = true

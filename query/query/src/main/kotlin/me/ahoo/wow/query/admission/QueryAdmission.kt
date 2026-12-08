@@ -220,7 +220,7 @@ class QueryAdmission @InternalWowApi constructor(
         fun context(current: SingleQuery): QueryContext<SingleQuery> =
             QueryContext(current, aggregateType, schema, QueryType.SINGLE, entry)
         val appended = mutableListOf<FilterExpression>()
-        val restricted = restrict(SingleQuery(selection) as SingleQuery, caller, ::context, null, appended)
+        val restricted = restrict(SingleQuery(selection), caller, ::context, null, appended)
         val filter = restricted.withDefaultScope(profile, appended).filter
         val admitted = try {
             Trusted.single(SingleQuery(filter), recordSchema(schema), entry, appended)
@@ -290,7 +290,6 @@ class QueryAdmission @InternalWowApi constructor(
         get() = when (this) {
             is FilterExpression -> this
             is FilterCapable<*> -> filter
-            else -> error("Unsupported query filter contract.")
         }
 
     private fun <Q : RewritableFilter<Q>> Q.restrict(restriction: FilterExpression): Q =
