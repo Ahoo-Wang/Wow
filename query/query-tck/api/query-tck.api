@@ -248,6 +248,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/
 	public final fun a record shows an owner, a space and a built-in attribute without a value as null ()V
 	public final fun a record shows the access attributes its stream carries, null when it carries none ()V
 	public final fun a sort by an event field is rejected ()V
+	public final fun a void of a request is no record to a list, a page or a count ()V
 	public final fun access attributes select streams, a multiple one by any of its values, an unstamped stream by none ()V
 	public final fun an element match combines the name and a revision-stable body field on one event ()V
 	public final fun an element match never matches a retired event ()V
@@ -282,6 +283,7 @@ public abstract class me/ahoo/wow/query/tck/EventQueryFixtures {
 	protected final fun stream (Ljava/lang/String;IJLjava/util/List;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static synthetic fun stream$default (Lme/ahoo/wow/query/tck/EventQueryFixtures;Ljava/lang/String;IJLjava/util/List;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected final fun streams ()Ljava/util/List;
+	protected fun void (Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 protected final class me/ahoo/wow/query/tck/EventQueryFixtures$Fixture {
