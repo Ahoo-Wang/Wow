@@ -268,6 +268,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
 	public final fun a release and an abandon of the last later hold, run together, free the key ()V
 	public final fun a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it ()V
 	public final fun a release or confirm between two attempts gives up the earlier hold and keeps the later one ()V
+	public final fun a renewal for the owner by an attempt it does not hold keeps its holds and adds that one ()V
 	public final fun a renewal for the owner keeps every hold, the committed attempt's renewed ()V
 	public final fun a takeover misses a reservation that changed back to the same owner and expiry ()V
 	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/reservation/ReservationStore;

@@ -194,6 +194,16 @@ abstract class ReservationHoldsSpec {
         store.reserve(scope, "alice", user2, H2, TTL).assert().isEqualTo(ReserveOutcome.Expired(pending(user1, later)))
     }
 
+    @Test
+    fun `a renewal for the owner by an attempt it does not hold keeps its holds and adds that one`(): Unit = runBlocking {
+        val earlier = hold(H1)
+        store.reserve(scope, "alice", user1, H1, TTL)
+        clock.advance(TTL)
+        val expired = (store.reserve(scope, "alice", user2, H2, TTL) as ReserveOutcome.Expired).by
+        store.takeOver(scope, "alice", user1, LATER, TTL, expired)
+            .assert().isEqualTo(pending(user1, earlier, hold(LATER)))
+    }
+
     /** The reservation the owner now holds: a reserve expected to take or keep the key. */
     private fun ReserveOutcome.reserved(): Reservation = (this as ReserveOutcome.Reserved).reservation
 
