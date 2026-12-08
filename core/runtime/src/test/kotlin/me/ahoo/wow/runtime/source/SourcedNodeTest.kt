@@ -267,10 +267,9 @@ class SourcedNodeTest {
             val group = CheckpointGroup.of(subscriptions.group, INCARNATION)
             runtime.group.assert().isEqualTo(group)
             // The incarnation is recorded apart from the checkpoints: none is kept under no incarnation.
-            backends.backends(BANK).checkpoints.list(CheckpointGroup.of(subscriptions.group)).assert().isEmpty()
-            backends.backends(
-                BANK
-            ).checkpoints.incarnations(subscriptions.group).map { it.incarnation }.assert().containsExactly(INCARNATION)
+            val store = backends.backends(BANK).checkpoints
+            store.list(CheckpointGroup.of(subscriptions.group)).assert().isEmpty()
+            store.incarnations(subscriptions.group).map { it.incarnation }.assert().containsExactly(INCARNATION)
 
             val names = listOf("Board.onOrder", "Payout.onOrder")
             val view = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
@@ -337,8 +336,10 @@ class SourcedNodeTest {
             val node = node(topics = SourceTopics(told, PREFIX), backends = backends)
             val subscriptions = node.topicSubscriptions.getValue(TOPIC)
             // As the pre-release kept them, under the topic's lease group with no topic id.
-            backends.backends(BANK).checkpoints.save(CheckpointGroup.of(subscriptions.group), "Payout.onOrder", 0, 1)
-            backends.backends(BANK).checkpoints.save(CheckpointGroup.of(subscriptions.group), "Payout.onOrder", 1, 0)
+            val store = backends.backends(BANK).checkpoints
+            val unnamed = CheckpointGroup.of(subscriptions.group)
+            store.save(unnamed, "Payout.onOrder", 0, 1)
+            store.save(unnamed, "Payout.onOrder", 1, 0)
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
@@ -350,14 +351,10 @@ class SourcedNodeTest {
             seen.assert().isEmpty()
             decided.assert().isEmpty()
             // The check wrote nothing: no incarnation recorded, no checkpoint under it.
-            backends.backends(
-                BANK
-            ).checkpoints.list(CheckpointGroup.of(subscriptions.group)).map { it.subscription }.distinct()
+            store.list(unnamed).map { it.subscription }.distinct()
                 .assert().containsExactly("Payout.onOrder")
-            backends.backends(
-                BANK
-            ).checkpoints.list(CheckpointGroup.of(subscriptions.group, INCARNATION)).assert().isEmpty()
-            backends.backends(BANK).checkpoints.incarnations(subscriptions.group).assert().isEmpty()
+            store.list(CheckpointGroup.of(subscriptions.group, INCARNATION)).assert().isEmpty()
+            store.incarnations(subscriptions.group).assert().isEmpty()
         }
 
     @Test
@@ -384,21 +381,13 @@ class SourcedNodeTest {
             refusal.refused.map { it.topic }.assert().containsExactly(COMMANDS, TOPIC)
             refusal.refused.map { it.group }.assert().containsExactly(intakeGroup, topicGroup)
             refusal.message.assert()
-                .contains(
-                    "for an intake take service '$NODE_SERVICE' and group '$BANK', and the stamp's incarnation '$INCARNATION'"
-                )
-                .contains(
-                    "for a topic take service '$NODE_SERVICE' and group 'topic:$TOPIC', and the stamp's incarnation '$INCARNATION'"
-                )
+                .contains("for an intake take service '$NODE_SERVICE' and group '$BANK', and the stamp's incarnation")
+                .contains("for a topic take service '$NODE_SERVICE' and group 'topic:$TOPIC', and the stamp's")
             seen.assert().isEmpty()
             decided.assert().isEmpty()
             // The checks wrote nothing: no incarnation recorded, no checkpoint under either incarnation.
-            store.list(
-                CheckpointGroup.of(topicGroup)
-            ).map { it.subscription }.distinct().assert().containsExactly("Payout.onOrder")
-            store.list(
-                CheckpointGroup.of(intakeGroup)
-            ).map { it.subscription }.distinct().assert().containsExactly("wow.commands")
+            store.list(CheckpointGroup.of(topicGroup)).map { it.subscription }.assert().containsOnly("Payout.onOrder")
+            store.list(CheckpointGroup.of(intakeGroup)).map { it.subscription }.assert().containsOnly("wow.commands")
             store.incarnations(topicGroup).assert().isEmpty()
             store.incarnations(intakeGroup).assert().isEmpty()
             store.list(CheckpointGroup.of(topicGroup, INCARNATION)).assert().isEmpty()

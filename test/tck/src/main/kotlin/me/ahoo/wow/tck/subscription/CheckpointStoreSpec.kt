@@ -153,6 +153,37 @@ abstract class CheckpointStoreSpec {
     }
 
     @Test
+    fun `an incarnation recorded concurrently is recorded once, at one of the times recorded, with no failure`(): Unit =
+        runBlocking {
+            val store = createStore()
+            val times = (1L..CONCURRENT_SAVES).shuffled()
+            coroutineScope {
+                times.map { at -> async(Dispatchers.Default) { store.recordIncarnation(base, "c", at) } }.awaitAll()
+            }
+            val recorded = store.incarnations(base)
+            recorded.map { it.incarnation }.assert().containsExactly("c")
+            recorded.single().recordedAt.assert().isIn(times)
+        }
+
+    @Test
+    fun `the incarnations of groups whose service and name would join into one string are each the group's own`():
+        Unit = runBlocking {
+        val store = createStore()
+        val pairs = listOf(
+            LeaseGroup.of(service + "a", "b/c") to LeaseGroup.of(service + "a/b", "c"),
+            LeaseGroup.of("", "$service/shop") to base,
+        )
+        pairs.forEachIndexed { index, (one, other) ->
+            store.recordIncarnation(one, "one-$index", 1)
+            store.recordIncarnation(other, "other-$index", 2)
+        }
+        pairs.forEachIndexed { index, (one, other) ->
+            store.incarnations(one).assert().containsExactly(RecordedIncarnation.of("one-$index", 1))
+            store.incarnations(other).assert().containsExactly(RecordedIncarnation.of("other-$index", 2))
+        }
+    }
+
+    @Test
     fun `the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's`():
         Unit = runBlocking {
         val store = createStore()

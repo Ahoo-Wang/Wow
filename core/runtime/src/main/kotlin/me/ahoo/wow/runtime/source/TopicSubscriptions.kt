@@ -55,6 +55,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -72,8 +73,9 @@ import kotlin.time.Duration
  * - **Assignment**: the topic's partitions are leased in the lease group `(service, "topic:<topic>")`
  *   ([topicGroup]) and spread over the service's nodes by HRW, by the same [PartitionOwnership] as a context's
  *   log; the node reads the partitions it holds, each assigned to its consumer by hand.
- * - **Offsets**: each subscription's checkpoint per partition is in [checkpoints], under the lease group's name: the
- *   offset to read next, saved once every record before it is done with. Nothing is committed to Kafka.
+ * - **Offsets**: each subscription's checkpoint per partition is in [checkpoints], in the lease group under the
+ *   topic's incarnation ([TopicIncarnations.groupOf]): the offset to read next, saved once every record before it is
+ *   done with. Nothing is committed to Kafka.
  * - **One reader per (node, topic)**: one [SubscriptionRuntime] reads each held partition once and fans its records
  *   out to every subscription of the topic.
  * - **Parking**: an aggregate parked by one of them is recorded in [ledger] with the offset of its record; retrying it
@@ -245,9 +247,9 @@ class TopicSubscriptions internal constructor(
     val runtime: SubscriptionRuntime? get() = running?.runtime
 
     /**
-     * The group its subscriptions run in now, as their checkpoints, parked entries, notices, metrics and views name it:
-     * the group of the incarnation its runtime reads ([TopicIncarnations.groupOf]), which a join of another
-     * incarnation changes; the lease group's name until it reads one.
+     * The group its subscriptions run in now, as their parked entries, notices, metrics and views print it
+     * ([CheckpointGroup.display]): the checkpoint group of the incarnation its runtime reads
+     * ([TopicIncarnations.groupOf]), which a join of another incarnation changes; the lease group's until it reads one.
      */
     internal val runtimeGroup: String get() = runtime?.group?.display ?: group.display
 

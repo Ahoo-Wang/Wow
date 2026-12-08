@@ -124,7 +124,7 @@ internal class PartitionRuns(
             stopTimers(partition)
             logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
         } else {
-            logger.info { "$node acquired partition $partition of $group." }
+            logger.info { "$node acquired partition $partition of ${group.display}." }
         }
     }
 
@@ -181,7 +181,7 @@ internal class PartitionRuns(
                     STATES_DROPPED_AGAIN
                 ) { partitionChanged(partition) }
                 gates.remove(partition, gate)
-                logger.info { "$node handed off partition $partition of $group." }
+                logger.info { "$node handed off partition $partition of ${group.display}." }
                 progressed()
             }
         }.awaitAll()

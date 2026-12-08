@@ -443,14 +443,8 @@ class HttpNode(
         }
     }
     private val subscriptionRuntime = subscriptions.takeIf { it.isNotEmpty() }?.let {
-        SubscriptionRuntime(
-            testGroup(CONTEXT),
-            log,
-            InMemoryCheckpointStore(),
-            InMemoryFailureLedger(),
-            it,
-            signals = signals
-        )
+        val group = testGroup(CONTEXT)
+        SubscriptionRuntime(group, log, InMemoryCheckpointStore(), InMemoryFailureLedger(), it, signals = signals)
     }
     private val coordinator = WaitCoordinator(
         Executor(kernel, limit = inFlight),

@@ -73,7 +73,6 @@ import kotlin.coroutines.CoroutineContext
  */
 @InternalWowApi
 class SubscriptionRuntime internal constructor(
-    /** The group its subscriptions keep their checkpoints in. */
     val group: CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
@@ -182,7 +181,7 @@ class SubscriptionRuntime internal constructor(
 
     private fun register(subscription: Subscription) {
         require(subscriptions.putIfAbsent(subscription.name, subscription) == null) {
-            "Subscription ${subscription.name} is already registered in group $group."
+            "Subscription ${subscription.name} is already registered in group ${group.display}."
         }
         // A retry budget that does not add up fails the assembly, not the first partition the node acquires.
         val retry = options.retryOf(subscription)
@@ -260,9 +259,9 @@ class SubscriptionRuntime internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(
-                failure
-            ) { "Failed to scan the parked entries of group ${group.display}; retrying on the next scan." }
+            logger.warn(failure) {
+                "Failed to scan the parked entries of group ${group.display}; retrying on the next scan."
+            }
         }
     }
 
@@ -488,7 +487,7 @@ class SubscriptionRuntime internal constructor(
      * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
      */
     suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
-        requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }
+        requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group ${group.display}." }
         val place = placeOf(subscription, ref) as? Place.Run ?: return false
         return place.worker.skip(ref, failedAt)
     }

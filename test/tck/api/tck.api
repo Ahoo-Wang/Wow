@@ -398,6 +398,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun a checkpoint saved at 0 is kept, and saved again changes nothing ()V
 	public final fun a subscription without a checkpoint loads null ()V
 	public final fun an incarnation is recorded once, the first time standing, and listed in recording order with its group's only ()V
+	public final fun an incarnation recorded concurrently is recorded once, at one of the times recorded, with no failure ()V
 	public final fun an incarnation's checkpoints are kept apart from the base's and from the topic's other incarnations ()V
 	public final fun checkpoints are kept per group, subscription and partition ()V
 	public final fun concurrent batches leave the highest positions ()V
@@ -408,6 +409,7 @@ public abstract class me/ahoo/wow/tck/subscription/CheckpointStoreSpec {
 	public final fun the checkpoints of a group are checkpoints only, an incarnation recorded adding none ()V
 	public final fun the checkpoints of a group list each of its subscriptions and partitions, and no other group's ()V
 	public final fun the checkpoints of a subscription list each of its partitions, and no other subscription's nor group's ()V
+	public final fun the incarnations of groups whose service and name would join into one string are each the group's own ()V
 }
 
 protected final class me/ahoo/wow/tck/subscription/CheckpointStoreSpec$Companion {

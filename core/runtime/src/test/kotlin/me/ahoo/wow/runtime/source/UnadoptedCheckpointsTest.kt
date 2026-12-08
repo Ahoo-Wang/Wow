@@ -42,7 +42,7 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
     private val base = LeaseGroup.of(SERVICE, "topic:$ORDER_TOPIC")
     private val incarnations = TopicIncarnations(ORDER_TOPIC, base, store)
 
-    /** The checkpoints a pre-release kept for the topic's readers, in the lease group under no incarnation. */
+    /** The checkpoints kept for the topic's readers while the broker told no topic id, under no incarnation. */
     private suspend fun keptByPreRelease(store: CheckpointStore = this.store) {
         store.save(CheckpointGroup.of(base), BOARD, 0, 3)
         store.save(CheckpointGroup.of(base), BOARD, 1, 5)
@@ -65,21 +65,18 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             refusal.message.assert().isEqualTo(
                 "Topic $ORDER_TOPIC is its incarnation $A, and 3 checkpoints of its subscriptions ($BOARD, $OTHER) " +
                     "are kept in group ${base.display} under no incarnation, none under any incarnation of the topic: " +
-                    "the guide's statements for a topic take service '$SERVICE' and group 'topic:$ORDER_TOPIC', and " +
-                    "the stamp's incarnation '$A'. A " +
-                    "pre-release of Wow saved them, or a broker that told no topic id then. Nothing tells whether a " +
-                    "topic was created again since, so none of its subscriptions starts on them. With every node of " +
-                    "the service stopped, one of three ways for each group (the upgrade guide, Stores and formats, " +
-                    "operate/upgrades#stores-and-formats): 1. adopt them, only if the topic was never created again " +
-                    "since and every node of the service and of the topic's publishers stopped cleanly after the " +
-                    "subscriptions caught up (backlog 0, parked 0): the guide's stamp moves them to the stamp's " +
-                    "incarnation named, and each subscription goes on from its own; else each record of the pre-release past one " +
-                    "parks its aggregate, skip-only, and an entry parked before the upgrade is skip-only too; 2. read " +
-                    "from each subscription's start: delete the group's with the guide's statement, and each " +
-                    "subscription reads the topic from where it starts, its beginning for a saga of another service's " +
-                    "stream, the commands the topic retains for an intake (wow.commands); 3. start at the end: delete " +
-                    "them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
-                    "topic's end.",
+                    "the statements for a topic take service '$SERVICE' and group 'topic:$ORDER_TOPIC', and the " +
+                    "stamp's incarnation '$A'. A broker that told no topic id then saved them. Nothing tells whether " +
+                    "a topic was created again since, so none of its subscriptions starts on them. With every node of " +
+                    "the service stopped, one of three ways for each group (Kafka, Checkpoints of no incarnation, " +
+                    "operate/kafka#checkpoints-of-no-incarnation): 1. adopt them, only if the topic was never created " +
+                    "again since and every node of the service and of the topic's publishers stopped cleanly after " +
+                    "the subscriptions caught up (backlog 0, parked 0): the stamp moves them to the incarnation named, " +
+                    "and each subscription goes on from its own; 2. read from each subscription's start: delete them " +
+                    "with the page's statement, and each subscription reads the topic from where it starts, its " +
+                    "beginning for a saga of another service's stream, the commands the topic retains for an intake " +
+                    "(wow.commands); 3. start at the end: delete them, and wow.subscriptions.[<context>.<name>].start " +
+                    "set to end starts that subscription at the topic's end.",
             )
             // What the check reads, it never writes: nothing is recorded.
             store.list(

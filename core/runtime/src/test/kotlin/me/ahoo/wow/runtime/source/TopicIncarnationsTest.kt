@@ -165,6 +165,30 @@ class TopicIncarnationsTest {
     }
 
     @Test
+    fun `a blank incarnation is none, with no group of its own, nothing recorded, nothing judged and no read guarded`(): Unit =
+        runBlocking {
+            listOf("", " ").forEach { blank ->
+                incarnations.groupOf(blank).assert().isEqualTo(CheckpointGroup.of(BASE))
+                incarnations.record(blank)
+                incarnations.guarded(topics, blank).assert().isSameAs(topics)
+            }
+            checkpoints.incarnations(BASE).assert().isEmpty()
+            checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
+            incarnations.record(A)
+            incarnations.earlier("").assert().isEmpty()
+            incarnations.earlierReaders("").assert().isEmpty()
+            incarnations.unadopted("").assert().isEmpty()
+            incarnations.requireAdopted(" ")
+            // A guard whose source answers a blank incarnation now takes it for none, as the topic deleted.
+            val blankNow = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = " "
+            }
+            assertThrownBy<TopicIncarnationException> {
+                runBlocking { incarnations.guarded(blankNow, A).offsets(TOPIC, 0) }
+            }.hasMessageContaining("does not exist now")
+        }
+
+    @Test
     fun `of a group other subscriptions share, only the readers' checkpoints are told, never the others'`(): Unit =
         runBlocking {
             val intake = TopicIncarnations(TOPIC, BASE, checkpoints, setOf(READER))

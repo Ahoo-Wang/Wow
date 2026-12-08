@@ -163,7 +163,7 @@ internal class LeaseRenewals(
             // was lost.
             return Renewal.RENEWED
         }
-        logger.warn { "$node lost the lease of partition $partition of $group." }
+        logger.warn { "$node lost the lease of partition $partition of ${group.display}." }
         gate.lost = true
         gate.accepting = false
         wake()

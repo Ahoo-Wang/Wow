@@ -327,7 +327,7 @@ class PartitionOwnership internal constructor(
      * every context it starts, and bounds it itself.
      */
     suspend fun start(reads: Job? = null): Unit = lifecycle.withLock {
-        check(running == null) { "$node is already part of $group." }
+        check(running == null) { "$node is already part of ${group.display}." }
         check(!isSteppedOut) { "$node stepped out of ${group.display} after ${steppedOut.get()}." }
         requireAddress(address)
         val started = mutableListOf<SubscriptionRuntime>()
@@ -404,9 +404,7 @@ class PartitionOwnership internal constructor(
                 runs.handOff(gates.keys.toList())
             }
             timers.forEach { quietly("stop the timers of ${group.display}", START_UNDONE) { it.stop() } }
-            started.asReversed().forEach {
-                quietly("stop the subscriptions of ${group.display}", START_UNDONE) { it.stop() }
-            }
+            started.reversed().forEach { quietly("stop the subscriptions of ${group.display}", START_UNDONE, it::stop) }
         } finally {
             running = null
             peerRoutes.forget()

@@ -21,9 +21,9 @@ import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 
 /**
- * #8064: the columns a node reads an incarnation's checkpoints from are those an operator's statements name (the
- * upgrade guide's and `operate/kafka.md`'s): the service, the group's name within it and the incarnation, each a column
- * of its own. A change to a group's name fails here, not in the field, where the statements would name a group nobody
+ * #8064: the columns a node reads an incarnation's checkpoints from are those an operator's statements name
+ * (`operate/kafka.md`, Checkpoints of no incarnation): the service, the group's name within it and the incarnation,
+ * each a column of its own. A change to a group's name fails here, not in the field, where the statements would name a group nobody
  * reads.
  */
 class TopicIncarnationsGroupsTest {

@@ -19,7 +19,8 @@ import me.ahoo.wow.api.annotation.WowSpi
 /**
  * A group of partitions whose nodes share them, by its [service] and its [name] within the service: the nodes of a
  * service share the partitions of each of its contexts' logs, each one group, and of each topic its subscriptions
- * read. A store keeps the two as columns, one per dimension, and compares each for equality only.
+ * read. A checkpoint store keeps the two as columns, one per dimension, and compares each for equality only; a lease
+ * store still keys a group by the one string `<service>/<name>` until the second pull request of #8544.
  *
  * [name] is opaque and never parsed: `<context>` for a context's log, `<context>#<store>` for its log in a store other
  * than its default, `topic:<topic>` for a topic's partitions, and the names of the runtime's own memberships. [service]

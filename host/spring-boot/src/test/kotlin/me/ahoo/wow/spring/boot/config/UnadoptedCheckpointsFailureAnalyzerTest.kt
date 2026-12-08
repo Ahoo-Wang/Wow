@@ -41,7 +41,7 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
             .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
         // The ways out in order: adopt under its condition, read from each start, start at the end; and the guide.
         val action = checkNotNull(analysis.action)
-        action.assert().isEqualTo(failure.fix).contains("operate/upgrades#stores-and-formats")
+        action.assert().isEqualTo(failure.fix).contains("operate/kafka#checkpoints-of-no-incarnation")
         val adopt = action.indexOf("1. adopt them, only if the topic was never created again since and every node")
         adopt.assert().isNotNegative().isLessThan(action.indexOf("2. read from"))
         action.indexOf("2. read from").assert().isLessThan(action.indexOf("3. start at the end"))
