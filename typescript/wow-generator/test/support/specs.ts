@@ -16,7 +16,7 @@
  * each problem the pre-release review found.
  */
 
-type Json = Record<string, any>;
+type Json = Record<string, unknown>;
 
 const jsonContent = (schema: Json) => ({
   content: { 'application/json': { schema } },
@@ -27,12 +27,18 @@ export function document(
   paths: Json,
   schemas: Json = {},
   extra: Json = {},
-): Json {
+): Json & {
+  paths: Json;
+  components: Json & { schemas: Json };
+} {
   return {
     openapi: '3.0.3',
     info: { title: 'Probe', version: '1' },
     paths,
-    components: { schemas, ...(extra.components ?? {}) },
+    components: {
+      schemas,
+      ...((extra.components as Json | undefined) ?? {}),
+    } as Json & { schemas: Json },
     ...Object.fromEntries(
       Object.entries(extra).filter(([key]) => key !== 'components'),
     ),
@@ -44,7 +50,7 @@ export function getOperation(
   operationId: string,
   schema: Json = { type: 'string' },
   extra: Json = {},
-): Json {
+): { get: Json } {
   return {
     get: {
       tags: ['Items'],

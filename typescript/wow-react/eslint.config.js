@@ -35,7 +35,12 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs['recommended-latest'].rules,
-      '@typescript-eslint/no-empty-object-type': 'warn',
+      // Public hook option/return interfaces extend their generic base without
+      // adding members so their exported names remain interfaces in the API report.
+      '@typescript-eslint/no-empty-object-type': [
+        'error',
+        { allowInterfaces: 'with-single-extends' },
+      ],
       '@typescript-eslint/no-explicit-any': 'warn',
       // The React Compiler's diagnostics, which react-hooks 7 carries: a bail-out is an error, as in the view engine.
       'react-hooks/incompatible-library': 'error',

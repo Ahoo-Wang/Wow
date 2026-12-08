@@ -41,7 +41,7 @@ export function isPrimitive(type: SchemaType | SchemaType[]): boolean {
   return PRIMITIVE_TYPES.includes(type);
 }
 
-export type EnumSchema = Schema & { enum: any[] };
+export type EnumSchema = Schema & { enum: unknown[] };
 
 /**
  * Checks if a schema represents an enum.
@@ -79,7 +79,7 @@ export function isArray(schema: Schema): schema is ArraySchema {
   return schema.type === 'array' && !!schema.items;
 }
 
-export type AnyOfSchema = Schema & { anyOf: any[] };
+export type AnyOfSchema = Schema & { anyOf: (Schema | Reference)[] };
 
 /**
  * Checks if a schema is an anyOf composition.
@@ -90,7 +90,7 @@ export function isAnyOf(schema: Schema): schema is AnyOfSchema {
   return Array.isArray(schema.anyOf) && schema.anyOf.length > 0;
 }
 
-export type OneOfSchema = Schema & { oneOf: any[] };
+export type OneOfSchema = Schema & { oneOf: (Schema | Reference)[] };
 
 /**
  * Checks if a schema is a oneOf composition.
@@ -101,7 +101,7 @@ export function isOneOf(schema: Schema): schema is OneOfSchema {
   return Array.isArray(schema.oneOf) && schema.oneOf.length > 0;
 }
 
-export type AllOfSchema = Schema & { allOf: any[] };
+export type AllOfSchema = Schema & { allOf: (Schema | Reference)[] };
 
 /**
  * Checks if a schema is an allOf composition.

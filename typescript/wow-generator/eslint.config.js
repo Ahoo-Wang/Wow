@@ -37,6 +37,7 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/expected/**',
       '**/test-output/**',
+      'coverage/**',
     ],
   },
   {
