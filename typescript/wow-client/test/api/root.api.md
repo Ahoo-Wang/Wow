@@ -2221,6 +2221,7 @@ export interface WowClientOptions {
     readonly basePath?: string;
     readonly defaultWaitMs?: number;
     readonly fetcher?: Fetcher;
+    readonly spaceHeader?: string;
 }
 
 // @public

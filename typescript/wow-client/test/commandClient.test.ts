@@ -514,6 +514,45 @@ describe('CommandClient', () => {
     expect(requests[0].headers.get('X-Fact')).toBe('f');
   });
 
+  it('sends RequestOptions.space in WowClientOptions.spaceHeader and refuses it in headers', async () => {
+    const { requests } = stubFetch(() => jsonResponse(result()));
+    const cosecCommands = new CommandClient(
+      { ...client(), spaceHeader: 'CoSec-Space-Id' },
+      { manifest: TEST_MANIFEST },
+    );
+    await cosecCommands.wait({
+      command: 'c.a.X',
+      aggregateId: '1',
+      space: 's2',
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get('CoSec-Space-Id')).toBe('s2');
+    expect(requests[0].headers.get('Wow-Space')).toBeNull();
+
+    for (const duplicate of ['CoSec-Space-Id', 'cosec-space-id', 'Wow-Space']) {
+      const failure = await cosecCommands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          headers: { [duplicate]: 's2' },
+        })
+        .catch((error: unknown) => error);
+      expect(failure, duplicate).toBeInstanceOf(TypeError);
+      expect(String(failure), duplicate).toContain('space');
+    }
+
+    for (const invalid of ['', ' ', 'X Space', 'Wow-Scope']) {
+      const bad = new CommandClient(
+        { ...client(), spaceHeader: invalid },
+        { manifest: TEST_MANIFEST },
+      );
+      await expect(
+        bad.wait({ command: 'c.a.X', aggregateId: '1', space: 's2' }),
+      ).rejects.toThrow(TypeError);
+    }
+    expect(requests).toHaveLength(1);
+  });
+
   it('sends a command by a former name the Manifest lists as a full type name, as the Kotlin client does', async () => {
     const { requests } = stubFetch(() => jsonResponse(result()));
     const renamed = manifestOf([

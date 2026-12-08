@@ -45,6 +45,10 @@ import tools.jackson.databind.json.JsonMapper
  * - [platformRoles] are the roles the services declare platform-wide power by ([PlatformRoles]): a caller of another
  *   tenant than [Caller.PLATFORM_TENANT] that holds one is refused with 403 `wow.auth.forbidden` on every route, before
  *   the route reads its request (#7346). The host unites the services' declarations.
+ * - [spaceHeader] is the header that selects the caller's own space on every route: `Wow-Space` by default, or an
+ *   integration's own space header (CoSec's `CoSec-Space-Id` on a CoSec host), which the OpenAPI document lists in
+ *   place of `Wow-Space` and which the authenticator checks against the caller's space. When it is not `Wow-Space`,
+ *   the public port refuses `Wow-Space` with 400 `wow.request.malformed`, naming [spaceHeader].
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -58,6 +62,7 @@ class WowHttpOptions @InternalWowApi constructor(
     val requestIdHeaders: List<String> = listOf(WowHeaders.REQUEST_ID),
     val filterCodes: List<String> = emptyList(),
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
+    val spaceHeader: String = WowHeaders.SPACE,
 ) {
     init {
         val reserved = requestFacts.filter { it.startsWith("wow-", ignoreCase = true) || it.startsWith("wow.") }
@@ -70,6 +75,15 @@ class WowHttpOptions @InternalWowApi constructor(
         }
         val unknown = filterCodes.filter { it !in FrameworkErrors.BY_CODE }
         require(unknown.isEmpty()) { "A filter's code is one of the framework's: $unknown" }
+        require(spaceHeader.isNotBlank() && spaceHeader.none(Char::isWhitespace)) {
+            "The space header is named: '$spaceHeader'."
+        }
+        require(
+            !spaceHeader.startsWith("wow-", ignoreCase = true) ||
+                spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true),
+        ) {
+            "The space header cannot take another name the framework reserves: $spaceHeader"
+        }
     }
 
     private companion object {
@@ -88,6 +102,7 @@ class WowHttpOptions @InternalWowApi constructor(
         requestIdHeaders: List<String> = this.requestIdHeaders,
         filterCodes: List<String> = this.filterCodes,
         platformRoles: PlatformRoles = this.platformRoles,
+        spaceHeader: String = this.spaceHeader,
     ): WowHttpOptions = WowHttpOptions(
         requestFacts,
         errorStatuses,
@@ -97,6 +112,7 @@ class WowHttpOptions @InternalWowApi constructor(
         requestIdHeaders,
         filterCodes,
         platformRoles,
+        spaceHeader,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -107,7 +123,8 @@ class WowHttpOptions @InternalWowApi constructor(
     override fun toString(): String =
         "WowHttpOptions(requestFacts=$requestFacts, errorStatuses=$errorStatuses, " +
             "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, clientFacts=$clientFacts, " +
-            "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes, platformRoles=$platformRoles)"
+            "requestIdHeaders=$requestIdHeaders, filterCodes=$filterCodes, platformRoles=$platformRoles, " +
+            "spaceHeader=$spaceHeader)"
 
     private fun valueFields(): List<Any?> =
         listOf(
@@ -119,6 +136,7 @@ class WowHttpOptions @InternalWowApi constructor(
             requestIdHeaders,
             filterCodes,
             platformRoles,
+            spaceHeader,
         )
 }
 

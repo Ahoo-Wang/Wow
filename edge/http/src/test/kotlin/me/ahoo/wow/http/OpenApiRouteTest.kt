@@ -32,6 +32,7 @@ import me.ahoo.wow.openapi.ManifestOpenApi
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
 import me.ahoo.wow.openapi.WowHttpContract
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import tools.jackson.databind.JsonNode
@@ -111,6 +112,33 @@ class OpenApiRouteTest {
         document["components"]["parameters"]["X-Region"]["in"].asString().assert().isEqualTo("header")
         operations.forEach { operation ->
             operation["responses"].propertyNames().toList().assert().contains("429", "503")
+        }
+    }
+
+    @Test
+    fun `a host space header should replace Wow-Space in the document, check that header, and refuse Wow-Space`() {
+        val options = WowHttpOptions(spaceHeader = "CoSec-Space-Id")
+        val node = HttpNode(options = options)
+        val document = node.get(WowPaths.OPENAPI).body!!
+        document["components"]["parameters"].has("CoSec-Space-Id").assert().isTrue()
+        document["components"]["parameters"].has(WowHeaders.SPACE).assert().isFalse()
+        val operations = document["paths"].properties().flatMap { (_, path) -> path.properties().map { it.value } }
+        operations.assert().isNotEmpty()
+        operations.forEach { operation ->
+            refs(operation).assert().contains("CoSec-Space-Id").doesNotContain(WowHeaders.SPACE)
+        }
+        // Sending Wow-Space on a host whose space header is CoSec-Space-Id is refused 400 naming CoSec-Space-Id.
+        val refused = node.get(WowPaths.OPENAPI, headers = mapOf(WowHeaders.SPACE to "s1"))
+        refused.status.assert().isEqualTo(400)
+        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        refused.body["detail"].asString().assert().contains(WowHeaders.SPACE, "CoSec-Space-Id")
+        // Sending CoSec-Space-Id for a space the caller does not hold is refused 403 by the authenticator.
+        val forbidden = node.get(WowPaths.OPENAPI, headers = mapOf("CoSec-Space-Id" to "elsewhere"))
+        forbidden.status.assert().isEqualTo(403)
+        forbidden.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        // Blank, whitespace, or other Wow-* space headers are refused by WowHttpOptions.
+        listOf("", " ", "X Space", "Wow-Wait").forEach { invalid ->
+            assertThrows<IllegalArgumentException> { WowHttpOptions(spaceHeader = invalid) }
         }
     }
 

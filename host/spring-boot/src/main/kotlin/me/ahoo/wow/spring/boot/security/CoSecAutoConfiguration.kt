@@ -28,6 +28,7 @@ import me.ahoo.wow.cosec.CoSecFilterCodes
 import me.ahoo.wow.cosec.CoSecProblemRenderer
 import me.ahoo.wow.cosec.CoSecRequestIds
 import me.ahoo.wow.cosec.CoSecServiceRouteAuthorizer
+import me.ahoo.wow.cosec.CoSecSpaceHeader
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.manifest.Manifest
@@ -66,8 +67,9 @@ import org.springframework.util.ClassUtils
  *   client's persistent identifier, is recorded only when the application lists it in `wow.http.request-facts`, as
  *   any header: Wow adds no personal data of its own to a command.
  * - With CoSec on, `CoSec-Request-Id` is the request id of a command without `Wow-Request-Id` ([CoSecRequestIds]),
- *   so a command a CoSec gateway sends again under the same header is answered as a duplicate. With it off, Wow
- *   reads no header of CoSec's.
+ *   so a command a CoSec gateway sends again under the same header is answered as a duplicate, and `CoSec-Space-Id` is
+ *   the host's own-space header ([CoSecSpaceHeader]), which the OpenAPI document lists in place of `Wow-Space`. With
+ *   it off, Wow reads no header of CoSec's.
  * - Where CoSec decides the requests itself, the route map CoSec's pipeline reads is the Manifest's command and
  *   service routes ([CoSecRouteMapAutoConfiguration]).
  * - [CoSecCommandAuthorizer] and [CoSecServiceRouteAuthorizer], CoSec's decision on a command and on a service route
@@ -144,10 +146,10 @@ class CoSecAutoConfiguration {
         private const val PROBLEM_RENDERER: String = "me.ahoo.cosec.runtime.http.ProblemRenderer"
 
         /**
-         * Adds `CoSec-Request-Id`, the request id of a command without `Wow-Request-Id` ([CoSecRequestIds]), and the
-         * codes CoSec answers before any route, 429 and 503 ([CoSecFilterCodes]), which the OpenAPI document lists on
-         * every operation, to the edge's options, whoever defines them, while CoSec is on (`cosec.enabled`, true unless
-         * set).
+         * Adds `CoSec-Request-Id`, the request id of a command without `Wow-Request-Id` ([CoSecRequestIds]), the codes
+         * CoSec answers before any route, 429 and 503 ([CoSecFilterCodes]), and `CoSec-Space-Id` as the host's
+         * own-space header ([CoSecSpaceHeader]), which the OpenAPI document lists in place of `Wow-Space`, to the
+         * edge's options, whoever defines them, while CoSec is on (`cosec.enabled`, true unless set).
          */
         @Bean
         @JvmStatic
@@ -155,7 +157,11 @@ class CoSecAutoConfiguration {
         @InternalWowApi
         fun wowCoSecRequestIds(): BeanPostProcessor = object : BeanPostProcessor {
             override fun postProcessAfterInitialization(bean: Any, beanName: String): Any =
-                if (bean is WowHttpOptions) CoSecFilterCodes.addTo(CoSecRequestIds.addTo(bean)) else bean
+                if (bean is WowHttpOptions) {
+                    CoSecSpaceHeader.applyTo(CoSecFilterCodes.addTo(CoSecRequestIds.addTo(bean)))
+                } else {
+                    bean
+                }
         }
 
         /** The caller options of [properties] (`wow.cosec.*`, `wow.tenant.default`). */

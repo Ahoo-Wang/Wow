@@ -525,14 +525,16 @@ export class WowViewStore implements ViewStore {
 
 /**
  * The options of the generated clients a store builds: the host's fetcher,
- * base path and default wait, and none of the store's own options.
+ * base path, default wait and space header, and none of the store's own
+ * options.
  */
 export function clientOptions(options: WowClientOptions): WowClientOptions {
-  const { fetcher, basePath, defaultWaitMs } = options;
+  const { fetcher, basePath, defaultWaitMs, spaceHeader } = options;
   return {
     ...(fetcher === undefined ? {} : { fetcher }),
     ...(basePath === undefined ? {} : { basePath }),
     ...(defaultWaitMs === undefined ? {} : { defaultWaitMs }),
+    ...(spaceHeader === undefined ? {} : { spaceHeader }),
   };
 }
 
