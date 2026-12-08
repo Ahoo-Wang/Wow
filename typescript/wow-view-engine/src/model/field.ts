@@ -277,6 +277,8 @@ export function isDateCell(cell: string | undefined): boolean {
 /**
  * Row-level aggregations a record view may show under a column: four of
  * Wow's `AggregationFunction`s and its `COUNT` metric.
+ *
+ * @experimental
  */
 export type SummaryFunction = `${
   | typeof AggregationFunction.SUM

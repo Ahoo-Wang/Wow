@@ -4,17 +4,21 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   BEGIN,
   END,
+  MIRRORED_MODULES,
+  TYPESCRIPT_PACKAGES,
   experimentalOf,
   typescriptDeclarations,
   typescriptPackageDeclarations,
   unmarkedCounterparts,
+  unmarkedExperimentalDependencies,
+  unmarkedReportDependencies,
   withExperimental,
 } from './docs-reference-typescript.mjs';
 
@@ -96,7 +100,8 @@ test('a TypeScript declaration is experimental when its TSDoc carries @experimen
   assert.ok(!names.some(name => name.endsWith('.rows')));
 });
 
-test('a TypeScript counterpart of an experimental Kotlin declaration of the query API must be marked', () => {
+test('a TypeScript counterpart of an experimental Kotlin declaration of the query API or schema must be marked', () => {
+  assert.ok(MIRRORED_MODULES.includes('wow-query'));
   const kotlin = [
     {
       name: 'me.ahoo.wow.api.query.AggregationQuery',
@@ -107,6 +112,14 @@ test('a TypeScript counterpart of an experimental Kotlin declaration of the quer
       artifact: 'wow-query-api',
     },
     { name: 'me.ahoo.wow.api.query.fields', artifact: 'wow-query-api' },
+    {
+      name: 'me.ahoo.wow.query.schema.QuerySemanticType',
+      artifact: 'wow-query',
+    },
+    {
+      name: 'me.ahoo.wow.query.schema.QueryValueType',
+      artifact: 'wow-query',
+    },
     // Not a module the TypeScript packages mirror.
     { name: 'me.ahoo.wow.cosec.CoSecIdentity', artifact: 'wow-cosec' },
   ];
@@ -114,19 +127,204 @@ test('a TypeScript counterpart of an experimental Kotlin declaration of the quer
     { name: 'AggregationQuery', marked: true, entry: 'dsl' },
     { name: 'FilterOperator.EXPRESSION', marked: false, entry: 'dsl' },
     { name: 'FilterOperator.EQ', marked: false, entry: 'dsl' },
+    { name: 'QuerySemanticType', marked: false, entry: 'dsl' },
+    { name: 'QueryValueType', marked: true, entry: 'dsl' },
     { name: 'CoSecIdentity', marked: false, entry: 'root' },
   ];
   assert.deepEqual(
     unmarkedCounterparts(kotlin, declarations).map(({ name }) => name),
-    ['FilterOperator.EXPRESSION'],
+    ['FilterOperator.EXPRESSION', 'QuerySemanticType'],
   );
+});
+
+test('every published TypeScript package with API reports is covered by TYPESCRIPT_PACKAGES', () => {
+  const dirsWithReports = readdirSync(join(ROOT, 'typescript'), {
+    withFileTypes: true,
+  })
+    .filter(
+      entry =>
+        entry.isDirectory() &&
+        existsSync(join(ROOT, 'typescript', entry.name, 'test/api')) &&
+        readdirSync(join(ROOT, 'typescript', entry.name, 'test/api')).some(
+          file => file.endsWith('.api.md'),
+        ),
+    )
+    .map(entry => `typescript/${entry.name}`)
+    .sort();
+  assert.deepEqual(
+    TYPESCRIPT_PACKAGES.map(({ dir }) => dir).sort(),
+    dirsWithReports,
+  );
+});
+
+test('a stable exported declaration or member cannot depend on an imported @experimental symbol', () => {
+  const markedByEntry = new Map([
+    [
+      '@ahoo-wang/wow-client/dsl',
+      new Set([
+        'AggregationQuery',
+        'AggregationFunction',
+        'HavingExpression',
+        'aggregation',
+      ]),
+    ],
+    [
+      '@ahoo-wang/wow-view-engine',
+      new Set(['MarkedAlias', 'MarkedInterface', 'PartialSource.aggregate']),
+    ],
+  ]);
+  const cases = [
+    {
+      label: 'no fenced ts block',
+      report: '# Empty report\n',
+      expected: [],
+    },
+    {
+      label: 'no experimental imports',
+      report: [
+        '```ts',
+        "import { PagedQuery } from '@ahoo-wang/wow-client/dsl';",
+        'export function paged(query: PagedQuery): void;',
+        '```',
+      ].join('\n'),
+      expected: [],
+    },
+    {
+      label:
+        'unmarked alias, function overload, interface member, class header and constructor',
+      report: [
+        '```ts',
+        'import {',
+        '  AggregationFunction,',
+        '  AggregationQuery as AggQuery,',
+        '  type HavingExpression,',
+        '  aggregation,',
+        '  PagedQuery,',
+        "} from '@ahoo-wang/wow-client/dsl';",
+        '',
+        '// @public',
+        'export type AggregationFunctionName = AggregationFunction;',
+        '',
+        '// @public',
+        'export type MarkedAlias = AggregationFunction;',
+        '',
+        '// @public',
+        'export function compile(query: AggQuery): void;',
+        '// @public',
+        'export function compile(query: AggQuery, having: HavingExpression): void;',
+        '',
+        '// @public',
+        'export interface ViewSource {',
+        '    aggregate(query: AggQuery): Promise<object[]>;',
+        '    paged(query: PagedQuery): Promise<object[]>;',
+        '}',
+        '',
+        '// @public',
+        'export interface PartialSource {',
+        '    aggregate(query: AggQuery): Promise<object[]>;',
+        '    paged(query: PagedQuery): Promise<object[]>;',
+        '}',
+        '',
+        '// @public',
+        'export interface MarkedInterface {',
+        '    aggregate(query: AggQuery): Promise<object[]>;',
+        '}',
+        '',
+        '// @public',
+        'export interface SubQuery extends AggQuery {',
+        '    label: string;',
+        '}',
+        '',
+        '// @public',
+        'export class Runner {',
+        '    constructor(query: AggQuery);',
+        '    run(): void;',
+        '}',
+        '',
+        '// Property and parameter names, comments and string literals matching an experimental name do not false-positive.',
+        '// @public',
+        'export interface Limits {',
+        '    // Mentions aggregation in a comment',
+        "    aggregation: 'aggregation';",
+        '    check(aggregation: string, other?: { readonly aggregation?: number }): void;',
+        '}',
+        '',
+        '// Conditional type true branch must still be caught.',
+        '// @public',
+        'export type Cond<T> = T extends true ? AggQuery : string;',
+        '',
+        '// Multi-line conditional type true branch must still be caught.',
+        '// @public',
+        'export type MultiCond<T> = T extends true ?',
+        '    AggQuery :',
+        '    string;',
+        '',
+        'type InternalHelper = AggQuery;',
+        '```',
+      ].join('\n'),
+      expected: [
+        {
+          name: 'AggregationFunctionName',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationFunction'],
+        },
+        {
+          name: 'compile',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: [
+            '@ahoo-wang/wow-client/dsl AggregationQuery',
+            '@ahoo-wang/wow-client/dsl HavingExpression',
+          ],
+        },
+        {
+          name: 'Cond',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationQuery'],
+        },
+        {
+          name: 'MultiCond',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationQuery'],
+        },
+        {
+          name: 'Runner',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationQuery'],
+        },
+        {
+          name: 'SubQuery',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationQuery'],
+        },
+        {
+          name: 'ViewSource.aggregate',
+          entry: '@ahoo-wang/wow-view-engine',
+          references: ['@ahoo-wang/wow-client/dsl AggregationQuery'],
+        },
+      ],
+    },
+  ];
+  for (const { label, report, expected } of cases) {
+    assert.deepEqual(
+      unmarkedReportDependencies(
+        report,
+        '@ahoo-wang/wow-view-engine',
+        markedByEntry,
+      ),
+      expected,
+      label,
+    );
+  }
 });
 
 test('the compatibility page lists the packages’ experimental declarations by the entry that exports them', () => {
   const read = path => readFileSync(join(ROOT, path), 'utf8');
-  const experimental = experimentalOf(
-    typescriptPackageDeclarations(ROOT, read),
+  const declarations = typescriptPackageDeclarations(ROOT, read);
+  assert.deepEqual(
+    unmarkedExperimentalDependencies(ROOT, read, declarations),
+    [],
   );
+  const experimental = experimentalOf(declarations);
   const named = experimental.map(({ name, entry }) => `${entry} ${name}`);
   for (const expected of [
     '@ahoo-wang/wow-client DatasetClient',
@@ -134,14 +332,25 @@ test('the compatibility page lists the packages’ experimental declarations by 
     '@ahoo-wang/wow-client/dsl AggregationQuery',
     '@ahoo-wang/wow-client/dsl FilterOperator.EXPRESSION',
     '@ahoo-wang/wow-client/dsl filter.expression',
+    '@ahoo-wang/wow-client/dsl QuerySemanticType',
+    '@ahoo-wang/wow-client/dsl QuerySemanticTypes',
+    '@ahoo-wang/wow-client/dsl QueryValueType',
+    '@ahoo-wang/wow-client/dsl QueryValueTypes',
     '@ahoo-wang/wow-react useAggregateQuery',
+    '@ahoo-wang/wow-view-engine AggregationFunctionName',
+    '@ahoo-wang/wow-view-engine AnalysisViewConfig',
+    '@ahoo-wang/wow-view-engine compileAnalysis',
+    '@ahoo-wang/wow-view-engine ViewSource.aggregate',
+    '@ahoo-wang/wow-view-engine WindowFunctionName',
     '@ahoo-wang/wow-view-store datasetCatalogOf',
   ])
     assert.ok(named.includes(expected), expected);
   // Stable declarations stay out.
   assert.ok(
     !named.some(name =>
-      / (?:FilterOperator\.EQ|SnapshotQueryClient|useSingleQuery)$/.test(name),
+      / (?:FilterOperator\.EQ|SnapshotQueryClient|useSingleQuery|ViewSource|ViewSource\.paged|RecordViewConfig)$/.test(
+        name,
+      ),
     ),
   );
   const page = withExperimental(
