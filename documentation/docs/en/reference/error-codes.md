@@ -59,6 +59,7 @@ Every code the framework answers a request with, as `code` of the `application/p
 | `wow.query.min-version-not-reached` | 409 | `new-request` | Version not reached | The state read asked for a version the aggregate has not reached within the wait; the problem carries its current version: retry later. |
 | `wow.query.busy` | 429 | `new-request` | Query busy | The query was not run: its store has as many queries running as it allows; retry later. |
 | `wow.query.dataset-unavailable` | 409 | `none` | Dataset unavailable | The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store. |
+| `wow.query.indexes-unsettled` | 409 | `new-request` | Query indexes unsettled | The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand. |
 | `wow.call.command-forbidden` | 403 | `none` | Call forbidden | The calling service may not call this command: its wow.callers.&lt;service&gt;.commands do not list it. |
 | `wow.peer.unavailable` | 503 | `new-request` | Peer unavailable | A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again. |
 

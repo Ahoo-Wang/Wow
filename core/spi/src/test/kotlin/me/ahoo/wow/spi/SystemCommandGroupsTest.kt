@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
@@ -84,13 +85,14 @@ class SystemCommandGroupsTest {
     }
 
     @Test
-    fun `the operational commands should be the jobs', the rebuild and the ledger's, with the ledger's read`() {
+    fun `the operational commands should be the jobs', the rebuild and the ledger's, with the read and the index drop`() {
         val operational = SystemCommandGroups.OPERATIONAL
         operational.names.assert().containsExactlyInAnyOrderElementsOf(
             ScheduleJobs.COMMANDS.keys + SnapshotRebuilds.COMMANDS.keys + Ledger.COMMANDS.keys,
         )
-        operational.actions.assert().containsExactly(Ledger.READ)
+        operational.actions.assert().containsExactly(Ledger.READ, QueryIndexes.DROP_UNPLANNED)
         (Ledger.READ in operational).assert().isTrue()
+        (QueryIndexes.DROP_UNPLANNED in operational).assert().isTrue()
         (Ledger.RETRY_PARKED in operational).assert().isTrue()
         (ScheduleJobs.ENABLE_JOB in operational).assert().isTrue()
         (SnapshotRebuilds.REBUILD_SNAPSHOT in operational).assert().isTrue()
@@ -101,5 +103,9 @@ class SystemCommandGroupsTest {
         (Ledger.READ in SystemCommandGroups.ALL).assert().isTrue()
         SystemCommandGroups.ALL.classOf(Ledger.READ).assert().isNull()
         (Ledger.READ in SystemCommandGroups.SENT_BY_A_SAGA).assert().isFalse()
+        // So is the drop of an aggregate type's unplanned query indexes, which no saga sends.
+        (QueryIndexes.DROP_UNPLANNED in SystemCommandGroups.ALL).assert().isTrue()
+        SystemCommandGroups.ALL.classOf(QueryIndexes.DROP_UNPLANNED).assert().isNull()
+        (QueryIndexes.DROP_UNPLANNED in SystemCommandGroups.SENT_BY_A_SAGA).assert().isFalse()
     }
 }

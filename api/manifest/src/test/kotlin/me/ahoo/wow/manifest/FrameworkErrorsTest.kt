@@ -77,6 +77,7 @@ class FrameworkErrorsTest {
                 "wow.query.out-of-range" to 400,
                 "wow.query.min-version-not-reached" to 409,
                 "wow.query.dataset-unavailable" to 409,
+                "wow.query.indexes-unsettled" to 409,
                 "wow.call.command-forbidden" to 403,
                 "wow.peer.unavailable" to 503,
             ),
@@ -123,6 +124,7 @@ class FrameworkErrorsTest {
             "wow.route.not-found",
             "wow.query.min-version-not-reached",
             "wow.query.busy",
+            "wow.query.indexes-unsettled",
             "wow.peer.unavailable",
         )
         FrameworkErrors.ALL.filter { it.retry == RetryAdvice.NEW_REQUEST }.map { it.code }.assert()
@@ -131,6 +133,7 @@ class FrameworkErrorsTest {
                 "wow.request.rate-limited",
                 "wow.query.min-version-not-reached",
                 "wow.query.busy",
+                "wow.query.indexes-unsettled",
                 "wow.peer.unavailable",
             )
         FrameworkErrors.ALL.forEach { error ->

@@ -90,6 +90,10 @@ wow:
 
 单个服务也可以公开它自己的停放条目：`wow.http.ops.enabled: true` 在它的公开端口上提供 `/wow/ops/parked`，带有同样的四个操作：`retry`、`skip`、`mark-recoverable` 与 `apply-retry-spec`。它默认关闭。每条路由都是路径里不含数据的 `POST`，所以无论租户和 id 有多长，网关都能转发：`/wow/ops/parked/list`（`{"subscription", "after", "limit"}`，都可省略）分页列出条目，`/wow/ops/parked/entry` 读取一条，`/wow/ops/parked/retry`、`skip`、`mark-recoverable` 与 `apply-retry-spec` 对一条执行操作。请求体用账本命令的成员指明条目，订阅用它的键 `<context>.<processor.function>`，与列表写出的一致：`{"subscription": "eshop-payment.PaymentGatewaySaga.onPaymentRequested", "context": "eshop-payment", "aggregate": "payment", "tenantId": "(0)", "id": "…"}`，旁边是各操作自己的成员（`failedAt`、`recoverable`、重试规格的成员）。读取按系统命令 `wow.ledger.Read` 授权，每个操作按它的 `wow.ledger.*` 命令授权，由应用的 `CommandAuthorizer` 决定：没有它时，读取和操作都以 403 拒绝，宿主会在启动时警告。
 
+### 查询索引 {#query-indexes}
+
+构建会把被替换的索引原样保留，因为早先版本应用的节点可能还在读它（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb)）。这些索引由运维删除：在 `wow.http.ops.enabled: true` 时，`POST /wow/ops/query-indexes/drop-unplanned` 加上 `{"aggregate": "<context>.<aggregate>"}`，会删除这个聚合类型中调用节点的计划不再提到的受管查询索引（它快照上的和日志上的），并回答 `{"dropped": [...]}`。只有这个类型每个计划的索引在该节点上都存在时它才会删除；只要还有一个不存在，它就什么都不删，回答 409 `wow.query.indexes-unsettled`，指出哪些缺失、无效或正在构建，稍后同样的调用可能成功。节点不管理其查询索引的类型回答 404。请在不再有早先版本应用的节点运行之后再调用它：什么算不再计划，由调用节点的计划决定，而这条路由无法知道别的版本还在读什么。节点在启动日志里指出它的计划不再提到的索引，就绪检查的 `queryIndexes` 详情会计数它们；它们从不让节点变为未就绪。在 PostgreSQL 上，下面的语句列出一个 schema 的所有受管索引：`SELECT tablename, indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname ~ '__wq_[0-9a-f]{16}$'`。删除按聚合类型上的系统动作 `wow.query.DropUnplannedIndexes` 授权，属于运维动作：没有决定运维命令的授权器时以 403 拒绝。在 `validate` 与 `none` 下，存储什么都不删除，这条路由也不提供。
+
 - **跳过要指明它跳过的那次停放**：请求体为 `{"failedAt": <纪元毫秒>}`，即运维人员读到的条目的 `failedAt`，没有它的跳过以 400 拒绝。跳过会丢弃停放的内容，所以它必须是有人看过的那次。
 - **重试可以不带 `failedAt`**，作用于条目现在的停放，因为它只是把停放的事件再交给订阅一次。
 - **标记条目与应用重试规格也接受 `failedAt`**，与它们自己的成员放在一起（`{"recoverable": "unrecoverable", "failedAt": <epoch ms>}`）：指明时，改动只作用于那次停放，由台账在同一次写入里检查；不带时，作用于当时在那里的停放，调用方接受它可能没见过这次停放。ops 控制台总是带上它。
