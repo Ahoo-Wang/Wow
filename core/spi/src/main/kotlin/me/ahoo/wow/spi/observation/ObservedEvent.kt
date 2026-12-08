@@ -401,7 +401,8 @@ sealed class ObservedEvent {
     /**
      * [subscription] of the subscription [group] paused [partition] on a systemic failure, [reason] describing it (the
      * failure's own words, so text): it handles nothing there but one probe at a time, spending no aggregate's retries
-     * and parking none, until a handling succeeds ([PartitionResumed]).
+     * and parking none, until a handling succeeds ([PartitionResumed]), or until a while passes with no failure
+     * classified systemic (`wow.subscription.systemic.max-inferred-pause`).
      */
     class PartitionPaused @InternalWowApi constructor(
         val group: String,

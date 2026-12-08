@@ -820,11 +820,12 @@ public final class me/ahoo/wow/runtime/subscription/SubscriptionOptions {
 }
 
 public final class me/ahoo/wow/runtime/subscription/SystemicFailureOptions {
-	public synthetic fun <init> (IJJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IJJJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFailingAggregates ()I
 	public final fun getInitialBackoff-UwyO8pc ()J
 	public final fun getMaxBackoff-UwyO8pc ()J
+	public final fun getMaxInferredPause-UwyO8pc ()J
 	public final fun getWindow-UwyO8pc ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
