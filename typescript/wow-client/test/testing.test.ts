@@ -191,6 +191,21 @@ describe('the wire builders', () => {
         headers: { 'Retry-After': '7' },
       }).headers.get('Retry-After'),
     ).toBe('7');
+    // An unknown wire retry value is treated as absent, matching retryOf.
+    expect(
+      problemResponse(
+        problemOf(409, FrameworkErrorCodes.AGGREGATE_EXISTS, {
+          retry: 'after-restart',
+        }),
+      ).headers.has('Retry-After'),
+    ).toBe(false);
+    expect(
+      problemResponse(
+        problemOf(503, FrameworkErrorCodes.STORAGE_UNAVAILABLE, {
+          retry: 'after-restart',
+        }),
+      ).headers.get('Retry-After'),
+    ).toBe('1');
   });
 
   it('serve a fake whose command answers reject as the service would', async () => {

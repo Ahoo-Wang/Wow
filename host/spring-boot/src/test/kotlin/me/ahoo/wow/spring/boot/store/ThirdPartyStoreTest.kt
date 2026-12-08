@@ -27,9 +27,11 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
@@ -89,6 +91,10 @@ open class AcmeStore(config: StoreConfig) : Store(config) {
 
     override val location: Any get() = this
 
+    override val durable: Boolean get() = true
+
+    override suspend fun probe() = Unit
+
     /** Its queries ([AcmeQueries]); a subclass gives others. */
     protected open val storeQueries: StoreQueries? by lazy { AcmeQueries(this) }
 
@@ -119,12 +125,24 @@ class AcmeQueries(private val store: AcmeStore) : StoreQueries {
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries = object : SnapshotStoreQueries {
         override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> =
             store.queries.binding(key).also { bindings.incrementAndGet() }
+
+        override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+        override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+        override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
     }
 
     override fun events(options: StoreQueryOptions): EventStoreQueries = object : EventStoreQueries {
         override fun binding(key: AggregateType) =
             store.openedLog(key.context)?.let { InMemoryEventQueryStorage.of(it).binding(key) }
                 ?.also { bindings.incrementAndGet() }
+
+        override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+        override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+        override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
     }
 
     companion object {

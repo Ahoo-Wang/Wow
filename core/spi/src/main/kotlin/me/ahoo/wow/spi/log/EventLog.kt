@@ -187,13 +187,14 @@ interface EventLog {
      *
      * Once voided, a request never commits: an append of it, alone or in a group, answers [AppendOutcome.Voided], and
      * [findByRequestId] answers [RequestLookup.Voided]. A void is not a stream: [read], [readTail], [readEntries],
-     * [tail], [positionOf], [head], [frontier] and an aggregate listing never see it, and it takes no sequence. It is
+     * [tail], [positionOf], [head], [frontier] and an aggregate listing never see it, and it takes no position in any
+     * partition. It is
      * never removed, as a creation claim is not ([claimCreation]): a void removed while an attempt of its request is
      * still in flight would let that attempt commit. A log whose request key is narrower than the aggregate type places
      * the void where [ref]'s append goes (MongoDB's, in [ref]'s partition).
      *
-     * A kernel voids the request of a pending reservation it takes over, so that an append of the holder still in
-     * flight cannot commit under the key it lost. A log that wraps another forwards the call: it has no default.
+     * It is how a taker of another owner's expired pending reservation keeps the holder's append still in flight from
+     * committing under the key it lost (#8491). A log that wraps another forwards the call: it has no default.
      */
     suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
 
@@ -265,37 +266,34 @@ interface EventLog {
      * head is past it); one not named means nothing new was seen, not that nothing lies past its cursor. It may name a
      * partition that holds nothing new: the caller then finds its head at its cursor.
      *
-     * By default the answer is exact and keeps nothing: the partitions whose [heads] are past their cursors ([cursors]
+     * A store without block tracking answers the exact partitions whose [heads] are past their cursors ([cursors]
      * gives each partition's last sequence the caller has). A store may instead answer from less than the heads and
      * from what it remembers of its previous answers, naming a partition once for each change it sees there; it
      * forgets a partition that a call does not ask about, so the next call that asks about it starts afresh. MongoDB's
      * log does so: it names a partition whose counter lists another node's block it had not listed at the previous call,
      * past the cursor ([cursors] serve it to leave out a block the caller has read through), and retires its own block
      * that the other node's lies past, so that its next append lands past it and the caller's tail, busy with this
-     * node's commits or not, reads the other node's entry in sequence order.
+     * node's commits or not, reads the other node's entry in sequence order. A log that wraps another forwards the call:
+     * it has no default, so that a wrapper written by hand cannot fall back silently.
      */
-    suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
-        heads(cursors.keys).filter { (partition, head) -> head != null && head > cursors.getValue(partition) }.keys
+    suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int>
 
     /**
      * The lineage of [partition] as stored: [PartitionLineage.ROOT] for a partition the log was created
      * with, which today is every partition. Format 1 reserves it for the online splits of 10.x, which nothing reads
-     * yet. A backend that stores no lineage answers [PartitionLineage.ROOT].
+     * yet. A backend that stores no lineage validates `partition in 0 until partitions` and answers
+     * [PartitionLineage.ROOT]; a log that wraps another forwards the call, so it has no default.
      */
-    suspend fun lineage(partition: Int): PartitionLineage {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-        return PartitionLineage.ROOT
-    }
+    suspend fun lineage(partition: Int): PartitionLineage
 
     /**
      * This node handed [partition] off: the commands it ran as the partition's owner are drained, and those it runs
      * for it from now on run without the lease ([ExecutionLease.NOT_HELD]). A backend that gives the owner its
      * sequences ahead finalizes those it did not give out, so the next owner's tail does not wait at them; others
-     * have nothing to do, the default. Called once per hand-off, before the lease is released; a failure is logged and
-     * the hand-off goes on. A node that stops without handing off (a crash, a lost lease) does not call it: its
-     * sequences are then resolved by the backend's tail, as before.
+     * validate `partition in 0 until partitions` and return. Called once per hand-off, before the lease is released; a
+     * failure is logged and the hand-off goes on. A node that stops without handing off (a crash, a lost lease) does
+     * not call it: its sequences are then resolved by the backend's tail, as before. A log that wraps another forwards
+     * the call: it has no default, so that a wrapper written by hand cannot drop it silently.
      */
-    suspend fun handedOff(partition: Int) {
-        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
-    }
+    suspend fun handedOff(partition: Int)
 }

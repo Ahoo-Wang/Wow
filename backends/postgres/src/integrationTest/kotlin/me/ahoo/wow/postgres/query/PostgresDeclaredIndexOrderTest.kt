@@ -26,8 +26,6 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.postgres.PostgresFixture
-import me.ahoo.wow.postgres.PostgresIdentifiers
-import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
@@ -57,7 +55,10 @@ class PostgresDeclaredIndexOrderTest {
             // Both keys may be null.
             QueryIndexDeclaration("status_created", listOf("state.status", "state.createdAt")),
         )
-        storage.manageIndexes(PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared)))
+        val planned = PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared))
+        storage.manageIndexes(type.name, planned)
+        // The physical name of the declared index [name]: its stem, then its definition's fingerprint.
+        fun index(name: String): String = planned[declared.indexOfFirst { it.name == name }].name
         val table = storage.table(type.name)
         seed(table)
         val compiler = PostgresSnapshotSqlCompiler(table)
@@ -73,23 +74,19 @@ class PostgresDeclaredIndexOrderTest {
         val paid = EqualFilter(QueryField("state.status"), "S1")
 
         plan("lastEventTime", Sort.Direction.ASC).assert()
-            .contains("Index Scan using ${index(type, "latest")}").doesNotContain("Sort")
+            .contains("Index Scan using ${index("latest")}").doesNotContain("Sort")
         plan("lastEventTime", Sort.Direction.DESC).assert()
-            .contains("Index Scan Backward using ${index(type, "latest")}").doesNotContain("Sort")
+            .contains("Index Scan Backward using ${index("latest")}").doesNotContain("Sort")
         plan("lastEventTime", Sort.Direction.ASC, paid).assert()
-            .contains("Index Scan using ${index(type, "status_latest")}").doesNotContain("Sort")
+            .contains("Index Scan using ${index("status_latest")}").doesNotContain("Sort")
         plan("lastEventTime", Sort.Direction.DESC, paid).assert()
-            .contains("Index Scan Backward using ${index(type, "status_latest")}").doesNotContain("Sort")
+            .contains("Index Scan Backward using ${index("status_latest")}").doesNotContain("Sort")
         // A key that may be null, NULLS FIRST in the index, agrees with the compiler's order both ways.
         plan("state.createdAt", Sort.Direction.ASC, paid).assert()
-            .contains("Index Scan using ${index(type, "status_created")}").doesNotContain("Sort")
+            .contains("Index Scan using ${index("status_created")}").doesNotContain("Sort")
         plan("state.createdAt", Sort.Direction.DESC, paid).assert()
-            .contains("Index Scan Backward using ${index(type, "status_created")}").doesNotContain("Sort")
+            .contains("Index Scan Backward using ${index("status_created")}").doesNotContain("Sort")
     }
-
-    /** The physical name of [type]'s declared index [name]. */
-    private fun index(type: AggregateType, name: String): String =
-        PostgresIdentifiers.limited(PostgresSnapshotTables(type.context, type.name).base + "_" + name)
 
     /** The plan of [statement] with no sort and no sequential scan the planner may choose while another way exists. */
     private fun explain(statement: SqlStatement): String = PostgresFixture.dataSource.connection.use { connection ->

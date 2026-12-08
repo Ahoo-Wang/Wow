@@ -78,7 +78,7 @@ class ViewStoreRoutes(private val reads: ViewReads) {
         "The request's CoSec scope has no application.",
     )
 
-    private fun SystemView.toEntry(): ViewEntry = ViewEntry(
+    private fun SystemView.toEntry(): ViewEntry = ViewEntry.of(
         id = id,
         definitionId = definitionId,
         title = title,

@@ -194,6 +194,9 @@ class QueryStoresTest {
         }
 
         override val location: Any = Any()
+        override val durable: Boolean = true
+
+        override suspend fun probe() = Unit
 
         override fun <F : Any> facet(type: Class<F>): F? = when {
             this.type != "acme" -> null

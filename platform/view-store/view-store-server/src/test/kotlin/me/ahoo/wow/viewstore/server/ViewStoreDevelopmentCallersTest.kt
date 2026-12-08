@@ -16,6 +16,7 @@ package me.ahoo.wow.viewstore.server
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.DevelopmentHeaders.APP
 import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
@@ -32,6 +33,7 @@ import org.springframework.mock.web.reactive.function.server.MockServerRequest
  * The view store's callers in development: the host's, from the `Wow-*` identity headers, with the application the
  * request names, behind the reserved scopes `Wow-Scope` opens.
  */
+@OptIn(InternalWowApi::class)
 class ViewStoreDevelopmentCallersTest {
     private val callers = ReservedScopeCallers(DevelopmentCallerResolver())
 

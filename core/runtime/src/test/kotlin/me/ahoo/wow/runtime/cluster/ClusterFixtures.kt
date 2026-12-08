@@ -196,7 +196,7 @@ class TestCluster(
     val leases = RecordingLeases(InMemoryLeaseStore(leaseClock), events)
     val checkpoints = RecordingCheckpoints(EventCheckpoints(events))
     val ledger = InMemoryFailureLedger()
-    val backends = ContextBackends.of(log, checkpoints, leases, ledger, snapshots)
+    val backends = ContextBackends.of(log, checkpoints, leases, ledger, snapshots, null, null)
     val group = LeaseGroup(SERVICE, CONTEXT)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val latencies = ConcurrentHashMap<String, Duration>()

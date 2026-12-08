@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.RetryDefaults
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -91,9 +92,23 @@ class AggregateTimersSpecTest {
             }
             // Settled as a node's runner settles a sent timer: done once, with the decision's outcome.
             val fired = requireNotNull(timer("expire"))
-            fired.status.assert().isEqualTo(TimerStatus.FIRED)
+            fired.status.assert().isEqualTo(ScheduledTimer.Status.FIRED)
             fired.attempts.assert().isEqualTo(1)
             fired.outcome.assert().isEqualTo("committed")
+            fired.key.assert().isEqualTo("expire")
+            fired.version.assert().isEqualTo(1)
+            fired.rule.assert().isEqualTo(ScheduleRule.after(30.minutes))
+            fired.slotDueAt.assert().isEqualTo(now.toEpochMilli())
+            fired.target.assert().isEqualTo(ref)
+            fired.commandType.assert().endsWith(".Expire")
+            fired.slot.assert().isEqualTo(1)
+            fired.skipped.assert().isEqualTo(0)
+            fired.id.assert().isNotBlank()
+            fired.requestId.assert().startsWith("wow:")
+            fired.headers.assert().containsEntry(RequestFacts.APP_ID, "console")
+            fired.operator?.id.assert().isEqualTo("alice")
+            fired.scope.assert().isEqualTo(Scope("alice"))
+            fired.toString().assert().contains("ScheduledTimer(", "key=expire", "status=FIRED")
         }
 
     @Test
@@ -105,7 +120,7 @@ class AggregateTimersSpecTest {
             whenCommand(Submit(10)) { expectEventTypes(Submitted::class) }
             advanceTime(30.minutes)
             val first = requireNotNull(timer("expire"))
-            first.status.assert().isEqualTo(TimerStatus.PENDING)
+            first.status.assert().isEqualTo(ScheduledTimer.Status.PENDING)
             first.attempts.assert().isEqualTo(1)
             first.dueAt.assert().isEqualTo(now.toEpochMilli() + RetryDefaults.TIMER_INITIAL_BACKOFF.inWholeMilliseconds)
             first.outcome.assert().isNotNull()
@@ -118,7 +133,7 @@ class AggregateTimersSpecTest {
             // Each next wait is longer, at most the longest backoff: one send in each, up to the last attempt.
             repeat(RetryDefaults.TIMER_MAX_ATTEMPTS - 2) { advanceTime(RetryDefaults.TIMER_MAX_BACKOFF) }
             val parked = requireNotNull(timer("expire"))
-            parked.status.assert().isEqualTo(TimerStatus.PARKED)
+            parked.status.assert().isEqualTo(ScheduledTimer.Status.PARKED)
             parked.attempts.assert().isEqualTo(RetryDefaults.TIMER_MAX_ATTEMPTS)
             expectNothingDue(RetryDefaults.TIMER_MAX_BACKOFF)
         }
@@ -166,7 +181,7 @@ class AggregateTimersSpecTest {
             whenCommand(Plan("order-1")) { expectEventTypes(Planned::class) }
             advanceTime(1.days)
             val restock = requireNotNull(timer("restock"))
-            restock.status.assert().isEqualTo(TimerStatus.FIRED)
+            restock.status.assert().isEqualTo(ScheduledTimer.Status.FIRED)
             restock.outcome.assert().isEqualTo("sent")
         }
     }
@@ -193,17 +208,38 @@ class AggregateTimersSpecTest {
         aggregateSpec(model) {
             val body = WowJson.mapper.valueToTree<ObjectNode>(Expire("unpaid"))
             given(Submitted(10), ScheduleSet("expire", ScheduleRule.after(30.minutes), ref, expireType, body))
-            timer("expire")?.status.assert().isEqualTo(TimerStatus.PENDING)
+            timer("expire")?.status.assert().isEqualTo(ScheduledTimer.Status.PENDING)
             advanceTime(30.minutes) { expectEventTypes(Expired::class) }
-            timer("expire")?.status.assert().isEqualTo(TimerStatus.FIRED)
+            timer("expire")?.status.assert().isEqualTo(ScheduledTimer.Status.FIRED)
         }
         // A given deletion cancels them, as the subscription cancels every timer of a deleted aggregate.
         aggregateSpec(model) {
             val body = WowJson.mapper.valueToTree<ObjectNode>(Expire("unpaid"))
             given(Submitted(10), ScheduleSet("expire", ScheduleRule.after(30.minutes), ref, expireType, body))
             given(AggregateDeleted())
-            timer("expire")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            timer("expire")?.status.assert().isEqualTo(ScheduledTimer.Status.CANCELLED)
             expectNothingDue(1.minutes * 31)
+        }
+    }
+
+    @Test
+    fun `every SPI timer status should map to its ScheduledTimer status`() {
+        val ref = AggregateType("shop", "ticket").ref("acme", "t-1")
+        TimerStatus.entries.forEach { spiStatus ->
+            val view = Timer.of(
+                id = "t-1",
+                owner = ref,
+                key = "k",
+                version = 1,
+                partition = 0,
+                rule = ScheduleRule.after(1.minutes),
+                dueAt = 100L,
+                target = ref,
+                commandType = "shop.ticket.Expire",
+                body = "{}",
+                status = spiStatus,
+            ).toScheduledTimer()
+            view.status.name.assert().isEqualTo(spiStatus.name)
         }
     }
 

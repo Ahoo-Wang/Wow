@@ -19,6 +19,8 @@ import type { QuerySemanticType } from './semanticTypes.js';
 /**
  * The value types Wow names in a field's `types`. The set is open, like
  * {@link QueryModels}.
+ *
+ * @experimental
  */
 export const QueryValueTypes = Object.freeze({
   /** A JSON string. */
@@ -33,7 +35,11 @@ export const QueryValueTypes = Object.freeze({
   OBJECT: 'object',
 } as const);
 
-/** A field's value type: one of {@link QueryValueTypes}, or one a server added. */
+/**
+ * A field's value type: one of {@link QueryValueTypes}, or one a server added.
+ *
+ * @experimental
+ */
 export type QueryValueType =
   (typeof QueryValueTypes)[keyof typeof QueryValueTypes] | (string & {});
 
@@ -245,8 +251,7 @@ export interface FieldDescriptor {
    * Other paths a query may name this field by, sorted; empty when none.
    * The server replaces an alias with `path` before it checks and runs a
    * query, so results, projections and errors use `path`, and an alias is
-   * never listed as a field of its own. A variant's field lists them
-   * relative to the element, like its `path`.
+   * never listed as a field of its own.
    */
   aliases: string[];
 }

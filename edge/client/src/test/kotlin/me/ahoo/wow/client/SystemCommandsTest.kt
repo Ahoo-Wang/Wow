@@ -67,13 +67,11 @@ class SystemCommandsTest {
         ),
     )
 
-    private fun client() = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base)))
-        .user(UserCredential.NONE)
-        .contracts(listOf(contract))
-        .build()
-        .commands
-        .of(Caller.ANONYMOUS)
+    private fun client() = WowClient.openUser(
+        UserCredential.NONE,
+        EndpointResolver.of(mapOf("mail" to peer.base)),
+        contracts = listOf(contract),
+    ).commands.of(Caller.ANONYMOUS)
 
     private fun sent(request: CommandRequest<*>): Taken {
         peer.reply(Reply.json(resultOf(BOX.ref("t1", "b-1"), hop = Hop.accepted("mail")), status = 202))

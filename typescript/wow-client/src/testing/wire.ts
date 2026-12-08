@@ -137,10 +137,7 @@ export function problemResponse(
   const { extensions, ...members } = problem;
   const headers = new Headers(init.headers);
   headers.set('Content-Type', 'application/problem+json');
-  if (
-    (problem.retry ?? retryOf(problem)) !== 'none' &&
-    !headers.has('Retry-After')
-  ) {
+  if (retryOf(problem) !== 'none' && !headers.has('Retry-After')) {
     const known =
       problem.code === undefined
         ? undefined

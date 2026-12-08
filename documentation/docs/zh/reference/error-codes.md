@@ -7,7 +7,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 
 # 错误码
 
-框架应答请求时使用的每个代码，即 `application/problem+json` 正文与命令结果中的 `code`，由 [`FrameworkErrors`](https://github.com/Ahoo-Wang/Wow/blob/main/api/manifest/src/main/kotlin/me/ahoo/wow/manifest/FrameworkErrors.kt) 生成；说明取自源码，为英文。领域拒绝的代码由领域自己定义，以 422 应答，除非宿主为它配置了别的状态（`wow.http.errors.[<code>].status`）。请求带 `If-Match` 时，`wow.aggregate.version-mismatch` 以 412 应答。每个 problem 都以 `retry` 成员说明重试能做什么：`none`，重试同样失败；`same-request`，以同一个 `Wow-Request-Id` 再发；`new-request`，原样再发；只要重试可能成功，就带 `Retry-After`。领域自己的代码为 `none`。
+框架应答请求时使用的每个代码，即 `application/problem+json` 正文与命令结果中的 `code`，由 [`FrameworkErrors`](https://github.com/Ahoo-Wang/Wow/blob/main/api/manifest/src/main/kotlin/me/ahoo/wow/manifest/FrameworkErrors.kt) 生成；说明取自源码，为英文。领域拒绝的代码由领域自己定义，以 422 应答，除非宿主为它配置了别的状态（`wow.http.errors.[<code>].status`）。请求带 `If-Match` 时，`wow.aggregate.version-mismatch` 以 412 应答。每个 problem 都以 `retry` 成员说明重试能做什么：`none`，重试同样失败；`same-request`，以同一个 `Wow-Request-Id` 再发；`new-request`，原样再发；只要重试可能成功，就带 `Retry-After`。领域自己的代码为 `none`。代码的集合是开放的：以后的版本可能新增代码，所以客户端要接受它不认识的代码，并按 problem 的 `retry` 成员行事。
 
 ## 框架错误码
 
@@ -34,6 +34,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.command.busy` | 429 | `same-request` | Command busy | The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. |
 | `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown; retrying with the same request id is safe. |
 | `wow.command.failed` | 500 | `none` | Command failed | The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. |
+| `wow.command.decide-timeout` | 504 | `same-request` | Decision timed out | The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. |
 | `wow.command.refused` | 409 | `none` | Command refused | The aggregate's current state refuses the command (a check of its decide function); the message says why. |
 | `wow.command.undeclared-event` | 500 | `none` | Undeclared event | The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing. |
 | `wow.node.closing` | 503 | `same-request` | Node closing | The node is shutting down; retry on another node. |

@@ -23,6 +23,7 @@ import me.ahoo.wow.client.RoutedCommandClient
 import me.ahoo.wow.client.SilentPeers
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -153,27 +154,24 @@ internal class NodePeers {
         val described = properties.peers
             .filterValues { it.contract == PeerTargetProperties.Contract.MANIFEST }.keys
 
-        /** A client of the peers, its mode named by [mode]: as the node's service, or forwarding the end user's. */
-        fun client(mode: WowClient.Builder.() -> Unit) = lazy {
-            val builder = WowClient.builder()
-                .endpoints(endpoints)
-                .httpClient(httpClient)
-                .timeout(peer.timeout.toKotlinDuration())
-                .retry(retry)
-                .contracts(contracts.fragments)
-                .ids(globalIds)
-                .manifestPeers(described)
-                .silentPeers(silent)
-            properties.peerTimeouts().forEach { (context, timeout) -> builder.timeout(context, timeout) }
-            builder.apply(mode).build()
-        }
+        val options = WowClientOptions(
+            timeout = peer.timeout.toKotlinDuration(),
+            timeouts = properties.peerTimeouts(),
+            retry = retry,
+            httpClient = httpClient,
+            manifestPeers = described,
+        )
         return PeerClients(
             properties.peers.filterKeys { it !in contracts.localContexts }
                 .mapValues { (_, target) -> target.mode ?: peer.mode },
             contracts.localContexts,
             contracts.peerContexts,
-            client { service(identity.service) },
-            client { user(UserCredential.FORWARDED) },
+            lazy {
+                WowClient.openService(identity.service, endpoints, options, contracts.fragments, globalIds, silent)
+            },
+            lazy {
+                WowClient.openUser(UserCredential.FORWARDED, endpoints, options, contracts.fragments, globalIds, silent)
+            },
             peer.mode,
             // The service a subscription reads a peer as: the one its service-mode client states on the internal port,
             // which a peer trusts as the calling service itself, and no other (#7509).

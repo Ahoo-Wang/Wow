@@ -45,13 +45,12 @@ class ServiceRootKindsTest {
         peer.close()
     }
 
-    private val commands: CommandClient = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .service(SERVICE)
-        .retry(RetryPolicy.of(backoff = 1.milliseconds))
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .build()
-        .commands
+    private val commands: CommandClient = WowClient.openService(
+        SERVICE,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+    ).commands
 
     private fun rootOf(client: CommandClient): CallWire {
         peer.reply(Reply.json(resultOf(BOX.ref(Caller.DEFAULT_TENANT, "x"))))
@@ -93,13 +92,12 @@ class ServiceRootKindsTest {
 
     @Test
     fun `this client's own service identity should read in a target as the service's own call there`() {
-        val queries = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service(SERVICE)
-            .retry(RetryPolicy.of(backoff = 1.milliseconds))
-            .contracts(contractOf(BOX, DeliverItems::class.java))
-            .build()
-            .queries as HttpQueryApi
+        val queries = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+            contracts = contractOf(BOX, DeliverItems::class.java),
+        ).queries as HttpQueryApi
         peer.reply(Reply.json(emptyList<Any>()))
         runBlocking {
             queries.of(Caller.ofService(SERVICE, "t1"), TargetScope.of("t2", Scope("bob")))

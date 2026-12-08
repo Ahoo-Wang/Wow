@@ -32,6 +32,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.command.busy', 'Command busy'],
   ['wow.command.unknown', 'Command outcome unknown'],
   ['wow.command.failed', 'Command failed'],
+  ['wow.command.decide-timeout', 'Decision timed out'],
   ['wow.command.refused', 'Command refused'],
   ['wow.command.undeclared-event', 'Undeclared event'],
   ['wow.node.closing', 'Node closing'],

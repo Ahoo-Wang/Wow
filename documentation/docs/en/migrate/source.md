@@ -332,9 +332,9 @@ In 9.x, sibling `whenCommand` calls inside one `on { … }` or `givenEvent(…) 
 | `inject { register(service) }` | The services the generated model factory takes (`orderModel(name, inventory)`, the context name first, with a default, so services passed alone go by the factory's parameter names: each is named after its service's type, `inventoryService` for an `InventoryService`, not after a 9.x registration's name or the command function's parameter, and two services of one type are told apart by `@DependencyName` ([Test Domain Code](../guide/testing#arrange-and-act))); `fork(name, model = …)` for a branch whose service answers otherwise |
 | `inject { register(clock) }`, a `Clock` the command function takes | `aggregateSpec(model, start = instant)`: `DecideScope.now` reads the spec's clock, which starts at `start`, and `advanceTime(duration)` moves it |
 | `name("…")` | The test's name: the `@Test` function's, and in `aggregateSpecTests` each step's and fork's |
-| `givenOwnerId(…)`, `givenSpaceId(…)` | `scope = Scope(owner, space)` on `given`, `givenState` or `whenCommand` |
+| `givenOwnerId(…)`, `givenSpaceId(…)` | `scope = Scope(owner, space)` on `given` or `givenState`; `target = TargetScope.of(scope = Scope(owner, space))` on `whenCommand` |
 | `givenEvent(event) { … }`, `givenEvent(arrayOf(…)) { … }` | `given(vararg events)`, a step of its own; `givenState(state, version)` stays, and `givenState(stateAggregate)` is `givenState(state, version, scope)` |
-| `whenCommand(command, header, ownerId, spaceId)` | `whenCommand(command, requestId, expectedVersion, scope, headers, operator) { … }` |
+| `whenCommand(command, header, ownerId, spaceId)` | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` |
 | Sibling `whenCommand` calls on one given | `fork(…)` branches (above) |
 | `ref("name")`, `fork("name") { … }` on a verified stage | `ref("name")` in the spec, `fork(name, from = "name") { … }`; or `fork { … }` inside the checks |
 | `.verify()`, `.verify(false)` | Nothing to call: the checks run as their block ends, and the first that fails ends it. 9.x's collected failures have no form; in `aggregateSpecTests` each step fails its own test while the others run |

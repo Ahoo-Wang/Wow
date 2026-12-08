@@ -132,8 +132,7 @@ class RouteCallsTest {
             val commands = answeringCommandClient { it.committed() }
             val call = routeCall(
                 caller = ops,
-                tenantId = "t2",
-                scope = Scope(ownerId = "bob"),
+                target = TargetScope.of("t2", Scope(ownerId = "bob")),
                 queries = queries,
                 commands = commands,
             )
@@ -150,10 +149,10 @@ class RouteCallsTest {
             // The call's tenant and scope are its caller's to act in, not another caller's.
             call.commands.of(billing).wait(CommandRequest.of(Reserve("pen"), "pen", type = stock))
             // A call in its caller's own tenant and another scope acts in that scope.
-            routeCall(caller = ops, scope = Scope(ownerId = "bob"), commands = commands).commands
+            routeCall(caller = ops, target = TargetScope.of("t1", Scope(ownerId = "bob")), commands = commands).commands
                 .wait(CommandRequest.of(Reserve("ink"), "ink", type = stock))
             // A call that names its caller's own tenant and scope acts as one that names none.
-            routeCall(caller = ops, tenantId = "t1", scope = Scope(ownerId = "ops"), commands = commands).commands
+            routeCall(caller = ops, target = TargetScope.of("t1", Scope(ownerId = "ops")), commands = commands).commands
                 .wait(CommandRequest.of(Reserve("pad"), "pad", type = stock))
             commands.calls.map { listOf(it.caller, it.request.targetScope) }.assert().containsExactly(
                 listOf(ops, TargetScope.of("t2", Scope(ownerId = "bob"))),
@@ -178,7 +177,7 @@ class RouteCallsTest {
         val bob = Scope(ownerId = "bob")
         // As its caller, and acting in the target: a peer's models read as the caller itself (#7509).
         every { node.of(ops, ops.copyWith(tenantId = "t2", scope = bob), TargetScope.of("t2", bob)) } returns inTarget
-        routeCall(caller = ops, tenantId = "t2", scope = bob, queries = node).queries.assert().isSameAs(inTarget)
+        routeCall(caller = ops, target = TargetScope.of("t2", bob), queries = node).queries.assert().isSameAs(inTarget)
     }
 
     @Test

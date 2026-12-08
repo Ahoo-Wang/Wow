@@ -21,8 +21,10 @@ import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import tools.jackson.databind.node.ObjectNode
@@ -56,6 +58,13 @@ internal class ElasticsearchEventQueries(
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = bindings.computeIfAbsent(key, ::bind)
+
+    // The Sink writes the index and the mapping as it loads: the host manages no index of it ([managesIndexes] false).
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport = QueryIndexReport.NONE
+
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
 
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.events(type.context, type.name)

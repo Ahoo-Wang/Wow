@@ -18,11 +18,13 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -139,14 +141,16 @@ internal class ContextTimerFirer(
         }
         // The tenant its target names counts unless it is the scheduling aggregate's.
         val acting = timer.owner.tenantId
-        admission.refusalOf(model, received, acting)?.let { error ->
+        val refusedBy = { error: ErrorInfo ->
             logger.info {
                 "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which was refused before any " +
                     "aggregate decided it: ${error.code} ${error.message} ${error.violations}"
             }
-            return ObservedOutcome.REJECTED
+            ObservedOutcome.REJECTED
         }
+        admission.refusalOf(model, received, acting)?.let { return refusedBy(it) }
         val command = admission.assign(model, received, acting)
+            ?: return refusedBy(CreationIds.voided(received.requestId))
         val settlement = coordinator.forward(model, command, null)
         settlement.rejection?.let { rejection ->
             logger.info {

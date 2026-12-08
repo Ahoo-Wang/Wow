@@ -20,7 +20,6 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.manifest.ContextName
-import me.ahoo.wow.runtime.contract.ContractDirectory
 
 /** What checking a wait plan gives: a [WaitChain], or [WaitChain.Invalid]. */
 internal sealed interface CheckedPlan
@@ -150,14 +149,12 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
 
         private fun SubscriptionDirectory.isReceiptHandler(context: String, subscription: String): Boolean = when (this) {
             is SourcedHops -> isReceiptHandler(context, subscription)
-            is ContractDirectory -> isReceiptHandler(context, subscription)
             is ReceiptHops -> isReceiptHandler(context, subscription)
             else -> false
         }
 
         private fun SubscriptionDirectory.sourceContextOf(context: String, subscription: String): String? = when (this) {
             is SourcedHops -> sourceContextOf(context, subscription)
-            is ContractDirectory -> sourceContextOf(context, subscription)
             else -> null
         }
 

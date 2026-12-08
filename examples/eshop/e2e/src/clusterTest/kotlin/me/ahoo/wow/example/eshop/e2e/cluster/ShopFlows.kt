@@ -202,12 +202,13 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
     /** The commits of the aggregate at [path] (`…/state/trace`): each with its version, request id and event names. */
     fun trace(path: String): List<TracedCommit> {
         val commits = mutableListOf<TracedCommit>()
-        var from = 1
-        while (true) {
+        var from: Int? = 1
+        while (from != null) {
             val answer = shop.get("$path/state/trace?from=$from&limit=$TRACE_PAGE", Who.EMPLOYEE)
-            if (answer.status == NOT_FOUND) return commits
+            if (from == 1 && answer.status == NOT_FOUND) return commits
             check(answer.status == OK) { "GET $path/state/trace answered ${answer.status}: ${answer.body.take(BODY)}" }
-            val page = json.readTree(answer.body)["commits"].values().map { commit ->
+            val body = json.readTree(answer.body)
+            val page = body["commits"].values().map { commit ->
                 TracedCommit(
                     commit["version"].asInt(),
                     commit["requestId"].asString(),
@@ -215,9 +216,9 @@ class ShopFlows(val shop: Shop, private val ledger: RunLedger? = null) {
                 )
             }
             commits += page
-            if (page.size < TRACE_PAGE) return commits
-            from = page.last().version + 1
+            from = body["next"]?.takeIf { !it.isNull }?.asInt()
         }
+        return commits
     }
 
     /**

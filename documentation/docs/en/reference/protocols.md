@@ -64,7 +64,7 @@ The event stream is the fact: the events one command produced, committed by one 
 | `ref` | The aggregate. |
 | `version` | The aggregate's version after this commit: 1 for its first, one more for each next. |
 | `commandId`, `requestId` | The command that produced it and its idempotency key. |
-| `commandType` | The type name of that command. A request id reused with another command type is refused; with the same type, it is a retry. |
+| `commandType` | The type name of that command. A request id reused with another command type is refused; with the same type, it is answered as a retry whatever its body (the body is not compared, and no digest of it is stored). |
 | `commitTime` | When it was committed. |
 | `events` | Each event's `name`, `revision` and `body`, its data, in order. Schedules set or cancelled are among them, as the system events `wow.schedule.ScheduleSet` and `wow.schedule.ScheduleCancelled`; a `ScheduleSet` holds the scheduled command's body in `command`, a JSON object. |
 | `scope` | The aggregate's owner and space after this commit. |
@@ -379,6 +379,7 @@ How the kernel's outcomes map to a result at `committed`:
 | Contended | `failed` | `wow.command.contended`; retry with the same request id |
 | Unknown | `failed` | `wow.command.unknown`; retry with the same request id, which cannot commit twice |
 | Wait timed out | `failed` | `wow.wait.timeout`; the waiter stopped waiting, which does not mean the command failed |
+| Decision timed out | `failed` | `wow.command.decide-timeout`; the decision did not finish in time and nothing was committed; retry with the same request id |
 
 Over HTTP, a successful command answers 200 with the result. A rejection or a failure answers `application/problem+json` (RFC 9457) with `type` set to `urn:wow:error:<code>`, the extension members `code`, `retry`, `violations` and `version`, the aggregate's version the problem answered (a rejection's, or the current one of a state read below its minimum version; never an extension's), and the whole result under `result`, so a client parses one shape either way. With `Accept: text/event-stream`, each result is one event, and the stream closes after the last.
 

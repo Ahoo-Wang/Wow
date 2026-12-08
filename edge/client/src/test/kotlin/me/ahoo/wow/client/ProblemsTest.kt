@@ -80,6 +80,20 @@ class ProblemsTest {
     }
 
     @Test
+    fun `a framework code a later release added should be read by the problem's retry member`() {
+        // The set of framework codes is open (#8484): a code this client's catalog lacks is acted on as it says.
+        read(504, """{"code":"wow.command.later","retry":"same-request"}""").apply {
+            code.assert().isEqualTo("wow.command.later")
+            retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
+            // Never sent again by the client at a 504: the caller decides.
+            retriesCommand.assert().isFalse()
+        }
+        read(503, """{"code":"wow.node.later","retry":"new-request"}""").retry.assert()
+            .isEqualTo(RetryAdvice.NEW_REQUEST)
+        read(500, """{"code":"wow.command.later","retry":"none"}""").retry.assert().isEqualTo(RetryAdvice.NONE)
+    }
+
+    @Test
     fun `a command is retried with its request id and never at 504, a query whenever a retry may get past it`() {
         fun problem(status: Int, code: String, retry: RetryAdvice) = PeerProblem(status, code, null, null, retry, null)
         problem(503, FrameworkCodes.STORAGE_UNAVAILABLE, RetryAdvice.SAME_REQUEST).retriesCommand.assert().isTrue()

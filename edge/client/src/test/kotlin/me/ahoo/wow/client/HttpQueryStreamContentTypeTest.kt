@@ -51,13 +51,15 @@ class HttpQueryStreamContentTypeTest {
     @BeforeEach
     fun setUp() {
         peer = FakePeer()
-        client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .user(UserCredential.NONE)
-            .contracts(contractOf(BOX, DeliverItems::class.java))
-            .retry(RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds))
-            .timeout(5.seconds)
-            .build()
+        client = WowClient.openUser(
+            UserCredential.NONE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(
+                retry = RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds),
+                timeout = 5.seconds,
+            ),
+            contracts = contractOf(BOX, DeliverItems::class.java),
+        )
     }
 
     @AfterEach
@@ -226,17 +228,15 @@ class HttpQueryStreamContentTypeTest {
         FakePeer().use { second ->
             peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), "[${record("b-1")}]".toByteArray()))
             second.reply(Reply.events(row("b-1"), complete))
-            val multi = WowClient.builder()
-                .endpoints(
-                    object : EndpointResolver {
-                        override suspend fun resolve(context: String, port: Port) = peer.base
-                        override suspend fun resolveAll(context: String, port: Port) = listOf(peer.base, second.base)
-                    },
-                )
-                .user(UserCredential.NONE)
-                .contracts(contractOf(BOX, DeliverItems::class.java))
-                .retry(RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds))
-                .build()
+            val multi = WowClient.openUser(
+                UserCredential.NONE,
+                object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port) = peer.base
+                    override suspend fun resolveAll(context: String, port: Port) = listOf(peer.base, second.base)
+                },
+                WowClientOptions(retry = RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds)),
+                contracts = contractOf(BOX, DeliverItems::class.java),
+            )
             multi.use {
                 val failure = caught<WowProblemException> {
                     runBlocking {

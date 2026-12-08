@@ -46,13 +46,13 @@ class StreamIdleTimeoutTest {
     private fun client(
         idleTimeout: Duration = IDLE_BOUND,
         retry: RetryPolicy = RetryPolicy.NONE,
-    ): WowClient = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .service("reader-service")
-        .contracts(contractOf(BOX))
-        .streamIdleTimeout(idleTimeout)
-        .retry(retry)
-        .build()
+    ): WowClient = WowClient.openService(
+        "reader-service",
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = retry),
+        contracts = contractOf(BOX),
+        streamIdleTimeout = idleTimeout,
+    )
 
     @Test
     fun `a streamed list whose peer goes silent after a row fails after the idle timeout`(): Unit = runBlocking {
@@ -136,9 +136,9 @@ class StreamIdleTimeoutTest {
     }
 
     @Test
-    fun `non-positive stream idle timeout is refused by builder and transport`() {
+    fun `non-positive stream idle timeout is refused by factory and transport`() {
         assertThrows<IllegalArgumentException> {
-            WowClient.builder().streamIdleTimeout(Duration.ZERO)
+            WowClient.openService("reader-service", EndpointResolver.NONE, streamIdleTimeout = Duration.ZERO)
         }
         assertThrows<IllegalArgumentException> {
             HttpTransport(

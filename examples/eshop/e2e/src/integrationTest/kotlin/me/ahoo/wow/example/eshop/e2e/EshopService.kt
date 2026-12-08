@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.manifest.Manifest
 import org.testcontainers.kafka.ConfluentKafkaContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -113,12 +114,11 @@ class EshopService private constructor(
     fun manifest(): Manifest {
         val context = if (name == OPS) OPS else "eshop-$name"
         val internal = URI.create("http://127.0.0.1:$internalPort")
-        return WowClient.builder()
-            .endpoints(EndpointResolver.of(emptyMap(), mapOf(context to internal)))
-            .service(HARNESS)
-            .manifestPeers(setOf(context))
-            .build()
-            .use { client -> runBlocking { client.manifestOf(context, Caller.ANONYMOUS) } }
+        return WowClient.service(
+            HARNESS,
+            EndpointResolver.of(emptyMap(), mapOf(context to internal)),
+            WowClientOptions(manifestPeers = setOf(context)),
+        ).use { client -> runBlocking { client.manifestOf(context, Caller.ANONYMOUS) } }
     }
 
     private fun uri(path: String): URI = URI.create("http://127.0.0.1:$publicPort$path")

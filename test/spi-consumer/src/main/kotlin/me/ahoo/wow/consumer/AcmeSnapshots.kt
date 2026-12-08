@@ -71,7 +71,11 @@ class AcmeSnapshotsStore(config: StoreConfig, val region: String) : Store(config
 
     override val location: Any get() = "acme:$region:$name"
 
+    override val durable: Boolean get() = false
+
     override val holdsLogs: Boolean get() = false
+
+    override suspend fun probe() = Unit
 
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StoreQueries::class.java -> type.cast(queries)

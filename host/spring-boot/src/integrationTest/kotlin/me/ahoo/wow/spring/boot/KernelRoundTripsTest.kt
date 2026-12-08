@@ -167,7 +167,7 @@ abstract class KernelRoundTripsSpec {
                 val creations = CreationIds(ids, CommittedRequests.of(log))
                 val request = "unnamed-${sequence.incrementAndGet()}"
                 val mark = mark()
-                val id = creations.idOf(model.type, "tenant", request)
+                val id = checkNotNull(creations.idOf(model.type, "tenant", request))
                 val unnamed = kernel.execute(model, command(model.type.ref("tenant", id), Open("ahoo"), request))
                 unnamed.assert().isInstanceOf(CommandOutcome.Committed::class.java)
                 since(mark).assert().describedAs("unnamed, $ids").isEqualTo(1 + claimed + load + append)

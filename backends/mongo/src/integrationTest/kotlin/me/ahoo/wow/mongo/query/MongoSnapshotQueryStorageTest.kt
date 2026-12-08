@@ -54,6 +54,8 @@ import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.mongo.MongoStore
+import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -70,9 +72,12 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.store.QueryIndexReport
+import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.store.StoreConfig
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
@@ -333,6 +338,19 @@ class MongoSnapshotQueryStorageTest {
             )
         storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
             .assert().isEqualTo(MongoQueryIndexReport())
+        // Through the stores' port: what stands, nothing to drop, and nothing answered under none.
+        val mongo = MongoStore(
+            StoreConfig.of("main", MongoStoreProvider.TYPE),
+            MongoLogFixture.client,
+            MongoLogFixture.DATABASE,
+        )
+        fun queries(ddl: Ddl) = checkNotNull(MongoQueries(mongo).snapshots(StoreQueryOptions.of(ddl)))
+        val plan = QueryIndexPlan.of(schema, listOf(STATUS_INDEX))
+        queries(Ddl.AUTO).manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queries(Ddl.AUTO).inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queries(Ddl.AUTO).dropUnplannedIndexes(type, plan).assert().isEmpty()
+        queries(Ddl.NONE).manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queries(Ddl.NONE).inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         // A collection the store created has the scope indexes already.
         val fresh = newType()
         store(fresh).createCollection(fresh.name)

@@ -31,6 +31,7 @@ import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.kernel.CommandTypes
@@ -57,13 +58,11 @@ class TenantAloneScopeTest {
         server.close()
     }
 
-    private val overHttp = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf(CONTEXT to URI.create("http://${server.address}"))))
-        .user(UserCredential.FORWARDED)
-        .manifestPeers(setOf(CONTEXT))
-        .build()
-        .commands
-        .of(admin)
+    private val overHttp = WowClient.user(
+        UserCredential.FORWARDED,
+        EndpointResolver.of(mapOf(CONTEXT to URI.create("http://${server.address}"))),
+        WowClientOptions(manifestPeers = setOf(CONTEXT)),
+    ).commands.of(admin)
 
     /** An item for the cart [id] of [OTHER], naming no scope: [command] the object, or by its name over HTTP. */
     private fun request(id: String, command: Any = AddItem("apple")) = CommandRequest.builder(command).aggregateId(id)

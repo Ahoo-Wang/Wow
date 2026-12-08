@@ -600,6 +600,7 @@ class CommandGateway @InternalWowApi constructor(
         if (!unaddressed.isAssigned) {
             val type = unaddressed.type
             val id = creations.idOf(type, unaddressed.tenantId, facts.requestId, scope, command.model.ownership)
+                ?: return CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
             facts.ref = type.ref(unaddressed.tenantId, id)
         }
         val coordinator = coordinators.getValue(facts.ref.type.context)

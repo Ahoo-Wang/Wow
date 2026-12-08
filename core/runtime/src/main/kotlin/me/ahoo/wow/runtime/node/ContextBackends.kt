@@ -30,8 +30,8 @@ import me.ahoo.wow.spi.timer.TimerStore
 /**
  * The stores of one bounded context on a node (a log, its partitions and leases are per context). The
  * [log]'s partition count is the context's. Without [snapshots] the context has no snapshot subscription, and its
- * default wait is COMMITTED; without [reservations] its commands cannot reserve keys; without [timers] its commands and
- * sagas cannot schedule commands: a schedule is committed but never sent.
+ * default wait is COMMITTED; without [reservations] its commands cannot reserve keys; without [timers] the node refuses
+ * to start a context whose models schedule commands or declare `@OnSchedule` jobs.
  *
  * **Log groups**: the aggregates whose log is on one store instance form a group, with its own
  * partition sequences and aggregate tables, and the checkpoints, parked entries and timers of the subscriptions that
@@ -148,19 +148,18 @@ class ContextBackends @InternalWowApi constructor(
 
         /**
          * The stores of a context with one log group, on the store [DEFAULT_STORE]: its [log], [checkpoints],
-         * [leases] and failure [ledger], and optionally its one snapshot store [snapshots] (as
-         * [SnapshotTargets.single]), [reservations] and [timers].
+         * [leases] and failure [ledger], plus its snapshot store [snapshots] (as [SnapshotTargets.single]),
+         * [reservations] and [timers] — each nullable, passed explicitly as `null` when the context keeps none.
          */
         @JvmStatic
-        @JvmOverloads
         fun of(
             log: EventLog,
             checkpoints: CheckpointStore,
             leases: LeaseStore,
             ledger: FailureLedger,
-            snapshots: SnapshotStore? = null,
-            reservations: ReservationStore? = null,
-            timers: TimerStore? = null,
+            snapshots: SnapshotStore?,
+            reservations: ReservationStore?,
+            timers: TimerStore?,
         ): ContextBackends = ContextBackends(
             log,
             checkpoints,

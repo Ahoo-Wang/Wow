@@ -48,6 +48,12 @@ object ResultCodes {
     const val FAILED = FrameworkCodes.COMMAND_FAILED
 
     /**
+     * The command's decision did not finish in time: its bound, a store's time limit, or a call it bounded with
+     * `withTimeout` (#8484). It committed nothing, so retrying with the same request id is safe.
+     */
+    const val DECIDE_TIMEOUT = FrameworkCodes.COMMAND_DECIDE_TIMEOUT
+
+    /**
      * The command's handling produced an event its decide function or an after hook does not declare: a bug in the
      * model, named by the message; it committed nothing.
      */

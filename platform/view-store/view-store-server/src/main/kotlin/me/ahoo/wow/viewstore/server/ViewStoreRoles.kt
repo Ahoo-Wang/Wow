@@ -41,7 +41,6 @@ object ViewStoreRoles {
      * The view store's platform roles: [SYSTEM_WRITER] alone, which writes what every tenant reads. [SHARED_WRITER] is a
      * tenant's own role: it writes its tenant's shared views.
      */
-    @OptIn(ExperimentalWowApi::class)
     @JvmField
     val PLATFORM: PlatformRoles = PlatformRoles.of(SYSTEM_WRITER)
 

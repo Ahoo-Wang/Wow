@@ -108,9 +108,6 @@ public abstract interface class me/ahoo/wow/spring/boot/security/DecoratingCalle
 }
 
 public final class me/ahoo/wow/spring/boot/security/DevelopmentCallerResolver : me/ahoo/wow/http/caller/CallerResolver {
-	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun resolve (Lorg/springframework/web/reactive/function/server/ServerRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

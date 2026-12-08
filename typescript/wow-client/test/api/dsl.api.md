@@ -1220,7 +1220,6 @@ export interface QueryModelDescriptor {
     model: QueryModel;
     record: RecordDescriptor;
     timeZone: string;
-    variants?: VariantsDescriptor;
     version: string;
 }
 
@@ -1287,6 +1286,7 @@ export interface RecordDescriptor {
     paging: (PagingMode | (string & {}))[];
     rootOperators: (FilterOperator | (string & {}))[];
     search?: SearchDescriptor;
+    stream?: StreamDescriptor;
 }
 
 // @public
@@ -1400,6 +1400,11 @@ export const SortDirection: {
 export type SortDirection = (typeof SortDirection)[keyof typeof SortDirection];
 
 // @public
+export interface StreamDescriptor {
+    resumable: boolean;
+}
+
+// @public
 export const StringComparison: {
     readonly CASE_SENSITIVE: "case-sensitive";
     readonly CASE_INSENSITIVE: "case-insensitive";
@@ -1486,20 +1491,6 @@ export type TimeUnit = (typeof TimeUnit)[keyof typeof TimeUnit];
 
 // @public
 export type TotalMode = 'exact' | 'bounded' | 'none';
-
-// @public
-export interface VariantDescriptor {
-    description?: string;
-    fields: FieldDescriptor[];
-    value: string;
-}
-
-// @public
-export interface VariantsDescriptor {
-    discriminator: string;
-    element: string;
-    values: VariantDescriptor[];
-}
 
 // @public
 interface Violation {

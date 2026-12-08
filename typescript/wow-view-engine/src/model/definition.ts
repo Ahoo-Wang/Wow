@@ -141,6 +141,8 @@ export interface OpenCapabilities {
  * How one field analyses, as a host narrows it (`defineView`): each member
  * given is a subset of what the path offers, each left out is whatever the
  * source grants.
+ *
+ * @experimental
  */
 export interface FieldAnalysisSpec {
   groups?: AggregationGroupTypeName[];
@@ -157,7 +159,11 @@ export interface FieldAnalysisSpec {
   steps?: boolean;
 }
 
-/** The analyses a host offers, narrowed from what the model grants. */
+/**
+ * The analyses a host offers, narrowed from what the model grants.
+ *
+ * @experimental
+ */
 export interface AnalysisSpec {
   count?: boolean;
   expressions?: boolean;
@@ -318,6 +324,8 @@ export interface RecordCapability {
 /**
  * What a definition lets an analysis ask for: counting, the fields and how each
  * groups and aggregates, derived expressions, having, windows and the limits.
+ *
+ * @experimental
  */
 export interface AnalysisCapability {
   count: boolean;
@@ -381,7 +389,11 @@ export interface AnalysisCapability {
   limits?: AnalysisLimits;
 }
 
-/** A window function of Wow's derived expressions. */
+/**
+ * A window function of Wow's derived expressions.
+ *
+ * @experimental
+ */
 export type WindowFunctionName = WindowFunction;
 
 /**
@@ -420,13 +432,19 @@ export function approximateMetrics(
  * How an element's fields may be aggregated. The path names a field that
  * declares `elements`; what those elements hold is declared there, and only
  * the aggregation capability is analysis's to state.
+ *
+ * @experimental
  */
 export interface AnalysisElementCapability {
   path: string;
   aggregations: AggregationFieldCapability[];
 }
 
-/** How one field may be aggregated; shared by root and element fields. */
+/**
+ * How one field may be aggregated; shared by root and element fields.
+ *
+ * @experimental
+ */
 export interface AggregationFieldCapability {
   /**
    * The field this aggregates, named as its declaration names it: a root
@@ -479,6 +497,8 @@ export interface AggregationFieldCapability {
 /**
  * A definition's bounds on an analysis: how many groups, metrics and elements
  * it may hold, and its row limit and default.
+ *
+ * @experimental
  */
 export interface AnalysisLimits {
   maxGroups?: number;

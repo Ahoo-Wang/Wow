@@ -111,6 +111,7 @@ abstract class NodeHealthFixtures {
         var down = false
         var closes = 0
         override val location: Any = Any()
+        override val durable: Boolean = true
 
         override suspend fun probe() = check(!down) { "$name is down." }
 

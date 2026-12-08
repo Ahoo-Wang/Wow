@@ -16,12 +16,10 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.node.ParkedOps
-import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -68,12 +66,12 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
     @Test
     fun `a skip of a parking that a retry resolved, the timer parked again since, is stale and cancels nothing`(): Unit =
-        runBlocking {
+        runTimerTest {
             answers["pay"] = IllegalStateException("down")
             store.put(timer("pay"))
             val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
             runner.startPartition(0)
-            eventually { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
             val f1 = parkedAt()!!
 
             // The operator's skip of F1, held once `locate` has read the entry.
@@ -85,7 +83,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             // Meanwhile a retry resolves F1, and the timer, sent again, fails again and parks its target at F2.
             clock.advance(1.seconds)
             runner.retry(order("o-1")).assert().isEqualTo(1)
-            eventually { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+            awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
             val f2 = parkedAt()!!
             (f2 != f1).assert().isTrue()
 
@@ -99,12 +97,12 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         }
 
     @Test
-    fun `a skip of a parking that a retry resolved, nothing parked since, finds nothing to skip`(): Unit = runBlocking {
+    fun `a skip of a parking that a retry resolved, nothing parked since, finds nothing to skip`(): Unit = runTimerTest {
         answers["pay"] = IllegalStateException("down")
         store.put(timer("pay"))
         val runner = TimerRunner(SHOP, store, gated, firer, loop(maxAttempts = 1)).also { runners += it }
         runner.startPartition(0)
-        eventually { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
+        awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
         val f1 = parkedAt()!!
 
         armed.set(true)
@@ -115,7 +113,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         // Meanwhile a retry resolves F1, and the timer, sent again, fires.
         answers.remove("pay")
         runner.retry(order("o-1")).assert().isEqualTo(1)
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
 
         proceed.complete(Unit)
         skipping.await().assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)

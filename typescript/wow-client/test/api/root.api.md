@@ -356,11 +356,13 @@ export class CommandRejectedError extends Error {
     });
     readonly cause?: unknown;
     get code(): string;
+    readonly error: ErrorInfo;
     // (undocumented)
     readonly name = "CommandRejectedError";
     readonly problem?: Problem;
     get requestId(): string;
     readonly result: RefusedResult;
+    readonly violations: readonly Violation[];
 }
 
 // @public
@@ -1065,6 +1067,7 @@ export const FrameworkErrorCodes: {
     readonly COMMAND_BUSY: "wow.command.busy";
     readonly COMMAND_UNKNOWN: "wow.command.unknown";
     readonly COMMAND_FAILED: "wow.command.failed";
+    readonly COMMAND_DECIDE_TIMEOUT: "wow.command.decide-timeout";
     readonly COMMAND_REFUSED: "wow.command.refused";
     readonly COMMAND_UNDECLARED_EVENT: "wow.command.undeclared-event";
     readonly NODE_CLOSING: "wow.node.closing";
@@ -1347,9 +1350,6 @@ export interface Operator {
 const OR: unique symbol;
 
 // @public
-export type Ownership = 'owner' | 'tenant';
-
-// @public
 export interface OwnerTransferred {
     // (undocumented)
     readonly ownerId: string;
@@ -1439,7 +1439,7 @@ export interface Problem {
     readonly detail?: string;
     readonly extensions?: Readonly<Record<string, unknown>>;
     readonly result?: RefusedResult;
-    readonly retry?: RetryAdvice;
+    readonly retry?: RetryAdvice | (string & {});
     // (undocumented)
     readonly status: number;
     // (undocumented)
@@ -1575,7 +1575,6 @@ interface QueryModelDescriptor {
     model: QueryModel;
     record: RecordDescriptor;
     timeZone: string;
-    variants?: VariantsDescriptor;
     version: string;
 }
 
@@ -1635,6 +1634,7 @@ interface RecordDescriptor {
     paging: (PagingMode | (string & {}))[];
     rootOperators: (FilterOperator | (string & {}))[];
     search?: SearchDescriptor;
+    stream?: StreamDescriptor;
 }
 
 // @public
@@ -1995,6 +1995,7 @@ export type StateReadResult<S, A = AccessValues> = {
 export interface StateTrace<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> {
     // (undocumented)
     readonly commits: readonly CommitView<S, E, A>[];
+    readonly next: number | null;
     // (undocumented)
     readonly ref: AggregateRef;
 }
@@ -2011,6 +2012,11 @@ export type StreamAccess<A = AccessValues> = A & {
     readonly owner?: string | null;
     readonly space?: string | null;
 };
+
+// @public
+interface StreamDescriptor {
+    resumable: boolean;
+}
 
 // @public
 export interface StreamOptions extends RequestOptions {
@@ -2176,20 +2182,6 @@ export interface TransformedFrom {
     // (undocumented)
     readonly aggregateId?: string | null;
     readonly command: string;
-}
-
-// @public
-interface VariantDescriptor {
-    description?: string;
-    fields: FieldDescriptor[];
-    value: string;
-}
-
-// @public
-interface VariantsDescriptor {
-    discriminator: string;
-    element: string;
-    values: VariantDescriptor[];
 }
 
 // @public

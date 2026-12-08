@@ -94,11 +94,11 @@ class ServiceRoutePeerReadsTest {
     /** The calling service S, which reserves the owner `(shared)` and reads the cart's context at P in service mode. */
     private val service: HttpNode = run {
         val internalUrl = URI.create("http://${internal.address}")
-        val client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf(CONTEXT to internalUrl), mapOf(CONTEXT to internalUrl)))
-            .service(SERVICE)
-            .contracts(listOf(ManifestFragment(CONTEXT, manifest)))
-            .build()
+        val client = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf(CONTEXT to internalUrl), mapOf(CONTEXT to internalUrl)),
+            contracts = listOf(ManifestFragment(CONTEXT, manifest)),
+        )
         val engine = QueryEngine.Builder(manifest).snapshots(InMemoryQueryStorage()).build()
         val local = InProcessQueryApi(engine, ReadModels.NONE)
         val peers = PeerClients(

@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.viewstore.api
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+
 /**
  * One view a caller reads by id, whatever its audience, as `GET /view-store/views/{id}` answers it: a personal view
  * of the caller, a shared view of its tenant, or a system view ([SystemView]) of its tenant and application.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  *
  * @property id a saved view's aggregate id, or a configured system view's own.
  * @property definitionId the definition it is a view of.
@@ -29,7 +33,7 @@ package me.ahoo.wow.viewstore.api
  *   which is no aggregate.
  * @property source where a system view comes from; null for a personal or shared view.
  */
-data class ViewEntry(
+class ViewEntry @InternalWowApi constructor(
     val id: String,
     val definitionId: String,
     val title: String,
@@ -39,4 +43,33 @@ data class ViewEntry(
     val config: Map<String, Any?>,
     val version: Int? = null,
     val source: SystemViewSource? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is ViewEntry && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "ViewEntry(id=$id, definitionId=$definitionId, title=$title, kind=$kind, scope=$scope, " +
+            "revision=$revision, config=$config, version=$version, source=$source)"
+
+    private fun valueFields(): List<Any?> =
+        listOf(id, definitionId, title, kind, scope, revision, config, version, source)
+
+    companion object {
+        /** A [ViewEntry] of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            id: String,
+            definitionId: String,
+            title: String,
+            kind: ViewKind,
+            scope: ViewAudience,
+            revision: String,
+            config: Map<String, Any?>,
+            version: Int? = null,
+            source: SystemViewSource? = null,
+        ): ViewEntry = ViewEntry(id, definitionId, title, kind, scope, revision, config, version, source)
+    }
+}

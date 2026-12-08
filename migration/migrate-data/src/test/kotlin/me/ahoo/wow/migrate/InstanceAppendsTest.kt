@@ -204,6 +204,18 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
     }
 
     @Test
+    fun `a stream whose request V10 voided stops the import, V10 having been written to`(): Unit = runTest {
+        val first = NineXExample.stream("order-stream-v1.json")
+        val voiding = mockk<EventLog>()
+        coEvery { voiding.append(any(), any()) } returns AppendOutcome.Voided
+        appendsOneByOne(voiding)
+        val failure = assertThrows<MigrationException> {
+            importer(InMemoryNineXEventSource(listOf(first)), target = voiding).importAll(order)
+        }
+        failure.message!!.assert().contains("voided request").contains("V10 has been written to")
+    }
+
+    @Test
     fun `a request id still taken after the rewrite stops the import`(): Unit = runTest {
         val first = NineXExample.stream("order-stream-v1.json")
         val record = StreamConverter(NineXExample.plan).convert(first)

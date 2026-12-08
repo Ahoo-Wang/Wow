@@ -37,8 +37,8 @@ to `QueryModelDescriptor.kt` and `FilterOperatorSpec.kt` of `query/query`;
 `test/frameworkErrors.test.ts` holds `FrameworkErrorCodes` to the server's.
 
 **Wire names.** `test/wireNames.test.ts` holds the values of every Wow
-enumeration this package declares by hand (a result's status, stage,
-function kind and ownership, and the query protocol's enumerations) to
+enumeration this package declares by hand (a result's status, stage and
+function kind, and the query protocol's enumerations) to
 `test/fixtures/wire-names.json`, which `TypeScriptWireNamesTest` of `:api`
 writes from `WireNames`. An enumeration declared here goes in both tests'
 lists. Regenerate the fixture from the repository root, never edit it:

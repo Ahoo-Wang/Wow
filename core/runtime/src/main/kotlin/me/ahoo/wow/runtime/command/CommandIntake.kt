@@ -32,10 +32,13 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.CallerRefusal
+import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -44,7 +47,6 @@ import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.runtime.subscription.AggregateOwnFailure
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -243,6 +245,7 @@ class CommandIntake internal constructor(
         admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, at, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
         val command = admission.assign(model, relayed, wire.actingTenant)
+            ?: return refuse(wire, wait, at, CreationIds.voided(relayed.requestId))
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
         // A receipt carries the rest of the command's chain on, past its commit.
@@ -254,7 +257,7 @@ class CommandIntake internal constructor(
         // A busy node is backpressure: the subscription retries without spending its budget.
         settlement.busyOf(command)?.let { throw it }
         if (settlement.failed) {
-            throw failureOf(wire.id, wire.ref, settlement)
+            throw intakeFailureOf(wire.id, wire.ref, settlement)
         }
         replyCommitted(wire, settlement.committed, next)
         return handledOf(settlement)
@@ -592,6 +595,27 @@ internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): W
         settlement.failure,
     )
 }
+
+/**
+ * Why [settlement] fails the intake's handling of its command: [failureOf], unless the command's decision ran past its
+ * bound ([DecideTimeoutException.bounded]). That is the aggregate the intake handles hanging, its own failure
+ * ([HungDecisionException]), as a handler's timeout is (#8467): retried within its budget and parked, counted toward
+ * no pause. A decision a store's time limit or a query's ended stays counted, as a store that hangs hangs for every
+ * aggregate (#8484).
+ */
+internal fun intakeFailureOf(id: String, ref: AggregateRef, settlement: Settlement): Exception {
+    val failure = failureOf(id, ref, settlement)
+    val hung = (settlement.cause as? DecideTimeoutException)?.bounded == true
+    return if (hung) HungDecisionException(failure) else failure
+}
+
+/**
+ * The command the intake ran hung: its decision ran past its bound ([problem], `wow.command.decide-timeout`). The
+ * aggregate's own failure ([AggregateOwnFailure]), classified as its problem is.
+ */
+internal class HungDecisionException(val problem: WowProblemException) :
+    RuntimeException(problem.message, problem),
+    AggregateOwnFailure
 
 /**
  * The intake could not write the receipt of the command [commandId] to [topic], the receipts topic of the context its

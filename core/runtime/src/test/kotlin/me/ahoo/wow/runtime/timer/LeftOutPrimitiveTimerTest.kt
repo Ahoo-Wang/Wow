@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -28,7 +27,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.JavaRestock
-import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -84,6 +82,9 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
             LocalSignalSender("node-1", registry),
             Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
             WaitOptions(),
+            // On the loop's dispatcher, as the runner is: a command run on a thread of its own would leave the test's
+            // virtual time to wait for it.
+            executionContext = loopContext,
         )
         return ContextTimerFirer(listOf(model), coordinator, admissionOf())
     }
@@ -106,18 +107,18 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
 
     @Test
     fun `a timer's stored command that leaves out a primitive is retried, then parked, and skipped by an operator`(): Unit =
-        runBlocking {
+        runTimerTest {
             store.put(restock())
             val runner = TimerRunner(SHOP, store, ledger, firerOf(primitive), loop(maxAttempts = 2))
                 .also { runners += it }
             runner.startPartition(0)
-            eventually { restocked().attempts == 1 }
+            awaitUntil { restocked().attempts == 1 }
             restocked().status.assert().isEqualTo(TimerStatus.PENDING)
             val reason = "${InvalidNullException::class.java.name}: cannot read 'quantity' as int"
             restocked().outcome.assert().isEqualTo(reason)
             clock.advance(1.seconds)
-            eventually { restocked().status == TimerStatus.PARKED }
-            eventually { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), target) != null }
+            awaitUntil { restocked().status == TimerStatus.PARKED }
+            awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), target) != null }
             log.read(target).toList().assert().isEmpty()
 
             runner.skip(target).assert().isEqualTo(1)
@@ -128,19 +129,19 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
 
     @Test
     fun `a parked one an operator retries once the command's class reads the stored body is sent`(): Unit =
-        runBlocking {
+        runTimerTest {
             store.put(restock())
             val before = TimerRunner(SHOP, store, ledger, firerOf(primitive), loop(maxAttempts = 1))
                 .also { runners += it }
             before.startPartition(0)
-            eventually { restocked().status == TimerStatus.PARKED }
+            awaitUntil { restocked().status == TimerStatus.PARKED }
             before.stop()
 
             // The release that boxes the quantity reads the stored body without one.
             val after = TimerRunner(SHOP, store, ledger, firerOf(boxed), loop()).also { runners += it }
             after.startPartition(0)
             after.retry(target).assert().isEqualTo(1)
-            eventually { restocked().status == TimerStatus.FIRED }
+            awaitUntil { restocked().status == TimerStatus.FIRED }
             restocked().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
             log.read(target).toList().size.assert().isEqualTo(1)
         }

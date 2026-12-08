@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import java.util.TreeMap
@@ -405,6 +406,18 @@ internal class BlockLog(
     override suspend fun head(partition: Int): Long? = store.head(checked(partition))
 
     override suspend fun frontier(partition: Int): Long = store.frontier(checked(partition))
+
+    override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
+        heads(cursors.keys).filter { (partition, head) -> head != null && head > cursors.getValue(partition) }.keys
+
+    override suspend fun lineage(partition: Int): PartitionLineage {
+        checked(partition)
+        return PartitionLineage.ROOT
+    }
+
+    override suspend fun handedOff(partition: Int) {
+        checked(partition)
+    }
 
     private fun checked(partition: Int): Int =
         partition.also { require(it in 0 until partitions) { "No partition $it among $partitions." } }

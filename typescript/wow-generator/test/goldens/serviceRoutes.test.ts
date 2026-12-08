@@ -42,15 +42,17 @@ describe('the service routes of a Manifest', () => {
     const routes = readFileSync(path.join(output, 'shop', 'routes.ts'), 'utf8');
     expect(routes).toContain('export class ShopRoutes');
     expect(routes).toContain(
-      "summary(day: string, query: { readonly limit: number; readonly period?: 'DAY' | 'WEEK'; }, options?: RequestOptions): Promise<Summary>",
+      "summary(day: string, query: { readonly limit: number; readonly period?: 'DAY' | 'WEEK'; }, options?: ServiceRouteOptions): Promise<Summary>",
     );
     expect(routes).toContain(
-      'replaceNotes(body: Note[], options?: RequestOptions): Promise<Note[]>',
+      'replaceNotes(body: Note[], options?: ServiceRouteOptions): Promise<Note[]>',
     );
     expect(routes).toContain(
-      'note(text: string, options?: RequestOptions): Promise<Note | undefined>',
+      'note(text: string, options?: ServiceRouteOptions): Promise<Note | undefined>',
     );
-    expect(routes).toContain('ping(options?: RequestOptions): Promise<void>');
+    expect(routes).toContain(
+      'ping(options?: ServiceRouteOptions): Promise<void>',
+    );
     expect(routes).toContain('@deprecated');
     expect(
       readFileSync(path.join(output, 'shop', 'manifest.ts'), 'utf8'),
@@ -68,7 +70,7 @@ export async function read(routes: ShopRoutes): Promise<void> {
   const found: Note | undefined = await routes.note('a');
   // @ts-expect-error The answer of a route that may answer 204 may be absent.
   const note: Note = await routes.note('a');
-  const nothing: void = await routes.ping();
+  const nothing: void = await routes.ping({ requestId: 'req-1' });
   void [summary, found, note, nothing];
 }
 `,
@@ -99,5 +101,47 @@ console.log(JSON.stringify({ absent: absent === undefined, requests: requests.ma
       { method: 'PUT', url: 'http://shop/shop/notes', body: '[{"text":"a"}]' },
       { method: 'GET', url: 'http://shop/shop/notes/none', body: null },
     ]);
+
+    // Done when (#8569): call a generated route method, fail it with a same-request
+    // problem, and retry with the request id read from the error.
+    const retried = runGenerated(
+      output,
+      `const { requestIdOf, WowProblemError } = await import('@ahoo-wang/wow-client');
+const fetcher = new Fetcher({ baseURL: 'http://shop', headers: {} });
+const shop = await import('./shop/index.js');
+const routes = new shop.ShopClient({ fetcher }).routes;
+const sentIds = [];
+let calls = 0;
+globalThis.fetch = async (url, init) => {
+  calls += 1;
+  sentIds.push(new Headers(init?.headers).get('Wow-Request-Id'));
+  if (calls === 1) {
+    return new Response(
+      JSON.stringify({
+        type: 'urn:wow:error:wow.storage.unavailable',
+        title: 'Storage unavailable',
+        status: 503,
+        code: 'wow.storage.unavailable',
+        retry: 'same-request',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/problem+json' } },
+    );
+  }
+  return new Response(null, { status: 204 });
+};
+const failed = await routes.ping().catch(error => error);
+const fromError = failed instanceof WowProblemError ? failed.requestId : undefined;
+const fromHelper = requestIdOf(failed);
+const retry = failed instanceof WowProblemError ? failed.retry : undefined;
+await routes.ping({ requestId: fromHelper });
+console.log(JSON.stringify({ retry, fromError, fromHelper, sentIds }));`,
+    );
+    const { retry, fromError, fromHelper, sentIds } = JSON.parse(retried);
+    const UUID =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    expect(retry).toBe('same-request');
+    expect(fromError).toMatch(UUID);
+    expect(fromHelper).toBe(fromError);
+    expect(sentIds).toEqual([fromError, fromError]);
   }, 60000);
 });

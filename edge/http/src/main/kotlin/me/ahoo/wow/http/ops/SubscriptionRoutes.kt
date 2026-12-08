@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http.ops
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WireNames
@@ -64,7 +63,6 @@ import org.springframework.web.reactive.function.server.coRouter
  * No route of these reads a query parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a
  * parameter named in a violation and a `Wow-Scope` only when it does not parse (#7528).
  */
-@ExperimentalWowApi
 @InternalWowApi
 fun subscriptionRoutes(
     sampler: NodeSampler,

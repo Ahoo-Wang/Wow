@@ -47,6 +47,11 @@
     "description" : "How long the type's history is kept; forever when not set. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateHistoryProperties"
   }, {
+    "name" : "wow.aggregates.[<context>.<aggregate>].decide-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties"
+  }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].id-generator",
     "type" : "java.lang.String",
     "description" : "The id generator that gives the type's new ids, by name.",

@@ -13,15 +13,16 @@
 
 package me.ahoo.wow.tck.log
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -40,8 +41,7 @@ import org.junit.jupiter.api.Test
 abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() {
     @Test
     fun `a voided request is never appended, and its lookups answer the void`(): Unit = runBlocking {
-        // One partition: a request key may be unique within a partition only, and another aggregate's append below
-        // must meet it.
+        // One partition: a request key may be unique within a partition only, which another aggregate's append meets.
         val log = createLog(partitions = 1)
         val stream = stream("a", 1, requestId = "voided")
         log.voidRequest(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
@@ -55,6 +55,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         log.readEntries(stream.ref).toList().assert().isEmpty()
         log.positionOf(stream.ref, 1).assert().isNull()
         log.readTail(stream.ref, 1, 1).streams.assert().isEmpty()
+        (log as? AccessWalks)?.aggregates(type, null, limit = 3)?.refs?.assert()?.isEmpty()
     }
 
     @Test
@@ -146,37 +147,47 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     }
 
     @Test
-    fun `a void and an append of one request racing, exactly one of them holds the key`(): Unit = runBlocking {
-        val log = createLog()
-        repeat(RACES) { round ->
-            val stream = stream("racer-$round", 1, requestId = "race-$round")
-            val (appended, voided) = listOf(
-                async(Dispatchers.Default) { log.append(stream) },
-                async(Dispatchers.Default) { log.voidRequest(stream.ref, stream.requestId) },
-            ).awaitAll()
-            // Every reader afterwards agrees on who won: the lookups, a second append and a second void.
-            val held = log.findByRequestId(stream.ref, stream.requestId)
-            val heldInType = log.findByRequestId(type, "tenant", stream.requestId)
-            val again = log.append(stream)
-            val voidedAgain = log.voidRequest(stream.ref, stream.requestId)
-            if (appended is AppendOutcome.Committed) {
-                (voided as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
-                (held as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
-                (heldInType as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
-                (again as AppendOutcome.AlreadyCommitted).existing.ref.assert().isEqualTo(stream.ref)
-                (voidedAgain as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
-                log.read(stream.ref).toList().size.assert().isEqualTo(1)
-            } else {
-                appended.assert().isEqualTo(AppendOutcome.Voided)
-                voided.assert().isEqualTo(RequestLookup.Voided)
-                held.assert().isEqualTo(RequestLookup.Voided)
-                heldInType.assert().isEqualTo(RequestLookup.Voided)
-                again.assert().isEqualTo(AppendOutcome.Voided)
-                voidedAgain.assert().isEqualTo(RequestLookup.Voided)
-                log.read(stream.ref).toList().assert().isEmpty()
+    fun `a void and an append of one request, each started first in turn, leave exactly one holding the key`(): Unit =
+        runBlocking {
+            val log = createLog()
+            repeat(RACES) { round ->
+                val stream = stream("racer-$round", 1, requestId = "race-$round")
+                // The one started first runs until it first suspends, the other at once on another thread: in memory
+                // the first wins; on a store whose calls suspend, the two race.
+                val (appended, voided) = if (round % 2 == 0) {
+                    val appending = async(start = CoroutineStart.UNDISPATCHED) { log.append(stream) }
+                    val voiding = async(Dispatchers.Default) { log.voidRequest(stream.ref, stream.requestId) }
+                    appending.await() to voiding.await()
+                } else {
+                    val voiding = async(
+                        start = CoroutineStart.UNDISPATCHED
+                    ) { log.voidRequest(stream.ref, stream.requestId) }
+                    val appending = async(Dispatchers.Default) { log.append(stream) }
+                    appending.await() to voiding.await()
+                }
+                // Every reader afterwards agrees on who won: the lookups, a second append and a second void.
+                val held = log.findByRequestId(stream.ref, stream.requestId)
+                val heldInType = log.findByRequestId(type, "tenant", stream.requestId)
+                val again = log.append(stream)
+                val voidedAgain = log.voidRequest(stream.ref, stream.requestId)
+                if (appended is AppendOutcome.Committed) {
+                    (voided as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
+                    (held as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
+                    (heldInType as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
+                    (again as AppendOutcome.AlreadyCommitted).existing.ref.assert().isEqualTo(stream.ref)
+                    (voidedAgain as EventStreamRecord).ref.assert().isEqualTo(stream.ref)
+                    log.read(stream.ref).toList().size.assert().isEqualTo(1)
+                } else {
+                    appended.assert().isEqualTo(AppendOutcome.Voided)
+                    voided.assert().isEqualTo(RequestLookup.Voided)
+                    held.assert().isEqualTo(RequestLookup.Voided)
+                    heldInType.assert().isEqualTo(RequestLookup.Voided)
+                    again.assert().isEqualTo(AppendOutcome.Voided)
+                    voidedAgain.assert().isEqualTo(RequestLookup.Voided)
+                    log.read(stream.ref).toList().assert().isEmpty()
+                }
             }
         }
-    }
 
     @Test
     fun `a group whose member meets a void fails that member and its aggregate's later streams alone`(): Unit =

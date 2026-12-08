@@ -67,7 +67,7 @@ Keep every Wow package on one V10 minor ([Compatibility and Versions](../typescr
 | `@ahoo-wang/wow-client/legacy` (`Condition`) | Gone: `filter.*` from `@ahoo-wang/wow-client/dsl` |
 | `urlParams.path.{ tenantId, ownerId }`, `contextAlias` | Nothing, the caller decides them; `basePath` for a gateway prefix |
 | `toWowError`, `ErrorCodes`, `errorCode`, `bindingErrors` | `error instanceof WowProblemError`: `code`, `status`, `violations`, `retry`; `FrameworkErrorCodes` and the generated `<Context>Contract.<Aggregate>.Errors` |
-| A failed command resolving with its error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (its `code` and `result`), anything else with a `WowProblemError` |
+| A failed command resolving with its error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (its `code`, `error`, `violations` and `result`), anything else with a `WowProblemError` |
 
 [TypeScript](../typescript/) describes the V10 clients.
 

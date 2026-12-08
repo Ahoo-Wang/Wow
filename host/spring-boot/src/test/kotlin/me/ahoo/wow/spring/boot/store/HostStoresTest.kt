@@ -534,6 +534,9 @@ class HostStoresTest {
     private class Tailing(name: String) : Store(StoreConfig(name, "tailing")) {
         val reader = SnapshotTailReader { _, _ -> error("unused") }
         override val location: Any = Any()
+        override val durable: Boolean = true
+
+        override suspend fun probe() = Unit
 
         override fun openSnapshotTails(context: String): SnapshotTailReader = reader
 
@@ -558,6 +561,9 @@ class HostStoresTest {
     private class Covering(name: String) : Store(StoreConfig(name, "covering")) {
         val covered = mutableListOf<String>()
         override val location: Any = Any()
+        override val durable: Boolean = true
+
+        override suspend fun probe() = Unit
 
         override fun <F : Any> facet(type: Class<F>): F? =
             if (type == CoveredSnapshots::class.java) type.cast(CoveredSnapshots { covered += it }) else null
@@ -584,7 +590,10 @@ class HostStoresTest {
         type: String,
         override val location: Any = Any(),
         override val holdsLogs: Boolean = true,
+        override val durable: Boolean = true,
     ) : Store(StoreConfig(name, type)) {
+        override suspend fun probe() = Unit
+
         override fun openCheckpoints(): Opened<CheckpointStore> = error("unused")
 
         override fun openLeases(): Opened<LeaseStore> = error("unused")

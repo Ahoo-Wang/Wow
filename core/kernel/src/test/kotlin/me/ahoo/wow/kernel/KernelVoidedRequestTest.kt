@@ -26,6 +26,9 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.ObservedOutcome
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 
@@ -105,20 +108,28 @@ class KernelVoidedRequestTest {
 
     @Test
     fun `a conflict whose request was voided is answered COMMAND_REQUEST_VOIDED, not decided again`() = runTest {
-        // Another writer commits the version, and the request is voided, before this append lands.
+        val cart = cartModel.type.ref("tenant", "cart-1")
+        // Another writer commits the version, and the request is voided, before this append lands, on a backend that
+        // compares the version first: the append answers the conflict, and the request key holds the void. A pure
+        // decide with recent requests looks nothing up before it decides again: only the conflict's lookup tells.
+        var appends = 0
         val racing = object : EventLog by memory {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-                memory.append(stream.copyWith(commandId = "other", requestId = "other"))
+                if (stream.requestId != "voided") return memory.append(stream, transport)
+                appends++
+                memory.append(stream.copyWith(commandId = "other-$appends", requestId = "other-$appends"))
                 memory.voidRequest(stream.ref, stream.requestId)
-                return memory.append(stream, transport)
+                return AppendOutcome.Conflict.of(stream.version)
             }
         }
-        val kernel = Kernel(racing, reservations = reservations)
+        val kernel = Kernel(racing, options = KernelOptions(recentRequests = 256))
+        kernel.execute(cartModel, Command("create", "create", cart, CreateCart("alice")))
 
-        kernel.execute(model, register("r-1")).code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        kernel.execute(cartModel, Command("add", "voided", cart, AddItem("a", 1)))
+            .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
 
-        decided.assert().isEqualTo(1)
-        memory.findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+        appends.assert().isEqualTo(1)
+        memory.findByRequestId(cart, "voided").assert().isEqualTo(RequestLookup.Voided)
     }
 
     @Test
@@ -143,6 +154,48 @@ class KernelVoidedRequestTest {
             outcomes[1].assert().isEqualTo(BatchOutcome.Again)
             memory.read(cart).toList().size.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `a pure decide on a voided request that refuses, changes nothing or fails to append is answered voided`() =
+        runTest {
+            val cart = cartModel.type.ref("tenant", "cart-2")
+            val kernel = Kernel(memory, options = KernelOptions(recentRequests = 256))
+            kernel.execute(cartModel, Command("create", "create", cart, CreateCart("alice")))
+            // Nothing to clear: unchanged, which never meets the request key, so the request is looked up.
+            memory.voidRequest(cart, "unchanged")
+            kernel.execute(cartModel, Command("clear", "unchanged", cart, ClearCart("again")))
+                .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            listOf("a", "b").forEach { kernel.execute(cartModel, Command("add-$it", "add-$it", cart, AddItem(it, 1))) }
+            // A full cart refuses a third product, writing nothing.
+            memory.voidRequest(cart, "refused")
+            kernel.execute(cartModel, Command("add-c", "refused", cart, AddItem("c", 1)))
+                .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+
+            // An append that throws, having written nothing, is answered as the request's lookup answers it.
+            val throwing = object : EventLog by memory {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                    memory.voidRequest(stream.ref, stream.requestId)
+                    throw IllegalStateException("The store was not reached.")
+                }
+            }
+            Kernel(throwing, options = KernelOptions(recentRequests = 256))
+                .execute(cartModel, Command("add-d", "failed", cart, AddItem("a", 1)))
+                .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        }
+
+    @Test
+    fun `an append that meets a void is observed as one the store refused`() = runTest {
+        val observed = mutableListOf<ObservedOutcome>()
+        val observer = object : Observer {
+            override fun appending(stream: EventStreamRecord): Observation = object : Observation {
+                override fun outcome(outcome: ObservedOutcome) {
+                    observed += outcome
+                }
+            }
+        }
+        Kernel(VoidingLog(memory), reservations = reservations, observer = observer).execute(model, register("r-1"))
+        observed.assert().containsExactly(ObservedOutcome.REJECTED)
+    }
 
     private companion object {
         const val NAMES = "names"

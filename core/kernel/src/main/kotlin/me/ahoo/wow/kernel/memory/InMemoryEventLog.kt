@@ -143,8 +143,8 @@ class InMemoryEventLog(
                 if ((stream.accessVersion ?: 0) > asOf) continue
                 val restamped = stream.copyWith(access = access, accessVersion = asOf)
                 aggregate[version - 1] = restamped
-                val request = RequestKey(ref.type, ref.tenantId, stream.requestId)
-                if (requests[request] === stream) requests[request] = restamped
+                // The stream holds its request's key: no void or other stream can.
+                requests[RequestKey(ref.type, ref.tenantId, stream.requestId)] = restamped
                 val entry = checkNotNull(aggregateEntries[ref])[version - 1]
                 val moved = entry.copyWith(stream = restamped)
                 checkNotNull(aggregateEntries[ref])[version - 1] = moved
@@ -218,8 +218,10 @@ class InMemoryEventLog(
         lock.withLock { requests[RequestKey(type, tenantId, requestId)] }
 
     /** The void is an entry of the request index alone ([requests]), put where no stream holds the key. */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = lock.withLock {
-        requests.getOrPut(RequestKey(ref.type, ref.tenantId, requestId)) { RequestLookup.Voided }
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+        context?.let { require(ref.type.context == it) { "$ref is not in context $it." } }
+        val key = RequestKey(ref.type, ref.tenantId, requestId)
+        return lock.withLock { requests.getOrPut(key) { RequestLookup.Voided } }
     }
 
     /** A request key: unique within an aggregate type and tenant. */
@@ -244,6 +246,15 @@ class InMemoryEventLog(
     override suspend fun lineage(partition: Int): PartitionLineage {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         return lineages[partition]
+    }
+
+    /** Exact heads: every append lands in sequence order on the partition's one list. */
+    override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
+        heads(cursors.keys).filter { (partition, head) -> head != null && head > cursors.getValue(partition) }.keys
+
+    /** Nothing to finalize: no sequence is given out ahead of its append. */
+    override suspend fun handedOff(partition: Int) {
+        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
     }
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {

@@ -44,26 +44,36 @@ import {
  * it (`AggregationGroupType`). Naming the protocol's types here keeps it in
  * this layer: everything above reaches for these rather than for
  * `@ahoo-wang/wow-client`.
+ *
+ * @experimental
  */
 export type AggregationGroupTypeName = AggregationGroupType;
 /**
  * An aggregation function a metric applies, as the wire spells it
  * (`AggregationFunction`).
+ *
+ * @experimental
  */
 export type AggregationFunctionName = AggregationFunction;
 /**
  * A date unit an analysis group truncates to, as the wire spells it
  * (`AggregationDateUnit`).
+ *
+ * @experimental
  */
 export type AggregationDateUnitName = AggregationDateUnit;
 /**
  * A date part an analysis group extracts, as the wire spells it
  * (`AggregationDatePart`).
+ *
+ * @experimental
  */
 export type AggregationDatePartName = AggregationDatePart;
 /**
  * A unit a date difference is measured in, as the wire spells it
  * (`DateDiffUnit`).
+ *
+ * @experimental
  */
 export type DateDiffUnitName = DateDiffUnit;
 
@@ -82,6 +92,8 @@ export const ANALYSIS_DATE_DIFF_UNITS = [
 /**
  * An operator of a derived metric's expression, as the wire spells it
  * (`AggregationExpressionOperator`).
+ *
+ * @experimental
  */
 export type AggregationExpressionOperatorName = AggregationExpressionOperator;
 
@@ -201,6 +213,8 @@ export function dateDiffUnitsOf(
  * analyst gave it a name: the column header, the legend and the reading say
  * this instead of what the field and the summary would compose. It is the
  * view's — Wow never sees it — and the alias stays the query's key.
+ *
+ * @experimental
  */
 export interface AnalysisNamed {
   label?: string;
@@ -209,6 +223,8 @@ export interface AnalysisNamed {
 /**
  * Isomorphic to Wow's `AggregationGroup`: fields are validated against the
  * definition and enums are stored as literals.
+ *
+ * @experimental
  */
 export type AnalysisGroup = AnalysisNamed &
   (
@@ -261,7 +277,11 @@ export type AnalysisGroup = AnalysisNamed &
       }
   );
 
-/** Isomorphic to Wow's `AggregationExpression`. */
+/**
+ * Isomorphic to Wow's `AggregationExpression`.
+ *
+ * @experimental
+ */
 export type AnalysisExpression =
   | { type: typeof AggregationExpressionType.FIELD; field: string }
   | { type: typeof AggregationExpressionType.CONSTANT; value: number }
@@ -287,6 +307,8 @@ export type AnalysisExpression =
 /**
  * Isomorphic to Wow's `AggregationMetric`. A metric-level `filter` is what
  * makes a metric-per-stage funnel expressible.
+ *
+ * @experimental
  */
 export type AnalysisMetric = AnalysisNamed &
   (
@@ -360,6 +382,8 @@ export type AnalysisMetric = AnalysisNamed &
  * and 2 otherwise. A currency left out is the one its operands are in —
  * GMV ÷ orders is in GMV's — and must be said where they are in none or in
  * two.
+ *
+ * @experimental
  */
 export type DerivedFormat =
   | { style: 'number'; decimals?: number }
@@ -427,13 +451,19 @@ export function isValueMetric(metric: AnalysisMetric): metric is ValueMetric {
   return (VALUE_METRIC_TYPES as readonly string[]).includes(metric.type);
 }
 
-/** Wow's having/derived trees only reference aliases and numbers. */
+/**
+ * Wow's having/derived trees only reference aliases and numbers.
+ *
+ * @experimental
+ */
 export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
 
 /**
  * A derived metric's arithmetic: references to earlier metrics, numbers and
  * the four operators. Wow's derived expressions also take windows (`TOTAL`,
  * `RUNNING`, `PREVIOUS`, `RANK`); an analysis does not configure them yet.
+ *
+ * @experimental
  */
 export type AnalysisDerivedExpression =
   | { type: typeof DerivedExpressionType.METRIC_REF; metric: string }
@@ -445,13 +475,21 @@ export type AnalysisDerivedExpression =
       right: AnalysisDerivedExpression;
     };
 
-/** Expansion of an array path; its filter is scoped to the element fields. */
+/**
+ * Expansion of an array path; its filter is scoped to the element fields.
+ *
+ * @experimental
+ */
 export interface AnalysisElement {
   path: string;
   filter?: FilterTree;
 }
 
-/** One ordering of an analysis result: an alias and its direction. */
+/**
+ * One ordering of an analysis result: an alias and its direction.
+ *
+ * @experimental
+ */
 export interface AnalysisSort {
   alias: string;
   direction: SortDirectionName;
@@ -463,6 +501,8 @@ export interface AnalysisSort {
  * lowest with `ASC`. Wow ranks every group (a dense `RANK` window, so a tie
  * keeps both) before the having, and the rank is kept beside 「只保留」:
  * both must hold. `within` is a group alias, `metric` a metric alias.
+ *
+ * @experimental
  */
 export interface AnalysisTop {
   within: string;
@@ -476,6 +516,8 @@ export interface AnalysisTop {
  * freezes nothing, so a stored pinning was a setting no renderer performed
  * and no control offered — a promise the screen never kept. When the table
  * grows frozen columns it will take the record table's word for it (D19).
+ *
+ * @experimental
  */
 export interface AnalysisColumn {
   alias: string;
@@ -485,6 +527,8 @@ export interface AnalysisColumn {
 /**
  * How an analysis result is drawn as a table: the order and widths of its
  * columns.
+ *
+ * @experimental
  */
 export interface AnalysisTableSpec {
   /**
@@ -503,10 +547,18 @@ export interface AnalysisTableSpec {
   totals?: boolean;
 }
 
-/** How an analysis shows its result: as a table or as a chart. */
+/**
+ * How an analysis shows its result: as a table or as a chart.
+ *
+ * @experimental
+ */
 export type AnalysisLayout = 'table' | 'chart';
 
-/** Table and chart are stored together, like the two record layouts. */
+/**
+ * Table and chart are stored together, like the two record layouts.
+ *
+ * @experimental
+ */
 export interface AnalysisViewConfig extends DataViewConfigBase {
   kind: 'analysis';
   elements?: AnalysisElement[];

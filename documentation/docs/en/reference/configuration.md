@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, 293 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, 295 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -46,6 +46,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 | --- | --- | --- | --- |
 | `wow.aggregates.[<context>.<aggregate>].clickhouse.history.enabled` | `Switch` | `auto` | Whether every commit of the type is kept: `auto`, the Sink's default, keeps it; `true` or `false` decide. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable. |
 | `wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl` | `Duration` |  | How long the type's history is kept; forever when not set. Experimental in 10.0 with wow-clickhouse, which is incubating: it may change without a deprecation cycle until the dataset and analytics modules are released stable. |
+| `wow.aggregates.[<context>.<aggregate>].decide-timeout` | `Duration` |  | How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended. |
 | `wow.aggregates.[<context>.<aggregate>].id-generator` | `String` |  | The id generator that gives the type's new ids, by name. |
 | `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. |
 | `wow.aggregates.[<context>.<aggregate>].query.events.store` | `String` |  | The store of `wow.stores` the type's `events` queries read; its log store when not set. |
@@ -164,6 +165,7 @@ How the node executes commands.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `wow.executor.decide-timeout` | `Duration` | `PT2M` | How long a command's decision (its decide function and after hooks, unless they do no I/O) may run before it is ended and the command answered `wow.command.decide-timeout` with nothing appended; `0` for none. An aggregate type's own `wow.aggregates.[<context>.<aggregate>].decide-timeout` comes before it. |
 | `wow.executor.lane-capacity` | `Integer` | `1024` | The commands one aggregate may have waiting in the executor. |
 | `wow.executor.max-batch` | `Integer` | `32` | The most of one aggregate's queued commands the executor decides in turn and commits with one append; 1 runs each alone. It never waits to fill a batch. |
 | `wow.executor.max-in-flight` | `Integer` | `4096` | The commands the node may have in flight, all contexts together: beyond it a command is refused as `wow.command.busy` (429, with `Retry-After`) instead of queued. |
@@ -732,7 +734,7 @@ When a partition pauses on a systemic failure, such as a database that is down, 
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.subscription.systemic.failing-aggregates` | `Integer` | `3` | How many different aggregates failing within `window` pause the partition; 0 turns that off. |
+| `wow.subscription.systemic.failing-aggregates` | `Integer` | `3` | How many different aggregates failing within `window` pause the partition, a handler's timeout not counted; 0 turns that off. |
 | `wow.subscription.systemic.initial-backoff` | `Duration` | `PT1S` | The wait before the first probe of a paused partition; it doubles at each next one. |
 | `wow.subscription.systemic.max-backoff` | `Duration` | `PT30S` | The longest wait between two probes of a paused partition. |
 | `wow.subscription.systemic.max-inferred-pause` | `Duration` | `PT1M` | How long a paused partition waits with no handling succeeding and no failure classified systemic: the next failure past it ends the pause, and each failure is then charged to its aggregate, which parks once its budget is spent, until a handling succeeds. An outage whose probes keep failing systemic stays paused. |

@@ -257,6 +257,7 @@ class OpenApiRouteTest {
         state.status.assert().isEqualTo(200)
         document.validate("wow.Snapshot", state.body!!)
         document.validate("wow.StateTrace", node.http.get("/shop/cart/c-1/state/trace").body!!)
+        document.validate("wow.StateTrace", node.http.get("/shop/cart/c-1/state/trace?from=2").body!!)
         node.save("c-1")
         val rows = node.query("""{"kind":"list","filter":{"op":"match-all"}}""").body!!
         rows.size().assert().isEqualTo(1)

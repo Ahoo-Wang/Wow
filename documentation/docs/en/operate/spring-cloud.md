@@ -112,16 +112,16 @@ import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.spring.cloud.LoadBalancedEndpoints
 import java.net.URI
 
-val client = WowClient.builder()
-    .endpoints(LoadBalancedEndpoints.of(loadBalancers, mapOf("eshop-catalog" to URI.create("lb://eshop-catalog-service"))))
-    .service("storefront-app")
-    .build()
+val client = WowClient.service(
+    "storefront-app",
+    LoadBalancedEndpoints.of(loadBalancers, mapOf("eshop-catalog" to URI.create("lb://eshop-catalog-service"))),
+)
 ```
 
 `loadBalancers` is the application's `ReactiveLoadBalancer.Factory<ServiceInstance>` bean. The load balancer chooses an instance for every attempt, so a retry may reach another one:
 
 - In service mode the client calls the internal address the chosen instance's metadata names.
-- In user mode (`user(credential)`) it calls the instance's own URI, its public port.
+- In user mode (`WowClient.user(credential, endpoints)`) it calls the instance's own URI, its public port.
 
 Only the platform's own services call in service mode: [Call Wow from Other Services](../guide/calling-from-other-services) says which caller goes where.
 

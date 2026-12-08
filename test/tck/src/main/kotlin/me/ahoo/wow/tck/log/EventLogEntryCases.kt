@@ -306,6 +306,9 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
             PartitionLineage.ROOT.epoch.assert().isZero()
             assertThrows<IllegalArgumentException> { log.lineage(4) }
             assertThrows<IllegalArgumentException> { log.lineage(-1) }
+            log.handedOff(0)
+            assertThrows<IllegalArgumentException> { log.handedOff(4) }
+            assertThrows<IllegalArgumentException> { log.handedOff(-1) }
         }
 
     @Test

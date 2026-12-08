@@ -36,10 +36,15 @@ class ClientSettingsTest {
     @Test
     fun `a client should close the JDK client it built, and leave one it was given open`() {
         val given = HttpCommandCaller.client()
-        WowClient.builder().service("basket-service").httpClient(given).contracts(emptyList()).build().close()
+        WowClient.openService(
+            "basket-service",
+            EndpointResolver.NONE,
+            WowClientOptions(httpClient = given),
+            contracts = emptyList(),
+        ).close()
         given.isTerminated.assert().isFalse()
         given.close()
-        WowClient.builder().service("basket-service").contracts(emptyList()).build().close()
+        WowClient.openService("basket-service", EndpointResolver.NONE, contracts = emptyList()).close()
     }
 
     @Test
@@ -110,7 +115,7 @@ class ClientSettingsTest {
 
     @Test
     fun `a service names itself, a user's credential is the request's headers forwarded`(): Unit = runBlocking {
-        assertThrownBy<IllegalArgumentException> { WowClient.builder().service(" ") }
+        assertThrownBy<IllegalArgumentException> { WowClient.service(" ", EndpointResolver.NONE) }
         UserCredential.NONE.headers(Caller.ANONYMOUS).assert().isEmpty()
         UserCredential.FORWARDED.headers(Caller.ANONYMOUS).assert().isEmpty()
         val forwarded = ForwardedHeaders(mapOf("Authorization" to "Bearer u"))
@@ -179,9 +184,13 @@ class ClientSettingsTest {
                 mapOf("mail" to Duration.ZERO),
             )
         }
-        assertThrownBy<IllegalArgumentException> { WowClient.builder().timeout("mail", Duration.ZERO) }
-        WowClient.builder().timeout("mail", 5.seconds).service("basket-service").contracts(emptyList()).build()
-            .use { it.assert().isNotNull() }
+        assertThrownBy<IllegalArgumentException> { WowClientOptions(timeouts = mapOf("mail" to Duration.ZERO)) }
+        WowClient.openService(
+            "basket-service",
+            EndpointResolver.NONE,
+            WowClientOptions(timeouts = mapOf("mail" to 5.seconds)),
+            contracts = emptyList(),
+        ).use { it.assert().isNotNull() }
         HttpCommandCaller(EndpointResolver.NONE, "basket-service", HttpCommandCaller.client(), 10.seconds)
             .reaches("mail").assert().isFalse()
         HttpCommandCaller(
@@ -226,11 +235,52 @@ class ClientSettingsTest {
     }
 
     @Test
-    fun `a builder should check its bounds`() {
-        assertThrownBy<IllegalArgumentException> { WowClient.builder().timeout(Duration.ZERO) }
-        assertThrownBy<IllegalArgumentException> { WowClient.builder().connectTimeout(Duration.ZERO) }
-        WowClient.builder().timeout(1.seconds).connectTimeout(1.seconds).httpClient(HttpCommandCaller.client())
-            .classLoader(javaClass.classLoader).user(UserCredential.NONE).build().commands.assert().isNotNull()
+    fun `options should check their bounds, copy their collections, and compare by value`() {
+        assertThrownBy<IllegalArgumentException> { WowClientOptions(timeout = Duration.ZERO) }
+        assertThrownBy<IllegalArgumentException> { WowClientOptions(connectTimeout = Duration.ZERO) }
+        assertThrownBy<IllegalArgumentException> { WowClientOptions(timeouts = mapOf("mail" to (-1).seconds)) }
+
+        val mutableTimeouts = mutableMapOf("mail" to 5.seconds)
+        val mutablePeers = mutableSetOf("mail")
+        val http = HttpCommandCaller.client()
+        try {
+            val options = WowClientOptions(
+                connectTimeout = 1.seconds,
+                timeout = 10.seconds,
+                timeouts = mutableTimeouts,
+                retry = RetryPolicy.NONE,
+                httpClient = http,
+                classLoader = javaClass.classLoader,
+                manifestPeers = mutablePeers,
+            )
+            mutableTimeouts["mail"] = 99.seconds
+            mutablePeers += "other"
+            options.timeouts.assert().isEqualTo(mapOf("mail" to 5.seconds))
+            options.manifestPeers.assert().isEqualTo(setOf("mail"))
+
+            val same = WowClientOptions.DEFAULT
+                .withConnectTimeout(java.time.Duration.ofSeconds(1))
+                .withTimeout(java.time.Duration.ofSeconds(10))
+                .withTimeout("mail", java.time.Duration.ofSeconds(5))
+                .withRetry(RetryPolicy.NONE)
+                .withHttpClient(http)
+                .withClassLoader(javaClass.classLoader)
+                .withManifestPeers(setOf("mail"))
+            same.assert().isEqualTo(options)
+            (same == same).assert().isTrue()
+            same.hashCode().assert().isEqualTo(options.hashCode())
+            (same == WowClientOptions.DEFAULT).assert().isFalse()
+            (same == same.withHttpClient(null)).assert().isFalse()
+            (same == same.withClassLoader(null)).assert().isFalse()
+            (same.equals("not options")).assert().isFalse()
+            same.toString().assert().startsWith("WowClientOptions(connectTimeout=1s, timeout=10s")
+
+            WowClient.user(UserCredential.NONE, EndpointResolver.NONE, options).use {
+                it.commands.assert().isNotNull()
+            }
+        } finally {
+            http.close()
+        }
     }
 
     @Test

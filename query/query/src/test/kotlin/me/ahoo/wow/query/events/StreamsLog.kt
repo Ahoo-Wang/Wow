@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.RequestLookup
 
 /** The streams [add] gives, read by [read]: what the events model reads of a log; it writes and tails nothing. */
@@ -61,6 +62,12 @@ class StreamsLog : EventLog {
     override suspend fun head(partition: Int): Long? = unused()
 
     override suspend fun frontier(partition: Int): Long = unused()
+
+    override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = unused()
+
+    override suspend fun lineage(partition: Int): PartitionLineage = unused()
+
+    override suspend fun handedOff(partition: Int) = unused()
 
     private fun unused(): Nothing = throw UnsupportedOperationException("The events model only reads streams.")
 }

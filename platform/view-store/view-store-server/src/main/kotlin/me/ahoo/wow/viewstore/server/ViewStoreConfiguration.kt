@@ -78,7 +78,6 @@ class ViewStoreConfiguration {
 
     /** The system writer, a declared platform role: the edge refuses a caller of another tenant that holds it. */
     @Bean
-    @OptIn(ExperimentalWowApi::class)
     fun viewStorePlatformRoles(): PlatformRoles = ViewStoreRoles.PLATFORM
 
     @Bean

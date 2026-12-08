@@ -11,9 +11,11 @@
  * limitations under the License.
  */
 
-// The capability descriptor `GET {aggregate}/{snapshot|event}/schema`
-// answers with: `me.ahoo.wow.query.descriptor.QueryModelDescriptor`,
-// mirrored from `query/query/src/main/kotlin/me/ahoo/wow/query/descriptor/`;
+// The capability descriptor `GET` on a query route answers with
+// (`/{context}/{aggregate}/{snapshot|events}/query`,
+// `/wow/dataset/{context}/{dataset}/query`):
+// `me.ahoo.wow.query.descriptor.QueryModelDescriptor`, mirrored from
+// `query/query/src/main/kotlin/me/ahoo/wow/query/descriptor/`;
 // a field's descriptors are in `fieldDescriptor.ts`, and the semantics of
 // `query/schema/QuerySemanticType.kt` in `semanticTypes.ts`.
 //
@@ -54,11 +56,11 @@ export type DescriptorResult =
  * {@link QueryModel}.
  */
 export const QueryModels = Object.freeze({
-  /** The snapshot query model: `{aggregate}/snapshot/*`. */
+  /** The snapshot query model: `/{context}/{aggregate}/snapshot/query`. */
   SNAPSHOT: 'snapshot',
-  /** The event stream query model: `{aggregate}/event/*`. */
+  /** The event stream query model: `/{context}/{aggregate}/events/query`. */
   EVENT_STREAM: 'events',
-  /** A declared dataset, such as a ClickHouse wide table: `dataset/{context}/{dataset}/*`. */
+  /** A declared dataset, such as a ClickHouse wide table: `/wow/dataset/{context}/{dataset}/query`. */
   DATASET: 'dataset',
 } as const);
 
@@ -166,6 +168,19 @@ export interface SearchDescriptor {
   fields: string[];
 }
 
+/**
+ * How a `list` streamed as server-sent events behaves. When `resumable`,
+ * the storage pages by keyset: a list whose sort orders a cursor (every sort
+ * field's `sort.cursor`) streams with each record's position as its event
+ * `id`, resumable with `Last-Event-ID`; any other list, and every list when
+ * not `resumable`, streams without positions, and its `end` event says
+ * `"resumable": false`.
+ */
+export interface StreamDescriptor {
+  /** Whether the storage supports keyset-resumable SSE streams. */
+  resumable: boolean;
+}
+
 /** What holds for the model's records as a whole. */
 export interface RecordDescriptor {
   /** The logical path of the field that identifies a record. */
@@ -182,6 +197,8 @@ export interface RecordDescriptor {
   rootOperators: (FilterOperator | (string & {}))[];
   /** Model-wide full-text search; absent when the model offers none. */
   search?: SearchDescriptor;
+  /** How a `list` streamed as server-sent events behaves. */
+  stream?: StreamDescriptor;
 }
 
 /** The fixed limits of an aggregation query. */
@@ -321,45 +338,10 @@ export interface ConstraintDescriptor {
 }
 
 /**
- * One variant of an element: the value of its discriminator and the fields
- * that variant has. For an event stream, one event type and its payload
- * fields.
- */
-export interface VariantDescriptor {
-  /** The discriminator's value, such as the event's `bodyType`. */
-  value: string;
-  /**
-   * The variant's fields, by paths relative to the element, such as
-   * `body.added.productId` inside `body`. Each field states the variant's
-   * own types; its operators, sorts and aggregation are those of the shared
-   * logical path, which admission checks. A field's `scope` is relative to
-   * the element too, and absent for a field directly in it.
-   */
-  fields: FieldDescriptor[];
-  /** What the variant means, when the model describes it. */
-  description?: string;
-}
-
-/**
- * An element of every record whose fields differ by variant: an event
- * stream record's `body` holds events whose payload fields depend on
- * `bodyType`. A condition on one variant's field goes inside an
- * `ELEMENT_MATCH` on `element`, together with a condition on the
- * `discriminator`, so both hold for the same element.
- */
-export interface VariantsDescriptor {
-  /** The element's logical path, such as `body`. */
-  element: string;
-  /** The element-relative field that names each element's variant, such as `bodyType`. */
-  discriminator: string;
-  /** Each variant, sorted by `value`. */
-  values: VariantDescriptor[];
-}
-
-/**
- * How a query model can be queried over HTTP: the answer
- * `GET {aggregate}/snapshot/schema` and `GET {aggregate}/event/schema` give.
- * Read it with `QueryDescriptorClient`.
+ * How a query model can be queried over HTTP: the answer `GET` on a query
+ * route (`/{context}/{aggregate}/{snapshot|events}/query`,
+ * `/wow/dataset/{context}/{dataset}/query`) gives. Read it with
+ * `QueryModelClient.describe`.
  *
  * The contract: every operator, sort, paging mode, group and function it
  * lists is admitted when used on its own, and anything it does not list is
@@ -390,10 +372,4 @@ export interface QueryModelDescriptor {
   dynamic: DynamicFieldDescriptor[];
   /** The rules about combinations. */
   constraints: ConstraintDescriptor[];
-  /**
-   * The variants of an element whose fields differ by a discriminator, such
-   * as an event stream's event types; absent when the model has none, as a
-   * snapshot model never does.
-   */
-  variants?: VariantsDescriptor;
 }

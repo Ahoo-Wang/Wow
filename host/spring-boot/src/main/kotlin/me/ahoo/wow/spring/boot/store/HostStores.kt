@@ -74,6 +74,8 @@ internal class MemoryStore(
 
     override val durable: Boolean get() = false
 
+    override suspend fun probe() = Unit
+
     private val memoryQueries = MemoryQueries(this, queries, scansEvents).takeIf { queries != null || scansEvents }
 
     /** Its queries ([MemoryQueries]): its snapshots when they are queried ([queries]), its logs when it scans them. */

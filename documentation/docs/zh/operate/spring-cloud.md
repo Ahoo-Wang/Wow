@@ -112,16 +112,16 @@ import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.spring.cloud.LoadBalancedEndpoints
 import java.net.URI
 
-val client = WowClient.builder()
-    .endpoints(LoadBalancedEndpoints.of(loadBalancers, mapOf("eshop-catalog" to URI.create("lb://eshop-catalog-service"))))
-    .service("storefront-app")
-    .build()
+val client = WowClient.service(
+    "storefront-app",
+    LoadBalancedEndpoints.of(loadBalancers, mapOf("eshop-catalog" to URI.create("lb://eshop-catalog-service"))),
+)
 ```
 
 `loadBalancers` 是应用的 `ReactiveLoadBalancer.Factory<ServiceInstance>` bean。负载均衡器为每次尝试选一个实例，所以重试可能到达另一个实例：
 
 - service 模式下，客户端调用所选实例元数据写的内部地址。
-- user 模式下（`user(credential)`），它调用实例自己的 URI，即公开端口。
+- user 模式下（`WowClient.user(credential, endpoints)`），它调用实例自己的 URI，即公开端口。
 
 只有平台自己的服务以 service 模式调用：哪种调用方走哪里，见[从其他服务调用 Wow](../guide/calling-from-other-services)。
 

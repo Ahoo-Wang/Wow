@@ -179,7 +179,7 @@ A command refused at admission rejects the call before any result streams, with 
 
 A call that did not succeed rejects, mapped by the result's status as Kotlin's `CommandClient` maps it:
 
-- A rejected command, by its aggregate (the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids), rejects with a `CommandRejectedError`: its `code`, its `result` (whose `ref.id` is `null` when no aggregate id was decided yet), and the `problem` when the service answered one. Sending it again with the same request id is rejected again.
+- A rejected command, by its aggregate (the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids), rejects with a `CommandRejectedError`: its `code`, its `error` (`ErrorInfo`), its `violations`, its `result` (whose `ref.id` is `null` when no aggregate id was decided yet), and the `problem` when the service answered one. Sending it again with the same request id is rejected again.
 - Anything else rejects with a `WowProblemError`: a request refused before admission (a body that does not parse, a caller the edge refuses), a technical failure (a busy or closing node, a store that is down, a wait that ran out), a failed result. It holds the RFC 9457 problem, its `status`, its Wow `code`, its `violations`, the `result` when the service sent one, and `retry`.
 
 Compare the code with the generated contract's `<Context>Contract.<Aggregate>.Errors` for the domain's rejections and with `FrameworkErrorCodes` for the framework's:
@@ -203,10 +203,10 @@ try {
   if (error instanceof CommandRejectedError) {
     switch (error.code) {
       case EshopOrderingContract.Order.Errors.WRONG_AMOUNT:
-        console.warn(error.result.error?.message);
+        console.warn(error.error.message);
         break;
       case FrameworkErrorCodes.COMMAND_INVALID:
-        for (const violation of error.result.error?.violations ?? [])
+        for (const violation of error.violations)
           console.warn(violation.path, violation.message);
         break;
       default:
@@ -220,7 +220,7 @@ try {
 
 A command's whole answer is bounded: by the wait its plan states and 5 seconds more, as the Kotlin client's is. One with no plan, neither `wait` nor `timeout`, states no wait and waits the service's default (`wow.wait.default-timeout`), which the client does not know, so it is bounded by the client options' `defaultWaitMs` and the same 5 seconds: a minute when absent, the longest default a service takes unless its `wow.wait.max-timeout` is raised. A deployment whose services wait longer by default sets `defaultWaitMs` in the options it builds its clients with (`new OrderCommandClient({ fetcher, defaultWaitMs: 120_000 })`), or states each command's wait. The service answers `wow.wait.timeout` at the wait's end, so a node that has not answered by then never will: the request is aborted, its connection closed, and the call rejects with `wow.command.unknown`. So does a `wait` or `send` whose answer is lost, or cannot be read, after it began. An abort of the request's own `signal` rejects with the abort's reason, which `requestIdOf` reads too.
 
-A `WowProblemError`'s `retry` says what a retry may do, as the error catalog declares it for its code: `none`, a retry fails alike; `same-request`, send it again with the same request id; `new-request`, send it again as it is. A `retry` value this client does not know, a newer service's, reads as absent: the catalog's for the code, as the Kotlin client reads it. `retryAfterMs` says how long to wait first (`Retry-After`, delay seconds or an HTTP date; anything else reads as absent, so the catalog's wait applies). Every command carries a request id (`Wow-Request-Id`): the one in the options, or one the client generates, a UUIDv7 (`newRequestId`, ordered by the millisecond it was made in, as the Kotlin client's are), which either error's `requestId` hands back. A retry with the same id is answered as the first commit's duplicate, never applied twice, so retry `wow.command.unknown` and `wow.wait.timeout` with it. Pass `requestId` from the start when the retry may come from elsewhere, a page reload say:
+A `WowProblemError`'s `retry` says what a retry may do, as the error catalog declares it for its code: `none`, a retry fails alike; `same-request`, send it again with the same request id; `new-request`, send it again as it is. A `retry` value this client does not know, a newer service's, reads as absent: the catalog's for the code, as the Kotlin client reads it. `retryAfterMs` says how long to wait first (`Retry-After`, delay seconds or an HTTP date; anything else reads as absent, so the catalog's wait applies). Every command carries a request id (`Wow-Request-Id`): the one in the options, or one the client generates, a UUIDv7 (`newRequestId`, ordered by the millisecond it was made in, as the Kotlin client's are), which either error's `requestId` hands back. A retry with the same id is answered as the first commit's duplicate, never applied twice, so retry `wow.command.unknown` and `wow.wait.timeout` with it. A request id identifies the request: send a changed command under a new id, since the service recognises a reused id by its command type alone and does not compare the body (a same-type retry under the same id answers with the first outcome whatever its body). Pass `requestId` from the start when the retry may come from elsewhere, a page reload say:
 
 <!-- typecheck-context
 import { OrderCommandClient } from './generated/ordering/index.js';

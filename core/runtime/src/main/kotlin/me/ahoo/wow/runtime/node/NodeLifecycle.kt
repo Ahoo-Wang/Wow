@@ -34,11 +34,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -159,6 +161,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 NodeTopics.prepare(node, it, topicRequirements)
                 NodeTopics.checkPublished(topicRequirements, it)
             }
+            watchDecisions()
             val running = runningIntakes()
             requireAdopted(running)
             contexts.values.forEach { context ->
@@ -354,6 +357,32 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
     }
 
+    /**
+     * Starts the node's watch over its executors' decisions in [watching] (#8484): every tenth of the shortest bound
+     * ([ExecutorOptions.shortestDecideTimeout][me.ahoo.wow.runtime.ExecutorOptions.shortestDecideTimeout]) it ends each
+     * decision that has run its own, one loop for the node, no timer set per command. None when nothing is bounded.
+     */
+    private fun watchDecisions() {
+        val shortest = options.executor.shortestDecideTimeout
+        if (!shortest.isFinite()) {
+            return
+        }
+        val period = AttemptWatch.periodOf(shortest)
+        val executors = contexts.values.map { it.executor }
+        watching.launchLoop("decisions' watch") {
+            delay(period)
+            val now = System.nanoTime()
+            executors.forEach { it.sweep(now) }
+        }
+    }
+
+    /**
+     * Runs the node's watch over its executors' decisions: until the executors are closed, so a decision that runs past
+     * its bound while a stop drains is ended and answered as such.
+     */
+    private val watching =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "decisions"))
+
     /** Runs the node's background work; cancelled when the node stops. */
     private val background =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "background"))
@@ -513,6 +542,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 { stopInTurn(*contexts.values.map { suspend { it.coordinator.close() } }.toTypedArray()) },
                 { stopEach(contexts.values.map { suspend { it.executor.close(options.cluster.drainTimeout) } }) },
             )
+            watching.coroutineContext[Job]?.cancelAndJoin()
         }
         steps.run(ServiceNode.Step.LOGS_CLOSED) {
             stopInTurn(

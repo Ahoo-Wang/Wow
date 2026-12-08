@@ -29,6 +29,7 @@ import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
@@ -110,6 +111,27 @@ class DerivedCommandsTest {
             // Handling the commit again derives the same request: it finds the cart it created and draws no id.
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
             drawn.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a derived creation whose request was voided is rejected to the saga with COMMAND_REQUEST_VOIDED`(): Unit =
+        runBlocking {
+            var drawn = 0
+            val ids = IdGenerators(aggregates = AggregateIdGenerator { "cart-n${++drawn}" })
+            val creating =
+                DerivedCommands(
+                    listOf(cart),
+                    coordinator,
+                    admission = admissionOf(CreationIds(ids, CommittedRequests.of(log)))
+                )
+            log.voidRequest(CART.ref(TENANT, "cart-voided"), "c-voided")
+            val add = Command("c-voided", "c-voided", CART.unassigned(TENANT), AddItems(listOf("apple")))
+
+            val outcome = creating.execute(listOf(add), TENANT, null)
+
+            outcome.rejected.single().rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            outcome.committed.assert().isEmpty()
+            drawn.assert().isEqualTo(0)
         }
 
     @Test
@@ -317,8 +339,11 @@ class DerivedCommandsTest {
             val failure = runCatching { quoting.execute(listOf(command), TENANT, null) }.exceptionOrNull()
 
             failure.assert().isInstanceOf(WowProblemException::class.java)
-            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            failure.message.assert().contains("q-1", "CancelledDecisionException")
+            // A decision that did not finish in time (#8484): nothing committed, the same request may be sent again.
+            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
+            failure.message.assert().contains("q-1", "cancelled by a timeout of its own")
+            // A saga's command to another aggregate stays counted toward a pause: no wrapping marks it the saga's own.
+            failure.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
         }
 
     class Charge
