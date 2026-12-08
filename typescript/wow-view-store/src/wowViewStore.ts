@@ -141,6 +141,8 @@ function readListCursor(cursor: string | null | undefined): ListAt {
 
 /** How many system views' revisions the store remembers the version of. */
 const REMEMBERED_SYSTEM_REVISIONS = 1024;
+/** How many view locations the store remembers at once. */
+const REMEMBERED_PLACES = 1024;
 
 /**
  * The view engine's `ViewStore` over the **V10** view store service
@@ -181,7 +183,7 @@ export class WowViewStore implements ViewStore {
   private readonly preferences: Preferences;
   private readonly routes: ViewStoreRoutes;
   /** Where each view was last seen, by id. */
-  private readonly places = new Map<string, Place>();
+  private readonly places = new Remembered<Place>(REMEMBERED_PLACES);
   /**
    * The version of each stored system view at each revision the store has
    * seen it at (a hash of its content, while a write expects the version),

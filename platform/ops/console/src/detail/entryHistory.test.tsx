@@ -267,4 +267,56 @@ describe("an entry's timeline", () => {
     const section = timeline(() => Promise.reject("gone"));
     expect(await within(section).findByRole("alert")).toHaveTextContent("gone");
   });
+
+  it("passes an AbortSignal and aborts in-flight history reads on id switch and unmount (#8365)", async () => {
+    const signals: AbortSignal[] = [];
+    const source = vi.fn(
+      (_id: string, signal?: AbortSignal) =>
+        new Promise<EventStream[]>(() => {
+          if (signal) signals.push(signal);
+        }),
+    );
+    const { rerender, unmount } = render(
+      <I18nProvider initial="en">
+        <ParkedHistory id="ops-1" source={source} />
+      </I18nProvider>,
+    );
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(false);
+
+    rerender(
+      <I18nProvider initial="en">
+        <ParkedHistory id="ops-2" source={source} />
+      </I18nProvider>,
+    );
+    expect(signals).toHaveLength(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+
+    unmount();
+    expect(signals[1].aborted).toBe(true);
+  });
+
+  it("forwards AbortSignal from historySource to fetch (#8365)", async () => {
+    const seen: AbortSignal[] = [];
+    const fetcher = new Fetcher({ baseURL: "http://ops.test" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.signal) seen.push(init.signal);
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    try {
+      const controller = new AbortController();
+      await historySource(fetcher)("ops-id", controller.signal);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].aborted).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

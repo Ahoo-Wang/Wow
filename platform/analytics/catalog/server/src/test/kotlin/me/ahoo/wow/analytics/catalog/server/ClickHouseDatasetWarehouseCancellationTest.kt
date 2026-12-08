@@ -22,9 +22,11 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayInputStream
 import java.util.concurrent.CompletableFuture
 
 class ClickHouseDatasetWarehouseCancellationTest {
@@ -66,4 +68,30 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
             }.message.assert().contains("permission denied")
         }
+
+    @Test
+    fun `describe returns null on empty or truncated header and parses two-line header`(): Unit = runBlocking {
+        fun responseOf(body: String): CompletableFuture<QueryResponse> {
+            val response = mockk<QueryResponse>(relaxed = true)
+            every { response.inputStream } returns ByteArrayInputStream(body.toByteArray())
+            return CompletableFuture.completedFuture(response)
+        }
+
+        val client = mockk<Client>()
+        val warehouse = ClickHouseDatasetWarehouse(client)
+
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns responseOf("")
+        warehouse.describe("SELECT 1").assert().isNull()
+
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+            responseOf("""["id"]""" + "\n")
+        warehouse.describe("SELECT 1").assert().isNull()
+
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+            responseOf("""["id","amount"]""" + "\n" + """["String","Decimal(18, 2)"]""" + "\n")
+        warehouse.describe("SELECT 1").assert().containsExactly(
+            SourceColumn("id", "String"),
+            SourceColumn("amount", "Decimal(18, 2)"),
+        )
+    }
 }

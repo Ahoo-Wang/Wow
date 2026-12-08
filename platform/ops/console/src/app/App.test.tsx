@@ -273,7 +273,10 @@ describe("the console", () => {
     });
     const timeline = await screen.findByTestId("parked-history");
     expect(await within(timeline).findByText("Parked")).toBeVisible();
-    expect(history).toHaveBeenCalledWith(ENTRIES[0].aggregateId);
+    expect(history).toHaveBeenCalledWith(
+      ENTRIES[0].aggregateId,
+      expect.any(AbortSignal),
+    );
     expect(screen.getByTestId("parked-failure")).toHaveTextContent(
       "java.net.ConnectException",
     );

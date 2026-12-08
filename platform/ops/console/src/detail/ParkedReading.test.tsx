@@ -163,6 +163,23 @@ describe("a parked entry's reading", () => {
     );
   });
 
+  it("ignores a rejected clipboard write without unhandled rejection (#8365)", async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error("clipboard denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    read(PARKED);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Copy the cause" }),
+    );
+    expect(writeText).toHaveBeenCalledTimes(1);
+    // Flush microtasks to verify the rejection was caught.
+    await Promise.resolve();
+  });
+
   it("reads a value it has no word for as it is", () => {
     expect(
       read(rowOf({ status: "PAUSED", outcome: "LATER" })),
@@ -196,7 +213,7 @@ describe("the detail's title", () => {
     );
     expect(screen.getByTestId("parked-reading")).toBeVisible();
     expect(await screen.findByText("No history recorded.")).toBeVisible();
-    expect(history).toHaveBeenCalledWith("k");
+    expect(history).toHaveBeenCalledWith("k", expect.any(AbortSignal));
   });
 });
 

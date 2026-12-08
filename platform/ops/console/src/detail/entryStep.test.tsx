@@ -430,7 +430,7 @@ describe("the parked entry's detail panel, stepping between entries", () => {
         "the cause of the second entry",
       ),
     );
-    expect(history).toHaveBeenCalledWith(SECOND);
+    expect(history).toHaveBeenCalledWith(SECOND, expect.any(AbortSignal));
     const now = screen.getByTestId("parked-history");
     expect(now).toHaveTextContent("Reading the entry's history…");
     expect(now).not.toHaveTextContent("the history of the first entry");

@@ -23,10 +23,14 @@ export function useTitle(page: string): void {
   }, [page]);
 }
 
-/** A read's state: its value once loaded, or its error. */
+/** A read's state: its value once loaded (with `refreshing` during a reload), or its error. */
 export type Loaded<T> =
   | { readonly status: "loading" }
-  | { readonly status: "loaded"; readonly value: T }
+  | {
+      readonly status: "loaded";
+      readonly value: T;
+      readonly refreshing?: boolean;
+    }
   | { readonly status: "failed"; readonly error: unknown };
 
 /**
@@ -58,10 +62,29 @@ export function useLoad<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, run]);
   const reload = useCallback(() => setRun((value) => value + 1), []);
-  // A result of another key is stale: loading again.
+  // A result of another key is stale; retrying after a failure shows loading
+  // immediately, while refreshing loaded data keeps the view mounted with
+  // `refreshing: true` so keyboard focus and controls stay in place.
   const current: Loaded<T> =
-    state.key === key ? state : { status: "loading" };
+    state.key !== key
+      ? { status: "loading" }
+      : state.run !== run
+        ? state.status === "loaded"
+          ? { status: "loaded", value: state.value, refreshing: true }
+          : { status: "loading" }
+        : state;
   return [current, reload];
+}
+
+const USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+
+function isStringNumericLiteral(
+  value: string,
+): value is Intl.StringNumericLiteral {
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value);
 }
 
 /**
@@ -70,8 +93,8 @@ export function useLoad<T>(
  * the page computed.
  */
 export function money(amount: string | number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-  }).format(amount as number);
+  if (typeof amount === "number") return USD.format(amount);
+  const trimmed = amount.trim();
+  if (isStringNumericLiteral(trimmed)) return USD.format(trimmed);
+  return USD.format(Number(trimmed));
 }

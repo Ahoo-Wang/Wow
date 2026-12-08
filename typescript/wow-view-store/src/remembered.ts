@@ -28,6 +28,10 @@ export class Remembered<T> {
     return this.entries.has(key);
   }
 
+  delete(key: string): boolean {
+    return this.entries.delete(key);
+  }
+
   set(key: string, value: T): void {
     this.entries.delete(key);
     this.entries.set(key, value);

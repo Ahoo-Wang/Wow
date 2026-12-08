@@ -66,7 +66,7 @@ export interface InstanceWrite {
 export interface ViewWritesHost {
   readonly states: ViewStateClient;
   /** Where each view was last seen, by id. */
-  readonly places: Map<string, Place>;
+  readonly places: Remembered<Place>;
   read(
     id: string,
     signal: AbortSignal | undefined,
@@ -196,7 +196,10 @@ export class ViewWrites {
     context: WriteOptions,
   ): Promise<ViewInstance | undefined> {
     const { landsAt } = write;
-    if (landsAt === null) return undefined;
+    if (landsAt === null) {
+      this.host.places.delete(id);
+      return undefined;
+    }
     this.host.places.set(id, landsAt);
     const { signal } = context;
     const read = typeof result.version === 'number' ? result.version : null;

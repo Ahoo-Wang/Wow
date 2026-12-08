@@ -146,14 +146,14 @@ export function ParkedHistory({
     read.state !== "loading" && read.for === id ? read : { state: "loading" };
 
   useEffect(() => {
-    let current = true;
-    source(id).then(
+    const controller = new AbortController();
+    source(id, controller.signal).then(
       (streams) => {
-        if (current)
+        if (!controller.signal.aborted)
           setRead({ state: "loaded", for: id, items: historyOf(streams) });
       },
       (error: unknown) => {
-        if (current)
+        if (!controller.signal.aborted)
           setRead({
             state: "failed",
             for: id,
@@ -162,7 +162,7 @@ export function ParkedHistory({
       },
     );
     return () => {
-      current = false;
+      controller.abort();
     };
   }, [id, revision, source]);
 

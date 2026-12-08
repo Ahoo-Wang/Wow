@@ -58,9 +58,13 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
             emptyMap(),
             ClickHouseFormat.JSONCompactEachRowWithNamesAndTypes,
         )
-        val names = header[0].values().map { it.asString() }
-        val types = header[1].values().map { it.asString() }
-        names.zip(types) { name, type -> SourceColumn(name, type) }
+        if (header.size < 2) {
+            null
+        } else {
+            val names = header[0].values().map { it.asString() }
+            val types = header[1].values().map { it.asString() }
+            names.zip(types) { name, type -> SourceColumn(name, type) }
+        }
     } catch (_: DatasetWarehouseException) {
         null
     }

@@ -33,6 +33,7 @@ import {
   type WowViewStoreOptions,
 } from '../src/index.js';
 import { SYSTEM_TENANT_ID } from '../src/paths.js';
+import { Remembered } from '../src/remembered.js';
 import { SHARED_SCOPE, SYSTEM_SCOPE } from '../src/wire.js';
 import { clientOptions } from '../src/wowViewStore.js';
 import { listAll } from './conformance/wowViewStoreService.js';
@@ -877,5 +878,33 @@ describe('the V10 WowViewStore, a write’s revision and retry, and its list', (
     expect(
       () => new WowViewStore({ fetcher: actingAs(ALICE), pageSize: 1 }),
     ).not.toThrow();
+  });
+
+  it('bounds remembered places and prunes a deleted view from its place cache (#8365)', async () => {
+    const cache = new Remembered<string>(2);
+    cache.set('a', 'personal');
+    cache.set('b', 'shared');
+    cache.set('c', 'system');
+    expect(cache.has('a')).toBe(false);
+    expect(cache.get('b')).toBe('shared');
+    expect(cache.delete('b')).toBe(true);
+    expect(cache.has('b')).toBe(false);
+    expect(cache.delete('b')).toBe(false);
+
+    installFake();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const store = new WowViewStore({ fetcher: actingAs(ALICE) });
+    const made = await personal(store, 'Temp');
+    await store.delete(made.id, made.revision, write());
+    const before = fetchMock.mock.calls.length;
+    // After delete, places no longer holds made.id, so a new write looks it up via GET /view-store/views/{id}.
+    await expect(
+      store.rename(made.id, 'Ghost', made.revision, write()),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(
+      fetchMock.mock.calls
+        .slice(before)
+        .some(([, init]) => (init?.method ?? 'GET') === 'GET'),
+    ).toBe(true);
   });
 });

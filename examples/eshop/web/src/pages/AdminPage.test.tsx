@@ -11,9 +11,10 @@
  * limitations under the License.
  */
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { money, useLoad } from "@/shop/useLoad";
 import {
   ALICE,
   type Answer,
@@ -213,5 +214,77 @@ describe("the catalog admin", () => {
     expect(await screen.findByRole("note")).toHaveTextContent(
       "Only an employee changes the catalog and the stock",
     );
+  });
+
+  it("guards against double submission while an action is in flight and validates price/stock inputs (#8365)", async () => {
+    let release!: () => void;
+    let publishCalls = 0;
+    const { transport } = catalog();
+    const delayed: typeof transport = (input, init) => {
+      if (String(input).includes("publish-product")) {
+        publishCalls += 1;
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(transport(input, init));
+        });
+      }
+      return transport(input, init);
+    };
+    renderShop("/admin", ERIN, delayed);
+    const publish = await screen.findByRole("button", { name: "Publish Wow mug" });
+    const row = screen.getByTestId("admin-product");
+    expect(within(row).getByLabelText("New price of mug")).toBeRequired();
+    expect(within(row).getByLabelText("New price of mug")).toHaveAttribute("min", "0");
+    expect(within(row).getByLabelText("Quantity of mug received")).toBeRequired();
+    expect(within(row).getByLabelText("Quantity of mug received")).toHaveAttribute("min", "1");
+
+    await userEvent.click(publish);
+    await userEvent.click(publish);
+    expect(publishCalls).toBe(1);
+    release();
+    expect(await screen.findByRole("status")).toHaveTextContent("Published Wow mug.");
+  });
+});
+
+describe("useLoad and money (#8365)", () => {
+  it("formats exact decimal strings and numbers with cached USD formatter", () => {
+    expect(money(12.5)).toBe("$12.50");
+    expect(money("12345678901234567890.12")).toBe("$12,345,678,901,234,567,890.12");
+    expect(money("invalid")).toBe("$NaN");
+  });
+
+  it("shows loading on retry from failure and refreshing on reload of loaded data", async () => {
+    let calls = 0;
+    let release!: (value: string) => void;
+    function Probe() {
+      const [loaded, reload] = useLoad(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("offline");
+        return new Promise<string>((resolve) => {
+          release = resolve;
+        });
+      }, "k");
+      const label =
+        loaded.status === "loaded"
+          ? `${loaded.value}${loaded.refreshing ? ":refreshing" : ""}`
+          : loaded.status;
+      return (
+        <div>
+          <span data-testid="state">{label}</span>
+          <button type="button" onClick={reload}>
+            Reload
+          </button>
+        </div>
+      );
+    }
+    render(<Probe />);
+    expect(await screen.findByTestId("state")).toHaveTextContent("failed");
+    await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(screen.getByTestId("state")).toHaveTextContent("loading");
+    release("first");
+    expect(await screen.findByTestId("state")).toHaveTextContent("first");
+    await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(screen.getByTestId("state")).toHaveTextContent("first:refreshing");
+    release("second");
+    expect(await screen.findByTestId("state")).toHaveTextContent("second");
   });
 });
