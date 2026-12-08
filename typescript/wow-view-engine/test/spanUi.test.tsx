@@ -550,9 +550,9 @@ describe('a span picked from the table with Shift', () => {
   it('opens the menu over every day between the two rows, and the records of them', async () => {
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve(
-          [0, 1, 2, 3].map(n => ({ day: day(n), orders: n + 1 })),
-        ),
+        Promise.resolve({
+          rows: [0, 1, 2, 3].map(n => ({ day: day(n), orders: n + 1 })),
+        }),
       ),
     });
     const engine = new ViewEngine({

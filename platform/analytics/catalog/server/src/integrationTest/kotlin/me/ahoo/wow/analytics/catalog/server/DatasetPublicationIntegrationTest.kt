@@ -178,7 +178,7 @@ class DatasetPublicationIntegrationTest {
             // A reader of tenant t1 with no role of the catalog: the datasets are the data plane's.
             val t1 = Who(mapOf(USER to "reader", TENANT to "t1"))
             eventually("the dataset served") { node.post(QUERY, query, t1).status == OK }
-            val rows = node.post(QUERY, query, t1).assertOk().json.values().toList()
+            val rows = node.post(QUERY, query, t1).assertOk().json["list"].values().toList()
             rows.map { it["order_id"].asString() }.assert().containsExactly("o1")
             val row = rows.single()
             row["customer"].asString().assert().isEqualTo("Ann")
@@ -188,7 +188,7 @@ class DatasetPublicationIntegrationTest {
             val t2 = Who(mapOf(USER to "reader", TENANT to "t2"))
             // The catalog itself stays the catalog's roles': anyone else is refused it (UI-35).
             node.sources(t1).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-            node.post(QUERY, query, t2).assertOk().json.values().map { it["order_id"].asString() }.toList()
+            node.post(QUERY, query, t2).assertOk().json["list"].values().map { it["order_id"].asString() }.toList()
                 .assert().containsExactly("o2")
 
             // A source's schema changes under the published view: its queries are refused, plainly, not failed.
@@ -206,7 +206,8 @@ class DatasetPublicationIntegrationTest {
             ).assertOk()
             node.datasetCommand(id, "publish-dataset", "{}", Who.EDITOR).assertOk()
             eventually("the revision served") { node.post(QUERY, query, t1).status == OK }
-            node.post(QUERY, query, t1).assertOk().json.values().single().has("customer_phone").assert().isFalse()
+            node.post(QUERY, query, t1).assertOk().json["list"].values().single()
+                .has("customer_phone").assert().isFalse()
 
             node.datasetCommand(id, "retire-dataset", "{}", Who.EDITOR).assertOk()
             eventually("the dataset no longer served") { node.post(QUERY, query, t1).status == NOT_FOUND }

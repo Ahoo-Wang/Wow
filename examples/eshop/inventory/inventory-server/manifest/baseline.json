@@ -1,6 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
+  "generatorRevision" : 1,
   "service" : {
     "name" : "eshop-inventory-service"
   },
@@ -628,10 +629,6 @@
       "properties" : {
         "job" : {
           "type" : "string"
-        },
-        "partition" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int32"
         },
         "rule" : {
           "anyOf" : [ {

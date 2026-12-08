@@ -11,13 +11,13 @@
  * limitations under the License.
  */
 
-import type { ListQuery } from '@ahoo-wang/wow-client/dsl';
+import type { ListQuery, ListResult } from '@ahoo-wang/wow-client/dsl';
 import { useQueryRunner } from '../internal/useQueryRunner.js';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
 
 /**
  * Options of {@link useListQuery}: a list query and an `execute` that resolves
- * to its rows.
+ * to its {@link ListResult}.
  *
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
@@ -27,10 +27,11 @@ export interface UseListQueryOptions<
   R,
   FIELDS extends string = string,
   Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
-> extends QueryHookOptions<Q, R[]> {}
+> extends QueryHookOptions<Q, ListResult<R>> {}
 
 /**
- * What {@link useListQuery} returns: the rows as `result`.
+ * What {@link useListQuery} returns: the {@link ListResult} (`{ list, limited }`)
+ * as `result`.
  *
  * @template R - One row of the list
  * @template FIELDS - The field names the query may use
@@ -40,7 +41,7 @@ export interface UseListQueryReturn<
   R,
   FIELDS extends string = string,
   Q extends ListQuery<FIELDS> = ListQuery<FIELDS>,
-> extends QueryHookReturn<Q, R[]> {}
+> extends QueryHookReturn<Q, ListResult<R>> {}
 
 /**
  * Runs a list query through your own `execute` function and keeps the rows
@@ -52,7 +53,7 @@ export interface UseListQueryReturn<
  * `query` or `setQuery()` changes it; set `autoExecute: false` to run it only
  * through `execute()`.
  *
- * Returns `result` (the rows, or `undefined` before the first success),
+ * Returns `result` (`{ list, limited }`, or `undefined` before the first success),
  * `loading`, `error`, `problem`, `status`, `execute`, `abort`, `reset`, `getQuery` and
  * `setQuery`.
  *
@@ -79,7 +80,7 @@ export interface UseListQueryReturn<
  *   });
  *   if (error) return <p role="alert">{error.message}</p>;
  *   if (loading || !result) return <p>Loading…</p>;
- *   return <ul>{result.map(order => <li key={order.aggregateId}>{order.state.status}</li>)}</ul>;
+ *   return <ul>{result.list.map(order => <li key={order.aggregateId}>{order.state.status}</li>)}</ul>;
  * }
  * ```
  */
@@ -102,5 +103,5 @@ export function useListQuery<
 >(
   options: UseListQueryOptions<R, FIELDS, Q>,
 ): UseListQueryReturn<R, FIELDS, Q> {
-  return useQueryRunner<Q, R[]>(options);
+  return useQueryRunner<Q, ListResult<R>>(options);
 }

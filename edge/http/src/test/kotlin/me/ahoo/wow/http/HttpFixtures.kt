@@ -75,6 +75,7 @@ import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
+import me.ahoo.wow.runtime.admission.ShardedJobs
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.manifest.checkManifest
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
@@ -257,7 +258,7 @@ val headerCallers = CallerResolver { request ->
     val spaces = request.headers().firstHeader("X-Spaces")?.split(',').orEmpty()
     val space = request.headers().firstHeader(WowHeaders.SPACE)?.takeIf { it in spaces }
     Caller(
-        tenantId = TENANT,
+        tenantId = request.headers().firstHeader("X-Tenant") ?: TENANT,
         // A tenant-level caller (decision D189) has no owner: it reads and writes every aggregate of its tenant.
         scope = Scope(user.takeUnless { request.headers().firstHeader("X-Tenant-Level") != null }, space),
         subject = user,
@@ -342,9 +343,10 @@ class HttpNode(
     cart: ((MutableList<Command<*>>) -> AggregateModel<*>)? = null,
     /** The access policies the node's kernel holds each command to; none by default, the default rule deciding. */
     writePolicies: WritePolicies = WritePolicies.NONE,
+    partitions: Int = 2,
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
-    val log = InMemoryEventLog(partitions = 2)
+    val log = InMemoryEventLog(partitions = partitions)
 
     /** While set, a command's settlement reaches its wait only once it completes, after what a subscription signalled. */
     @Volatile
@@ -489,6 +491,7 @@ class HttpNode(
         // As a node's: a creation without an id looks its request up first, so its retry keeps the id it took.
         committed = CommittedRequests.of(store),
         policies = writePolicies,
+        shardedJobs = ShardedJobs.of(mapOf(CONTEXT to jobs), mapOf(CONTEXT to log.partitions)),
     )
     val reads = KernelStateReads(
         models,

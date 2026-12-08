@@ -14,7 +14,6 @@
 package me.ahoo.wow.elasticsearch.snapshot
 
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
-import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import java.io.StringReader
 
 /**
@@ -35,12 +34,11 @@ import java.io.StringReader
  */
 internal object ElasticsearchSnapshotIndex {
     /**
-     * The properties added within [FORMAT], each with its mapping: an index an earlier version created lacks them, and
-     * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
+     * The properties added within [FORMAT] after 10.0, each with its mapping: an index an earlier version created lacks
+     * them, and the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]). 10.0 adds
+     * none: every property it maps is in [MAPPINGS].
      */
-    val ADDED: Map<String, String> = mapOf(
-        ElasticsearchAccessPresence.NULL_FIELD to """{ "type": "keyword" }""",
-    )
+    val ADDED: Map<String, String> = emptyMap()
 
     /** [MAPPINGS] as the client's mapping. */
     fun typeMapping(): TypeMapping = TypeMapping.of { it.withJson(StringReader(MAPPINGS)) }

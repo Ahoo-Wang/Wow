@@ -119,7 +119,7 @@ Polymorphic types no schema can describe: com.example.ledger.Ledger.payments[] (
 
 ## 兼容检查 {#the-compatibility-check}
 
-每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线，即其版本的主版本号（`"line": 10`），而不是随每次发布变化的版本。`checkWowManifest`（`check` 的一部分）把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
+每个服务把合并后的 Manifest 作为基线 `manifest/baseline.json` 提交。基线记录服务的兼容线（即其版本的主版本号 `"line": 10`）以及生成它的 schema 生成器修订号（`"generatorRevision": 1`），而不是随每次发布变化的服务版本。`checkWowManifest`（`check` 的一部分）先检查生成器修订号：若升级 Wow 改变了 schema 的生成方式，`checkWowManifest` 会直接报告生成器修订号不匹配并指明运行 `updateWowManifestBaseline`，而不是误报一串破坏性变更；`updateWowManifestBaseline` 也会在不要求破坏性标志的情况下用新的修订号重新记录基线（审阅 diff 以确认只有生成器带来的变更）。在同一生成器修订号下，`checkWowManifest` 把每次构建合并出的 Manifest 与基线比较，并为每处差异归类：
 
 | 类别 | 例子 | 在 `check` 中 |
 | --- | --- | --- |

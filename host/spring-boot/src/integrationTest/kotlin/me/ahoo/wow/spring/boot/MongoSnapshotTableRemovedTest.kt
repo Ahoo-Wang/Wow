@@ -84,7 +84,8 @@ class MongoSnapshotTableRemovedTest {
         """{"kind":"list","filter":{"op":"eq","field":"state.owner","value":"removed"}}""",
     )
 
-    private fun Host.listed(): List<String> = query().body?.values()?.map { it["aggregateId"].asString() }.orEmpty()
+    private fun Host.listed(): List<String> =
+        query().body?.get("list")?.values()?.map { it["aggregateId"].asString() }.orEmpty()
 
     /** The type's snapshot query is refused, naming the type and the store, and lists nothing. */
     private fun Host.refused() {

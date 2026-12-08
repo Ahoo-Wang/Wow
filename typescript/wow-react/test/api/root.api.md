@@ -5,11 +5,13 @@
 ```ts
 
 import { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
+import { AggregationResult } from '@ahoo-wang/wow-client/dsl';
 import { CountQuery } from '@ahoo-wang/wow-client/dsl';
 import { CountResult } from '@ahoo-wang/wow-client/dsl';
 import { CursorPage } from '@ahoo-wang/wow-client/dsl';
 import { CursorQuery } from '@ahoo-wang/wow-client/dsl';
 import { ListQuery } from '@ahoo-wang/wow-client/dsl';
+import { ListResult } from '@ahoo-wang/wow-client/dsl';
 import { PagedList } from '@ahoo-wang/wow-client/dsl';
 import { PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import { Positioned } from '@ahoo-wang/wow-client';
@@ -61,11 +63,11 @@ export function useAggregateQuery<ROW, FIELDS extends string = string>(options: 
 export function useAggregateQuery<ROW, FIELDS extends string = string, Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>>(options: UseAggregateQueryOptions<ROW, FIELDS, Q>): UseAggregateQueryReturn<ROW, FIELDS, Q>;
 
 // @public
-export interface UseAggregateQueryOptions<ROW, FIELDS extends string = string, Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>> extends QueryHookOptions<Q, ROW[]> {
+export interface UseAggregateQueryOptions<ROW, FIELDS extends string = string, Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>> extends QueryHookOptions<Q, AggregationResult<ROW>> {
 }
 
 // @public
-export interface UseAggregateQueryReturn<ROW, FIELDS extends string = string, Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>> extends QueryHookReturn<Q, ROW[]> {
+export interface UseAggregateQueryReturn<ROW, FIELDS extends string = string, Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>> extends QueryHookReturn<Q, AggregationResult<ROW>> {
 }
 
 // @public
@@ -109,11 +111,11 @@ export function useListQuery<R, FIELDS extends string = string>(options: UseList
 export function useListQuery<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>>(options: UseListQueryOptions<R, FIELDS, Q>): UseListQueryReturn<R, FIELDS, Q>;
 
 // @public
-export interface UseListQueryOptions<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookOptions<Q, R[]> {
+export interface UseListQueryOptions<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookOptions<Q, ListResult<R>> {
 }
 
 // @public
-export interface UseListQueryReturn<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookReturn<Q, R[]> {
+export interface UseListQueryReturn<R, FIELDS extends string = string, Q extends ListQuery<FIELDS> = ListQuery<FIELDS>> extends QueryHookReturn<Q, ListResult<R>> {
 }
 
 // @public

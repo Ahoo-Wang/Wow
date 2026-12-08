@@ -73,7 +73,7 @@ function orders(): SnapshotQueryClient<unknown, string> {
 async function sent(query: AggregationQuery<string, string>): Promise<unknown> {
   const { requests } = stubFetch(
     () =>
-      new Response('[]', {
+      new Response('{"rows":[]}', {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -90,7 +90,7 @@ async function sent(query: AggregationQuery<string, string>): Promise<unknown> {
 /** The rows one aggregation reads from a body whose every value is {@link KEY}, unquoted. */
 async function rows(
   query: AggregationQuery<string, string>,
-): Promise<Record<string, unknown>[]> {
+): Promise<readonly Record<string, unknown>[]> {
   const aliases = [
     ...(query.groupBy ?? []).map(group => group.alias),
     ...query.metrics.map(metric => metric.alias),
@@ -98,11 +98,11 @@ async function rows(
   stubFetch(
     () =>
       new Response(
-        `[{${aliases.map(alias => `"${alias}":${KEY}`).join(',')}}]`,
+        `{"rows":[{${aliases.map(alias => `"${alias}":${KEY}`).join(',')}}]}`,
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),
   );
-  return orders().aggregate(query);
+  return (await orders().aggregate(query)).rows;
 }
 
 describe("an aggregation's exact numbers", () => {

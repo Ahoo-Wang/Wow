@@ -16,6 +16,8 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
@@ -74,6 +76,13 @@ import me.ahoo.wow.spi.observation.observe
 import tools.jackson.databind.node.ObjectNode
 
 /**
+ * The result of a bounded list query ([QueryGateway.listResult]): the matching records up to the query's limit
+ * (the entry's default when absent), and whether more records matched than were returned.
+ */
+@InternalWowApi
+data class ListResult(val list: List<ObjectNode>, val limited: Boolean)
+
+/**
  * The queries of one aggregate type's read model, each run for an explicit [QueryCaller]: admitted
  * ([QueryAdmission]), executed on the backend's four primitives (`BackendQueries.kt`) within the timeout the caller's
  * budget gives, and observed. Records are JSON trees as the model stores them; a caller that wants a type reads them
@@ -93,6 +102,12 @@ interface QueryGateway {
 
     /** The records [query] matches, streamed. */
     fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode>
+
+    /**
+     * The records [query] matches, up to its limit, with whether more records matched than were returned
+     * ([ListResult.limited]). Admission checks [query]'s own limit before any look-ahead row is asked of the backend.
+     */
+    suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult
 
     /**
      * Whether [query] streams as a resumable stream ([stream]): its model's storage pages by keyset and
@@ -227,6 +242,27 @@ class DefaultQueryGateway(
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> =
         stream(QueryOperation.LIST, query, caller) { admitted, trail ->
             backend.list(admitted).map(admitted.reader(caller, trail))
+        }
+
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
+        run(QueryOperation.LIST, query, caller, rows = { it.list.size.toLong() }) { admitted, _, trail ->
+            val limit = admitted.query.limit
+            val reader = admitted.reader(caller, trail)
+            if (limit == null) {
+                ListResult(backend.list(admitted).map(reader).toList(), limited = false)
+            } else {
+                val probeLimit = if (limit == Int.MAX_VALUE) limit else limit + 1
+                val probe = if (probeLimit == limit) {
+                    admitted
+                } else {
+                    admitted.withQuery(
+                        ListQuery(admitted.query.filter, admitted.query.projection, admitted.query.sort, probeLimit),
+                    )
+                }
+                val rows = backend.list(probe).take(probeLimit).toList()
+                val limited = rows.size > limit
+                ListResult((if (limited) rows.take(limit) else rows).map(reader), limited)
+            }
         }
 
     override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean {

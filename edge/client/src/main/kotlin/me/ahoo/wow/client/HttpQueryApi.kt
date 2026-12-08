@@ -195,7 +195,7 @@ internal class HttpQueryApi(
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
-            emitAll(ok(post(KIND_LIST, query)).elements().map { row(it as ObjectNode) }.asFlow())
+            emitAll(ok(post(KIND_LIST, query)).get(LIST).elements().map { row(it as ObjectNode) }.asFlow())
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
@@ -351,7 +351,7 @@ internal class HttpQueryApi(
             )
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
-            emitAll(ok(post(KIND_AGGREGATE, query)).elements().map { decode(it, groupType) }.asFlow())
+            emitAll(ok(post(KIND_AGGREGATE, query)).get(ROWS).elements().map { decode(it, groupType) }.asFlow())
         }
 
         private suspend fun post(kind: String, query: Any): Answer<ByteArray> =
@@ -469,6 +469,7 @@ internal class HttpQueryApi(
         private const val HOLD_EXPIRED = "hold-expired"
         private const val TOTAL = "total"
         private const val LIST = "list"
+        private const val ROWS = "rows"
         private const val EXACT = "exact"
         private const val NEXT_CURSOR = "nextCursor"
         private const val MIN_VERSION = "minVersion"

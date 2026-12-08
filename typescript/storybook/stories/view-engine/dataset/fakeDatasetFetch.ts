@@ -331,7 +331,7 @@ export class FakeDatasetServer {
       status: 200,
       detail: `${entries.length} datasets`,
     });
-    return jsonResponse(entries, 200);
+    return jsonResponse({ datasets: entries }, 200);
   }
 
   private handleDescribe(
@@ -448,7 +448,7 @@ export class FakeDatasetServer {
           path,
           kind,
           status: 200,
-          detail: `${result.length} groups`,
+          detail: `${result.rows.length} groups`,
         });
         return jsonResponse(result, 200);
       }
@@ -470,7 +470,13 @@ export class FakeDatasetServer {
           status: 200,
           detail: `${page.list.length} rows`,
         });
-        return jsonResponse(page.list, 200);
+        return jsonResponse(
+          {
+            list: page.list,
+            limited: page.total !== null && page.total > page.list.length,
+          },
+          200,
+        );
       }
       case 'count': {
         const page = await slot.source.paged(

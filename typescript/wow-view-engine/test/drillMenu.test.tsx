@@ -442,7 +442,9 @@ describe('the follow-up menu on one group', () => {
       definition: namedOrdersDefinition(),
       instance: monthly,
       source: testSource({
-        aggregate: vi.fn(() => Promise.resolve([{ month, orders: 2 }])),
+        aggregate: vi.fn(() =>
+          Promise.resolve({ rows: [{ month, orders: 2 }] }),
+        ),
       }),
       environment: defaultRuntimeEnvironment({ timeZone: 'UTC' }),
     });
@@ -521,7 +523,9 @@ describe('the follow-up menu on one group', () => {
       }),
       instance: banded,
       source: testSource({
-        aggregate: vi.fn(() => Promise.resolve([{ band: 500, orders: 2 }])),
+        aggregate: vi.fn(() =>
+          Promise.resolve({ rows: [{ band: 500, orders: 2 }] }),
+        ),
       }),
     });
 

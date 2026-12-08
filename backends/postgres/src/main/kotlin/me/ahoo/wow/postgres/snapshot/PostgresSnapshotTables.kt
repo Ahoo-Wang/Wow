@@ -407,11 +407,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         /** The records of the snapshot tables' claimed state revisions. */
         const val TABLES = "wow_snapshot_table"
 
-        /**
-         * The registry of the snapshot tables. Whether a table was removed under its record, and the generation it
-         * was last filled at, are columns added within the format, as every later one is
-         * ([me.ahoo.wow.postgres.PostgresKeys]).
-         */
+        /** The registry of the snapshot tables: each table's claimed revision, its fill, and its generation. */
         val REGISTRY: List<String> = listOf(
             """
             CREATE TABLE IF NOT EXISTS $TABLES (
@@ -419,11 +415,11 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
                 revision integer NOT NULL,
                 rebuilding boolean NOT NULL,
                 backfilled boolean NOT NULL,
-                fill text NOT NULL
+                fill text NOT NULL,
+                removed boolean NOT NULL DEFAULT false,
+                generation integer NOT NULL DEFAULT 1
             )
             """.trimIndent(),
-            "ALTER TABLE $TABLES ADD COLUMN IF NOT EXISTS removed boolean NOT NULL DEFAULT false",
-            "ALTER TABLE $TABLES ADD COLUMN IF NOT EXISTS generation integer NOT NULL DEFAULT 1",
         )
 
         /** The columns of a table's record, as [tableOf] reads them. */

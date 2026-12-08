@@ -318,7 +318,7 @@ describe('DataViewRuntime execution', () => {
   it('keeps the result when the totals query fails', async () => {
     const aggregate = vi
       .fn()
-      .mockResolvedValueOnce([{ warehouse: 'CN', orders: 2 }])
+      .mockResolvedValueOnce({ rows: [{ warehouse: 'CN', orders: 2 }] })
       .mockRejectedValueOnce(new Error('offline'));
     const { runtime } = harness({
       config: analysisConfig({ table: { columns: [], totals: true } }),

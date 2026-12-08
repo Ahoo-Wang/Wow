@@ -27,17 +27,25 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** The catalog check of the schema's statements (finding F10): each statement of every store names what it makes. */
 class PostgresSchemaTest {
-    @Test
-    fun `every statement of every store's schema should name what it makes`() {
+    private fun everyStatement(): List<String> {
         val log = PostgresEventLogTables("sales")
         val order = log.aggregate("order")
         val snapshots = PostgresSnapshotTables("sales", "order")
         val timers = PostgresTimerTables("sales")
-        val statements = log.ddl() + order.ddl() + snapshots.ddl() +
+        return log.ddl() + order.ddl() + snapshots.ddl() +
             timers.ddl() + timers.aggregate("order").ddl() +
-            PostgresReservationTables("sales", "order").ddl + PostgresFailureLedgerTables("wow_failure").ddl +
+            PostgresReservationTables("sales", "order").ddl + PostgresFailureLedgerTables("wow_failure").ddls +
             PostgresCheckpointStore.DDL + PostgresLeaseStore.DDL
-        statements.forEach { PostgresSchema.target(it) }
+    }
+
+    @Test
+    fun `every statement of every store's schema should name what it makes`() {
+        everyStatement().forEach { PostgresSchema.target(it) }
+    }
+
+    @Test
+    fun `every store's tables should be made whole by their CREATE statements, no column added to one after`() {
+        PostgresKeys.additive(everyStatement()).assert().isEmpty()
     }
 
     @Test

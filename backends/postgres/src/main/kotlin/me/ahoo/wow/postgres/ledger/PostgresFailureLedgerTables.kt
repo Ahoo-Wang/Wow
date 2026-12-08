@@ -40,6 +40,7 @@ internal class PostgresFailureLedgerTables(val name: String) {
             reason text NOT NULL,
             failed_at bigint NOT NULL,
             from_position bigint,
+            from_incarnation text,
             skip_only boolean NOT NULL DEFAULT false,
             $RETRY_COLUMNS,
             PRIMARY KEY ($KEY)
@@ -57,8 +58,6 @@ internal class PostgresFailureLedgerTables(val name: String) {
      */
     val ddls = listOf(
         ddl,
-        // The incarnation of the topic whose offset `from_position` is: a column added within the format (PostgresKeys).
-        "ALTER TABLE $table ADD COLUMN IF NOT EXISTS from_incarnation text",
         "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at)",
         "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, tenant_id, $ORDER)",
     )

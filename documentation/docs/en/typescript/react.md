@@ -72,10 +72,10 @@ export function PaidOrders({
 | Hook | Runs | `result` |
 | --- | --- | --- |
 | `useSingleQuery` | `singleQuery(…)` | One record |
-| `useListQuery` | `listQuery(…)` | The records |
+| `useListQuery` | `listQuery(…)` | `{ list, limited }` |
 | `usePagedQuery` | `pagedQuery(…)` | `{ total, exact, list }` |
 | `useCountQuery` | `{ filter, limit? }` | `{ count, exact }` |
-| `useAggregateQuery` | `{ groupBy?, metrics, … }` | The rows, one per group |
+| `useAggregateQuery` | `{ groupBy?, metrics, … }` | `{ rows }`, one per group |
 | `useCursorQuery` | `{ filter, sort?, size? }`, page by page | `items` of every page read, `hasMore` and `fetchNext()` |
 | `useStreamQuery` | `listQuery(…)`, as server-sent events | `items` as they arrive, `position`, then `done` |
 

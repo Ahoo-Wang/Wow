@@ -90,7 +90,7 @@ export interface FakeDataset {
       readonly list: readonly unknown[];
       readonly nextCursor: string | null;
     }>;
-    aggregate(query: object): Promise<readonly unknown[]>;
+    aggregate(query: object): Promise<{ readonly rows: readonly unknown[] }>;
     describe?(): Promise<{
       readonly notModified: boolean;
       readonly descriptor?: { readonly version: string };
@@ -1126,12 +1126,13 @@ export function fakeViewStore(
         );
       return json(project(records[0]));
     }
-    if (body.kind === 'list')
-      return json(
-        records
-          .slice(0, (body.limit as number | undefined) ?? 100)
-          .map(project),
-      );
+    if (body.kind === 'list') {
+      const limit = (body.limit as number | undefined) ?? 100;
+      return json({
+        list: records.slice(0, limit).map(project),
+        limited: records.length > limit,
+      });
+    }
     if (body.kind === 'cursor') {
       // The service appends the unique id to the sort and answers its cursor
       // as an opaque position after a row; here, the last row's id.
@@ -1354,15 +1355,17 @@ export function fakeViewStore(
     body: State,
   ): Promise<Response | undefined> {
     if (path === '/wow/dataset' && method === 'GET')
-      return json(
-        (options.datasets ?? []).map(({ context, dataset: name, title }) => ({
-          name: `${context}.${name}`,
-          context,
-          dataset: name,
-          title: title ?? null,
-          path: `/wow/dataset/${context}/${name}/query`,
-        })),
-      );
+      return json({
+        datasets: (options.datasets ?? []).map(
+          ({ context, dataset: name, title }) => ({
+            name: `${context}.${name}`,
+            context,
+            dataset: name,
+            title: title ?? null,
+            path: `/wow/dataset/${context}/${name}/query`,
+          }),
+        ),
+      });
     const match = /^\/wow\/dataset\/([^/]+)\/([^/]+)\/query$/.exec(path);
     if (!match) return undefined;
     const found = (options.datasets ?? []).find(
@@ -1412,9 +1415,11 @@ export function fakeViewStore(
     if (datasetAnswer) return datasetAnswer;
     const caller = callerOf(headers);
     if (method === 'GET' && path === '/view-store/system-views') {
-      return json(
-        systemViews(caller, { definitionId: query.get('definitionId') }),
-      );
+      return json({
+        views: systemViews(caller, {
+          definitionId: query.get('definitionId'),
+        }),
+      });
     }
     const one = /^\/view-store\/views\/([^/]+)$/.exec(path);
     if (method === 'GET' && one) return json(viewById(caller, one[1]));

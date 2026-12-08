@@ -82,11 +82,11 @@ The field names are typed from the generated `<Aggregate>StateField`, the system
 | Method | Answers |
 | --- | --- |
 | `single` | The one record that matches, or `undefined` when none does (the service's 404 `wow.query.not-found` or `wow.aggregate.not-found`); any other 404 rejects |
-| `list` | At most `limit` records; the service's default limit when absent |
+| `list` | `{ list, limited }`: at most `limit` records (the service's default limit when absent), and whether more records matched |
 | `paged` | One page, `{ total, exact, list }`; `pagedQuery`'s `total` says how the total is counted: `'bounded'` (the server's default), `'exact'` or `'none'` |
 | `cursor` | One page and the `nextCursor` of the next, or `null` after the last |
 | `count` | `{ count, exact }` |
-| `aggregate` | The rows of an aggregation: groups and metrics. Experimental, with `aggregation.*` and `filter.expression` ([Experimental declarations](./compatibility#experimental-declarations)) |
+| `aggregate` | `{ rows }`: the rows of an aggregation, groups and metrics. Experimental, with `aggregation.*` and `filter.expression` ([Experimental declarations](./compatibility#experimental-declarations)) |
 | `stream` | The records as server-sent events, one at a time |
 | `describe` | The query model's descriptor: the fields, the operators, sorts and aggregations each admits, and the limits |
 
@@ -109,7 +109,7 @@ const statuses = await orderQueries.list({
   projection: { include: ['aggregateId', 'state.totalAmount'] },
   limit: 50,
 });
-for (const record of statuses) console.log(record.aggregateId, record.state.totalAmount);
+for (const record of statuses.list) console.log(record.aggregateId, record.state.totalAmount);
 ```
 
 `record.state.status` does not compile here: it was not included. The narrowing needs the query written in the call, with its paths literal. A query built with `listQuery` or `pagedQuery`, or one with only `exclude`, answers whole records in its type.
@@ -168,7 +168,7 @@ const commits = await orderEvents.list(
     sort: [asc('version')],
   }),
 );
-for (const commit of commits)
+for (const commit of commits.list)
   for (const event of commit.events) console.log(commit.version, event.name);
 ```
 
@@ -191,7 +191,7 @@ const sales = datasets.dataset<{ status: string; totalAmount: number }>(
   'sales',
 );
 const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
-console.log(rows.length);
+console.log(rows.list.length, rows.limited);
 ```
 
 Dataset queries are experimental in 10.0: their API may still change.

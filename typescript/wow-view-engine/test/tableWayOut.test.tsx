@@ -172,7 +172,7 @@ describe('a shape no chart can draw', () => {
 
 async function open(config: AnalysisViewConfig) {
   const source = testSource({
-    aggregate: vi.fn(() => Promise.resolve([...ROWS])),
+    aggregate: vi.fn(() => Promise.resolve({ rows: [...ROWS] })),
   });
   const engine = new ViewEngine({
     resources: resourcesOf([threeDimensions()], () => source),
@@ -352,7 +352,7 @@ describe('three dimensions in the workbench', () => {
       { requestId: 'p0' },
     );
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve(ROWS)),
+      aggregate: vi.fn(() => Promise.resolve({ rows: ROWS })),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([threeDimensions()], () => source),

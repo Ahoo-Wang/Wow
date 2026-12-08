@@ -152,7 +152,9 @@ function setup(
   const source = testSource({
     ...(paged ? { paged } : {}),
     aggregate: vi.fn(() =>
-      Promise.resolve([0, 1, 2, 3].map(n => ({ day: day(n), orders: n + 1 }))),
+      Promise.resolve({
+        rows: [0, 1, 2, 3].map(n => ({ day: day(n), orders: n + 1 })),
+      }),
     ),
   });
   const engine = new ViewEngine({

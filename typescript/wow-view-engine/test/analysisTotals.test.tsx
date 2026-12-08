@@ -60,11 +60,12 @@ function source(count = 4): ViewSource {
   }));
   return testSource({
     aggregate: vi.fn((query: { groupBy?: unknown; limit?: number }) =>
-      Promise.resolve(
-        query.groupBy === undefined
-          ? [{ orders: 10 }]
-          : rows.slice(0, query.limit ?? count),
-      ),
+      Promise.resolve({
+        rows:
+          query.groupBy === undefined
+            ? [{ orders: 10 }]
+            : rows.slice(0, query.limit ?? count),
+      }),
     ),
   });
 }
@@ -270,18 +271,19 @@ describe('a metric the whole range has no value of', () => {
       { metrics },
       testSource({
         aggregate: vi.fn((query: { groupBy?: unknown }) =>
-          Promise.resolve(
-            query.groupBy === undefined
-              ? [{ orders: 10, anyStatus: 'Carol', amountMax: 120 }]
-              : [
-                  {
-                    warehouse: 'W-0',
-                    orders: 10,
-                    anyStatus: 'Alice',
-                    amountMax: 120,
-                  },
-                ],
-          ),
+          Promise.resolve({
+            rows:
+              query.groupBy === undefined
+                ? [{ orders: 10, anyStatus: 'Carol', amountMax: 120 }]
+                : [
+                    {
+                      warehouse: 'W-0',
+                      orders: 10,
+                      anyStatus: 'Alice',
+                      amountMax: 120,
+                    },
+                  ],
+          }),
         ),
       }),
       [

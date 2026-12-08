@@ -75,9 +75,9 @@ const AGGREGATE = {
 
 /** An events query's answer: one stream whose events are `names`, each a quantity past 2^53. */
 const answer = (...names: string[]) =>
-  `[{"events":[${names
+  `{"list":[{"events":[${names
     .map(name => `{"name":"${name}","revision":1,"body":{"quantity":${KEY}}}`)
-    .join(',')}]}]`;
+    .join(',')}]}],"limited":false}`;
 
 describe('an event renamed with an alias', () => {
   it("reads its exact numbers as text under a former name, the renamed event's marks", async () => {
@@ -95,7 +95,7 @@ describe('an event renamed with an alias', () => {
   )}, { headers: { 'Content-Type': 'application/json' } });
 const { ProbeClient } = await import('./probe/index.js');
 const probe = new ProbeClient({ fetcher: new Fetcher({ baseURL: 'http://probe', headers: {} }) });
-const [stream] = await probe.thing.events.list({});
+const { list: [stream] } = await probe.thing.events.list({});
 console.log(JSON.stringify(stream.events.map(event => event.body.quantity)));`,
     );
     expect(JSON.parse(printed)).toEqual([KEY, KEY, KEY]);

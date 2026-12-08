@@ -82,17 +82,16 @@ class JobRule @InternalWowApi constructor(
 }
 
 /**
- * The system command `wow.schedule.EnableJob`: creates, or enables again, the instance of the job [job]
- * it is sent to, the aggregate `<context>.schedule` whose id is the job's name in its tenant. [rule] overrides the
- * job's default rule (null keeps the instance's own override, if any); [partition] is the log partition of an
- * instance of a [JobScope.SHARDED] job, which the host enables.
+ * The system command `wow.schedule.EnableJob`: creates, or enables again, the job [job] it is sent to, addressed on
+ * the aggregate `<context>.schedule` by the job's name in its tenant (for a [JobScope.SHARDED] job, the host applies
+ * it to every partition's instance). [rule] overrides the job's default rule (null keeps the instance's own override,
+ * if any).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-class EnableJob @InternalWowApi constructor(val job: String, val rule: JobRule? = null, val partition: Int? = null) {
+class EnableJob @InternalWowApi constructor(val job: String, val rule: JobRule? = null) {
     init {
         require(job.isNotBlank()) { "A job has a name." }
-        require(partition == null || partition >= 0) { "A partition is never negative." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -100,15 +99,15 @@ class EnableJob @InternalWowApi constructor(val job: String, val rule: JobRule? 
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "EnableJob(job=$job, rule=$rule, partition=$partition)"
+    override fun toString(): String = "EnableJob(job=$job, rule=$rule)"
 
-    private fun valueFields(): List<Any?> = listOf(job, rule, partition)
+    private fun valueFields(): List<Any?> = listOf(job, rule)
 
     companion object {
         /** An EnableJob of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        fun of(job: String, rule: JobRule? = null, partition: Int? = null): EnableJob = EnableJob(job, rule, partition)
+        fun of(job: String, rule: JobRule? = null): EnableJob = EnableJob(job, rule)
     }
 }
 

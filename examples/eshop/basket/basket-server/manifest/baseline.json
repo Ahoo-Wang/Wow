@@ -1,6 +1,7 @@
 {
   "format" : 1,
   "line" : 10,
+  "generatorRevision" : 1,
   "service" : {
     "name" : "eshop-basket-service"
   },

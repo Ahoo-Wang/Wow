@@ -68,7 +68,7 @@ class HttpQueryTargetsTest {
     ).queries
 
     private fun listed(queries: Queries): Map<String, String> {
-        peer.reply(Reply.json(emptyList<Any>()))
+        peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
         runBlocking { queries.snapshots(BOX).list(ListQuery(MatchAllFilter)).toList() }
         return peer.taken.last().headers
     }
@@ -97,7 +97,7 @@ class HttpQueryTargetsTest {
         val user = queries(ClientMode.User(UserCredential.FORWARDED))
         val headers = runBlocking {
             withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
-                peer.reply(Reply.json(emptyList<Any>()))
+                peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
                 user.of(admin, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
                 peer.taken.last().headers
             }
@@ -111,7 +111,7 @@ class HttpQueryTargetsTest {
         val user = queries(ClientMode.User(UserCredential.FORWARDED))
         fun scopeOf(target: TargetScope, caller: Caller = admin): String? = runBlocking {
             withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
-                peer.reply(Reply.json(emptyList<Any>()))
+                peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
                 user.of(caller, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
                 peer.taken.last().headers[WowHeaders.SCOPE]
             }
@@ -130,7 +130,7 @@ class HttpQueryTargetsTest {
         val user = queries(ClientMode.User(UserCredential.FORWARDED))
         fun scopeOf(target: TargetScope): String? = runBlocking {
             withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
-                peer.reply(Reply.json(emptyList<Any>()))
+                peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
                 user.of(admin, target).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
                 peer.taken.last().headers[WowHeaders.SCOPE]
             }

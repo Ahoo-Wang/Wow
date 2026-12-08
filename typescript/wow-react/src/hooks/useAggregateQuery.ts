@@ -11,13 +11,16 @@
  * limitations under the License.
  */
 
-import type { AggregationQuery } from '@ahoo-wang/wow-client/dsl';
+import type {
+  AggregationQuery,
+  AggregationResult,
+} from '@ahoo-wang/wow-client/dsl';
 import { useQueryRunner } from '../internal/useQueryRunner.js';
 import type { QueryHookOptions, QueryHookReturn } from '../types.js';
 
 /**
  * Options of {@link useAggregateQuery}: an aggregation and an `execute` that
- * resolves to its rows, as a query client's `aggregate` does.
+ * resolves to its {@link AggregationResult}, as a query client's `aggregate` does.
  *
  * @template ROW - One row of the result: the groups and metrics by alias
  * @template FIELDS - The field names the aggregation may use
@@ -28,10 +31,11 @@ export interface UseAggregateQueryOptions<
   ROW,
   FIELDS extends string = string,
   Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>,
-> extends QueryHookOptions<Q, ROW[]> {}
+> extends QueryHookOptions<Q, AggregationResult<ROW>> {}
 
 /**
- * What {@link useAggregateQuery} returns: the rows as `result`.
+ * What {@link useAggregateQuery} returns: the {@link AggregationResult}
+ * (`{ rows }`) as `result`.
  *
  * @template ROW - One row of the result
  * @template FIELDS - The field names the aggregation may use
@@ -42,7 +46,7 @@ export interface UseAggregateQueryReturn<
   ROW,
   FIELDS extends string = string,
   Q extends AggregationQuery<FIELDS, string> = AggregationQuery<FIELDS, string>,
-> extends QueryHookReturn<Q, ROW[]> {}
+> extends QueryHookReturn<Q, AggregationResult<ROW>> {}
 
 /**
  * Runs an aggregation through your own `execute` function and keeps its rows
@@ -54,7 +58,7 @@ export interface UseAggregateQueryReturn<
  * whenever `query` or `setQuery()` changes it; set `autoExecute: false` to
  * run it only through `execute()`.
  *
- * Returns `result` (the rows, or `undefined` before the first success),
+ * Returns `result` (`{ rows }`, or `undefined` before the first success),
  * `loading`, `error`, `problem`, `status`, `execute`, `abort`, `reset`,
  * `getQuery` and `setQuery`.
  *
@@ -82,7 +86,7 @@ export interface UseAggregateQueryReturn<
  *       client.aggregate<StatusCount>(query, options),
  *   });
  *   if (error) return <p role="alert">{error.message}</p>;
- *   return <ul>{result?.map(row => <li key={row.status}>{row.status}: {row.orders}</li>)}</ul>;
+ *   return <ul>{result?.rows.map(row => <li key={row.status}>{row.status}: {row.orders}</li>)}</ul>;
  * }
  * ```
  * @experimental
@@ -114,5 +118,5 @@ export function useAggregateQuery<
 >(
   options: UseAggregateQueryOptions<ROW, FIELDS, Q>,
 ): UseAggregateQueryReturn<ROW, FIELDS, Q> {
-  return useQueryRunner<Q, ROW[]>(options);
+  return useQueryRunner<Q, AggregationResult<ROW>>(options);
 }

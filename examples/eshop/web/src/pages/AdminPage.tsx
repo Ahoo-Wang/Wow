@@ -106,18 +106,15 @@ export function AdminPage() {
     async (signal) => {
       const all = { filter: filter.matchAll(), limit: 200 };
       const [brands, categories, products] = await Promise.all([
-        clients.catalog.brand.snapshots.list(
-          { ...all, sort: [asc("state.name")] },
-          { signal },
-        ),
-        clients.catalog.category.snapshots.list(
-          { ...all, sort: [asc("state.name")] },
-          { signal },
-        ),
-        clients.catalog.product.snapshots.list(
-          { ...all, sort: [asc("state.name")] },
-          { signal },
-        ),
+        clients.catalog.brand.snapshots
+          .list({ ...all, sort: [asc("state.name")] }, { signal })
+          .then((result) => [...result.list]),
+        clients.catalog.category.snapshots
+          .list({ ...all, sort: [asc("state.name")] }, { signal })
+          .then((result) => [...result.list]),
+        clients.catalog.product.snapshots
+          .list({ ...all, sort: [asc("state.name")] }, { signal })
+          .then((result) => [...result.list]),
       ]);
       return { brands, categories, products };
     },

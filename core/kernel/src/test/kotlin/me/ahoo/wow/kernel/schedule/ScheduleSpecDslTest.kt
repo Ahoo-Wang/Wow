@@ -120,14 +120,23 @@ class ScheduleSpecDslTest {
     @Test
     fun `a sharded job ticks each partition's instance once per slot`() {
         scheduleSpec(handlers, partitions = 2) {
-            enable("sweep", partition = 0)
-            enable("sweep", partition = 1)
+            enable("sweep")
             advanceTime(1.hours) {
                 expectHandledBy("onSweep")
                 expectCommands(Sweep(0, 1), Sweep(1, 1))
             }
             ticks.map { it.partition }.assert().containsExactly(0, 1)
             ticks.map { it.tenantId }.distinct().assert().containsExactly(Caller.DEFAULT_TENANT)
+            instanceOf("sweep", partition = 0)?.enabled.assert().isEqualTo(true)
+            instanceOf("sweep", partition = 1)?.enabled.assert().isEqualTo(true)
+            reschedule("sweep", rule = JobRule("0 */30 * * * *"))
+            advanceTime(30.minutes) { expectCommands(Sweep(0, 1), Sweep(1, 1)) }
+            disable("sweep")
+            instanceOf("sweep", partition = 0)?.enabled.assert().isEqualTo(false)
+            instanceOf("sweep", partition = 1)?.enabled.assert().isEqualTo(false)
+            advanceTime(2.hours)
+            ticks.size.assert().isEqualTo(4)
+            assertThrownBy<IllegalArgumentException> { enable("nightly", partition = 0) }
         }
     }
 

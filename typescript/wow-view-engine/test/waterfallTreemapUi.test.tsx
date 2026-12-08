@@ -81,11 +81,12 @@ const ROWS: RecordData[] = [
 async function open(chart: ChartSpec, overrides: Partial<AnalysisViewConfig>) {
   const source: ViewSource = testSource({
     aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-      Promise.resolve(
-        (query.groupBy?.length ?? 0) > 0
-          ? ROWS.map(row => ({ ...row }))
-          : [{ orders: 6, total: 60, average: 13 }],
-      ),
+      Promise.resolve({
+        rows:
+          (query.groupBy?.length ?? 0) > 0
+            ? ROWS.map(row => ({ ...row }))
+            : [{ orders: 6, total: 60, average: 13 }],
+      }),
     ) as ViewSource['aggregate'],
   });
   const config = {

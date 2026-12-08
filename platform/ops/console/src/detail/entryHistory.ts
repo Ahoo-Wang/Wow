@@ -37,13 +37,15 @@ export type HistorySource = (
 export function historySource(fetcher: Fetcher): HistorySource {
   const events = new ParkedEventQueryClient({ fetcher });
   return async (id, signal) =>
-    (await events.list(
-      {
-        filter: filter.eq("aggregateId", id),
-        limit: HISTORY_LIMIT,
-      },
-      signal ? { signal } : undefined,
-    )) as EventStream[];
+    (
+      await events.list(
+        {
+          filter: filter.eq("aggregateId", id),
+          limit: HISTORY_LIMIT,
+        },
+        signal ? { signal } : undefined,
+      )
+    ).list as EventStream[];
 }
 
 /** What happened to an entry, as its timeline says it. */

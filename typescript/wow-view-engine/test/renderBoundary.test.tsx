@@ -563,10 +563,12 @@ describe('the dashboard panel boundaries', () => {
         resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
           testSource({
             aggregate: vi.fn(() =>
-              Promise.resolve([
-                { warehouse: 'CN', orders: 12 },
-                { warehouse: 'US', orders: 3 },
-              ]),
+              Promise.resolve({
+                rows: [
+                  { warehouse: 'CN', orders: 12 },
+                  { warehouse: 'US', orders: 3 },
+                ],
+              }),
             ),
           }),
         ),

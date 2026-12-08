@@ -95,6 +95,12 @@ internal data class DatasetEntry(
     val path: String,
 )
 
+/** What `GET /wow/dataset` answers: the datasets the caller sees. */
+internal data class DatasetList(val datasets: List<DatasetEntry>)
+
+/** What a `kind: "aggregate"` query answers: its rows, one per group. */
+internal data class AggregationResult(val rows: List<ObjectNode>)
+
 /**
  * Answers the query routes, one path for every model:
  *
@@ -198,7 +204,7 @@ internal class QueryHandler(
                 path = datasetPath(dataset.name),
             )
         }
-        json(listed)
+        json(DatasetList(listed))
     }
 
     /** The gateway of the dataset [name] when [caller] sees it; 404 `wow.query.dataset-not-found` otherwise. */
@@ -271,7 +277,7 @@ internal class QueryHandler(
             stream(gateway, body.query as ListQuery, caller, after, rebuilding)
         } else {
             val query = (body.query as ListQuery).withDefaultLimit(gateway.entryPolicy.http.listDefault())
-            json(gateway.list(query, caller).toList(), rebuilding)
+            json(gateway.listResult(query, caller), rebuilding)
         }
         QueryKind.PAGED -> json(gateway.paged(body.query as PagedQuery, caller), rebuilding)
         QueryKind.CURSOR -> {
@@ -282,7 +288,8 @@ internal class QueryHandler(
         QueryKind.SINGLE ->
             single(gateway.single(body.query as SingleQuery, caller), gateway.aggregateType, rebuilding)
         QueryKind.COUNT -> json(gateway.count(body.query as CountQuery, caller), rebuilding)
-        QueryKind.AGGREGATE -> json(gateway.aggregate(body.query as AggregationQuery, caller).toList(), rebuilding)
+        QueryKind.AGGREGATE ->
+            json(AggregationResult(gateway.aggregate(body.query as AggregationQuery, caller).toList()), rebuilding)
     }
 
     /** The list default of [queries] under [budget]: what a list naming no limit runs with (null, every match). */
