@@ -158,6 +158,8 @@ Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
+**索引只增不减**：每次提交一个文档，Wow 不删除任何文档。它没有保留期限，也不能滚动：事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)），所以不能给它挂 ILM 滚动策略。运维可以按 `commitTime`（提交时间，epoch 毫秒）清理旧提交：对别名执行 `POST /<alias>/_delete_by_query`，用 `commitTime` 上的 `range` 查询。被清理的提交从该索引服务的 `events` 查询中消失；日志仍保留它，访问属性的盖章会跳过索引中不再有的文档。Sink 的新一代会重新写入每次提交，包括被清理的那些（[重建](#rebuild)）。
+
 ## 作聚合唯一的快照存储 {#only-snapshot-store}
 
 聚合类型自己的快照存储可以是 Elasticsearch 存储，它的日志仍在 MongoDB 或 PostgreSQL 上。这时它的状态只存一份，就在它的快照查询读取的索引里：

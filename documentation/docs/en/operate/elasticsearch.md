@@ -158,6 +158,8 @@ The sink's account needs, on the events indices, `index` (or `write`) for its wr
 
 Each sink runs as a subscription named `wow.elasticsearch-sink.<aggregate>`, so it resumes from its checkpoint; a new generation of it, `wow.elasticsearch-sink@<n>.<aggregate>` once the store's `sink.generation` is raised to n, starts from the beginning of the log ([Rebuild](#rebuild)). The host starts the sinks by itself, with that one setting of the store's: for each Elasticsearch store that an aggregate's `query.events.store` names, it writes exactly those aggregates' streams into that store, whether or not the service publishes them.
 
+**The index grows** by one document per commit, and Wow removes none. It has no retention, and takes no rollover: the events alias holds one index ([Indices and their aliases](#indices-and-aliases)), so an ILM rollover policy cannot be attached to it. An operator may trim old commits by `commitTime`, the commit's time in epoch milliseconds: `POST /<alias>/_delete_by_query` with a `range` query on `commitTime`. A trimmed commit leaves the `events` queries the index serves; the log keeps it, and a stamp of the access attributes passes over a document the index no longer holds. A new generation of the sink writes every commit again, the trimmed ones included ([Rebuild](#rebuild)).
+
 ## As an aggregate's only snapshot store {#only-snapshot-store}
 
 An aggregate type's own snapshot store may be the Elasticsearch store, its log staying on MongoDB or PostgreSQL. Its state is then stored once, in the index its snapshot queries read:
