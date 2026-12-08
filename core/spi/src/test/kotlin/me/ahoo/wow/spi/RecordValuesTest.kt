@@ -295,17 +295,17 @@ class RecordValuesTest {
             1L,
             9L
         ).copyWith(epoch = 2L).assert().isEqualTo(Lease.of(group, 0, "node-1", 2L, 9L))
-        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
-        valueSemantics(
-            { Member.of("g", "node-1", "10.0.0.1:8081", 9L) },
-            Member.of("g", "node-1", "10.0.0.1:8081", 9L, membership = "shop#access"),
-        )
         valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
         valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))
     }
 
     @Test
-    fun `the lease and checkpoint groups and the incarnations recorded are values`() {
+    fun `the lease and checkpoint groups, the members and the incarnations recorded are values`() {
+        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
+        valueSemantics(
+            { Member.of("g", "node-1", "10.0.0.1:8081", 9L) },
+            Member.of("g", "node-1", "10.0.0.1:8081", 9L, membership = "shop#access"),
+        )
         valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("svc", "bank"))
         valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("other", "shop"))
         val topic = LeaseGroup.of("svc", "t")
