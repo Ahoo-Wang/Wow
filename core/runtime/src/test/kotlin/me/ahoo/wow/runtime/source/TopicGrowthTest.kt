@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
@@ -96,7 +97,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             eventually { handled.size == 2 }
             topics.grow(topic, PARTITIONS)
             eventually { growing.ownership?.owned == (0 until PARTITIONS).toSet() }
-            topics.send(topic, placed(orderRecord(ADDED, 1), PARTITIONS))
+            topics.send(topic, EnvelopeCodec.placed(orderRecord(ADDED, 1), PARTITIONS))
             eventually { handled.versionsOf(ADDED) == listOf(1) }
             // A record of each first partition, read after o-1 and o-2 would be if they were read again.
             val sentinels = (0 until 2).map { partition ->
@@ -104,7 +105,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
                     .first { Partitioner.partitionOf(order(it), 2) == partition }
             }
             // Placed as before the growth: the publishing log's partitions are the topic's first two.
-            topics.send(topic, sentinels.map { placed(orderRecord(it, 1), 2) })
+            topics.send(topic, sentinels.map { EnvelopeCodec.placed(orderRecord(it, 1), 2) })
             eventually { sentinels.all { handled.versionsOf(it) == listOf(1) } }
             // Nothing read before the partitions were added was handled again.
             listOf("o-1", "o-2").forEach { handled.versionsOf(it).assert().containsExactly(1) }
@@ -130,7 +131,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
         eventually { handled.size == 3 && joined.size == 3 && ended.size == 2 }
         // The publisher writes to an added partition before this node's refresh reads it.
         topics.grow(topic, PARTITIONS)
-        topics.send(topic, placed(orderRecord(ADDED, 1), PARTITIONS))
+        topics.send(topic, EnvelopeCodec.placed(orderRecord(ADDED, 1), PARTITIONS))
         eventually { growing.ownership?.owned == (0 until PARTITIONS).toSet() }
         eventually { listOf(handled, joined, ended).all { it.versionsOf(ADDED) == listOf(1) } }
         // What the first partitions held is not read again.
@@ -160,7 +161,7 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             val slow = joining(topic, listOf(board), node = slowNode, source = shown)
             eventually { (fast.ownership?.owned.orEmpty() + slow.ownership?.owned.orEmpty()) == setOf(0, 1) }
             topics.grow(topic, PARTITIONS)
-            topics.send(topic, placed(orderRecord(ADDED, 1), PARTITIONS))
+            topics.send(topic, EnvelopeCodec.placed(orderRecord(ADDED, 1), PARTITIONS))
             // The fast node saves the added partitions' first checkpoints, reads partition 3 and moves its checkpoint on.
             eventually { handled.versionsOf(ADDED) == listOf(1) }
             eventually { checkpoints.load(fast.group.name, BOARD, PARTITIONS - 1) == 1L }

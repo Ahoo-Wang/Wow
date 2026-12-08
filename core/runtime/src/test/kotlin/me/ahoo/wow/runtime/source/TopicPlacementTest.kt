@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.source
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.sink.TopicSink
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -48,11 +49,15 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
     private fun placementWarnings(topic: String): List<String> =
         warnings.messages.filter { "of $topic holds a record" in it }
 
-    private suspend fun reading(topic: String, spec: ParkedRetrySpec = ParkedRetrySpec()) = TopicSubscriptions(
+    private suspend fun reading(
+        topic: String,
+        spec: ParkedRetrySpec = ParkedRetrySpec(),
+        node: String = "node-1",
+    ) = TopicSubscriptions(
         service = SERVICE,
         topic = topic,
-        node = "node-1",
-        addressOf = { "node-1.internal:9090" },
+        node = node,
+        addressOf = { "$node.internal:9090" },
         source = topics,
         checkpoints = checkpoints,
         leases = leases,
@@ -157,7 +162,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val misplaced = "m-1"
             val wrong = (Partitioner.partitionOf(order(misplaced), LOG) + 1) % LOG
             repeat(2) { version ->
-                val record = placed(orderRecord(misplaced, version + 1), LOG)
+                val record = EnvelopeCodec.placed(orderRecord(misplaced, version + 1), LOG)
                 topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, wrong))
             }
             eventually { handled.versionsOf(misplaced) == listOf(1, 2) }
@@ -177,6 +182,25 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val read = 1 - topics.partitionOf(topic, ref.toString())
             val parked = ParkedAggregate(BOARD_ID, ref, read, 1, "failed", 0, fromPosition = 7)
             TopicEntries(topic, topics, LOG).partitionOf(parked).assert().isEqualTo(read)
+        }
+
+    @Test
+    fun `an operator's action on an aggregate not parked should answer not parked, whatever its key's hash`(): Unit =
+        runBlocking {
+            // On a state topic the broker's hash of the key places nothing: asked of a node not owning that partition.
+            val topic = "wow.sales.unparked.state"
+            topics.create(topic, LOG)
+            val ref = order("n-1")
+            val hashed = topics.partitionOf(topic, ref.toString())
+            val other = "node-2"
+            val here = generateSequence(1) { it + 1 }.map { "node-a$it" }.first {
+                Hrw.owner(hashed, listOf(it, other)) == other && Hrw.owner(1 - hashed, listOf(it, other)) == it
+            }
+            val asked = reading(topic, node = here)
+            reading(topic, node = other)
+            eventually { asked.ownership?.owned == setOf(1 - hashed) }
+            asked.retry(BOARD, ref).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            asked.skip(BOARD, ref).assert().isFalse()
         }
 
     @Test

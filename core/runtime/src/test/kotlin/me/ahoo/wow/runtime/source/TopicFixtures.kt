@@ -19,11 +19,8 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 
 /** The aggregate another context publishes, and its topic. */
@@ -69,16 +66,5 @@ const val NINE_X_STATE_EVENT: String =
 suspend fun <T> T.publish(vararg records: StateEventRecord, topic: String = ORDER_TOPIC)
     where T : TopicProducer, T : PartitionedSource {
     val partitions = partitions(topic).size
-    send(topic, records.map { placed(it, partitions) })
-}
-
-/** [record]'s message as the transport sink sends it, for a log of [partitions]. */
-fun placed(record: StateEventRecord, partitions: Int): TopicMessage {
-    val message = EnvelopeCodec.message(record)
-    return TopicMessage.of(
-        message.key,
-        message.value,
-        message.headers + (EnvelopeHeaders.PARTITIONS to partitions.toString()),
-        Partitioner.partitionOf(record.ref, partitions),
-    )
+    send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
 }

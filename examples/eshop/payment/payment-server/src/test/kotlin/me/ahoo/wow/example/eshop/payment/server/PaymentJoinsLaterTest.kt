@@ -27,8 +27,6 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.EnvelopeHeaders
-import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.test.server.eventually
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -65,11 +63,8 @@ object ConfirmedBeforeTopics {
                 ),
             ),
         )
-        // Placed as the sink places it: in its log's partition, the log's count named (`wow-partitions`).
-        val message = EnvelopeCodec.message(record)
-        val headers = message.headers + (EnvelopeHeaders.PARTITIONS to "1")
-        val placed = TopicMessage.of(message.key, message.value, headers, 0)
-        runBlocking { topics.send("wow.eshop-ordering.order.state", listOf(placed)) }
+        // Placed as the sink places it, in its log's partition, the ordering's log of one partition named.
+        runBlocking { topics.send("wow.eshop-ordering.order.state", listOf(EnvelopeCodec.placed(record, 1))) }
     }
 
     private val json: JsonMapper = JsonMapper.builder().build()

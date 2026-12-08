@@ -469,9 +469,12 @@ class SubscriptionRuntime internal constructor(
      * (now), whose owner retries it on a request.
      */
     suspend fun retry(subscription: String, ref: AggregateRef): RetryOutcome {
-        val worker = workerOf(subscription, ref) ?: return RetryOutcome.NOT_HERE
         // An operator's retry: on a state topic, it accepts a version the topic did not deliver and goes on past it.
-        return worker.retry(ref, acceptGaps = true)
+        return when (val place = placeOf(subscription, ref)) {
+            null -> RetryOutcome.NOT_HERE
+            Place.NotParked -> RetryOutcome.NOT_PARKED
+            is Place.Run -> place.worker.retry(ref, acceptGaps = true)
+        }
     }
 
     /**
@@ -483,8 +486,8 @@ class SubscriptionRuntime internal constructor(
      */
     suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
         requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }
-        val worker = workerOf(subscription, ref) ?: return false
-        return worker.skip(ref, failedAt)
+        val place = placeOf(subscription, ref) as? Place.Run ?: return false
+        return place.worker.skip(ref, failedAt)
     }
 
     /** The subscriptions registered, by their contexts and names, read from any thread. */
@@ -494,7 +497,7 @@ class SubscriptionRuntime internal constructor(
      * Whether the runtime runs [subscription] in [ref]'s partition here now: [retry] and [skip] act on the aggregate
      * at once. Otherwise its owner is another node, which takes an operator's request from the ledger.
      */
-    suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = workerOf(subscription, ref) != null
+    suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 
     override fun kindOf(context: String, subscription: String): FunctionKind? =
         directory[subscription]?.takeIf { it.filter.context == context }?.kind
@@ -542,16 +545,25 @@ class SubscriptionRuntime internal constructor(
         running?.workers?.values?.let { stalls.of(it, now) }.orEmpty()
 
     /**
-     * [subscription]'s worker where parked [ref]'s later entries are ([EntrySource.partitionOf]), else its ref's; none
-     * for an aggregate not parked of a source whose refs give no partition ([EntrySource.placesByRef]), whose retry and
-     * skip have nothing to act on.
+     * Where an operator's action on [subscription]'s [ref] runs: the worker where its parked entry's later entries are
+     * ([EntrySource.partitionOf]), else its ref's; [Place.NotParked] for an aggregate not parked that the source places
+     * only by its records (a state topic), which has nothing to act on; null when this runtime does not run that
+     * partition here (now).
      */
-    private suspend fun workerOf(subscription: String, ref: AggregateRef): SubscriptionWorker? {
+    private suspend fun placeOf(subscription: String, ref: AggregateRef): Place? {
         val workers = running?.workers ?: return null
         val parked = directory[subscription]?.let { ledger.parked(it.id, ref) }
-        val partition = parked?.let { source.partitionOf(it) }
-            ?: if (source.placesByRef) source.partitionOf(ref) else return null
-        return workers[subscription to partition]
+        val partition = parked?.let { source.partitionOf(it) } ?: source.partitionOf(ref) ?: return Place.NotParked
+        return workers[subscription to partition]?.let(Place::Run)
+    }
+
+    /** Where [placeOf] says an operator's action runs. */
+    private sealed interface Place {
+        /** On [worker], which runs the aggregate's partition here. */
+        class Run(val worker: SubscriptionWorker) : Place
+
+        /** Nowhere: the aggregate is not parked, and its source places it only by its records. */
+        data object NotParked : Place
     }
 
     /** [start]'s subscription's worker in [part], at its checkpoint: its first one saved already. */

@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -103,7 +104,7 @@ class KafkaRecreatedTopicTest {
         val topic = "wow.it.recreated.${topics.incrementAndGet()}.state"
         admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
         val first = start(topic)
-        publish(topic, idsOf(topic, "o", 2))
+        publish(topic, idsOf("o", 2))
         eventually { handled.size == 6 }
         val old = groupOf(topic)
         eventually { checkpoints.list(old).sumOf { it.position } == 6L }
@@ -111,7 +112,7 @@ class KafkaRecreatedTopicTest {
 
         recreate(topic)
         // Five records a partition, past every old checkpoint (two a partition).
-        val recreated = idsOf(topic, "n", 5)
+        val recreated = idsOf("n", 5)
         publish(topic, recreated)
         start(topic)
 
@@ -161,12 +162,12 @@ class KafkaRecreatedTopicTest {
         // A round long after the recreation is met: the test reads what happens before it.
         start(topic, partitionRefreshInterval = 20.seconds, offsetGap = offsetGap)
         val source = started.last().second
-        publish(topic, idsOf(topic, "o", 2))
+        publish(topic, idsOf("o", 2))
         eventually { handled.size == 6 }
         val old = groupOf(topic)
         eventually { checkpoints.list(old).sumOf { it.position } == 6L }
 
-        val recreated = idsOf(topic, "n", 5)
+        val recreated = idsOf("n", 5)
         recreate(topic)
         // Each partition's running read meets the new, empty partition as an offset gap: it is over, before any
         // round. The new records come only then, past the old positions: a partition that held a position when
@@ -244,23 +245,23 @@ class KafkaRecreatedTopicTest {
         }
     }
 
-    /** [perPartition] aggregate ids named [prefix]-n for each partition of [topic], as their keys place them. */
-    private suspend fun idsOf(topic: String, prefix: String, perPartition: Int): List<String> =
-        KafkaPartitionedSource.create(options).use { source ->
-            val byPartition = HashMap<Int, MutableList<String>>()
-            var n = 0
-            while (byPartition.size < PARTITIONS || byPartition.values.any { it.size < perPartition }) {
-                val id = "$prefix-${n++}"
-                val ids = byPartition.getOrPut(source.partitionOf(topic, ORDER.ref("t", id).toString())) { ArrayList() }
-                if (ids.size < perPartition) {
-                    ids += id
-                }
+    /** [perPartition] aggregate ids named [prefix]-n for each partition, as their log of [PARTITIONS] places them. */
+    private fun idsOf(prefix: String, perPartition: Int): List<String> {
+        val byPartition = HashMap<Int, MutableList<String>>()
+        var n = 0
+        while (byPartition.size < PARTITIONS || byPartition.values.any { it.size < perPartition }) {
+            val id = "$prefix-${n++}"
+            val ids = byPartition.getOrPut(Partitioner.partitionOf(ORDER.ref("t", id), PARTITIONS)) { ArrayList() }
+            if (ids.size < perPartition) {
+                ids += id
             }
-            byPartition.values.flatten()
         }
+        return byPartition.values.flatten()
+    }
 
+    /** Publishes each of [ids]' first record as the transport sink does, in its log's partition, named. */
     private suspend fun publish(topic: String, ids: List<String>) {
-        producer.send(topic, ids.map { EnvelopeCodec.message(record(ORDER.ref("t", it), 1)) })
+        producer.send(topic, ids.map { EnvelopeCodec.placed(record(ORDER.ref("t", it), 1), PARTITIONS) })
     }
 
     private fun versionsOf(id: String): List<Int> = handled.filter { it.first.id == id }.map { it.second }

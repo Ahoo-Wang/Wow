@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -196,7 +197,7 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
         // An order whose log partition, among the grown topic's, is the last, added one.
         val added = generateSequence(0) { it + 1 }.map { "a-$it" }
             .first { Partitioner.partitionOf(order(it), PARTITIONS) == PARTITIONS - 1 }
-        topics.send(topic, placed(orderRecord(added, 1), PARTITIONS))
+        topics.send(topic, EnvelopeCodec.placed(orderRecord(added, 1), PARTITIONS))
         eventually { handled.versionsOf(added) == listOf(1) }
     }
 

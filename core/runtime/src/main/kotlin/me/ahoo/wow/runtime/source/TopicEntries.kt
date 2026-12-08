@@ -107,22 +107,16 @@ internal class TopicEntries(
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
 
     /**
-     * Never asked: a topic's records name their partition ([placesByRef]), which no ref alone gives, since the topic's
-     * partitions need not be its publisher's log's.
+     * None: a record names its partition (`wow-partitions`), which no ref alone gives, since the topic's partitions need
+     * not be its publisher's log's. A parked aggregate's later records are where it was read ([EntrySource.partitionOf]).
      */
-    override suspend fun partitionOf(ref: AggregateRef): Int =
-        throw UnsupportedOperationException("Topic $topic places $ref by its records' header, not by its ref.")
-
-    override val placesByRef: Boolean get() = false
+    override suspend fun partitionOf(ref: AggregateRef): Int? = null
 
     override fun sourcePosition(entry: SourcedEntry): Long = entry.position.sequence - 1
 
     /** An undecodable message's entry comes after every entry of its aggregate handled: it is never dropped as a copy. */
     override fun ordinalOf(entry: SourcedEntry): Long =
         if (UndecodableMessage.isUndecodable(entry)) Long.MAX_VALUE else entry.stream.version.toLong()
-
-    /** Where [parked]'s later records are: the partition it was read from, which no growth of the topic moves. */
-    override suspend fun partitionOf(parked: ParkedAggregate): Int = parked.partition
 
     /** The log's partition count [message] names (`wow-partitions`), or null when it names none this version reads. */
     private fun logPartitionsOf(message: SourceMessage): Int? =
