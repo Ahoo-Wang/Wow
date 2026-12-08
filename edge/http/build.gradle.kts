@@ -48,11 +48,10 @@ tasks.named<Test>("test") {
     inputs.files(
         rootProject.fileTree("documentation/docs") { include("**/*.md") },
         rootProject.fileTree("skills") { include("**/*.md") },
-        rootProject.fileTree(".") {
-            include("examples/**/README.md", "platform/**/README.md", "typescript/**/README.md")
-            exclude("**/node_modules/**", "**/build/**")
-        },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("documentedQueries")
+        rootProject.fileTree("examples") { include("**/README.md"); exclude("**/node_modules/**", "**/build/**") },
+        rootProject.fileTree("platform") { include("**/README.md"); exclude("**/node_modules/**", "**/build/**") },
+        rootProject.fileTree("typescript") { include("**/README.md"); exclude("**/node_modules/**", "**/build/**") },
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("documentedQueries")
     // StorybookOrdersDescriptorTest holds the Storybook stories' orders descriptor to the one the edge answers (#6984).
     inputs.file(rootProject.file("typescript/storybook/stories/view-engine/integration/ordersDescriptor.json"))
         .withPathSensitivity(PathSensitivity.RELATIVE)

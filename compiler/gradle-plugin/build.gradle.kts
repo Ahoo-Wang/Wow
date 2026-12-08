@@ -228,6 +228,9 @@ val daemonJdk = homeOf(toolchainService.launcherFor(java.toolchain))
 val moduleJdk = homeOf(toolchainService.launcherFor { languageVersion = JavaLanguageVersion.of(toolchainTestVersion) })
 
 tasks.test {
+    // Cap TestKit concurrency at 2 forks even on wider machines so nested TestKit daemons (-Xmx1g each) stay well
+    // within CI's 16 GiB RAM budget while halving wall-clock time vs a single fork.
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
     dependsOn(fixtureRepository)
     inputs.files(fixtureCompileClasspath, fixtureProcessorClasspath, fixtureToolsClasspath)
         .withPropertyName("fixtureClasspath")
