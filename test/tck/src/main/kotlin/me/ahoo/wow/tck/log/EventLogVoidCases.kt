@@ -224,6 +224,35 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
     }
 
     @Test
+    fun `a request committed in one partition and voided in another is its stream to the type's lookup`(): Unit =
+        runBlocking {
+            // A log that keys a request per partition (MongoDB) places the void beside the stream; one that keys it
+            // type-wide answers the stream to the void. Either way the type's lookup finds the stream.
+            val log = createLog(partitions = 4)
+            val committed = stream("a", 1, requestId = "both")
+            log.append(committed).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val elsewhere = generateSequence(1) { it + 1 }.map { type.ref("tenant", "b-$it") }
+                .first { Partitioner.partitionOf(it, 4) != Partitioner.partitionOf(committed.ref, 4) }
+            log.voidRequest(elsewhere, "both")
+            (log.findByRequestId(type, "tenant", "both") as EventStreamRecord).ref.assert().isEqualTo(committed.ref)
+        }
+
+    @Test
+    fun `voids of one request in two partitions each refuse the append that meets them`(): Unit = runBlocking {
+        val log = createLog(partitions = 4)
+        val first = type.ref("tenant", "a")
+        val second = generateSequence(1) { it + 1 }.map { type.ref("tenant", "b-$it") }
+            .first { Partitioner.partitionOf(it, 4) != Partitioner.partitionOf(first, 4) }
+        log.voidRequest(first, "voided").assert().isEqualTo(RequestLookup.Voided)
+        log.voidRequest(second, "voided").assert().isEqualTo(RequestLookup.Voided)
+
+        log.append(stream("a", 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.append(stream(second.id, 1, requestId = "voided")).assert().isEqualTo(AppendOutcome.Voided)
+        log.read(first).toList().assert().isEmpty()
+        log.read(second).toList().assert().isEmpty()
+    }
+
+    @Test
     fun `a void lies where its aggregate's append meets it, whichever partition that is`(): Unit = runBlocking {
         val log = createLog(partitions = 4)
         val first = type.ref("tenant", "a")
