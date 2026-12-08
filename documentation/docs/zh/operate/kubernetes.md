@@ -85,8 +85,9 @@ resources:
 #     kubernetes.io/metadata.name: <the gateway's namespace>
 networkPolicy:
   public:
-    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port; true where the
-    # network plugin enforces NetworkPolicy and nothing reaches the pods around it, as Calico on the GA end-to-end run.
+    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port: true where `from`
+    # admits the gateway's pods alone, the network plugin enforces NetworkPolicy and nothing reaches the pods around the
+    # pod network, as on the GA end-to-end run (Calico).
     onlyGateway: true
     from:
       - podSelector:
@@ -110,6 +111,7 @@ chart 也在 `oci://registry-1.docker.io/ahoowang/wow-service`。它的 `values.
 2. 准备数据库；服务用到 Kafka 时，也准备 Kafka。`deploy/mongodb` 里有一个可作起点的 MongoDB 副本集；要用 PostgreSQL，就在 `values.yaml` 之后再传 `values-postgres.yaml`，并按 [PostgreSQL](./postgresql#server-settings) 设置服务端。
 3. 创建服务拥有的 Kafka 主题，因为 `values.yaml` 设置了 `WOW_KAFKA_DDL=validate`：命令主题的分区数必须与日志完全相同（[Kafka](./kafka#creating-topics)）。
 4. 创建 `envFrom` 指定的密钥，可以从 values 旁边的示例（`secret.yaml`、`postgres-secret.yaml`）创建，也可以来自你自己的存储。
+5. 网关模式（`cosec` profile）的服务，要核对 `values.yaml` 替你写出的声明 `networkPolicy.public.onlyGateway: true`：`networkPolicy.public.from` 只放行网关的 Pod、网络插件执行 NetworkPolicy、没有东西绕过 Pod 网络到达这些 Pod。没有这个声明，服务不会启动（[网络策略](#network-policies)）。
 
 [`deploy/eshop`](https://github.com/Ahoo-Wang/Wow/tree/main/deploy/eshop) 安装整个 eShop，每个服务一个 release。
 
@@ -274,10 +276,11 @@ networkPolicy:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
     # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
-    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
-    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
-    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
-    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that `from` admits the
+    # gateway's pods alone, that the cluster's network plugin enforces NetworkPolicy, and that nothing reaches the pods
+    # around the pod network: no other policy that admits more to them, no second network attached to them, nothing on
+    # their own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node), and no one who may
+    # port-forward to them or exec into them.
     # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
     # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
     # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
@@ -326,7 +329,7 @@ networkPolicy:
       gatewayNamespace: gateway
   ```
 
-  只有在你设置 `networkPolicy.public.onlyGateway: true` 时，chart 才向 CoSec 声明只有网关能访问公开端口；它默认关闭，因为这是 chart 看不到的网络事实。没有这个声明，网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。
+  你设置 `networkPolicy.public.onlyGateway: true` 时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里或在 `config` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点、它所属平台的 Pod（`partOf`，它给每个对象打上 `app.kubernetes.io/part-of` 标签）、它调用的对端的 Pod（对端会回送等待信号），以及 `networkPolicy.internal.from`。
 
 网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，它们也总是放行来自 Pod 所在节点的流量，例如 `hostNetwork` 的 Pod 或节点上的进程；而且策略是叠加的：另一条选中这些 Pod 的策略会放行更多。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。

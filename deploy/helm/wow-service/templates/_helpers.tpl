@@ -251,13 +251,15 @@ non-empty values). Negative-only selectors (DoesNotExist, NotIn) admit every unl
 {{- end -}}
 
 {{/*
-"true" when config sets cosec.pipeline.identity.only-gateway-can-reach under any spelling Spring's relaxed binding
-reads (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...); empty otherwise.
+"true" when config states CoSec's boundary itself, under any spelling Spring's relaxed binding reads
+(COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...): either
+cosec.pipeline.identity.only-gateway-can-reach, or cosec.pipeline.identity.only-trusted-callers-can-reach, which a host
+that services call directly states instead and which CoSec refuses beside the first; empty otherwise.
 */}}
 {{- define "wow-service.configSetsOnlyGateway" -}}
 {{- $found := false -}}
 {{- range $name, $value := .Values.config -}}
-{{- if eq (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) (list "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" "COSECPIPELINEIDENTITYONLYTRUSTEDCALLERSCANREACH") -}}
 {{- $found = true -}}
 {{- end -}}
 {{- end -}}
@@ -278,9 +280,10 @@ checks it and the notes say what it rests on, all under this one condition (#845
 What the gateway-only statement rests on that the chart cannot see, as the notes and the ConfigMap say it.
 */}}
 {{- define "wow-service.onlyGatewayUnseen" -}}
-a network plugin that enforces NetworkPolicy; no other policy that admits more to these pods (NetworkPolicies add up);
-no second network attached to them; nothing on the pods' own nodes you do not trust as the gateway (NetworkPolicy
-always admits a pod's own node); and no one the cluster's RBAC lets port-forward to the pods or exec into them
+that the pods networkPolicy.public.from names are the gateway's alone; a network plugin that enforces
+NetworkPolicy; no other policy that admits more to these pods (NetworkPolicies add up); no second network attached to
+them; nothing on the pods' own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node);
+and no one the cluster's RBAC lets port-forward to the pods or exec into them
 {{- end -}}
 
 {{/* Refuses values that cannot work together; each template that renders them includes it, so one rendered alone (helm template -s) refuses them too. */}}

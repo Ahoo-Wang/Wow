@@ -29,6 +29,17 @@ data:
   {{- include "wow-service.onlyGatewayUnseen" . | nindent 2 | replace "\n  " "\n  # " }}.
   # A service that does not run CoSec in gateway mode reads nothing of it.
   COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+  {{- else if not (include "wow-service.configSetsOnlyGateway" .) }}
+  {{- if .Values.networkPolicy.enabled }}
+  # No statement to CoSec that only the gateway can reach the public port: networkPolicy.public.onlyGateway is off (by
+  # default), a fact about the network the chart cannot see. A service in wow.cosec.mode: gateway does not start without
+  # it: set onlyGateway true once networkPolicy.public.from admits the gateway's pods alone, the cluster's network
+  # plugin enforces NetworkPolicy and nothing reaches the pods around the pod network.
+  {{- else }}
+  # No statement to CoSec that only the gateway can reach the public port: the NetworkPolicies are off. A service in
+  # wow.cosec.mode: gateway does not start without it: turn them on and set networkPolicy.public.onlyGateway true once
+  # its conditions hold, or state it yourself in config where your network makes it true.
+  {{- end }}
   {{- end }}
   {{- range $key, $value := .Values.config }}
   {{ $key }}: {{ include "wow-service.configValue" $value | quote }}

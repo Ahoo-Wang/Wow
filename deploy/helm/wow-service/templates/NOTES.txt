@@ -31,8 +31,9 @@ port has a number of its own. The statement also rests on what the chart cannot 
 {{- if .Values.networkPolicy.enabled }}
 The chart does not state to CoSec that only the gateway reaches the public port: networkPolicy.public.onlyGateway is
 off. A service in wow.cosec.mode: gateway does not start without that statement: CoSec refuses, naming
-cosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once the cluster's network
-plugin enforces NetworkPolicy and nothing reaches the pods around the pod network.
+cosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once
+networkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and
+nothing reaches the pods around the pod network.
 {{- else }}
 Without its NetworkPolicies the chart states nothing to CoSec: a service in wow.cosec.mode: gateway does not start
 until config states that only the gateway reaches it (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH), where your
@@ -45,6 +46,6 @@ the service's API too. Serve the meters on a port of their own (the agent's expo
 the meters.
 {{- end }}
 {{- if include "wow-service.configSetsOnlyGateway" . }}
-config names cosec.pipeline.identity.only-gateway-can-reach: that statement to CoSec is yours, and the chart checks
-none of it.
+config states CoSec's boundary itself (cosec.pipeline.identity.only-gateway-can-reach or
+only-trusted-callers-can-reach): that statement to CoSec is yours, and the chart checks none of it.
 {{- end }}

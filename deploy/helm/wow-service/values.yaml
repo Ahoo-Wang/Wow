@@ -131,10 +131,11 @@ networkPolicy:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
     # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
-    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
-    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
-    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
-    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that `from` admits the
+    # gateway's pods alone, that the cluster's network plugin enforces NetworkPolicy, and that nothing reaches the pods
+    # around the pod network: no other policy that admits more to them, no second network attached to them, nothing on
+    # their own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node), and no one who may
+    # port-forward to them or exec into them.
     # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
     # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
     # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by

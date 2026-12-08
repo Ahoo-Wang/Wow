@@ -14,8 +14,7 @@ tests:
 
   - it: warns that a monitor on the HTTP port admits its scraper to the API, with the policies on
     set:
-      # Values the chart renders: with the statement, a monitor on the HTTP port is refused (#8456).
-      networkPolicy.public.onlyGateway: false
+      # Values the chart renders: the statement is off by default; with it, a monitor on the HTTP port is refused.
       networkPolicy.public.gatewayNamespace: gateway
       metrics.port: 8080
       metrics.path: /actuator/prometheus
@@ -34,8 +33,6 @@ tests:
           pattern: The monitor scrapes the HTTP port
 
   - it: says what the policies admit, and that they hold where the network plugin enforces them
-    set:
-      networkPolicy.public.onlyGateway: false
     asserts:
       - matchRegexRaw:
           pattern: "Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port."
@@ -55,7 +52,7 @@ tests:
       - matchRegexRaw:
           pattern: "which onlyGateway says are the gateway's; the Service is ClusterIP; no monitor scrapes the public port"
       - matchRegexRaw:
-          pattern: "a network plugin that enforces NetworkPolicy; no other policy that admits more to these pods"
+          pattern: "that the pods networkPolicy.public.from names are the gateway's alone; a network plugin that enforces\nNetworkPolicy; no other policy that admits more to these pods"
 
   - it: says nothing of a statement the chart does not write, without the policies
     set:
@@ -69,7 +66,6 @@ tests:
 
   - it: says what a NodePort or LoadBalancer lets around the gateway and its policy
     set:
-      networkPolicy.public.onlyGateway: false
       publicService.type: LoadBalancer
     asserts:
       - matchRegexRaw:
@@ -100,7 +96,7 @@ tests:
       - notMatchRegexRaw:
           pattern: The chart states to CoSec
       - matchRegexRaw:
-          pattern: "that statement to CoSec is yours, and the chart checks\nnone of it"
+          pattern: "that statement to CoSec is yours, and the chart checks none of it"
 
   - it: says a statement in config is the operator's without the policies too
     set:
@@ -118,7 +114,7 @@ tests:
       - matchRegexRaw:
           pattern: "The chart does not state to CoSec that only the gateway reaches the public port: networkPolicy.public.onlyGateway is\noff."
       - matchRegexRaw:
-          pattern: "CoSec refuses, naming\ncosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once the cluster's network\nplugin enforces NetworkPolicy"
+          pattern: "CoSec refuses, naming\ncosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once\nnetworkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy"
       - notMatchRegexRaw:
           pattern: The chart states to CoSec
 
@@ -137,3 +133,12 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: "does not state to CoSec|states nothing to CoSec"
+
+  - it: takes a trusted-callers statement in config as the operator's own
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH: "true"
+    asserts:
+      - matchRegexRaw:
+          pattern: "config states CoSec's boundary itself"
+      - notMatchRegexRaw:
+          pattern: "does not state to CoSec"

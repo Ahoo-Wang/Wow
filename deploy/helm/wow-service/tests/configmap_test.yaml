@@ -71,6 +71,16 @@ tests:
       - notExists:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
 
+  # A host that services call directly states CoSec's other boundary, which CoSec refuses beside this one (#8456).
+  - it: leaves the gateway statement to the config when it states the trusted callers' boundary instead
+    set:
+      networkPolicy.public.onlyGateway: true
+      publicService.type: LoadBalancer
+      config.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH: "true"
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
   - it: refuses JAVA_OPTS in config in favour of top-level javaOpts
     set:
       config.JAVA_OPTS: "-Xmx512m"

@@ -85,8 +85,9 @@ resources:
 #     kubernetes.io/metadata.name: <the gateway's namespace>
 networkPolicy:
   public:
-    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port; true where the
-    # network plugin enforces NetworkPolicy and nothing reaches the pods around it, as Calico on the GA end-to-end run.
+    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port: true where `from`
+    # admits the gateway's pods alone, the network plugin enforces NetworkPolicy and nothing reaches the pods around the
+    # pod network, as on the GA end-to-end run (Calico).
     onlyGateway: true
     from:
       - podSelector:
@@ -110,6 +111,7 @@ The chart is also on `oci://registry-1.docker.io/ahoowang/wow-service`. Its `val
 2. Provide the database and, when the service uses it, Kafka. `deploy/mongodb` holds a MongoDB replica set to start from; for PostgreSQL, pass `values-postgres.yaml` after `values.yaml`, and set the server as [PostgreSQL](./postgresql#server-settings) says.
 3. Create the Kafka topics the service owns, since `values.yaml` sets `WOW_KAFKA_DDL=validate`: a command topic needs exactly as many partitions as the log ([Kafka](./kafka#creating-topics)).
 4. Create the secrets `envFrom` names, from the examples beside the values (`secret.yaml`, `postgres-secret.yaml`) or your own store.
+5. For a service in CoSec's gateway mode (the `cosec` profile), check what `values.yaml` states for you, `networkPolicy.public.onlyGateway: true`: the gateway's pods alone in `networkPolicy.public.from`, a network plugin that enforces NetworkPolicy, and nothing that reaches the pods around the pod network. The service does not start without that statement ([Network policies](#network-policies)).
 
 [`deploy/eshop`](https://github.com/Ahoo-Wang/Wow/tree/main/deploy/eshop) installs the whole eShop, a release per service.
 
@@ -274,10 +276,11 @@ networkPolicy:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
     # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
-    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
-    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
-    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
-    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that `from` admits the
+    # gateway's pods alone, that the cluster's network plugin enforces NetworkPolicy, and that nothing reaches the pods
+    # around the pod network: no other policy that admits more to them, no second network attached to them, nothing on
+    # their own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node), and no one who may
+    # port-forward to them or exec into them.
     # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
     # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
     # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
@@ -326,7 +329,7 @@ networkPolicy:
       gatewayNamespace: gateway
   ```
 
-  The chart states to CoSec that only the gateway reaches the public port only when you set `networkPolicy.public.onlyGateway: true`; it is off by default, since it is a fact about the network the chart cannot see. A service in gateway mode does not start without it: CoSec refuses, naming `cosec.pipeline.identity.only-gateway-can-reach`. Set it once the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network ([Run services in gateway mode](./security#run-services-in-gateway-mode)).
+  The chart tells CoSec that only the gateway reaches the public port when you set `networkPolicy.public.onlyGateway: true`, and not otherwise: it is off by default, since it is a fact about the network the chart cannot see. A service in gateway mode does not start until that statement is made, here or in `config`: CoSec refuses, naming `cosec.pipeline.identity.only-gateway-can-reach`. Set it once `from` admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network ([Run services in gateway mode](./security#run-services-in-gateway-mode)).
 - `<name>-internal` admits to the internal port the service's own nodes, the pods of its platform (`partOf`, which labels every object `app.kubernetes.io/part-of`), the pods of the peers it calls, which send the wait signals back, and `networkPolicy.internal.from`.
 
 A network plugin that does not enforce NetworkPolicy ignores them: then nothing keeps the internal port to the platform or the public port to the gateway, so keep both off every other network by other means, and do not let the chart state that only the gateway reaches the public port (`onlyGateway`). Where the plugin enforces them, they still always admit traffic from a pod's own node, a `hostNetwork` pod's or a node process's, and they add up: another policy that selects the pods admits more. While the chart states it, the public Service stays `ClusterIP` and no monitor scrapes the HTTP port, or the chart does not render: a NodePort or a LoadBalancer forwards to the pods what reaches a node's port or the load balancer, past the policy on a plugin that does not enforce it, and, on one that does, from a node's address, which many plugins are thought to admit as host traffic (suspected, not tested); a monitor's scraper would have to be admitted to the public port.
