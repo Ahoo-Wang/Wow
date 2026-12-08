@@ -105,7 +105,9 @@ A type's fixed tenant (`wow.aggregates.[<context>.<aggregate>].tenant`) is its o
 
 ## Jackson {#jackson}
 
-Wow's JSON runs on Jackson 3.1 and 3.2, the two minors its tests run on. 3.1 is the one Spring Boot 4.2 manages, which a Maven build under Boot's parent and a Gradle build with Spring's dependency-management plugin resolve. 3.2 is the one a Gradle build that imports Boot's BOM with `platform(...)` resolves where springdoc is on the class path, since swagger-core 3 asks for it. On either, with Jackson's modules at one version, there is nothing to do.
+Wow's JSON runs on Jackson 3.1 and 3.2, the two minors its tests run on. 3.1 is the one Spring Boot 4.2 manages, which a Maven build under Boot's parent and a Gradle build with Spring's dependency-management plugin resolve. 3.2 is the one a Gradle build that imports Boot's BOM with `platform(...)` would otherwise resolve where springdoc is on the class path, since swagger-core 3 asks for it.
+
+In a Gradle build that applies `me.ahoo.wow` or `me.ahoo.wow.service`, the plugin keeps Jackson 3 aligned to the version managed by the module's Spring Boot BOM automatically, in a non-published dependency scope (`wowJacksonPlatform`), across every JVM compile and runtime class path (`wow { alignJackson = true }`, the default). Published POMs and Gradle Module Metadata carry no enforced platform, and upgrading Spring Boot moves Jackson with it. The plugin steps aside when `io.spring.dependency-management` is applied, when the module declares `tools.jackson:jackson-bom` or a versioned `tools.jackson.core:jackson-databind` directly, or when `wow { alignJackson = false }` is set (for example, to let springdoc lift the module to Jackson 3.2).
 
 On another Jackson, Wow says what to change before the first read:
 
@@ -114,7 +116,7 @@ On another Jackson, Wow says what to change before the first read:
 
 A Jackson module only the application uses, a data format or a datatype, is the application's to keep in line: Wow checks the modules its own JSON runs on.
 
-To keep one Jackson, Spring Boot's, on every class path of a Gradle 9 build, put Jackson's BOM in a dependency scope that every resolvable configuration extends, at the version Boot's BOM gives, read from it rather than copied:
+In a Gradle 9 build that does not apply Wow's Gradle plugin, keep one Jackson — Spring Boot's — on every class path by putting Jackson's BOM in a dependency scope that every resolvable configuration extends, at the version Boot's BOM gives, read from it rather than copied:
 
 ```kotlin
 // One Jackson, Spring Boot's, on every class path this build resolves. A dependency scope: nothing is published.

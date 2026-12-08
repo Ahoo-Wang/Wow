@@ -106,6 +106,9 @@ class WowPlugin : Plugin<Project> {
 
         /** The Jackson gate of a domain or service module, part of `check` ([CheckJackson]). */
         internal const val JACKSON_CHECK_TASK = "checkWowJackson"
+
+        /** The non-published dependency scope aligning Jackson 3 to Spring Boot's BOM ([AlignJackson]). */
+        internal const val JACKSON_PLATFORM_CONFIGURATION = "wowJacksonPlatform"
         internal const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
 
         /**
@@ -200,6 +203,9 @@ class WowPlugin : Plugin<Project> {
 
         /** The version of KSP the markers of the domain and service plugins bring, which [missingKsp] names. */
         internal val kspVersion: String by lazy { properties.getProperty("kspVersion") }
+
+        /** The coordinates of the Spring Boot BOM (`group:artifact:version`) that `wow-spring-boot` imports. */
+        internal val springBootBom: String by lazy { properties.getProperty("springBootBom") }
 
         /**
          * Why a module at [path] that applies the plugin [id] fails when its class path holds no KSP: it came from a

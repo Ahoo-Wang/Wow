@@ -48,10 +48,17 @@ apply(from = plugin.resolve("wow-service-chart.gradle.kts"))
 tasks.processResources {
     val kotlinVersion = libs.versions.kotlin.asProvider().get()
     val kspVersion = libs.versions.ksp.get()
+    val springBootBom = libs.spring.boot.dependencies.get().toString()
     inputs.property("version", wowVersion)
     inputs.property("kotlinVersion", kotlinVersion)
     inputs.property("kspVersion", kspVersion)
+    inputs.property("springBootBom", springBootBom)
     filesMatching("**/wow-gradle-plugin.properties") {
-        expand("version" to wowVersion, "kotlinVersion" to kotlinVersion, "kspVersion" to kspVersion)
+        expand(
+            "version" to wowVersion,
+            "kotlinVersion" to kotlinVersion,
+            "kspVersion" to kspVersion,
+            "springBootBom" to springBootBom,
+        )
     }
 }

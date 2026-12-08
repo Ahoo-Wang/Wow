@@ -120,6 +120,7 @@ The `wow { }` block configures it:
 
 | Property | Default | Means |
 | --- | --- | --- |
+| `alignJackson` | `true` | Aligns Jackson 3 (`tools.jackson.*`) on the module's JVM class paths to the version managed by its Spring Boot BOM in a non-published dependency scope, so libraries such as `springdoc 3.2` do not lift Jackson above Spring Boot's version; steps aside when `tools.jackson:jackson-bom` or a versioned `jackson-databind` is declared directly ([Jackson](../operate/upgrades#jackson)) |
 | `context` | The module's one `@BoundedContext` | The context of the module's aggregates and processors |
 | `contractPackage` | None: required | The package of the code the api module generates for the context (`<Context>Contract`), which other services import, so it is set once and kept whatever aggregates the module gains; a module with a context and none fails `generateWowContract`, naming the line to add ([What the Compiler Generates](../guide/generated-code#the-contract-code-of-the-api-module)) |
 | `queryLeaves` | Empty | The classes, by JVM binary name, and the properties (`<class>#<name>`) where the query paths of the module's states end, for a class the compiler takes for a plain bean that Jackson writes otherwise; it changes nothing Wow's JSON writes or reads ([Query fields](../guide/generated-code#query-fields)) |
