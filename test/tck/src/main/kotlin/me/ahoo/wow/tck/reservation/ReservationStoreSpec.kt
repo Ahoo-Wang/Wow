@@ -466,6 +466,9 @@ abstract class ReservationStoreSpec {
             runBlocking { store.reserve(scope, "alice", user1, H1, Duration.ZERO) }
         }
         assertThrownBy<IllegalArgumentException> {
+            runBlocking { store.reserve(scope, "alice", user1, " ", TTL) }
+        }
+        assertThrownBy<IllegalArgumentException> {
             runBlocking { store.reserve(scope, "alice", AggregateType("elsewhere", "user").ref(TENANT, "u"), H1, TTL) }
         }
         assertThrownBy<IllegalArgumentException> {
