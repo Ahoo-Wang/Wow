@@ -77,9 +77,8 @@ internal class KeyReservations(
                     val expired = outcome.by
                     val committed = committedWith(expired, key, log::findByRequestId)
                         ?: committedWith(expired, key) { holder, requestId ->
-                            if (requestId == attempt.requestId && holder.type == owner.type &&
-                                holder.tenantId == owner.tenantId
-                            ) {
+                            // The taker's own request: a scope's owners are all of its type, so its tenant tells it.
+                            if (requestId == attempt.requestId && holder.tenantId == owner.tenantId) {
                                 null
                             } else {
                                 log.voidRequest(holder, requestId)

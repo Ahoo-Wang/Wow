@@ -401,6 +401,19 @@ class KernelReservationExpiryTest {
     }
 
     @Test
+    fun `a hold of the taker's request id in another tenant is voided, its request key another`() = runTest {
+        crashing.crashing = false
+        // A system key's scope spans tenants: the holder's request key is in its own tenant.
+        val holder = model.type.ref("t-other", "u-1")
+        reservations.reserve(SCOPE, "ahoo", holder, Holds.of("r-shared", 1), TTL)
+            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        expire()
+
+        register("u-2", "ahoo", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        log.findByRequestId(holder, "r-shared").assert().isEqualTo(RequestLookup.Voided)
+    }
+
+    @Test
     fun `a holder's request id committed by another aggregate of the type does not keep the holder's key`() = runTest {
         crashing.crashing = false
         register("u-9", "ahoo", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)
