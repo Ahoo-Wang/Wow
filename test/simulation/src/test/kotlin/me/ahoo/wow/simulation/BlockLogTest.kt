@@ -11,14 +11,15 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.tck.log
+package me.ahoo.wow.simulation
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.tck.log.BlockStore.Rules
+import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap

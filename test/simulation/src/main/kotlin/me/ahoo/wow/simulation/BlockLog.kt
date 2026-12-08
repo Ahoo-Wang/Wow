@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.tck.log
+package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
