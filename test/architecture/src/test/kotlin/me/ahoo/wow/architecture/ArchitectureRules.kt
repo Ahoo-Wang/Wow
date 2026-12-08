@@ -84,11 +84,14 @@ object ArchitectureRules {
     /** The matrix frame every matrix suite shares (#7629, #7612): rows by columns, one rule, known differences. */
     val TEST_MATRIX = WowProject("test-matrix", "test/matrix")
 
+    /** The simulation of several writers (#8447): nodes over one log on a seeded scheduler, checked from their history. */
+    val SIMULATION = WowProject("simulation", "test/simulation")
+
     /**
      * The test modules (decision D196), the gate of every iteration: any module's tests may build on them, through a
      * test configuration (`testImplementation`, `integrationTestImplementation`, ...); no module's main code may.
      */
-    val TEST_MODULES = listOf(TEST_DSL, TEST_QUERY, TEST_SPRING_BOOT, TCK, QUERY_TCK, TCK_CONTAINERS, TEST_MATRIX)
+    val TEST_MODULES = listOf(TEST_DSL, TEST_QUERY, TEST_SPRING_BOOT, TCK, QUERY_TCK, TCK_CONTAINERS, TEST_MATRIX, SIMULATION)
 
     /** The ops context's API: its commands and events (roadmap 6.3f, 7.1a; decision D141). */
     val OPS_API = WowProject("ops-api", "platform/ops/ops-api")
@@ -320,6 +323,8 @@ object ArchitectureRules {
         TCK_CONTAINERS to emptySet(),
         // The frame knows nothing of what a cell does.
         TEST_MATRIX to emptySet(),
+        // The scheduler, the tape and the history need the programming model's ids alone.
+        SIMULATION to setOf("api"),
         // A platform domain is an application's domain (decision D149): its API on wow-api, its domain on the kernel,
         // compiled by the compiler; never the runtime. The ops domain declares its state's times to the query engine
         // (`@QueryTemporal`, roadmap 7.1c), as the eShop's catalog declares its indexes.

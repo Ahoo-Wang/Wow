@@ -93,7 +93,7 @@ val moduleProjects = listOf(
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
     "observability", "spring-boot", "cosid", "cocache-api", "cocache", "spring-cloud",
     "models", "migrate-data", "architecture",
-    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "ops-api", "ops-domain", "ops-server",
+    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation", "ops-api", "ops-domain", "ops-server",
     "view-store-api", "view-store-domain", "view-store-server",
     "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server",
     "compiler", "gradle-plugin", "manifest-tools",

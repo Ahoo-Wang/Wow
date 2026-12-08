@@ -341,6 +341,10 @@ component_management:
       name: test-matrix
       paths:
         - test/matrix/src/main/**
+    - component_id: simulation
+      name: simulation
+      paths:
+        - test/simulation/src/main/**
     - component_id: wow-client
       name: wow-client
       paths:

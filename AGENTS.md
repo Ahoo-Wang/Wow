@@ -120,6 +120,7 @@ test/test-spring-boot/      :test-spring-boot  A Wow application started for a t
 test/tck/                   :tck            SPI backend contract specs
 test/tck-containers/        :tck-containers Shared Testcontainers for the TCK
 test/matrix/                :test-matrix    Shared matrix suite harness
+test/simulation/            :simulation     Seeded simulation of several writers: kernels over one log, checked from their history (#8447)
 test/architecture/          :architecture   Module graph and dependency rules
 test/routing-spike/         :routing-spike, test/lease-spike/ :lease-spike: spikes H2, H6
 test/migration-rehearsal/   :migration-rehearsal: Blue-green migration rehearsal host
