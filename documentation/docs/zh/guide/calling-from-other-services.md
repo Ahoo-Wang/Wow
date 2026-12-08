@@ -76,7 +76,7 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
   -d '{"amount": 100}'
 ```
 
-丢失答复的客户端用同一个 `Wow-Request-Id` 再次发送命令。换一个新 ID 就成了另一条命令，会再执行一次。全部请求头见 [HTTP API](../reference/http#request-headers)；`WowClient` 会自己发送这些请求头。
+丢失答复的客户端用同一个 `Wow-Request-Id` 再次发送命令。换一个新 ID 就成了另一条命令，会再执行一次。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答（不比较命令体）。全部请求头见 [HTTP API](../reference/http#request-headers)；`WowClient` 会自己发送这些请求头。
 
 ## 读取答复 {#read-the-answer}
 
