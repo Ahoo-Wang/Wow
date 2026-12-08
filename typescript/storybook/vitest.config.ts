@@ -74,6 +74,7 @@ export default defineConfig({
           alias: sourceAliases(path.join(currentDirectory, '..'), [
             'wow-client',
             'wow-view-engine',
+            'wow-view-store',
           ]),
         },
         test: {
