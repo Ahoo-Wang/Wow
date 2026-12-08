@@ -682,6 +682,34 @@ export function customerSource(delayMs = 300): OptionSource {
   };
 }
 
+/**
+ * Optional gate held while a customer-reference story wants to inspect the
+ * pending reference cells before `resolve` returns, without racing an 800ms
+ * timer against a slow browser mount.
+ */
+let customerResolveGate: {
+  promise: Promise<void>;
+  release: () => void;
+} | null = null;
+
+/** Arms a fresh gate for the next held customer `resolve` and returns its promise. */
+export function armCustomerResolve(): Promise<void> {
+  customerResolveGate?.release();
+  let release = () => {};
+  const promise = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  customerResolveGate = { promise, release };
+  return promise;
+}
+
+/** Lets a held customer `resolve` complete. Safe to call in `finally`. */
+export function releaseCustomerResolve(): void {
+  const held = customerResolveGate;
+  customerResolveGate = null;
+  held?.release();
+}
+
 export function storySource(behaviour: SourceBehaviour = 'data'): ViewSource {
   return behavingSource(ORDERS, behaviour);
 }
@@ -697,6 +725,39 @@ export function storySource(behaviour: SourceBehaviour = 'data'): ViewSource {
  * counter is the page's, and every story on it adds to the same number.
  */
 export const aggregateCalls = { current: 0 };
+
+/**
+ * Optional gate held by a play that wants to inspect the screen while an
+ * aggregation query is still in flight (for example, the stale fade during an
+ * auto-run) without racing the debounce window against animation frames.
+ */
+let aggregateGate: {
+  promise: Promise<void>;
+  notify: () => void;
+} | null = null;
+
+export function holdAggregate(): {
+  called: Promise<void>;
+  release: () => void;
+} {
+  let releaseGate = () => {};
+  let notifyCalled = () => {};
+  const promise = new Promise<void>(resolve => {
+    releaseGate = resolve;
+  });
+  const called = new Promise<void>(resolve => {
+    notifyCalled = resolve;
+  });
+  const entry = { promise, notify: notifyCalled };
+  aggregateGate = entry;
+  return {
+    called,
+    release() {
+      if (aggregateGate === entry) aggregateGate = null;
+      releaseGate();
+    },
+  };
+}
 
 /**
  * The same five behaviours over any set of rows, so a second dataset — the
@@ -723,11 +784,15 @@ function behavingSource(
   return {
     paged: query => answer(() => source.paged(query)),
     cursor: query => answer(() => source.cursor(query)),
-    aggregate: query => {
+    aggregate: async query => {
       aggregateCalls.current += 1;
-      return behaviour === 'no-aggregate'
-        ? refuseAggregate()
-        : answer(() => source.aggregate(query));
+      if (behaviour === 'no-aggregate') return refuseAggregate();
+      const held = aggregateGate;
+      if (held) {
+        held.notify();
+        await held.promise;
+      }
+      return answer(() => source.aggregate(query));
     },
   };
 }

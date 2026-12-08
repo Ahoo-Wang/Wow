@@ -44,6 +44,7 @@ import { AppShell } from '../shared/AppShell.js';
 import {
   HOST_LANGUAGE,
   analysisConfig,
+  armCustomerResolve,
   createStoryEngine,
   customerSource,
   ordersDefinition,
@@ -329,6 +330,8 @@ function EmbeddedViewDemo({
   scopePicker?: boolean;
   caption?: string;
   embed?: Partial<EmbeddedViewProps>;
+  /** For regression plays: hold `resolve` until `releaseCustomerResolve()`. */
+  holdResolve?: boolean;
 }) {
   const [picked, setPicked] = useState<ScopeChoice>(scope);
   const choice = scopePicker ? picked : scope;
@@ -413,12 +416,16 @@ const REFERENCE_VIEWS: ViewInstance[] = [
 ];
 
 /** 客户的选项源，每读一次名字就告诉宿主一声。 */
-function countedCustomers(onResolve: () => void): OptionSource {
-  const source = customerSource(800);
+function countedCustomers(
+  onResolve: () => void,
+  gate?: Promise<void>,
+): OptionSource {
+  const source = customerSource(gate ? 0 : 800);
   return {
     search: (input, options) => source.search(input, options),
-    resolve: (ids, options) => {
+    resolve: async (ids, options) => {
       onResolve();
+      if (gate) await gate;
       return source.resolve(ids, options);
     },
   };
@@ -432,9 +439,11 @@ function countedCustomers(onResolve: () => void): OptionSource {
 function ReferenceNamesDemo({
   instanceId,
   caption,
+  holdResolve = false,
 }: {
   instanceId: string;
   caption: string;
+  holdResolve?: boolean;
 }) {
   const [asked, setAsked] = useState(0);
   return (
@@ -443,7 +452,10 @@ function ReferenceNamesDemo({
         createStoryEngine({
           definitions: [referenceOrders],
           instances: REFERENCE_VIEWS,
-          customers: countedCustomers(() => setAsked(count => count + 1)),
+          customers: countedCustomers(
+            () => setAsked(count => count + 1),
+            holdResolve ? armCustomerResolve() : undefined,
+          ),
         })
       }
     >
@@ -696,10 +708,11 @@ export const ReferenceNames: Story = {
     instanceId: REFERENCE_VIEWS[0].id,
     caption: '客户号先出现，名字随后换上。',
   },
-  render: ({ instanceId, caption }) => (
+  render: ({ instanceId, caption, holdResolve }) => (
     <ReferenceNamesDemo
       instanceId={instanceId ?? REFERENCE_VIEWS[0].id}
       caption={caption ?? ''}
+      holdResolve={holdResolve}
     />
   ),
 };

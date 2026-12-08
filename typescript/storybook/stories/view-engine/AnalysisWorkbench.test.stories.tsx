@@ -2228,24 +2228,38 @@ export const MenuHandBackKeepsMovedFocus: Story = {
     await userEvent.click(
       canvas.getByRole('button', { name: zhCN['label.analysis.add-group'] }),
     );
-    await userEvent.click(
-      await screen.findByRole('menuitem', { name: '状态' }),
-    );
-    // Still closing: the hand-back is ahead, not behind.
-    await expect(
-      document.querySelector('[data-slot="dropdown-menu-content"]'),
-    ).toHaveAttribute('data-ending-style');
-    const summary = canvas.getByLabelText(
-      formatMessage(zhCN, 'label.analysis.function-of', { name: '金额' }),
-    );
-    summary.focus();
-
-    await waitFor(() =>
-      expect(
+    // Hold the menu's closing animation open so the hand-back is guaranteed
+    // to happen after `summary.focus()`, even when a slow browser would
+    // otherwise finish the 100ms exit animation before `userEvent.click`
+    // resolves (same pattern as `BulkLandsBeforeTheWindowCloses`).
+    const slow = document.createElement('style');
+    slow.textContent =
+      '[data-slot="dropdown-menu-content"][data-closed] { animation-duration: 1s !important; }';
+    document.head.append(slow);
+    try {
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: '状态' }),
+      );
+      // Still closing: the hand-back is ahead, not behind.
+      await expect(
         document.querySelector('[data-slot="dropdown-menu-content"]'),
-      ).toBeNull(),
-    );
-    await expect(summary).toHaveFocus();
+      ).toHaveAttribute('data-ending-style');
+      const summary = canvas.getByLabelText(
+        formatMessage(zhCN, 'label.analysis.function-of', { name: '金额' }),
+      );
+      summary.focus();
+
+      await waitFor(
+        () =>
+          expect(
+            document.querySelector('[data-slot="dropdown-menu-content"]'),
+          ).toBeNull(),
+        { timeout: 5_000 },
+      );
+      await expect(summary).toHaveFocus();
+    } finally {
+      slow.remove();
+    }
   },
 };
 

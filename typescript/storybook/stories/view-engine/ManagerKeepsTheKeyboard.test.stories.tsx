@@ -51,6 +51,7 @@ const say = (key: keyof typeof zhCN, params: Record<string, string>) =>
 
 /** Held, and still where the keyboard is, over two drawn frames. */
 async function heldWithTheKeyboard(button: HTMLElement): Promise<void> {
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'));
   await nextFrame();
   await nextFrame();
   await expect(document.activeElement).toBe(button);
@@ -138,6 +139,12 @@ export const HandleKeepsTheKeyboard: Story = {
     const canvas = within(canvasElement);
     await canvas.findByRole('table');
     const row = await openManager(canvas, '待出库订单');
+    // Wait for the dialog's `initialFocus` to land on the heading before
+    // moving focus to the handle so it cannot steal focus back before the key.
+    const heading = within(document.body).getByRole('heading', {
+      name: zhCN['label.manage.heading'],
+    });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     const handle = within(row).getByRole('button', {
       name: say('label.manage.drag', { title: '待出库订单' }),
     });
@@ -149,6 +156,7 @@ export const HandleKeepsTheKeyboard: Story = {
     const at = shared.indexOf(row);
     const down = at + 1 < shared.length;
     handle.focus();
+    await expect(document.activeElement).toBe(handle);
     const write = holdWrite(tableSettingsStore.current!, 'setPreferences');
     await userEvent.keyboard(down ? '{ArrowDown}' : '{ArrowUp}');
     await heldWithTheKeyboard(handle);

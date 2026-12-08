@@ -94,7 +94,7 @@ const focusMarks = (theme: 'light' | 'dark'): Story => ({
       ['row middle', cells[Math.floor(cells.length / 2)]],
       ['row end', cells[cells.length - 1]],
     ] as const) {
-      await settled(() => getComputedStyle(cell).boxShadow);
+      await settled(() => getComputedStyle(cell).boxShadow, cell);
       measured.push({ name, ...measureFocusMark(cell) });
     }
 
@@ -113,7 +113,7 @@ const focusMarks = (theme: 'light' | 'dark'): Story => ({
         focused.getAttribute('data-slot') === 'card' &&
         region.contains(focused),
     );
-    await settled(() => getComputedStyle(card).outlineColor);
+    await settled(() => getComputedStyle(card).outlineColor, card);
     measured.push({ name: 'card', ...measureFocusMark(card) });
 
     const report = measured

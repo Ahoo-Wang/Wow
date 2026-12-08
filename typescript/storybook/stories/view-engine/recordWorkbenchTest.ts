@@ -216,20 +216,43 @@ export function listItem(
 }
 
 /**
- * Resolves once a transitioning value has stopped changing: the page's
- * transitions over, then two reads 50ms apart that agree (the vendored
- * controls carry `transition-all`, a table row `transition-colors`). A
- * value with no transition agrees at once. Two reads alone are not enough
- * where the browser paints rarely: a transition stood still at its first
- * frame between them, and the start colour passed for the end one — a
- * neutral grey for the brand's violet on Linux WebKit (2026-09-30), and a
- * selected row read white on the macOS runner's WebKit (#7388).
+ * Running CSS transitions that can affect `target` (itself and its ancestors)
+ * or the document when no target is named, ignoring detached or non-running
+ * transitions WebKit can still report in `getAnimations()`.
  */
-export async function settled(read: () => string): Promise<void> {
+function activeTransitions(target?: Element): CSSTransition[] {
+  const animations: Animation[] = [];
+  if (target) {
+    for (let node: Element | null = target; node; node = node.parentElement)
+      animations.push(...node.getAnimations());
+  } else {
+    animations.push(...document.getAnimations());
+  }
+  return animations.filter((animation): animation is CSSTransition => {
+    if (!(animation instanceof CSSTransition)) return false;
+    if (animation.playState !== 'running') return false;
+    const owner = (animation.effect as KeyframeEffect | null)?.target;
+    return owner === null || owner === undefined || owner.isConnected;
+  });
+}
+
+/**
+ * Resolves once a transitioning value has stopped changing: active transitions
+ * over, then two reads 50ms apart that agree (the vendored controls carry
+ * `transition-all`, a table row `transition-colors`). A value with no
+ * transition agrees at once. Two reads alone are not enough where the browser
+ * paints rarely: a transition stood still at its first frame between them, and
+ * the start colour passed for the end one — a neutral grey for the brand's
+ * violet on Linux WebKit (2026-09-30), and a selected row read white on the
+ * macOS runner's WebKit (#7388). Pass `target` when unrelated controls on the
+ * page (for example, buttons tabbed past) should not hold up measuring it.
+ */
+export async function settled(
+  read: () => string,
+  target?: Element,
+): Promise<void> {
   await waitFor(() => {
-    const moving = document
-      .getAnimations()
-      .filter(animation => animation instanceof CSSTransition);
+    const moving = activeTransitions(target);
     if (moving.length > 0) throw new Error('A transition is running.');
   });
   await waitFor(async () => {
