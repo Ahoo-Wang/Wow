@@ -15,7 +15,6 @@ package me.ahoo.wow.migrate
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationScope
 import tools.jackson.core.JacksonException
@@ -50,6 +49,9 @@ internal data class ImportedKey(
     override fun toString(): String = "$name/$key of ${owner()} ($tenantId/$namespace)"
 
     companion object {
+        /** The key [text] holds, [what] it is, read strictly ([MigrationJson.stored]). */
+        fun read(text: String, what: String): ImportedKey = MigrationJson.stored(text, ImportedKey::class.java, what)
+
         fun of(name: String, key: String, scope: ReservationScope, owner: AggregateRef): ImportedKey =
             ImportedKey(
                 name,
@@ -100,8 +102,10 @@ internal class InMemoryImportedKeys : ImportedKeys {
 }
 
 /**
- * JSON lines at [path], one key a line, each ended by a line break: a line without one is the last, cut short by a run
- * that stopped while appending it, and its keys were never confirmed. [add] first cuts that line off, then appends and
+ * JSON lines at [path]: first the file's format mark, `{"format":1}` ([FORMAT]), then one key a line, each ended by a
+ * line break: a line without one is the last, cut short by a run that stopped while appending it, and its keys were
+ * never confirmed. A file whose first line is not the mark of this format refuses the run, and every line is read
+ * strictly ([ImportedKey.read]), so an older tool never rewrites a newer one's keys without what it does not know. [add] first cuts that line off, then appends and
  * syncs before the keys are confirmed; the first [add] of the instance, and one that creates the file, also forces
  * the record's name into its directory ([DurableFiles.named]): a run that created it may have stopped before the
  * force, and a record removed since the first is created again. A read passes over a cut line; any other line that is not a key fails the read. [retain]
@@ -123,9 +127,7 @@ internal class FileImportedKeys(
         if (keys.isEmpty()) {
             return
         }
-        val lines = ByteBuffer.wrap(
-            keys.joinToString("") { WowJson.mapper.writeValueAsString(it) + LINE_BREAK }.toByteArray(Charsets.UTF_8)
-        )
+        val text = keys.joinToString("") { WowJson.mapper.writeValueAsString(it) + LINE_BREAK }
         blocking {
             val created = !Files.exists(path)
             FileChannel.open(
@@ -137,6 +139,8 @@ internal class FileImportedKeys(
             ).use { channel ->
                 var at = wholeLength(channel)
                 channel.truncate(at)
+                // A file without a whole line starts with its format mark.
+                val lines = ByteBuffer.wrap(((if (at == 0L) MARK else "") + text).toByteArray(Charsets.UTF_8))
                 while (lines.hasRemaining()) {
                     at += channel.write(lines, at)
                 }
@@ -161,7 +165,7 @@ internal class FileImportedKeys(
             replacement ?: return@blockingUse
             // [keep] suspends, reading V10, so the loop is not one blocking call: the kept lines go to the file a
             // chunk at a time, each chunk written off the run's thread.
-            val kept = StringBuilder()
+            val kept = StringBuilder(MARK)
             read { key ->
                 if (key.name != name || keep(key)) {
                     kept.append(WowJson.mapper.writeValueAsString(key)).append(LINE_BREAK)
@@ -196,29 +200,53 @@ internal class FileImportedKeys(
                 if (next == null && cut) {
                     return@blockingUse
                 }
-                val key = try {
-                    WowJson.mapper.readValue(line, ImportedKey::class.java)
-                } catch (failure: JacksonException) {
-                    throw MigrationException(
-                        "Line $number of $path is not an imported key: ${FailureReasons.DEFAULT.reasonOf(failure)}",
-                    )
+                if (number == 1) {
+                    requireMark(line)
+                } else {
+                    action(keyOf(line, number))
                 }
-                action(key)
                 line = next
             }
         }
     }
 
-    private companion object {
-        const val LINE_BREAK = "\n"
+    /** Refuses a file whose first line, [line], is not the mark of the format this tool reads. */
+    private fun requireMark(line: String) {
+        val format = try {
+            MigrationJson.strict.readValue(line, Mark::class.java).format
+        } catch (_: JacksonException) {
+            null
+        }
+        if (format != FORMAT) {
+            throw MigrationException(
+                "$path does not start with the format mark $MARK_TEXT this version of migrate-data reads" +
+                    (format?.let { ": it is of format $it, a newer version's; run that version" } ?: "") + ".",
+            )
+        }
+    }
+
+    /** The key line [number], [line], holds. */
+    private fun keyOf(line: String, number: Int): ImportedKey = ImportedKey.read(line, "Line $number of $path")
+
+    /** A file's first line: its [format]. */
+    private data class Mark(val format: Int)
+
+    companion object {
+        /** The format of the file's lines, which its first line marks. */
+        const val FORMAT: Int = 1
+
+        private const val MARK_TEXT = "{\"format\":$FORMAT}"
+        private const val MARK = "$MARK_TEXT\n"
+
+        private const val LINE_BREAK = "\n"
 
         /** The characters [retain] gathers before it writes them, about what the writer's 8 KiB byte buffer holds. */
-        const val WRITE_CHUNK = 8192
-        const val TAIL_CHUNK = 4096
-        const val LINE_BREAK_BYTE = '\n'.code.toByte()
+        private const val WRITE_CHUNK = 8192
+        private const val TAIL_CHUNK = 4096
+        private const val LINE_BREAK_BYTE = '\n'.code.toByte()
 
         /** The length of [channel]'s whole lines: up to and with its last line break, 0 when it has none. */
-        fun wholeLength(channel: FileChannel): Long {
+        private fun wholeLength(channel: FileChannel): Long {
             val chunk = ByteBuffer.allocate(TAIL_CHUNK)
             var end = channel.size()
             while (end > 0) {

@@ -135,10 +135,10 @@ internal data class ComparisonReport(
  *   instance, and it records where it started, as the full comparison did. It compares the instances in id order, a
  *   page at a time, recording after each where it stands ([AgainCheckpoint]), so one stopped half-way resumes from
  *   there; while more than [MAX_RECORDED] differ or fail it records only at its end. It compares in full instead, saying why,
- *   when the checkpoint holds no positions (an earlier version's), the fingerprint changed, more than [MAX_RECORDED]
+ *   when the fingerprint changed, more than [MAX_RECORDED]
  *   instances differed, or the 9.x store lacks the commit-time index ([CommitTimeIndexed]).
- *   A comparison stopped half-way resumes only on the inputs it started with; one on another sample, or stopped by an
- *   earlier version or on other inputs, starts again from the first instance, saying why ([droppedBecause]).
+ *   A comparison stopped half-way resumes only on the inputs it started with; one on another sample, or stopped on
+ *   other inputs, starts again from the first instance, saying why ([droppedBecause]).
  * - **An instance that does not compare** goes by the rule of every command ([orFailed]): a V10 state that does not
  *   rebuild, a state that does not compare, or a 9.x snapshot that does not read is printed as `FAILED` with the
  *   reason, counted apart and recorded ([CompareCheckpoint.failedInstances]), and the comparison goes on; the next
@@ -277,9 +277,6 @@ internal class StateComparison(
         val recorded = saved.differs
         val failed = saved.failedInstances
         val inFull = when {
-            since == null ->
-                "the last comparison ran with an earlier version, which recorded no position to compare again from"
-
             since.fingerprint != options.fingerprint -> "$INPUTS_CHANGED since the last comparison"
 
             recorded == null -> "more than $MAX_RECORDED instances differed, too many to record"
@@ -297,15 +294,13 @@ internal class StateComparison(
     /**
      * Why the saved comparison [saved] does not stand for this one, which then starts again from the first instance;
      * null when it does. Another sample drops it whether it completed or not. One stopped half-way stands only for the
-     * inputs it started with: an earlier version recorded none, and its fingerprint may differ. What a completed one
-     * stands for, [againFrom] says.
+     * inputs it started with, its fingerprint. What a completed one stands for, [againFrom] says.
      */
     private fun droppedBecause(saved: CompareCheckpoint): String? {
         val since = saved.since
         return when {
             saved.sample != options.sample -> "the sample changed from ${saved.sample}% to ${options.sample}%"
             saved.completed -> null
-            since == null -> "it was stopped by an earlier version, which recorded no inputs"
             since.fingerprint != options.fingerprint -> "$INPUTS_CHANGED since it stopped"
             else -> null
         }

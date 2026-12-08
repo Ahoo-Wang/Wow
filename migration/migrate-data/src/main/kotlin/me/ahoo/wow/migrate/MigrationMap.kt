@@ -16,11 +16,7 @@ package me.ahoo.wow.migrate
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.api.lifecycle.Lifecycle
-import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
-import tools.jackson.core.StreamReadFeature
-import tools.jackson.databind.DeserializationFeature
-import tools.jackson.databind.json.JsonMapper
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -138,16 +134,11 @@ internal data class MigrationMap(
 
         private val RESERVED_HEADER_PREFIXES = listOf("wow-", "wow.")
 
-        private val READER: JsonMapper = WowJson.builder()
-            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .build()
-
         private fun isReservedHeader(header: String): Boolean =
             RESERVED_HEADER_PREFIXES.any { header.startsWith(it, ignoreCase = true) }
 
         /** Reads a `migration-map.json` from its [text]. */
-        fun read(text: String): MigrationMap = READER.readValue(text, MigrationMap::class.java)
+        fun read(text: String): MigrationMap = MigrationJson.strict.readValue(text, MigrationMap::class.java)
 
         /** Reads a `migration-map.json` from [path], naming the file in a [MigrationException] when it cannot. */
         fun read(path: Path): MigrationMap = try {

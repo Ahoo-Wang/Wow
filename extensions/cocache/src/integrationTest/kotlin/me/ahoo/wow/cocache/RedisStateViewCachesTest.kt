@@ -21,8 +21,10 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.redis.RedisBackend
@@ -41,6 +43,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.testcontainers.containers.GenericContainer
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /** A view of the aggregate `shop.order`, as an api module generates one. */
 @StateView("shop.order")
@@ -77,6 +81,23 @@ class RedisStateViewCachesTest {
     ).build()
 
     private fun keyOf(): StateKey = StateKey("t", UUID.randomUUID().toString())
+
+    /**
+     * Reads with [read] until it gives [expected], within [SETTLED], failing with what it read last. Another node's
+     * local tier learns of the owner's write or delete through the invalidation the writer publishes, which the writer
+     * does not await: it arrives after `write` or `delete` returns, and the node reads the new state once it has
+     * (#8525). A node reads at once what it reads from Redis or from the owner on a miss.
+     */
+    private suspend fun <T> reads(expected: T, read: suspend () -> T) {
+        var last = read()
+        withTimeoutOrNull(SETTLED) {
+            while (last != expected) {
+                delay(POLL)
+                last = read()
+            }
+        }
+        last.assert().isEqualTo(expected)
+    }
 
     @AfterAll
     fun close() {
@@ -123,12 +144,12 @@ class RedisStateViewCachesTest {
     fun `the owner's writes should reach the readers in version order, a replay refused`() = runBlocking<Unit> {
         val key = keyOf()
         writer.write(key, RedisOrderView("v1"), 1).assert().isTrue()
-        first.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("v1"))
+        reads(RedisOrderView("v1")) { first.of<RedisOrderView>().get(key) }
         writer.write(key, RedisOrderView("v2"), 2).assert().isTrue()
         writer.write(key, RedisOrderView("v1"), 1).assert().isFalse()
         writer.write(key, RedisOrderView("again"), 2).assert().isFalse()
-        first.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("v2"))
-        second.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("v2"))
+        reads(RedisOrderView("v2")) { first.of<RedisOrderView>().get(key) }
+        reads(RedisOrderView("v2")) { second.of<RedisOrderView>().get(key) }
         coVerify(exactly = 0) { snapshots.state(key.id) }
     }
 
@@ -138,14 +159,14 @@ class RedisStateViewCachesTest {
         writer.write(deleted, RedisOrderView("v1"), 1).assert().isTrue()
         writer.delete(deleted, 2).assert().isTrue()
         writer.write(deleted, RedisOrderView("v1"), 1).assert().isFalse()
-        first.of<RedisOrderView>().get(deleted).assert().isNull()
+        reads(null) { first.of<RedisOrderView>().get(deleted) }
         // A deletion a reader reads on a miss is a tombstone at its version too.
         val read = keyOf()
         coEvery { snapshots.state(read.id) } returns
             Snapshot.of(order.ref("t", read.id), 4, Scope.NONE, emptyMap(), true, null, 0, 0, RedisOrderView("gone"))
         first.of<RedisOrderView>().get(read).assert().isNull()
         writer.write(read, RedisOrderView("replayed"), 3).assert().isFalse()
-        second.of<RedisOrderView>().get(read).assert().isNull()
+        reads(null) { second.of<RedisOrderView>().get(read) }
     }
 
     @Test
@@ -163,8 +184,8 @@ class RedisStateViewCachesTest {
         writer.write(key, RedisOrderView("fresh"), 4).assert().isTrue()
         release.complete(Unit)
         fill.await()
-        first.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("fresh"))
-        second.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("fresh"))
+        reads(RedisOrderView("fresh")) { first.of<RedisOrderView>().get(key) }
+        reads(RedisOrderView("fresh")) { second.of<RedisOrderView>().get(key) }
         coVerify(exactly = 1) { snapshots.state(key.id) }
     }
 
@@ -184,18 +205,25 @@ class RedisStateViewCachesTest {
             slashId to RedisOrderView("slash-id"),
             encodedTenant to RedisOrderView("encoded-tenant"),
         )
-        first.of<RedisOrderView>().getAll(listOf(slashTenant, slashId, encodedTenant)).assert().isEqualTo(expected)
-        second.of<RedisOrderView>().getAll(listOf(slashTenant, slashId, encodedTenant)).assert().isEqualTo(expected)
+        val keys = listOf(slashTenant, slashId, encodedTenant)
+        reads(expected) { first.of<RedisOrderView>().getAll(keys) }
+        reads(expected) { second.of<RedisOrderView>().getAll(keys) }
 
         writer.delete(slashTenant, 2).assert().isTrue()
-        second.of<RedisOrderView>().get(slashTenant).assert().isNull()
-        second.of<RedisOrderView>().get(slashId).assert().isEqualTo(RedisOrderView("slash-id"))
-        second.of<RedisOrderView>().get(encodedTenant).assert().isEqualTo(RedisOrderView("encoded-tenant"))
+        reads(null) { second.of<RedisOrderView>().get(slashTenant) }
+        reads(RedisOrderView("slash-id")) { second.of<RedisOrderView>().get(slashId) }
+        reads(RedisOrderView("encoded-tenant")) { second.of<RedisOrderView>().get(encodedTenant) }
     }
 
     private companion object {
         /** CI-only and pinned, as the other backends' images are (WowContainers). */
         const val REDIS_IMAGE = "redis:7.4-alpine"
         const val REDIS_PORT = 6379
+
+        /** How long another node may take to receive an invalidation, far past what a CI runner needs. */
+        val SETTLED = 10.seconds
+
+        /** The pause between two reads while one is awaited. */
+        val POLL = 10.milliseconds
     }
 }

@@ -60,6 +60,7 @@ internal class DurableFilesTest {
     }
 
     private fun keysIn(text: String?): List<String> = text.orEmpty().lines().filter { it.isNotEmpty() }
+        .filterNot { it == "{\"format\":1}" }
         .map { WowJson.mapper.readValue(it, ImportedKey::class.java).key }
 
     @Test
