@@ -178,12 +178,14 @@ internal object MongoQueryIndexManagement {
             when (outcome) {
                 MongoIndexBuild.Outcome.BUILT -> created += index.name
                 MongoIndexBuild.Outcome.STOOD -> stood += index.name
-                MongoIndexBuild.Outcome.JOINED -> return Built(created, stood, emptyList())
-                MongoIndexBuild.Outcome.KILLED, MongoIndexBuild.Outcome.INTERRUPTED -> {
-                    val killed = outcome == MongoIndexBuild.Outcome.KILLED
-                    val phase = if (killed) MongoIndexBuild.WAITING else MongoIndexBuild.INTERRUPTED_PHASE
-                    return Built(created, stood, listOf(building(index, null, phase)))
-                }
+                // Answered as waiting for the collection's lock, as those after it are, or as the other's build.
+                MongoIndexBuild.Outcome.KILLED, MongoIndexBuild.Outcome.JOINED -> return Built(
+                    created,
+                    stood,
+                    emptyList()
+                )
+                MongoIndexBuild.Outcome.INTERRUPTED ->
+                    return Built(created, stood, listOf(building(index, null, MongoIndexBuild.INTERRUPTED_PHASE)))
             }
         }
         return Built(created, stood, emptyList())
