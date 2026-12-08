@@ -282,9 +282,10 @@ function wholeResult<R>(
       } finally {
         bound.clear();
       }
-      if (!isResultShaped(data))
+      const shapeIssue = describeInvalidResultShape(data);
+      if (shapeIssue !== undefined)
         throw unknownOutcome(
-          "The command's answer, no event stream, is no result: whether it committed is unknown.",
+          `The command's answer, no event stream, is no result: whether it committed is unknown. ${shapeIssue}`,
           requestId,
         );
       controller.enqueue(data as CommandResult<R>);
@@ -312,21 +313,85 @@ async function textOf(
 }
 
 /**
+ * The members a {@link CommandResult} requires (those without a default in
+ * Kotlin's `CommandResult`), and each member's expected JSON kind.
+ */
+const REQUIRED_RESULT_FIELDS: readonly (readonly [
+  string,
+  'string' | 'object' | 'number',
+])[] = [
+  ['commandId', 'string'],
+  ['requestId', 'string'],
+  ['correlationId', 'string'],
+  ['status', 'string'],
+  ['ref', 'object'],
+  ['hop', 'object'],
+  ['function', 'object'],
+  ['signalTime', 'number'],
+];
+
+/** The hint appended when a 2xx JSON body is not shaped like a result. */
+const RESULT_FIXTURE_HINT =
+  'In tests, use commandResultOf from @ahoo-wang/wow-client/testing.';
+
+/**
+ * Why `data` is not shaped like a {@link CommandResult}, or `undefined` when
+ * it is: names only JSON value kinds and the required member names, never any
+ * response values, so no payload data leaks into errors or logs.
+ */
+export function describeInvalidResultShape(data: unknown): string | undefined {
+  if (!isObject(data)) {
+    return `Expected a JSON object, got ${jsonKindOf(data)}. ${RESULT_FIXTURE_HINT}`;
+  }
+  const result = data as Record<string, unknown>;
+  const missing: string[] = [];
+  const wrongType: string[] = [];
+  for (const [key, expected] of REQUIRED_RESULT_FIELDS) {
+    if (
+      !Object.prototype.hasOwnProperty.call(result, key) ||
+      result[key] === undefined
+    ) {
+      missing.push(key);
+      continue;
+    }
+    const value = result[key];
+    const valid =
+      expected === 'object' ? isObject(value) : typeof value === expected;
+    if (!valid) {
+      wrongType.push(`${key} (expected ${expected}, got ${jsonKindOf(value)})`);
+    }
+  }
+  if (missing.length === 0 && wrongType.length === 0) return undefined;
+  const parts: string[] = [];
+  if (missing.length > 0) {
+    parts.push(
+      `missing required ${missing.length === 1 ? 'field' : 'fields'}: ${missing.join(', ')}`,
+    );
+  }
+  if (wrongType.length > 0) {
+    parts.push(
+      `wrong-type ${wrongType.length === 1 ? 'field' : 'fields'}: ${wrongType.join(', ')}`,
+    );
+  }
+  const summary = parts.join('; ');
+  return `${summary[0].toUpperCase()}${summary.slice(1)}. ${RESULT_FIXTURE_HINT}`;
+}
+
+/**
  * Whether `data` is shaped like a command's result: it holds, of the types
  * they have, the members the Kotlin client requires to read one
  * (`CommandResult`'s parameters without a default), so that a gateway's own
  * JSON (`{"status":"success","data":…}`) is no result here either.
  */
 export function isResultShaped(data: unknown): boolean {
-  if (!isObject(data)) return false;
-  const result = data as Record<string, unknown>;
-  return (
-    ['commandId', 'requestId', 'correlationId', 'status'].every(
-      key => typeof result[key] === 'string',
-    ) &&
-    ['ref', 'hop', 'function'].every(key => isObject(result[key])) &&
-    typeof result.signalTime === 'number'
-  );
+  return describeInvalidResultShape(data) === undefined;
+}
+
+/** The JSON kind of `value`, never its contents. */
+function jsonKindOf(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
 }
 
 /** Whether `value` is a JSON object. */

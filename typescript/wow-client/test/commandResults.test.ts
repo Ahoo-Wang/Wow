@@ -29,6 +29,7 @@ import {
   WowProblemError,
 } from '../src/index.js';
 import { rememberRequestId } from '../src/problem.js';
+import { describeInvalidResultShape, isResultShaped } from '../src/streams.js';
 import {
   jsonResponse,
   readAll,
@@ -283,4 +284,135 @@ describe('CommandClient', () => {
       expect(requestIdOf(failure)).toBe('req-non-result');
     },
   );
+
+  describe('invalid result shape diagnostics', () => {
+    const PREFIX =
+      "The command's answer is no result: whether it committed is unknown.";
+
+    async function rejectWith(payload: unknown): Promise<WowProblemError> {
+      stubFetch(() => jsonResponse(payload));
+      const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+      const failure = await commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'req-bad-shape',
+        })
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      const problem = failure as WowProblemError;
+      expect(problem).toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        status: 503,
+        retry: 'same-request',
+      });
+      expect(requestIdOf(problem)).toBe('req-bad-shape');
+      expect(problem.problem.detail).toMatch(
+        new RegExp(`^${PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `),
+      );
+      expect(problem.problem.detail).toContain(
+        'commandResultOf from @ahoo-wang/wow-client/testing',
+      );
+      return problem;
+    }
+
+    it('names a single missing required field', async () => {
+      const missingOne: Record<string, unknown> = { ...result() };
+      delete missingOne.commandId;
+      const failure = await rejectWith(missingOne);
+      expect(failure.problem.detail).toContain(
+        'Missing required field: commandId.',
+      );
+      expect(failure.message).toContain('Missing required field: commandId.');
+    });
+
+    it('names multiple missing required fields without echoing extra payload keys or values', async () => {
+      const secret = 'sk-live-secret-token-98765';
+      const failure = await rejectWith({
+        status: 'succeeded',
+        secretHeaderKey: secret,
+      });
+      expect(failure.problem.detail).toContain(
+        'Missing required fields: commandId, requestId, correlationId, ref, hop, function, signalTime.',
+      );
+      expect(failure.message).not.toContain(secret);
+      expect(failure.message).not.toContain('secretHeaderKey');
+    });
+
+    it('names wrong-type fields without echoing their values', async () => {
+      const secretHop = 'Bearer-top-secret-hop-token';
+      const single = await rejectWith({ ...result(), hop: secretHop });
+      expect(single.problem.detail).toContain(
+        'Wrong-type field: hop (expected object, got string).',
+      );
+      expect(single.message).not.toContain(secretHop);
+
+      const secretTime = 'secret-signal-time-value';
+      const secretElement = 'secret-array-entry';
+      const multiple = await rejectWith({
+        ...result(),
+        status: 424242,
+        ref: [secretElement],
+        hop: secretHop,
+        function: null,
+        signalTime: secretTime,
+      });
+      expect(multiple.problem.detail).toContain(
+        'Wrong-type fields: status (expected string, got number), ref (expected object, got array), hop (expected object, got string), function (expected object, got null), signalTime (expected number, got string).',
+      );
+      for (const leaked of ['424242', secretElement, secretHop, secretTime]) {
+        expect(multiple.message).not.toContain(leaked);
+        expect(multiple.problem.detail).not.toContain(leaked);
+      }
+    });
+
+    it('reports both missing and wrong-type fields together without leaking values', async () => {
+      const secret = 'secret-combined-payload';
+      const failure = await rejectWith({
+        status: 777,
+        hop: secret,
+      });
+      expect(failure.problem.detail).toContain(
+        'Missing required fields: commandId, requestId, correlationId, ref, function, signalTime; wrong-type fields: status (expected string, got number), hop (expected object, got string).',
+      );
+      expect(failure.message).not.toContain(secret);
+      expect(failure.message).not.toContain('777');
+    });
+
+    it.each<[string, unknown, string, string | undefined]>([
+      ['null', null, 'null', undefined],
+      ['array', ['secret-array-value'], 'array', 'secret-array-value'],
+      [
+        'string',
+        'Bearer-secret-jwt-token',
+        'string',
+        'Bearer-secret-jwt-token',
+      ],
+      ['number', 987654321, 'number', '987654321'],
+      ['boolean', true, 'boolean', 'true'],
+    ])(
+      'reports non-object %s cleanly without leaking its value',
+      async (_label, payload, expectedKind, secretText) => {
+        const failure = await rejectWith(payload);
+        expect(failure.problem.detail).toContain(
+          `Expected a JSON object, got ${expectedKind}.`,
+        );
+        if (secretText !== undefined) {
+          expect(failure.message).not.toContain(secretText);
+          expect(failure.problem.detail).not.toContain(secretText);
+        }
+      },
+    );
+
+    it('keeps isResultShaped consistent with describeInvalidResultShape, including own undefined properties', () => {
+      expect(isResultShaped(result())).toBe(true);
+      expect(describeInvalidResultShape(result())).toBeUndefined();
+
+      const withUndefined = { ...result(), commandId: undefined };
+      expect(isResultShaped(withUndefined)).toBe(false);
+      expect(describeInvalidResultShape(withUndefined)).toContain(
+        'Missing required field: commandId.',
+      );
+    });
+  });
 });
