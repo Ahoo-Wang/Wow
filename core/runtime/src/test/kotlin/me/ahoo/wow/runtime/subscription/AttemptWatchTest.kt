@@ -1,0 +1,333 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.subscription
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.BlockingDispatcher
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A worker's watch times out its lanes' attempts by sweeping them, no timer set per attempt (#8425). Each row holds
+ * its order with gates: the clock is moved by hand and a sweep runs where the row puts it, never on a timer.
+ */
+class AttemptWatchTest {
+    /** The watch's monotonic clock, in nanoseconds, which the rows move by hand. */
+    private val now = AtomicLong(START)
+    private val watch = AttemptWatch(TIMEOUT) { now.get() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @AfterEach
+    fun cancel() {
+        scope.cancel()
+    }
+
+    /** Starts an attempt in [slot] that completes [entered] and then runs [rest]. */
+    private fun <T : Any> attempt(slot: AttemptSlot, entered: CompletableDeferred<Unit>, rest: suspend () -> T) =
+        scope.async {
+            watch.run(slot) {
+                entered.complete(Unit)
+                rest()
+            }
+        }
+
+    @Test
+    fun `an attempt should be timed out once it ran its timeout, and not before`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val entered = CompletableDeferred<Unit>()
+        val job = CompletableDeferred<Job>()
+        val call = attempt<Unit>(slot, entered) {
+            job.complete(currentCoroutineContext().job)
+            awaitCancellation()
+        }
+        entered.await()
+
+        advance(TIMEOUT - 1.milliseconds)
+        watch.sweep(listOf(slot))
+        // A sweep cancels at once or not at all: the attempt's own job, before its timeout, was not cancelled.
+        job.await().isCancelled.assert().isFalse()
+        call.isActive.assert().isTrue()
+
+        advance(1.milliseconds)
+        watch.sweep(listOf(slot))
+        withTimeout(WITHIN) { call.await() }.assert().isNull()
+        slot.running.assert().isFalse()
+    }
+
+    @Test
+    fun `an attempt that ended just as the watch found it overdue should keep its result`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val call = attempt(slot, entered) {
+            release.await()
+            "done"
+        }
+        entered.await()
+        advance(TIMEOUT)
+        // The watch reads the attempt as overdue, then the attempt ends before the cancel lands.
+        val overdue = slot.overdue(now.get(), TIMEOUT.inWholeNanoseconds)!!
+        release.complete(Unit)
+        withTimeout(WITHIN) { call.await() }.assert().isEqualTo("done")
+        overdue.cancel(TimedOutAttempt())
+        overdue.isCancelled.assert().isFalse()
+    }
+
+    @Test
+    fun `a cancel that comes late should not reach the lane's next attempt`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val enteredFirst = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val first = attempt(slot, enteredFirst) {
+            releaseFirst.await()
+            "first"
+        }
+        enteredFirst.await()
+        advance(TIMEOUT)
+        // The watch reads the first attempt as overdue; the attempt ends, and the lane starts its next one.
+        val stale = slot.overdue(now.get(), TIMEOUT.inWholeNanoseconds)!!
+        releaseFirst.complete(Unit)
+        withTimeout(WITHIN) { first.await() }.assert().isEqualTo("first")
+        val enteredSecond = CompletableDeferred<Unit>()
+        val releaseSecond = CompletableDeferred<Unit>()
+        val second = attempt(slot, enteredSecond) {
+            releaseSecond.await()
+            "second"
+        }
+        enteredSecond.await()
+
+        stale.cancel(TimedOutAttempt())
+        releaseSecond.complete(Unit)
+        withTimeout(WITHIN) { second.await() }.assert().isEqualTo("second")
+    }
+
+    @Test
+    fun `a failure the attempt threw before a late cancel should leave as thrown, not as a timeout`(): Unit =
+        runBlocking {
+            val slot = AttemptSlot()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val refused = Refused("x is refused")
+            val call = attempt<Unit>(slot, entered) {
+                release.await()
+                throw refused
+            }
+            entered.await()
+            advance(TIMEOUT)
+            // The watch reads the attempt as overdue; the attempt fails on its own before the cancel lands.
+            val stale = slot.overdue(now.get(), TIMEOUT.inWholeNanoseconds)!!
+            release.complete(Unit)
+            val thrown = runCatching { withTimeout(WITHIN) { call.await() } }.exceptionOrNull()
+            stale.cancel(TimedOutAttempt())
+            thrown.assert().isInstanceOf(Refused::class.java)
+        }
+
+    @Test
+    fun `a fatal error an attempt throws as it is timed out should stop its lane, not be retried`(): Unit =
+        runBlocking {
+            val slot = AttemptSlot()
+            val entered = CompletableDeferred<Unit>()
+            val call = attempt<Unit>(slot, entered) {
+                try {
+                    awaitCancellation()
+                } catch (cancelled: CancellationException) {
+                    throw OutOfMemoryError("Out of memory as the timeout cancelled it.")
+                }
+            }
+            entered.await()
+            advance(TIMEOUT)
+            watch.sweep(listOf(slot))
+            val thrown = runCatching { withTimeout(WITHIN) { call.await() } }.exceptionOrNull()
+            thrown.assert().isInstanceOf(OutOfMemoryError::class.java)
+        }
+
+    @Test
+    fun `a stop while an attempt is overdue should end it with the lane's cancellation, not a timeout`(): Unit =
+        runBlocking {
+            val slot = AttemptSlot()
+            val entered = CompletableDeferred<Unit>()
+            val outcome = AtomicReference<String>()
+            val timedOut = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            val lane = scope.async {
+                try {
+                    watch.run(slot) {
+                        entered.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            // Held until the stop came too: the watch's cancel and the lane's are both in.
+                            withContext(NonCancellable) {
+                                timedOut.complete(Unit)
+                                stopped.await()
+                            }
+                        }
+                    }
+                    outcome.set("timed out")
+                } catch (cancelled: CancellationException) {
+                    outcome.set("stopped")
+                    throw cancelled
+                }
+            }
+            entered.await()
+            advance(TIMEOUT * 2)
+            watch.sweep(listOf(slot))
+            timedOut.await()
+            lane.cancel()
+            stopped.complete(Unit)
+            withTimeout(WITHIN) { lane.join() }
+            outcome.get().assert().isEqualTo("stopped")
+        }
+
+    @Test
+    fun `a blocking attempt the watch times out should have its thread interrupted`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val entered = CompletableDeferred<Unit>()
+        val interrupts = AtomicInteger()
+        val queue = LinkedBlockingQueue<Unit>()
+        val call = scope.async {
+            watch.run(slot) {
+                BlockingDispatcher.interruptible {
+                    entered.complete(Unit)
+                    try {
+                        queue.take()
+                    } catch (interrupted: InterruptedException) {
+                        interrupts.incrementAndGet()
+                        throw interrupted
+                    }
+                }
+            }
+        }
+        // On the virtual thread: an interrupt before it reaches take() sets the flag, which take() then throws on.
+        entered.await()
+        advance(TIMEOUT)
+        watch.sweep(listOf(slot))
+        withTimeout(WITHIN) { call.await() }.assert().isNull()
+        interrupts.get().assert().isEqualTo(1)
+        queue.put(Unit)
+    }
+
+    /** A failure an attempt wraps its cancellation in. */
+    class Wrapped(cause: Throwable) : RuntimeException(cause)
+
+    /** A failure of an attempt's own, which coroutines can copy: it has a constructor of its message. */
+    class Refused(message: String) : IllegalStateException(message)
+
+    @Test
+    fun `an attempt that wraps the cancellation of its timeout should still be timed out`(): Unit = runBlocking {
+        val slot = AttemptSlot()
+        val entered = CompletableDeferred<Unit>()
+        val call = attempt<Unit>(slot, entered) {
+            try {
+                awaitCancellation()
+            } catch (cancelled: CancellationException) {
+                throw Wrapped(cancelled)
+            }
+        }
+        entered.await()
+        advance(TIMEOUT)
+        watch.sweep(listOf(slot))
+        withTimeout(WITHIN) { call.await() }.assert().isNull()
+    }
+
+    @Test
+    fun `an attempt's own failure should leave it as thrown`(): Unit = runBlocking {
+        val refused = Refused("x is refused")
+        // Thrown after the attempt suspended: coroutines' stack-trace recovery copies it as it leaves the scope.
+        val thrown = runCatching {
+            watch.run(AttemptSlot()) {
+                delay(1.milliseconds)
+                throw refused
+            }
+        }
+        thrown.exceptionOrNull().assert().isSameAs(refused)
+    }
+
+    @Test
+    fun `the lanes' watch should end an attempt no sooner than its timeout, and within one period after`(): Unit =
+        runBlocking {
+            // Real time, through the loop the lanes run: the bounds a node keeps.
+            val timeout = 500.milliseconds
+            val watched = AttemptWatch(timeout)
+            val monitor = Any()
+            val took = CompletableDeferred<Long>()
+            val lanes = AggregateLanes<String>(
+                "watched",
+                monitor,
+                scope,
+                handle = { _, lane, _ ->
+                    val start = System.nanoTime()
+                    watched.run(lane) { awaitCancellation() }
+                    took.complete(System.nanoTime() - start)
+                },
+                stopped = { _, _, _ -> },
+                watch = watched,
+            )
+            synchronized(monitor) { lanes.enqueue(cart("x"), "x", first = false) }
+            val elapsed = withTimeout(WITHIN) { took.await() }.nanoseconds
+            elapsed.assert().isGreaterThanOrEqualTo(timeout)
+            // One period late at most, and what a loaded runner adds to wake the loop and the lane.
+            elapsed.assert().isLessThan(timeout + watched.period + LATE)
+        }
+
+    @Test
+    fun `the sweep period should be a tenth of the timeout, at least a tenth of a second`() {
+        AttemptWatch.periodOf(10.seconds).assert().isEqualTo(1.seconds)
+        AttemptWatch.periodOf(5.minutes).assert().isEqualTo(30.seconds)
+        AttemptWatch.periodOf(1.seconds).assert().isEqualTo(100.milliseconds)
+        AttemptWatch.periodOf(50.milliseconds).assert().isEqualTo(100.milliseconds)
+    }
+
+    /** Moves the watch's clock by [by]. */
+    private fun advance(by: kotlin.time.Duration) {
+        now.addAndGet(by.inWholeNanoseconds)
+    }
+
+    private companion object {
+        /** Where the watch's clock starts: a monotonic clock may read anything, negative values included. */
+        const val START = -1_000_000_000L
+
+        val TIMEOUT = 10.seconds
+
+        /** How long a row waits in real time for what its gates already released. */
+        val WITHIN = 5.seconds
+
+        /** What a loaded runner may add to a sweep's wake-up and the lane's resumption. */
+        val LATE = 400.milliseconds
+    }
+}

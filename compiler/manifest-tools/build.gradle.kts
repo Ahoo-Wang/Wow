@@ -64,6 +64,8 @@ mapOf("noCompatibility" to JvmDefaultMode.NO_COMPATIBILITY, "enable" to JvmDefau
     tasks.named<Test>("test") {
         val classes = fixtures.output.classesDirs
         inputs.files(classes).withPropertyName("jvmDefault.$mode")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+            .ignoreEmptyDirectories()
         jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dwow-test.jvm-default.$mode=${classes.asPath}") })
     }
 }
@@ -74,12 +76,12 @@ tasks.named<Test>("test") {
     inputs.files(
         fileTree(root) {
             include("**/manifest/baseline.json", "**/META-INF/wow/manifest/*.json", "**/META-INF/wow/contract.json")
-            exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", ".gradle/**")
+            exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", "**/.gradle/**", "**/.kotlin/**")
         },
-    ).withPropertyName("repositoryManifests").withPathSensitivity(PathSensitivity.RELATIVE)
+    ).withPropertyName("repositoryManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     // WireScalarsTest compares the JSON values reference with the scalars the Manifest describes.
-    inputs.files(fileTree(root) { include("documentation/docs/*/reference/json-values.md") })
-        .withPropertyName("jsonValuesReference").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/json-values.md") })
+        .withPropertyName("jsonValuesReference").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     // ContractNameCollisionsTest holds the aggregates the contract refuses as one object to the table of cases the
     // TypeScript generator's refusal reads too.
     inputs.file(root.resolve("typescript/wow-generator/test/fixtures/name-rules.json"))

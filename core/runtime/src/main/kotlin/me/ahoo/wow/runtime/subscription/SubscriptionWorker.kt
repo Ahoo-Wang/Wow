@@ -179,8 +179,11 @@ internal class SubscriptionWorker(
     private val runs = if (subscription.runsTogether) LaneRuns(subscription, source, handling, hops, Ops()) else null
     private val pending = ArrayDeque<LaneSlot>()
     private val outstanding = ZeroAwaitingCounter()
-    private val queued =
-        AggregateLanes<LaneItem>("${subscription.name} partition $partition", this, lanes, ::handle, ::stopped)
+    private val lanesName = "${subscription.name} partition $partition"
+    private val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
+
+    /** Its lane whose attempt has run longest at [now] ([System.nanoTime]), with how long; null while none runs. */
+    fun oldestAttempt(now: Long): Pair<AggregateLanes.Lane<LaneItem>, Long>? = queued.oldestAttempt(now)
 
     /** What the worker writes to the ledger: a park, and a retry's repark or resolution. */
     private val writes = ParkWrites(
@@ -334,8 +337,8 @@ internal class SubscriptionWorker(
         running.started()
         val unrecorded = try {
             when (item) {
-                is LaneItem.Live -> if (runs == null) runLive(item) else runs.live(item, lane).let { null }
-                is LaneItem.Retry -> retryRun.runRetry(ref, item).let { null }
+                is LaneItem.Live -> if (runs == null) runLive(item, lane) else runs.live(item, lane).let { null }
+                is LaneItem.Retry -> retryRun.runRetry(ref, item, lane).let { null }
                 is LaneItem.Skip -> skipRun.runSkip(ref, item).let { null }
             }
         } finally {
@@ -356,7 +359,7 @@ internal class SubscriptionWorker(
     }
 
     /** Handles [item]: the sequence its lane waits to see stored when it ended unrecorded, else null. */
-    private suspend fun runLive(item: LaneItem.Live): Long? {
+    private suspend fun runLive(item: LaneItem.Live, lane: AttemptSlot): Long? {
         val entry = item.entry
         val (skipped, parked) = synchronized(this) { skippedInLane(entry) to parkedInLane(entry) }
         // A run that did not finish it started its observation, which its handling goes on in; a skipped entry,
@@ -366,7 +369,7 @@ internal class SubscriptionWorker(
             skipped -> Result.success(HandledEntry.NOTHING).also { held?.skipped() }
             // Parked at once, at the version missing: a retry of the entry in place cannot bring the record about.
             item.gap != null -> Result.failure(VersionGapException(item.gap))
-            else -> handling.handle(entry, held ?: handling.observation(entry))
+            else -> handling.handle(entry, lane, held ?: handling.observation(entry))
         }
         handled.exceptionOrNull()?.let { park(entry, it, item.gap ?: entry.stream.version) }
         synchronized(this) {
@@ -412,7 +415,7 @@ internal class SubscriptionWorker(
             !abandoned
         }
 
-        override suspend fun handleAlone(item: LaneItem.Live) = runLive(item).let { }
+        override suspend fun handleAlone(item: LaneItem.Live, lane: Lane<LaneItem>) = runLive(item, lane).let { }
 
         override fun isGap(item: LaneItem.Live): Boolean = item.gap != null
 

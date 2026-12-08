@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.SystemicFailureOptions
+import me.ahoo.wow.runtime.subscription.checkStalledAfter
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -29,7 +30,7 @@ import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
 
 /** The runtime's own defaults, which these keys default to. */
-private val DEFAULT_SUBSCRIPTION = SubscriptionOptions()
+internal val DEFAULT_SUBSCRIPTION = SubscriptionOptions()
 private val DEFAULT_PARKED = ParkedRetryOptions()
 private val DEFAULT_SYSTEMIC = SystemicFailureOptions()
 private val DEFAULT_BACKPRESSURE = BackpressureOptions()
@@ -87,6 +88,14 @@ class SubscriptionProperties {
      */
     var maxCatchUps: Int = DEFAULT_SUBSCRIPTION.maxCatchUps
 
+    /**
+     * How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives
+     * how long, the health a `stalled` detail, and the log one line as it starts and one as it clears.
+     * `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it
+     * apart.
+     */
+    var stalledAfter: Duration = DEFAULT_SUBSCRIPTION.stalledAfter.toJavaDuration()
+
     /** These options, with the starts, the parked retry specs and the retry budgets [subscriptions] configure. */
     fun options(subscriptions: Map<String, SubscriptionSettingsProperties> = emptyMap()): SubscriptionOptions {
         val spec = parked.spec()
@@ -97,8 +106,12 @@ class SubscriptionProperties {
             configured("wow.subscriptions.[$key]") {
                 // The budget over the global one, as each subscription's is: a conflict of the two is this entry's.
                 val retry = settings.retry.handlerRetry()?.also { global.with(it) }
+                settings.stalledAfter?.let { checkStalledAfter(it.toKotlinDuration()) }
                 Triple(subscriptionOf(key), settings.parked.specOver(spec), retry)
             }
+        }
+        val stalledAfters = byId.mapNotNull { (id, settings) ->
+            settings.stalledAfter?.let { id to it.toKotlinDuration() }
         }
         return SubscriptionOptions(
             maxInFlight = maxInFlight,
@@ -118,6 +131,8 @@ class SubscriptionProperties {
             systemic = systemic.options(),
             backpressure = backpressure.options(),
             maxCatchUps = maxCatchUps,
+            stalledAfter = stalledAfter.toKotlinDuration(),
+            stalledAfters = stalledAfters.toMap(),
         )
     }
 
@@ -277,6 +292,9 @@ class SubscriptionSettingsProperties {
     var start: String? = null
     var parked: ParkedSpecProperties = ParkedSpecProperties()
     var retry: RetrySpecProperties = RetrySpecProperties()
+
+    /** How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`. */
+    var stalledAfter: Duration? = null
 }
 
 /**

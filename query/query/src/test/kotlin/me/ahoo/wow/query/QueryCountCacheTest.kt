@@ -42,6 +42,7 @@ import me.ahoo.wow.query.cache.SnapshotWriteCheckpoint
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
@@ -175,7 +176,7 @@ class QueryCountCacheTest {
             write("o1", tenant = "t1")
             write("o2", tenant = "t1")
             write("o3", tenant = "t2")
-            val (gateway, _) = gateway(policies = listOf(ScopeQueryPolicy()))
+            val (gateway, _) = gateway(policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
             val query = CountQuery(MatchAllFilter)
             val t1 = QueryCaller(Caller(tenantId = "t1"))
             val t2 = QueryCaller(Caller(tenantId = "t2"))

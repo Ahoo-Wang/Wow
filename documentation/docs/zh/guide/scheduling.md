@@ -124,7 +124,7 @@ wow:
 
 - `cron`、`time-zone` 和 `misfire` 覆盖注解的规则。
 - `enabled: false` 在每次有节点获得 `SYSTEM` 或 `SHARDED` 任务实例的分区时（节点启动也是其中之一）停用这些实例。改回之后，下一次获得分区时会重新启用由它停用的实例，但不会启用运维人员停用的实例。在它为 false 期间，运维人员的 `enable-job` 只持续到实例下一次被宿主对齐，也就是下一次有节点获得它的分区时。
-- `retry.*` 和 `parked.*` 是任务订阅的重试，覆盖处理函数的 `@Retry` 和 `wow.subscription.*`（[失败与重试](./failures#give-a-handler-its-own-budget)）。任务的订阅改写在 `wow.subscriptions` 下，或者为没有处理函数运行的任务写设置，都会使节点在启动时停止。
+- `retry.*` 和 `parked.*` 是任务订阅的重试，覆盖处理函数的 `@Retry` 和 `wow.subscription.*`（[失败与重试](./failures#give-a-handler-its-own-budget)）。任务的一次运行是一次尝试，超过 `retry.timeout`（默认 5 分钟）即被取消，运行满 `wow.subscription.stalled-after`（1 分钟）时它的分区被报告为停滞。确实需要运行更久的批处理任务把两者都调高：`wow.schedules.<name>.retry.timeout`（或 `@Retry(timeout)`；`0` 表示不限）与 `wow.schedules.<name>.stalled-after`，这样它的每次运行既不会超时，也不会让节点的健康状态降级。任务的订阅改写在 `wow.subscriptions` 下，或者为没有处理函数运行的任务写设置，都会使节点在启动时停止。
 
 实例自己的规则优先于宿主的规则：`TENANT` 任务中租户的规则，或者运维人员用 `reschedule-job` 设的规则。它由实例保存，所以重启后依然有效。运维人员的停用也是如此：`disable-job` 会保持（held）实例的停用（它的 `JobDisabled` 带 `held`），直到运维人员执行 `enable-job`；获得它的分区或 `enabled: true` 都不会再启用它。不保持的停用来自宿主：配置的停用，或者新版本移除某个任务时的停用。任务自己的处理函数停用实例时，与宿主的停用相同，不保持，因为它派生的命令沿用 tick 的操作者。
 

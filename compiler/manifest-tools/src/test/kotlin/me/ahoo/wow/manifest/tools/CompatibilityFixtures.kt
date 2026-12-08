@@ -101,6 +101,9 @@ internal object CompatibilityFixtures {
     fun Manifest.context(change: (ContextManifest) -> ContextManifest): Manifest =
         copyWith(contexts = contexts.map(change))
 
+    fun Manifest.published(change: (PublishedManifest) -> PublishedManifest): Manifest =
+        context { it.copyWith(published = it.published.map(change)) }
+
     fun Manifest.cart(change: (AggregateManifest) -> AggregateManifest): Manifest =
         context { it.copyWith(aggregates = it.aggregates.map(change)) }
 

@@ -54,7 +54,7 @@ patches:
         path: /spec/template/spec/initContainers
         value:
           - name: keyfile
-            image: mongo:8.0.38
+            image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
             command: ["sh", "-c", "cp /keyfile-secret/keyfile /keyfile/keyfile && chown 999:999 /keyfile/keyfile && chmod 400 /keyfile/keyfile"]
             volumeMounts:
               - name: keyfile-secret

@@ -204,7 +204,7 @@ internal class ServiceCommandAdmission(
                 return CallerRefusal(ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, it))
             }
         }
-        val origin = when (val answer = callerAnswerOf(wire.ref, caller, wire.target, wire.actingTenant)) {
+        val origin = when (val answer = callerAnswerOf(model, wire.ref, caller, wire.target, wire.actingTenant)) {
             is CallerAdmission.Refused -> return CallerRefusal(ErrorInfo(answer.code, answer.message))
             is CallerAdmission -> answer
         }
@@ -234,8 +234,9 @@ internal class ServiceCommandAdmission(
     }
 
     /**
-     * [command], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope that admission decides,
-     * recording the caller acting there ([AdmissionIdentity.actingCaller]). With a [target], its operator is the one
+     * [command] to an aggregate of [model], a relayed caller's request [callerRefusalOf] admits, in the tenant and scope
+     * that admission decides, recording the caller acting there ([AdmissionIdentity.actingCaller]). With a [target], its
+     * operator is the one
      * that admission decides, acting elsewhere only when this node keeps the target (one of the caller's own tenant and
      * scope is none unless this node reserves it, #7498). With none, its operator stays the one its sender recorded: a
      * command this service routed through its own topic keeps the one its own admission decided alike. A relaying
@@ -245,9 +246,14 @@ internal class ServiceCommandAdmission(
      * caller's only where that node's own policy fixed the type's tenant). Its request facts stay its sender's. A command with no
      * caller is itself.
      */
-    fun <C : Any> asItsCallers(command: Command<C>, target: TargetScope?, acting: String?): Command<C> {
+    fun <C : Any> asItsCallers(
+        model: AggregateModel<*>,
+        command: Command<C>,
+        target: TargetScope?,
+        acting: String?,
+    ): Command<C> {
         val caller = command.caller ?: return command
-        val origin = callerAnswerOf(command.ref, caller, target, acting) as CallerAdmission
+        val origin = callerAnswerOf(model, command.ref, caller, target, acting) as CallerAdmission
         val ref = command.ref.type.ref(origin.tenantId, command.ref.id)
         return command.copyWith(
             ref = ref,
@@ -263,9 +269,20 @@ internal class ServiceCommandAdmission(
      */
     fun internal(type: CommandType): Boolean = type.type.isAnnotationPresent(InternalCommand::class.java)
 
-    /** [CallerAdmission.admit] of [caller], sending a command to [ref] for the [acting] tenant, acting in [target]. */
-    private fun callerAnswerOf(ref: AggregateRef, caller: Caller, target: TargetScope?, acting: String?): CallerAnswer =
-        CallerAdmission.admit(ref.type, caller, target, ref.tenantId.takeUnless { it == acting }, tenants)
+    /**
+     * [CallerAdmission.admit] of [caller], sending a command to [ref], an aggregate of [model], for the [acting] tenant,
+     * acting in [target].
+     */
+    private fun callerAnswerOf(
+        model: AggregateModel<*>,
+        ref: AggregateRef,
+        caller: Caller,
+        target: TargetScope?,
+        acting: String?,
+    ): CallerAnswer {
+        val named = ref.tenantId.takeUnless { it == acting }
+        return CallerAdmission.admit(ref.type, model.ownership, caller, target, named, tenants)
+    }
 
     /**
      * The aggregate [command], sent for the [acting] tenant, goes to: its ref in the tenant [tenants] gives it; null

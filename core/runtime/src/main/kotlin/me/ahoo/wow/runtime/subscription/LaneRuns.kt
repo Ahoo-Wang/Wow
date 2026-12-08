@@ -40,7 +40,7 @@ internal typealias RunHandler = suspend (List<RunEntry>) -> RunHandled
  * What [LaneRuns] needs of the [SubscriptionWorker] whose lanes it runs: its monitor sections and its paths, over the
  * worker's own item ([I]) and lane ([L]) types, which stay the worker's.
  */
-internal interface LaneOps<I, L> {
+internal interface LaneOps<I, L : AttemptSlot> {
     /**
      * One monitor section: [first] and the live entries queued behind it in [lane], at most [max], stopping at the
      * first that is not live; each with whether the lane skips it and whether its aggregate is parked at it, evaluated
@@ -55,8 +55,8 @@ internal interface LaneOps<I, L> {
      */
     fun settle(done: List<Taken<I>>, handled: Boolean, lane: L, rest: List<Taken<I>>): Boolean
 
-    /** Handles [item] alone, as an entry of a lane that runs each alone is. */
-    suspend fun handleAlone(item: I)
+    /** Handles [item] alone, in [lane], as an entry of a lane that runs each alone is. */
+    suspend fun handleAlone(item: I, lane: L)
 
     /** Whether [item] is an entry the source did not deliver an earlier version before: it parks, alone. */
     fun isGap(item: I): Boolean
@@ -82,7 +82,7 @@ internal class Taken<I>(val item: I, val entry: SourcedEntry, val skipped: Boole
  * [Subscription.coalesces] is handed only the latest entry of the batch it takes, and one made
  * [Subscription.batching] the run of them.
  */
-internal class LaneRuns<I, L>(
+internal class LaneRuns<I, L : AttemptSlot>(
     private val subscription: Subscription,
     private val source: EntrySource,
     private val handling: EntryHandling,
@@ -92,7 +92,7 @@ internal class LaneRuns<I, L>(
     /** Runs [first], live in [lane], with the live entries queued behind it. */
     suspend fun live(first: I, lane: L) {
         if (ops.isGap(first)) {
-            ops.handleAlone(first)
+            ops.handleAlone(first, lane)
             return
         }
         val runHandler = subscription.runHandler
@@ -108,7 +108,8 @@ internal class LaneRuns<I, L>(
     private suspend fun coalesced(first: I, lane: L) {
         val batch = ops.take(first, lane, Int.MAX_VALUE)
         val handled = batch.filterNot { it.skipped }
-        val result = handled.lastOrNull()?.let { latest -> handling.handle(latest.entry) } ?: Result.success(HandledEntry.NOTHING)
+        val result =
+            handled.lastOrNull()?.let { latest -> handling.handle(latest.entry, lane) } ?: Result.success(HandledEntry.NOTHING)
         result.exceptionOrNull()?.let { ops.park(handled.first().entry, it) }
         ops.settle(batch, result.isSuccess, lane, emptyList())
         batch.forEach {
@@ -135,13 +136,13 @@ internal class LaneRuns<I, L>(
      */
     private suspend fun run(first: I, lane: L, runHandler: RunHandler) {
         if (handling.paused) {
-            ops.handleAlone(first)
+            ops.handleAlone(first, lane)
             return
         }
         val taken = withoutCopies(ops.take(first, lane, subscription.maxRun))
         val handed = taken.filterNot { it.skipped }
         val entries = decoded(handed)
-        val done = if (entries.isEmpty()) 0 else observed(handed, entries, runHandler)
+        val done = if (entries.isEmpty()) 0 else observed(handed, entries, lane, runHandler)
         // The entry the run ended at: one that failed, or the first that did not decode.
         val failing = handed.getOrNull(done)
         val at = failing?.let { taken.indexOf(it) } ?: taken.size
@@ -154,7 +155,7 @@ internal class LaneRuns<I, L>(
         settled.forEach {
             hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.skipped && it.parked)
         }
-        failing?.let { ops.handleAlone(it.item) }
+        failing?.let { ops.handleAlone(it.item, lane) }
     }
 
     /**
@@ -204,10 +205,15 @@ internal class LaneRuns<I, L>(
      * every observation ends with it, as an entry's handled alone does.
      */
     @Suppress("TooGenericExceptionCaught") // Told to every observation of the run, then rethrown unchanged.
-    private suspend fun observed(handed: List<Taken<I>>, entries: List<SubscribedEntry>, runHandler: RunHandler): Int {
+    private suspend fun observed(
+        handed: List<Taken<I>>,
+        entries: List<SubscribedEntry>,
+        lane: L,
+        runHandler: RunHandler,
+    ): Int {
         val observations = entries.indices.map { ops.held(handed[it].item) ?: handling.observation(handed[it].entry) }
         val answer = try {
-            handling.attemptRun(handed.first().entry) {
+            handling.attemptRun(handed.first().entry, lane) {
                 runHandler(entries.mapIndexed { index, entry -> RunEntry(entry, observations[index].context) })
             }
         } catch (failure: Throwable) {

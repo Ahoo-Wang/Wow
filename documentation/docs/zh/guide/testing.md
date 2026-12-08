@@ -406,7 +406,7 @@ fun `an order the ordering context refuses should park the checkout`() = sagaSpe
 
 - 处理中遇到的拒绝会立即停放聚合，不重试：处理函数放行的同步调用拒绝，或者没有 `@OnRejected` 处理函数接收的派生命令的拒绝（[拒绝与回执](#rejections-and-receipts)）。拒绝是业务结果，重试改变不了它。
 - 其他失败要先分类：先看 Wow 自己的失败，再看处理函数的 `@Retry(recoverable, unrecoverable)`，然后看类路径上各模块的失败分类器，最后是内置规则（[失败如何分类](./failures#how-a-failure-is-classified)）。不可恢复的失败立即停放；宕机的下游会重试，且不消耗预算；施加背压的下游也一样，直到第二十次被推回的尝试停放该聚合，和节点默认的 `wow.subscription.backpressure.max-attempts` 一样；其余失败会一直重试，直到这次处理用完 `@Retry(maxAttempts)`，默认是 5 次。
-- 运行时间超过 `@Retry(timeout)` 的处理会被取消，算作一次失败的尝试。这个时间是真实时间，不是规格的时钟。
+- 运行时间超过 `@Retry(timeout)` 的处理会被取消，算作一次失败的尝试，`@Blocking` 处理函数的线程会被中断，和运行时一样。这个时间是真实时间，不是规格的时钟。没有给出超时的处理函数在规格中运行多久都可以：运行时 5 分钟的默认值属于宿主。
 
 `expectRetried(attempt)` 在运行时会于这次尝试之后重试处理时通过，默认是第一次尝试；`expectParked(attempt)` 在运行时会于那时停放它时通过。两者都返回抛出的异常。规格不等待尝试之间的退避，也不使用停放后的重试和应用自己的 `FailureClassifier` Bean：在分类器旁边测试它们。[测试失败](./failures#test-it)给出了一个先被重试、再收到同一次提交的反应器。
 

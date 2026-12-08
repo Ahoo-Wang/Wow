@@ -27,6 +27,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.read.MinVersionNotReachedException
+import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -251,6 +252,28 @@ class HttpQueryTargetsTest {
         assertThrows<IllegalStateException> {
             RoutedQueryApi(local, fakePeers, emptySet()).tenant("t1").revealed().snapshots(BOX)
         }.message.assert().contains("cannot ask it to reveal")
+    }
+
+    @Test
+    fun `RoutedQueryApi should read a call's local models over a plain local API as the caller in the target (#8454)`() {
+        val local = mockk<NodeQueryApi>()
+        val targeted = mockk<Queries>(relaxed = true)
+        every { local.of(admin, target) } returns targeted
+        val peers = PeerClients(
+            modes = emptyMap(),
+            local = emptySet(),
+            contracts = emptySet(),
+            service = lazy { error("no peer is read") },
+            user = lazy { error("no peer is read") },
+            defaultMode = PeerMode.SERVICE,
+            serviceName = SERVICE,
+        )
+        val localType = AggregateType("local", "item")
+        // Never as the acting copy, which would carry neither the target nor the caller's own tenant: the plain API
+        // is not asked of(acting) at all (a strict mock refuses it).
+        val acting = admin.copyWith(tenantId = "t2", scope = Scope("bob"))
+        RoutedQueryApi(local, peers, emptySet()).of(admin, acting, target).snapshots(localType)
+            .assert().isSameAs(targeted.snapshots(localType))
     }
 
     private companion object {

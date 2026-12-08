@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.test
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
@@ -43,6 +45,7 @@ import me.ahoo.wow.kernel.contextOf
 import me.ahoo.wow.kernel.rejectionContextOf
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.ProcessorSpec.Handled
+import kotlin.time.Duration
 
 /**
  * Calls the handlers of one processor of [kind] for a [ProcessorSpec] as the runtime would, one commit or receipt
@@ -128,14 +131,18 @@ internal class ProcessorHandling(
                 queries,
                 handler.sends,
             )
-            val derived = try {
-                runBlocking { attempt(handler, event, context) }
-                    .onEach { derivedBy[it.admitted().id] = context.executionId }
-            } catch (rejected: CommandRejectedException) {
-                if (kind != FunctionKind.SAGA) throw rejected
-                // The compensations its @OnRejected handler derived, kept with that handler's execution (reject), as a
-                // node keeps them: their own rejection parks, a compensation not compensated.
-                callRejected(handler, rejected, rejectedCalls[rejected.result.commandId], context.executionId)
+            // The call's rejection is handed over within the attempt, its time the attempt's, as a node does.
+            val derived = runBlocking {
+                attempt(handler, event) {
+                    try {
+                        call(handler, event, context).onEach { derivedBy[it.admitted().id] = context.executionId }
+                    } catch (rejected: CommandRejectedException) {
+                        if (kind != FunctionKind.SAGA) throw rejected
+                        // The compensations its @OnRejected handler derived, kept with that handler's execution
+                        // (reject), as a node keeps them: their own rejection parks, a compensation not compensated.
+                        callRejected(handler, rejected, rejectedCalls[rejected.result.commandId], context.executionId)
+                    }
+                }
             }
             commands += derived
         }
@@ -169,24 +176,55 @@ internal class ProcessorHandling(
     }
 
     /**
-     * One attempt of [handler] with [event], as the runtime's subscription makes it: on a virtual thread when it is
-     * `@Blocking`, and cancelled once it runs longer than its `@Retry(timeout)`, a failed attempt
+     * One attempt of [handler]'s [handling] of [event], as the runtime's subscription makes it: cancelled once it runs
+     * longer than its `@Retry(timeout)` (a blocking call's thread interrupted), a failed attempt
      * ([HandlerTimeoutException]) the runtime retries, then parks. The time is real: a timeout on virtual time would
      * fire while a blocking handler's thread still runs.
      */
     private suspend fun attempt(
         handler: ProcessorBinding<*>,
         event: StateEvent<*>,
-        context: SubscriptionContext,
+        handling: suspend () -> List<Command<*>>,
     ): List<Command<*>> {
-        val call: suspend () -> List<Command<*>> = if (handler.blocking) {
-            { withContext(BlockingDispatcher.dispatcher) { handler.invoke(event, context) } }
-        } else {
-            { handler.invoke(event, context) }
-        }
-        val timeout = handler.retry?.timeout ?: return call()
-        return withTimeoutOrNull(timeout) { call() }
+        val timeout = handler.retry?.timeout?.takeUnless { it.isInfinite() } ?: return handling()
+        return within(timeout, handling)
             ?: throw HandlerTimeoutException(handler.name, event.ref, event.version, timeout)
+    }
+
+    /** Calls [handler] with [event] and [context]: on a virtual thread when it is `@Blocking`, as a node does. */
+    private suspend fun call(
+        handler: ProcessorBinding<*>,
+        event: StateEvent<*>,
+        context: SubscriptionContext,
+    ): List<Command<*>> = if (handler.blocking) {
+        BlockingDispatcher.interruptible { handler.invoke(event, context) }
+    } else {
+        handler.invoke(event, context)
+    }
+
+    /**
+     * [call] within [timeout]; null once it ran out. A failure leaves as [call] threw it, not as the copy coroutines'
+     * stack-trace recovery (on with assertions) makes of it out of the timeout's scope, as the runtime's attempt does.
+     */
+    @Suppress("TooGenericExceptionCaught") // Rethrown as it is, whatever it is.
+    private suspend fun <T> within(timeout: Duration, call: suspend () -> T): T? {
+        var thrown: Throwable? = null
+        var cancelled = false
+        return try {
+            withTimeoutOrNull(timeout) {
+                try {
+                    call()
+                } catch (failure: Throwable) {
+                    thrown = failure
+                    cancelled = !currentCoroutineContext().isActive
+                    throw failure
+                }
+            }
+        } catch (failure: Throwable) {
+            // Whatever a handler cancelled by its timeout threw, wrapping the cancellation say, the timeout wins.
+            currentCoroutineContext().ensureActive()
+            if (cancelled) null else throw thrown ?: failure
+        }
     }
 
     /**
@@ -194,7 +232,7 @@ internal class ProcessorHandling(
      * `@OnRejected` handler of the command, whose commands the aborted handling is left with; without one, or for a
      * rejection of no call of the handling, the aggregate parks at once ([CallRejectedHandlingException]).
      */
-    private fun callRejected(
+    private suspend fun callRejected(
         handler: ProcessorBinding<*>,
         rejected: CommandRejectedException,
         command: Command<*>?,
@@ -214,27 +252,28 @@ internal class ProcessorHandling(
             headers = RequestFacts.propagatedOf(command.headers),
             version = rejected.result.version,
         )
-        return reject(onRejected, receipt).getOrThrow().commands
+        return rejecting(onRejected, receipt).commands
     }
 
     fun reject(handler: RejectionBinding<*>, rejected: CommandReceipt.Rejected<*>): Result<Handled> =
-        runCatchingAll {
-            val calls = ArrayList<Command<*>>()
-            val context =
-                rejectionContextOf(handler, rejected, ids, named, queries, answering(calls))
-            val derived = receiptHandling { handler.invoke(rejected, context) }
-            derived.forEach {
-                derivedBy[it.admitted().id] = context.executionId
-            }
-            Handled(derived, calls)
+        runCatchingAll { runBlocking { rejecting(handler, rejected) } }
+
+    private suspend fun rejecting(handler: RejectionBinding<*>, rejected: CommandReceipt.Rejected<*>): Handled {
+        val calls = ArrayList<Command<*>>()
+        val context = rejectionContextOf(handler, rejected, ids, named, queries, answering(calls))
+        val derived = receipt(handler.blocking) { handler.invoke(rejected, context) }
+        derived.forEach {
+            derivedBy[it.admitted().id] = context.executionId
         }
+        return Handled(derived, calls)
+    }
 
     fun commit(handler: CommittedBinding<*>, committed: CommandReceipt.Committed<*>): Result<Handled> =
         runCatchingAll {
             val calls = ArrayList<Command<*>>()
             val context =
                 committedContextOf(handler, committed, ids, named, queries, answering(calls))
-            val derived = receiptHandling { handler.invoke(committed, context) }
+            val derived = runBlocking { receipt(handler.blocking) { handler.invoke(committed, context) } }
             derived.forEach {
                 derivedBy[it.admitted().id] = context.executionId
             }
@@ -242,11 +281,12 @@ internal class ProcessorHandling(
         }
 
     /**
-     * A receipt handler's commands, as the runtime takes them: a call's rejection it lets through goes to no handler (a
-     * compensation does not compensate itself) but parks the aggregate at once ([CallRejectedHandlingException]).
+     * A receipt handler's commands, as the runtime takes them: on a virtual thread when it is [blocking], interrupted
+     * when the attempt it runs in is cancelled; a call's rejection it lets through goes to no handler (a compensation
+     * does not compensate itself) but parks the aggregate at once ([CallRejectedHandlingException]).
      */
-    private fun receiptHandling(handle: suspend () -> List<Command<*>>): List<Command<*>> = try {
-        runBlocking { handle() }
+    private suspend fun receipt(blocking: Boolean, handle: suspend () -> List<Command<*>>): List<Command<*>> = try {
+        if (blocking) BlockingDispatcher.interruptible { handle() } else handle()
     } catch (rejected: CommandRejectedException) {
         throw CallRejectedHandlingException(rejected)
     }

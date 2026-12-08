@@ -1,0 +1,122 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.health
+
+import me.ahoo.wow.runtime.node.NodeSample
+import me.ahoo.wow.runtime.node.ParkedSubscription
+import me.ahoo.wow.runtime.subscription.PausedPartition
+import me.ahoo.wow.runtime.subscription.StalledPartition
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import java.time.Clock
+import kotlin.time.Duration.Companion.nanoseconds
+
+/**
+ * The `subscriptions` component of a node's health ([NodeHealth]): each subscription of each runtime, by its group and
+ * name, from the node's last sample: its lag, its parked entries, the partitions it has paused ([pausedOf]), and those
+ * it has stalled in ([stalledOf]: an attempt that has run its `stalled-after` or longer, under `stalled`, with how
+ * long, never the aggregate, whose id may carry data and is in the log). Each of them degrades it.
+ */
+internal class SubscriptionsHealth(
+    private val options: HealthOptions,
+    /** The wall clock the pauses' `since` is of (epoch milliseconds): the node's. */
+    private val clock: Clock,
+    private val nanos: () -> Long,
+    private val pausedOf: (SubscriptionRuntime) -> List<PausedPartition>,
+    private val stalledOf: (SubscriptionRuntime) -> List<StalledPartition>,
+) {
+    /** The component of [runtimes], from [sample]. */
+    fun of(runtimes: List<SubscriptionRuntime>, sample: NodeSample): ComponentHealth = ComponentHealth.of(
+        NodeHealth.SUBSCRIPTIONS,
+        runtimes.map { runtime ->
+            val paused = pausedOf(runtime).groupBy { it.subscription }
+            val stalled = stalledOf(runtime).groupBy { it.subscription }
+            ComponentHealth.of(
+                runtime.group,
+                runtime.subscriptionIds.map { it.name }.sorted().map { subscription ->
+                    val held = Held(paused[subscription].orEmpty(), stalled[subscription].orEmpty())
+                    subscriptionHealth(runtime, subscription, sample, held)
+                },
+            )
+        },
+        if (sample.at == StoreActivity.NONE) {
+            emptyMap()
+        } else {
+            mapOf("sampledMillis" to (nanos() - sample.at).nanoseconds.inWholeMilliseconds)
+        },
+    )
+
+    /** What holds a subscription's partitions back: those it paused, and those it stalled in. */
+    private data class Held(val paused: List<PausedPartition>, val stalled: List<StalledPartition>)
+
+    private fun subscriptionHealth(
+        runtime: SubscriptionRuntime,
+        subscription: String,
+        sample: NodeSample,
+        held: Held,
+    ): ComponentHealth {
+        val (paused, stalled) = held
+        val lag = lagOf(runtime, subscription, sample)
+        val key = ParkedSubscription(runtime.group, subscription)
+        val parked = sample.parked[key]
+        val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
+        val status = when {
+            paused.isNotEmpty() || stalled.isNotEmpty() -> HealthStatus.DEGRADED
+            lag != null && lag >= options.lagDegradedAt -> HealthStatus.DEGRADED
+            parked != null && (parked >= options.parkedDegradedAt || growing) -> HealthStatus.DEGRADED
+            else -> HealthStatus.UP
+        }
+        val details = linkedMapOf<String, Any?>("partitions" to runtime.partitions.size)
+        lag?.let { details["lag"] = it }
+        parked?.let {
+            details["parked"] = it
+            details["parkedGrowing"] = growing
+        }
+        details.putAll(heldDetails(held))
+        return ComponentHealth(subscription, status, details)
+    }
+
+    /** The details of what holds a subscription's partitions back: `paused` and `stalled`, each only when not empty. */
+    private fun heldDetails(held: Held): Map<String, Any?> {
+        val (paused, stalled) = held
+        val details = linkedMapOf<String, Any?>()
+        if (paused.isNotEmpty()) {
+            details["paused"] = paused.map {
+                mapOf(
+                    "partition" to it.partition,
+                    "pausedMillis" to (clock.millis() - it.since).coerceAtLeast(0),
+                    // The class name alone: a failure's message may carry data.
+                    "failure" to it.failure,
+                )
+            }
+        }
+        if (stalled.isNotEmpty()) {
+            // How long alone: the aggregate's id may carry data, and is in the log.
+            details["stalled"] = stalled.sortedBy { it.partition }.map {
+                mapOf("partition" to it.partition, "stalledMillis" to it.stalledFor.inWholeMilliseconds)
+            }
+        }
+        return details
+    }
+
+    /**
+     * The entries of the log after [subscription]'s watermark in the partitions [runtime] runs here, to the heads
+     * [sample] read; null for a runtime whose heads it did not read (an intake, another context's topic).
+     */
+    private fun lagOf(runtime: SubscriptionRuntime, subscription: String, sample: NodeSample): Long? {
+        val behind = runtime.positions().filter { it.subscription == subscription }.mapNotNull { position ->
+            sample.heads[runtime.group to position.partition]?.let { (it - position.watermark).coerceAtLeast(0) }
+        }
+        return if (behind.isEmpty()) null else behind.sum()
+    }
+}

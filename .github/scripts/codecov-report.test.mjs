@@ -185,14 +185,16 @@ const JVM_UNIT = [
   'jvm-unit-apps',
   'jvm-unit-runtime',
   'jvm-unit-gradle-plugin',
-  'jvm-unit-tooling',
+  'jvm-unit-compiler',
+  'jvm-unit-manifest-tools',
   'jvm-unit-rest',
 ];
 const INTEGRATION = [
   'integration-mongo-postgres',
   'integration-kafka-elasticsearch-clickhouse',
   'integration-eshop',
-  'integration-host-platform',
+  'integration-host',
+  'integration-platform',
 ];
 const PACKAGES = [
   'wow-client',
@@ -268,7 +270,7 @@ test('uploads not yet merged into Codecov totals do not count toward completion'
     );
     assert.equal(
       flagSessions(withUnmerged).integration.uploaded.size,
-      3,
+      4,
       `uploaded state=${state}`,
     );
     assert.equal(flagsComplete(withUnmerged), false, `uploaded state=${state}`);

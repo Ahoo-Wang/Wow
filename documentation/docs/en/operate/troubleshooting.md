@@ -72,6 +72,10 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 
 `wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself. A pause whose probes fail with no failure classified systemic, such as one the log says 3 aggregates failed for, ends once 1 minute passes with no handling succeeding (`wow.subscription.systemic.max-inferred-pause`): the failing aggregates are then charged and parked, so a handler bug shows up in the ledger.
 
+## A subscription is stalled in a partition
+
+`wow.subscription.stalled` is above zero, and the subscription's health lists the partition under `stalled`: one of its attempts has run `wow.subscription.stalled-after` (1 minute) or longer. The node logs one WARN line naming the subscription, the partition and the aggregate, and one line once it clears. The partition's checkpoint waits for the attempt, and once `wow.subscription.max-in-flight` entries wait behind it the partition stops taking more. Its timeout (5 minutes by default) ends it and its aggregate parks once its retries are spent; each attempt is reported on its own, so the signal clears between them. One that does not end, a handler that swallows its interrupt or has no timeout, stays stalled: find the call it waits on from the aggregate the log names. A handler or a job that legitimately runs longer raises its stalled-after with its timeout ([Failures and Retries](../guide/failures)).
+
 ## A subscription falls behind
 
 `wow.subscription.backlog` grows and the subscriptions health component is degraded. The handler is slower than the log grows: a slow external call, writes to a store that needs an index, or a downstream that pushes back (`wow.subscription.throttled.partitions` above zero). Speed up the handler, then add nodes to spread its partitions ([Scaling and Capacity](./scaling#subscriptions)).

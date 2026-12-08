@@ -18,11 +18,9 @@ dependencies {
 tasks.named<Test>("test") {
     val root = rootDir
     inputs.files(
-        fileTree(root) {
-            include("documentation/docs/*/reference/query-language.md")
-            include("query/query/src/test/kotlin/**/*QueryBackendTest.kt")
-            include("backends/*/src/integrationTest/kotlin/**/*QueryBackendTest.kt")
-        },
-    ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE)
+        rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") },
+        rootProject.fileTree("query/query/src/test/kotlin") { include("**/*QueryBackendTest.kt") },
+        rootProject.fileTree("backends") { include("*/src/integrationTest/kotlin/**/*QueryBackendTest.kt") },
+    ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     systemProperty("wow-test.repository.root", root.path)
 }

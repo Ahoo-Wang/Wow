@@ -21,7 +21,8 @@
 # apart from the tests' image (WowContainers.ELASTICSEARCH_IMAGE); one node, on its own port; bench.sh's down removes
 # it with ClickHouse.
 ELASTICSEARCH=wow-e2e-bench-elasticsearch
-ELASTICSEARCH_IMAGE=docker.elastic.co/elasticsearch/elasticsearch:9.2.6
+# renovate: datasource=docker
+ELASTICSEARCH_IMAGE=docker.elastic.co/elasticsearch/elasticsearch:9.2.6@sha256:e5673d86bb6a41ed543329ec094fc93d5ef749d32cc87a4150a15d520ad9c670
 ELASTICSEARCH_URL=http://127.0.0.1:19200
 
 # One statement $1 on the scale check's ClickHouse, its answer on stdout.

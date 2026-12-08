@@ -5,7 +5,7 @@ name: wow-e2e-bench
 
 services:
   mongo:
-    image: mongo:8.0.38
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: wow-e2e-bench-mongo
     # WiredTiger's cache: 2 GB unless bench.sh --mongo-cache-gb says. At 1 GB it ran 88-94% full with heavy eviction
     # under 100,000 accounts' traffic; a deployment sizes it to hold its indexes and hot documents.
@@ -26,7 +26,7 @@ services:
       start_period: 5s
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
     container_name: wow-e2e-bench-postgres
     environment:
       POSTGRES_USER: postgres
@@ -47,7 +47,7 @@ services:
       retries: 30
 
   kafka:
-    image: confluentinc/cp-kafka:7.4.0
+    image: confluentinc/cp-kafka:7.4.0@sha256:187dac6627e7906c350f5f8c982f80ce735ff1a0e571a20de6000a309a12ce63
     container_name: wow-e2e-bench-kafka
     environment:
       CLUSTER_ID: wow-e2e-bench-kafka-01

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.observability
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -29,6 +30,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.node.pauses
+import me.ahoo.wow.runtime.node.stalled
 import me.ahoo.wow.runtime.node.throttled
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -110,10 +112,15 @@ class NodeMetricsTest {
     @Volatile
     private var pushingBack = false
 
+    /** While set, the board's handler waits for it to complete: the board stalls in the order's partition (#8425). */
+    @Volatile
+    private var hanging: CompletableDeferred<Unit>? = null
+
     /** A projection of the orders that fails on the orders whose id starts with `bad`, which it parks at once. */
     private val board = SubscriptionFactory {
         listOf(
             Subscription(BOARD, SubscriptionFilter(SALES)) { entry ->
+                hanging?.await()
                 if (down) {
                     throw StorageUnavailableException("The board's view store is unavailable; retry later.")
                 }
@@ -139,7 +146,10 @@ class NodeMetricsTest {
         salesManifest(),
         backends,
         LoopbackClusterChannel(),
-        options = fastNodeOptions(maxAttempts = 1),
+        // A board's attempt past 300 ms stalls its partition, well before its 5-minute timeout.
+        options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(stalledAfter = 300.milliseconds))
+        },
         subscriptions = board,
     )
 
@@ -238,6 +248,35 @@ class NodeMetricsTest {
             gauge(WowMetrics.PAUSED_PARTITIONS.name, *board).assert().containsOnly(0.0)
             node.parked.list(SubscriptionId(SALES, BOARD)).entries.assert().isEmpty()
         }
+
+    @Test
+    fun `a sample should gauge how long a partition has stalled, and 0 once its attempt ends`(): Unit = runBlocking {
+        node.start()
+        val gate = CompletableDeferred<Unit>().also { hanging = it }
+        place("good-1")
+        eventually { node.stalled.isNotEmpty() }
+        val stalled = node.stalled.single()
+        val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
+        metrics.sample()
+        val partition = arrayOf(
+            WowMetrics.GROUP,
+            stalled.group,
+            WowMetrics.SUBSCRIPTION,
+            BOARD,
+            WowMetrics.PARTITION,
+            stalled.partition.toString(),
+        )
+        gauge(WowMetrics.STALLED.name, *partition).single().assert().isGreaterThanOrEqualTo(0.3)
+        // Every other partition the board runs here reads 0: nothing waits there.
+        telemetry.meters.find(WowMetrics.STALLED.name).tags(WowMetrics.SUBSCRIPTION, BOARD).gauges()
+            .filterNot { it.id.getTag(WowMetrics.PARTITION) == stalled.partition.toString() }
+            .map { it.value() }.assert().isNotEmpty().containsOnly(0.0)
+        hanging = null
+        gate.complete(Unit)
+        eventually { node.stalled.isEmpty() }
+        metrics.sample()
+        gauge(WowMetrics.STALLED.name, *partition).assert().containsOnly(0.0)
+    }
 
     @Test
     fun `a sample should gauge the partitions throttled on backpressure, and none once they recover`(): Unit =

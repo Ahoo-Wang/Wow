@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.runtime.binding
 
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.id.Ids
@@ -22,6 +21,7 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.kernel.BlockingDispatcher
 import me.ahoo.wow.kernel.CallRejectedHandlingException
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.kernel.ContextQueries
@@ -238,12 +238,13 @@ internal class SagaReceipts(
     }
 
     /**
-     * Calls [handler]: on a virtual thread when it is [blocking]. A call's rejection it lets through parks the aggregate
-     * at once ([CallRejectedHandlingException]): a business outcome, which no retry changes.
+     * Calls [handler]: on a virtual thread when it is [blocking], which the attempt's timeout or a stop interrupts
+     * ([BlockingDispatcher.interruptible]). A call's rejection it lets through parks the aggregate at once
+     * ([CallRejectedHandlingException]): a business outcome, which no retry changes.
      */
     private suspend fun handle(blocking: Boolean, handler: suspend () -> List<Command<*>>): List<Command<*>> =
         try {
-            if (blocking) withContext(SubscriptionBindings.BLOCKING) { handler() } else handler()
+            if (blocking) BlockingDispatcher.interruptible { handler() } else handler()
         } catch (rejected: CommandRejectedException) {
             throw CallRejectedHandlingException(rejected)
         }

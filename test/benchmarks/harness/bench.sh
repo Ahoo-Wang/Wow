@@ -90,7 +90,8 @@ SESSION="$REPO/test/benchmarks/results/e2e/.session"
 UP=false
 # The access scale check's ClickHouse (bench.sh measure): the image the tests run, on a port of its own.
 CLICKHOUSE=wow-e2e-bench-clickhouse
-CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.3.14.14-alpine
+# renovate: datasource=docker
+CLICKHOUSE_IMAGE=clickhouse/clickhouse-server:25.3.14.14-alpine@sha256:a4e8cf46e526a06f4f52d22f7fa8d07472b55d3c896d7ca3f159e249be38ae62
 CLICKHOUSE_URL=http://127.0.0.1:18123
 
 usage() {

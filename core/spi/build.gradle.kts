@@ -15,7 +15,7 @@ dependencies {
 // StrictReadsReferenceTest holds the JSON values reference's last column to the strict reads' table.
 tasks.named<Test>("test") {
     val root = rootDir
-    inputs.files(fileTree(root) { include("documentation/docs/*/reference/json-values.md") })
-        .withPropertyName("jsonValuesReference").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/json-values.md") })
+        .withPropertyName("jsonValuesReference").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     systemProperty("wow-test.repository.root", root.path)
 }

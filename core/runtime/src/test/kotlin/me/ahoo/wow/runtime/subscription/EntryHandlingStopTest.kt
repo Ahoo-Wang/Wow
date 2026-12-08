@@ -87,7 +87,7 @@ class EntryHandlingStopTest {
         throttle.backpressure(cart("y"))
         throttle.acquire(never).assert().isTrue()
         running.started()
-        val handled = async { handling.handle(entry) }
+        val handled = async { handling.handle(entry, AttemptSlot()) }
         repeat(WAITS) { yield() }
         running.value.assert().isEqualTo(1)
         running.stop()
@@ -128,7 +128,7 @@ class EntryHandlingStopTest {
             running,
         )
         running.started()
-        val handled = async { behind.handle(entry) }
+        val handled = async { behind.handle(entry, AttemptSlot()) }
         repeat(WAITS) { yield() }
         running.value.assert().isEqualTo(1)
         running.stop()
@@ -172,14 +172,14 @@ class EntryHandlingStopTest {
                 running,
             )
 
-            val probingLane = async { behind.handle(entry) }
+            val probingLane = async { behind.handle(entry, AttemptSlot()) }
             delay(20.milliseconds)
             repeat(WAITS) { yield() }
             probingLane.cancelAndJoin()
             throttle.release()
 
             // Probe mutex was released: a subsequent lane acquires it and runs the handler.
-            withTimeout(5.seconds) { behind.handle(entry) }.isSuccess.assert().isTrue()
+            withTimeout(5.seconds) { behind.handle(entry, AttemptSlot()) }.isSuccess.assert().isTrue()
             attempts.get().assert().isEqualTo(1)
         }
 

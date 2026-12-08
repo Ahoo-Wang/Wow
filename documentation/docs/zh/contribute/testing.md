@@ -46,7 +46,7 @@ Wow 的每个改动都附带测试，放在能覆盖改动内容的最窄层次�
 
 `ci.yml` 在每个拉取请求上运行，按它改动的路径确定范围：只改文档或只改 TypeScript 的改动会跳过 JVM 作业。
 
-- **JVM：** 分六个分片的 `:check`（`host`、`apps`、`runtime`、`gradle-plugin`、`tooling` 与 `rest`，最后一个带发布检查），以及分四个分片的 `:integrationTest`。
+- **JVM：** 分七个分片的 `:check`（`host`、`apps`、`runtime`、`gradle-plugin`、`compiler`、`manifest-tools` 与 `rest`，最后一个带发布检查），以及分五个分片的 `:integrationTest`。
 - **TypeScript：** 静态检查、单元测试矩阵、包检查、Storybook 交互测试、eShop Web 应用和各个控制台。
 - **文档：** 站点、它的布局和仓库卫生。
 - **覆盖率：** 覆盖率作业要求改动的主代码行至少 89% 被覆盖（`.github/scripts/patch-coverage.mjs`，即 Codecov 的 90% 目标减去 1% 阈值），按这次运行自己的报告判定；Codecov 的状态只作参考。`main` 上的夜间运行在总体下降超过 0.5 个百分点或某个标志下降超过 1 个百分点时失败（`coverage-trend.mjs`）。

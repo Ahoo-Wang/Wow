@@ -82,6 +82,8 @@ jobs:
       helm: ${{ steps.scope.outputs.helm }}
       deploy-keys: ${{ steps.scope.outputs.deployKeys }}
       migrate-data-image: ${{ steps.scope.outputs.migrateDataImage }}
+      image-platforms: ${{ steps.scope.outputs.imagePlatforms }}
+      image-pins: ${{ steps.scope.outputs.imagePins }}
       # The eShop web UI builds on the JVM services and the client packages.
       web: ${{ steps.scope.outputs.jvm == 'true' || steps.scope.outputs.sdk == 'true' }}
     steps:
@@ -115,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [host, apps, runtime, gradle-plugin, tooling, rest]
+        shard: [host, apps, runtime, gradle-plugin, compiler, manifest-tools, rest]
         # The tests on Temurin 25, as Wow runs (D368), and on workflow_dispatch (nightly and release admission) on
         # Temurin 21 too, the floor Wow supports (D29): the toolchain compiles for 21 either way, and only the test JVM
         # is 25 (`-Pwow.test.java`). The JDK 25 legs upload the coverage and rehearse the publications; the JDK 21 legs
@@ -248,14 +250,16 @@ jobs:
       fail-fast: false
       matrix:
         # Each shard's projects are its `include` entry's; the scope job checks that the two lists agree.
-        shard: [eshop, host-platform, kafka-elasticsearch-clickhouse, mongo-postgres]
+        shard: [eshop, host, platform, kafka-elasticsearch-clickhouse, mongo-postgres]
         # On Temurin 25, and on workflow_dispatch on Temurin 21 too, as the check matrix.
         java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
         include:
           - shard: eshop
             projects: :eshop-e2e :eshop-ordering-server
-          - shard: host-platform
-            projects: :spring-boot :cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server
+          - shard: host
+            projects: :spring-boot
+          - shard: platform
+            projects: :cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server
           - shard: kafka-elasticsearch-clickhouse
             projects: :kafka :elasticsearch :clickhouse :routing-spike
           - shard: mongo-postgres
@@ -735,11 +739,11 @@ jobs:
 
   # actionlint (with shellcheck) over every workflow: the static checks read
   # only the TypeScript ones, and nothing else reads the release and deploy
-  # workflows before they run.
+  # workflows before they run. Then the image pins (workflow-images.test.mjs).
   workflow-lint:
     name: Workflow lint
     needs: scope
-    if: needs.scope.outputs.workflows == 'true'
+    if: needs.scope.outputs.workflows == 'true' || needs.scope.outputs.image-pins == 'true'
     timeout-minutes: 5
     runs-on: ubuntu-latest
     env:
@@ -758,6 +762,11 @@ jobs:
       - name: Lint workflows
         run: |
           "$RUNNER_TEMP/actionlint" -color
+      # Every image a workflow job pulls is named by its tag and digest, and Renovate keeps the digest current
+      # (#8474): on the pull request that touches a workflow, a manifest, a compose file, a script, a Dockerfile or
+      # Renovate's configuration (the imagePins scope), not later on another's. Node and git are the runner's own.
+      - name: Hold every image to its pin
+        run: node --test .github/scripts/workflow-images.test.mjs
 
   # The wow-service Helm chart (deploy/helm/wow-service, D395) on Helm 3 and 4: helm lint --strict of every CI value
   # set, its unit tests (helm-unittest), the schema's refusals, every rendered set validated by kubeconform against the
@@ -902,7 +911,7 @@ jobs:
         shell: bash
     services:
       mongo:
-        image: mongo:8.0.38
+        image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
         ports:
           - 27017:27017
         options: >-
@@ -951,6 +960,41 @@ jobs:
             -v "$PWD/migration/migrate-data/src/test/resources/image-smoke:/config:ro" \
             wow-migrate-data:ci check --config /config/migrate-data.json | tee check.txt
           grep -q 'Mapping check passed.' check.txt
+
+  # The proof that the binfmt and BuildKit images image-deploy.yml's push job names build both platforms the release
+  # pushes (#8474): the same two pinned references, set up as that job sets them up, build .github/image-platforms for
+  # linux/amd64 and linux/arm64, the arm64 RUN through the emulator binfmt installed, into the builder's cache, never
+  # pushed. Its scope (imagePlatforms) turns it on for a change to image-deploy.yml, to its Dockerfile or to this
+  # workflow: a Renovate bump of either reference is exercised here before a release meets it.
+  # workflow-images.test.mjs holds that the two jobs name the same references and that this one holds no secret.
+  image-platforms:
+    name: Image platforms
+    needs: scope
+    if: needs.scope.outputs.image-platforms == 'true'
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          cache-image: false
+          # renovate: datasource=docker
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+          # renovate: datasource=docker
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Build both platforms
+        run: |
+          docker buildx build --progress plain --platform linux/amd64,linux/arm64 --output type=cacheonly \
+            .github/image-platforms
 
   storybook-build:
     name: Build Storybook
@@ -1525,17 +1569,28 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml
-      - name: Upload jvm-unit-tooling
-        if: hashFiles('coverage/coverage-jvm-unit-tooling/coverageReport.xml') != ''
+      - name: Upload jvm-unit-compiler
+        if: hashFiles('coverage/coverage-jvm-unit-compiler/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           flags: jvm-unit
-          name: jvm-unit-tooling
+          name: jvm-unit-compiler
           fail_ci_if_error: false
           verbose: true
           disable_search: true
-          files: ./coverage/coverage-jvm-unit-tooling/coverageReport.xml
+          files: ./coverage/coverage-jvm-unit-compiler/coverageReport.xml
+      - name: Upload jvm-unit-manifest-tools
+        if: hashFiles('coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: jvm-unit
+          name: jvm-unit-manifest-tools
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml
       - name: Upload jvm-unit-rest
         if: hashFiles('coverage/coverage-jvm-unit-rest/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -1558,17 +1613,28 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-integration-eshop/integrationCoverageReport.xml
-      - name: Upload integration-host-platform
-        if: hashFiles('coverage/coverage-integration-host-platform/integrationCoverageReport.xml') != ''
+      - name: Upload integration-host
+        if: hashFiles('coverage/coverage-integration-host/integrationCoverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           flags: integration
-          name: integration-host-platform
+          name: integration-host
           fail_ci_if_error: false
           verbose: true
           disable_search: true
-          files: ./coverage/coverage-integration-host-platform/integrationCoverageReport.xml
+          files: ./coverage/coverage-integration-host/integrationCoverageReport.xml
+      - name: Upload integration-platform
+        if: hashFiles('coverage/coverage-integration-platform/integrationCoverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: integration
+          name: integration-platform
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-integration-platform/integrationCoverageReport.xml
       - name: Upload integration-kafka-elasticsearch-clickhouse
         if: hashFiles('coverage/coverage-integration-kafka-elasticsearch-clickhouse/integrationCoverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -1717,6 +1783,7 @@ jobs:
         catalog-console-e2e,
         axon-server,
         migrate-data-image,
+        image-platforms,
         coverage,
       ]
     if: always()

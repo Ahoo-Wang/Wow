@@ -4,6 +4,17 @@
     "config:recommended"
   ],
   "baseBranchPatterns": ["main"],
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "**/.mise/locks/**",
+    "**/.config/mise/locks/**"
+  ],
   "timezone": "Asia/Shanghai",
   "labels": [
     "dependencies"
@@ -42,6 +53,19 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+[A-Z_]+: (?<currentValue>\\S+)"
       ]
+    },
+    {
+      "customType": "regex",
+      "description": "Container images a workflow's action input or a script names by digest, `<name>:<tag>@sha256:<digest>`, on the line after a `# renovate: datasource=docker` comment: setup-qemu's binfmt, setup-buildx's BuildKit, and the images of the benchmark, cluster and drill scripts (#8474).",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/[^/]+\\.ya?ml$/",
+        "/^(?:\\.github|test)/.+\\.sh$/",
+        "/^test/.+\\.env$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=docker\\s+[\\w-]+(?::\\s*(?:image=)?|=)(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
@@ -76,6 +100,125 @@
       ],
       "groupName": "github-actions",
       "commitMessageTopic": "GitHub Actions"
+    },
+    {
+      "description": "The container images a workflow job pulls stay named by digest, and the digest moves with its tag in one reviewed pull request a week, `container images`, on the Monday the npm group runs (#8474): the workflows' services and containers, the compose files, the manifests and kustomize overrides the end-to-end and drill clusters apply, and the images named after a `# renovate: datasource=docker` comment. Only Docker Hub gives Renovate a release time, so an image of another registry (GHCR, Elastic's, registry.k8s.io) moves without one rather than waiting for a time that never comes. Not among them: the Dockerfiles, which the dockerfile manager keeps as before; the Testcontainers images of the Kotlin tests (#8513); the images inside Calico's manifest (#8514).",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchManagers": [
+        "github-actions",
+        "docker-compose",
+        "kubernetes",
+        "kustomize",
+        "custom.regex"
+      ],
+      "pinDigests": true,
+      "groupName": "container images",
+      "commitMessageTopic": "container images",
+      "schedule": [
+        "on monday"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "config:recommended ignores every `test/` directory. The ignorePaths above are its list without `**/test/**`, so that the container images of the scripts and manifests under `test/` that workflows run (the benchmark harness, the migration rehearsal, the MongoDB cluster, the RC drill) stay named by a current digest (#8474); everything else under a `test/` directory stays as ignored as before, but for a security update Renovate's vulnerability alerts force on, as they would anywhere.",
+      "matchFileNames": [
+        "**/test/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Under `test/`, the container images of the compose files, the manifests, the kustomize overrides and the marked scripts only (the rule above leaves the rest, the Dockerfiles among it, as ignored as before).",
+      "matchFileNames": [
+        "**/test/**"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "enabled": true,
+      "matchManagers": [
+        "docker-compose",
+        "kubernetes",
+        "kustomize",
+        "custom.regex"
+      ]
+    },
+    {
+      "description": "The service images among them (MongoDB, PostgreSQL, Kafka, ClickHouse, Elasticsearch, Redis, the CoSec gateway, the drill's observability) move their digest only: their tags follow the images the Kotlin tests run (WowContainers and the eShop's stacks, which ElasticsearchImageTest holds the end-to-end cluster to), the kind release, or a recorded measurement, so a new tag is a change made with those, by hand.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchManagers": [
+        "github-actions",
+        "docker-compose",
+        "kubernetes",
+        "kustomize",
+        "custom.regex"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The tooling images, which nothing else holds to a version: QEMU's binfmt and BuildKit in the image push job, and Renovate's own. Their new versions come in the `container images` group too.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "docker.io/tonistiigi/binfmt",
+        "moby/buildkit",
+        "renovate/renovate"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": true
+    },
+    {
+      "description": "The images the workflows build from the commit (wow-eshop-catalog-server:local and the like) are on no registry.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^wow-[a-z0-9-]+$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The kind node image follows the kind release (test/rc-drill/versions.env), which pins its own digest per version: a digest kind pushed for a newer kind would pair a node with a kind that does not know it, so it moves by hand, with kind.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "kindest/node"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The example overlay's registry (deploy/eshop-basket/prod) is a placeholder for the reader's own.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "/^registry\\.example\\.com\\//"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "binfmt's QEMU images are tagged qemu-vX.Y.Z: follow those, not `latest`, the qemu-vX.Y.Z-N builds, or the desktop and buildkit variants.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "docker.io/tonistiigi/binfmt"
+      ],
+      "versioning": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     },
     {
       "description": "Group Spring Boot, Spring Framework, and Springdoc updates.",
@@ -217,5 +360,13 @@
       ],
       "enabled": false
     }
-  ]
+  ],
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^\\.github/ga-e2e/.+\\.ya?ml$/",
+      "/^deploy/mongodb/.+\\.ya?ml$/",
+      "/^test/migration-rehearsal/.+\\.ya?ml$/",
+      "/^test/rc-drill/.+\\.ya?ml$/"
+    ]
+  }
 }

@@ -126,6 +126,24 @@ const AXON_SERVER_PATH =
 const MIGRATE_DATA_IMAGE = 'migrateDataImage';
 const MIGRATE_DATA_IMAGE_PATH =
   /^(?:migration\/migrate-data\/|deploy\/migrate-data\/|\.github\/workflows\/ci\.yml$)/;
+// ci.yml's image-platforms job: the proof that the binfmt and BuildKit images
+// image-deploy.yml's push job names build linux/amd64 and linux/arm64, with no
+// push (#8474). Decided apart from RULES, by IMAGE_PLATFORMS_PATH: what it
+// proves can change only with image-deploy.yml (a Renovate bump of either
+// reference included), its own Dockerfile, or the workflow that defines it.
+const IMAGE_PLATFORMS = 'imagePlatforms';
+// ci.yml's workflow-lint job also holds every image a workflow job pulls to
+// its pin (workflow-images.test.mjs, #8474). Decided apart from RULES, by
+// IMAGE_PINS_PATH: every file that test reads (any YAML, shell or .env file
+// under test/, deploy/ or a directory of .github/ but its issue templates,
+// any Dockerfile) and Renovate's
+// configuration, so the guard runs on the pull request that could break it,
+// a new directory included. workflow-images.test.mjs holds the two equal.
+const IMAGE_PINS = 'imagePins';
+const IMAGE_PINS_PATH =
+  /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
+const IMAGE_PLATFORMS_PATH =
+  /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
 
 // A light scope stands in for a full one when only Markdown changed, so it
 // turns off again once any path turns the full scope on.
@@ -430,6 +448,8 @@ export function scopes(paths) {
     CATALOG_CONSOLE,
     AXON_SERVER,
     MIGRATE_DATA_IMAGE,
+    IMAGE_PLATFORMS,
+    IMAGE_PINS,
     HELM,
     DEPLOY_KEYS,
   ];
@@ -473,6 +493,10 @@ export function scopes(paths) {
   result[MIGRATE_DATA_IMAGE] = paths.some(path =>
     MIGRATE_DATA_IMAGE_PATH.test(path),
   );
+  // And the image platforms' proof.
+  result[IMAGE_PLATFORMS] = paths.some(path => IMAGE_PLATFORMS_PATH.test(path));
+  // And the image pins'.
+  result[IMAGE_PINS] = paths.some(path => IMAGE_PINS_PATH.test(path));
   // And the chart's.
   result[HELM] = paths.some(path => HELM_PATH.test(path));
   // And the deployment keys', unless the JVM jobs already run them.

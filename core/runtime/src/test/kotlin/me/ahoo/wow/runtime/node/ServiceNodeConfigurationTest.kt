@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -72,6 +73,22 @@ class ServiceNodeConfigurationTest : ServiceNodeFixtures() {
         assertThrows<WowConfigurationException> {
             node("node-2", options = specs("Plain.typo"), subscriptions = plain)
         }.message.assert().contains("parked retry spec", "subscription $BANK.Plain.typo", "plain")
+    }
+
+    @Test
+    fun `a stalled-after configured for a subscription the node does not have is refused`() {
+        val plain = SubscriptionFactory { listOf(Subscription("plain", SubscriptionFilter(BANK)) {}) }
+        fun stalls(vararg names: String) = fastNodeOptions().let {
+            it.copyWith(
+                subscription = it.subscription.copyWith(
+                    stalledAfters = names.map { SubscriptionId(BANK, it) }.associateWith { 20.minutes }
+                )
+            )
+        }
+        node("node-1", options = stalls("plain", "wow.snapshot"), subscriptions = plain)
+        assertThrows<WowConfigurationException> {
+            node("node-2", options = stalls("Plain.typo"), subscriptions = plain)
+        }.message.assert().contains("stalled-after", "subscription $BANK.Plain.typo", "plain")
     }
 
     @Test

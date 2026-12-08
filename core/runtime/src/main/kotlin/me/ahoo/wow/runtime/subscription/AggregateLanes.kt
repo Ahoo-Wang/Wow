@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.health.launchWorker
 
@@ -26,6 +27,9 @@ import me.ahoo.wow.runtime.health.launchWorker
  * liveness is `DOWN`, or the node fatal for a fatal error.
  * The lane stays active, so the aggregate's later entries wait behind the one it did not settle rather than run past
  * it, until a restart reads the partition again from its checkpoint. Every section runs under [monitor], the worker's.
+ *
+ * Each lane is its running attempt's record ([AttemptSlot]): with a [watch], a loop of [scope] sweeps the lanes
+ * ([attempts]) every [AttemptWatch.period], timing out an attempt that ran past its timeout.
  */
 internal class AggregateLanes<I : Any>(
     private val name: String,
@@ -33,20 +37,35 @@ internal class AggregateLanes<I : Any>(
     private val scope: CoroutineScope,
     private val handle: suspend (ref: AggregateRef, lane: Lane<I>, item: I) -> Unit,
     private val stopped: (ref: AggregateRef, item: I, failure: Throwable) -> Unit,
+    /** What times out the lanes' attempts; null when they have no timeout. */
+    watch: AttemptWatch?,
 ) {
     private val active = HashMap<AggregateRef, Lane<I>>()
+
+    /** The lanes [clear] forgot while an item of theirs ran, until it ends: their attempts are still swept. */
+    private val draining = HashSet<Lane<I>>()
 
     /** The loop name of every lane, made once: a lane opens for nearly every entry. */
     private val loop = "lanes of $name"
 
-    /** One aggregate's queued items. */
-    class Lane<I> {
+    init {
+        watch?.let {
+            scope.launchWorker("attempt watch of $name") {
+                delay(it.period)
+                it.sweep(attempts())
+                true
+            }
+        }
+    }
+
+    /** One aggregate's ([ref]) queued items, and the attempt it runs. */
+    class Lane<I>(val ref: AggregateRef) : AttemptSlot() {
         val items = ArrayDeque<I>()
     }
 
     /** Called under the monitor: queues [item] on [ref]'s lane, [first] or last, opening the lane when it has none. */
     fun enqueue(ref: AggregateRef, item: I, first: Boolean) {
-        val lane = active[ref] ?: Lane<I>().also {
+        val lane = active[ref] ?: Lane<I>(ref).also {
             active[ref] = it
             scope.launchWorker(loop) { next(ref, it) }
         }
@@ -55,10 +74,24 @@ internal class AggregateLanes<I : Any>(
 
     /**
      * Called under the monitor: forgets every lane and empties it, returning the items still queued in them; a lane
-     * running ends after the item it runs.
+     * running ends after the item it runs, its attempt swept until then.
      */
     fun clear(): List<I> = active.values.flatMap { lane -> lane.items.toList().also { lane.items.clear() } }
-        .also { active.clear() }
+        .also {
+            draining += active.values
+            active.clear()
+        }
+
+    /** The lanes whose attempts may run now: those active, and those [clear] forgot whose item has not ended. */
+    fun attempts(): List<Lane<I>> = synchronized(monitor) { active.values + draining }
+
+    /**
+     * The lane whose running attempt has run longest at [now] ([System.nanoTime]), with how long, null while none runs:
+     * what reports a stalled partition reads.
+     */
+    fun oldestAttempt(now: Long): Pair<Lane<I>, Long>? = attempts()
+        .mapNotNull { lane -> lane.runningSince()?.let { lane to now - it } }
+        .maxByOrNull { it.second }
 
     /** Runs the next item of [ref]'s [lane]: false once the lane is empty, and forgotten. */
     @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the lane, its action answered first.
@@ -66,6 +99,9 @@ internal class AggregateLanes<I : Any>(
         val item = synchronized(monitor) {
             lane.items.removeFirstOrNull() ?: run {
                 active.remove(ref)
+                if (draining.isNotEmpty()) {
+                    draining.remove(lane)
+                }
                 null
             }
         } ?: return false

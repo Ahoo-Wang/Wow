@@ -223,10 +223,11 @@ class HostClientsTest {
         queries.events(ledger).assert().isSameAs(inTarget.events(ledger))
         // A peer's over HTTP, as the caller acting there.
         queries.events(account).javaClass.name.assert().contains("HttpQueryApi")
-        // A local API that is no TenantQueryApi reads as the caller acting there.
+        // A local API that is no TenantQueryApi reads as the caller in the target, never as the acting copy, which
+        // would carry neither the target nor the caller's own tenant (#8454).
         val plain = mockk<NodeQueryApi>(relaxed = true)
         RoutedQueryApi(plain, peers(), setOf(Account::class.java)).of(dave, acting, target).snapshots(ledger)
-            .assert().isSameAs(plain.of(acting).snapshots(ledger))
+            .assert().isSameAs(plain.of(dave, target).snapshots(ledger))
         // QueryApi.of(caller, target) routes local models to local.of(caller, target) and peer models to peer.of(caller, target).
         val directLocal = mockk<Queries>(relaxed = true)
         every { localQueries.of(dave, target) } returns directLocal

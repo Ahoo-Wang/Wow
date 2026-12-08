@@ -471,7 +471,7 @@ class AggregateSpec<S : Any> private constructor(
      * sender the gateway refuses fails the specification with its answer.
      */
     private fun admitted(body: Any, sender: Caller, target: TargetScope?): CallerAdmission =
-        when (val admitted = CallerAdmission.admit(ref.type, sender, target, ref.tenantId, tenants)) {
+        when (val admitted = CallerAdmission.admit(ref.type, model.ownership, sender, target, ref.tenantId, tenants)) {
             is CallerAdmission -> admitted
             is CallerAdmission.Refused -> throw IllegalArgumentException(
                 "The gateway refuses ${body.javaClass.simpleName} from ${describe(sender)}, ${admitted.code}: " +

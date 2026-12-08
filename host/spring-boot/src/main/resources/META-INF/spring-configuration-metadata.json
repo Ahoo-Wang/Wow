@@ -1502,8 +1502,15 @@
   }, {
     "name" : "wow.subscription.retry.timeout",
     "type" : "java.time.Duration",
-    "description" : "How long one attempt of a handler may run before it is cancelled and counts as failed; `0` or not set, an attempt runs as long as it takes.",
-    "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties"
+    "description" : "How long one attempt of a handler may run before it is cancelled and counts as failed (a `@Blocking` handler's thread is interrupted); `0`, as long as it takes. Not set, or set empty, 5 minutes: above the 3 minutes Kafka may take to fail a send, so a broker's outage pauses the partition instead of timing out its handlers.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
+    "defaultValue" : "PT5M"
+  }, {
+    "name" : "wow.subscription.stalled-after",
+    "type" : "java.time.Duration",
+    "description" : "How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
+    "defaultValue" : "PT1M"
   }, {
     "name" : "wow.subscription.stop-timeout",
     "type" : "java.time.Duration",
