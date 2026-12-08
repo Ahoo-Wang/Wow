@@ -168,15 +168,46 @@ class KernelTest {
 
     @Test
     fun `a request id reused by a command of the same type is taken for a retry`(): Unit = runTest {
-        // Only the type name is compared (D55): the caller's contract is one request id per business request.
-        val kernel = Kernel(InMemoryEventLog())
-        kernel.execute(cartModel, command(CreateCart("ahoo")))
-        val first = kernel.execute(
-            cartModel,
+        // Only the type name is compared (D46, D55): the body is not compared, and a changed command needs a new id.
+        var decisions = 0
+        val counting = aggregate<CartState>("example", "cart") {
+            initial { CartState(it.id) }
+            decide<CreateCart>(Creation.REQUIRED) { _, command -> Decision.events(CartCreated(command.owner)) }
+            decide<AddItem> { _, command ->
+                decisions++
+                Decision.events(ItemAdded(command.productId, command.quantity))
+            }
+            decide<ClearCart> { _, _ -> Decision.NoOp }
+            evolve<CartCreated> { owner = it.owner }
+            evolve<ItemAdded> { items[it.productId] = (items[it.productId] ?: 0) + it.quantity }
+        }
+        val log = InMemoryEventLog()
+        val cachedStates = HashMap<AggregateRef, CachedState>()
+        val cache = object : StateCache {
+            override fun take(ref: AggregateRef): CachedState? = cachedStates.remove(ref)
+            override fun put(ref: AggregateRef, state: CachedState) {
+                cachedStates[ref] = state
+            }
+        }
+        val cachedKernel = Kernel(log, states = cache)
+        cachedKernel.execute(counting, command(CreateCart("ahoo")))
+        val first = cachedKernel.execute(
+            counting,
             command(AddItem("apple", 1), requestId = "same")
         ) as CommandOutcome.Committed
-        kernel.execute(cartModel, command(AddItem("pear", 1), requestId = "same"))
+
+        // Cached recent-requests path: same type + same request id + different body answers as the first's duplicate.
+        cachedKernel.execute(counting, command(AddItem("pear", 5), requestId = "same"))
             .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        decisions.assert().isEqualTo(1)
+
+        // Fresh uncached kernel (log lookup path): same type + same request id + another body answers the same duplicate.
+        val freshKernel = Kernel(log)
+        freshKernel.execute(counting, command(AddItem("banana", 9), requestId = "same"))
+            .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        log.read(ref).toList().size.assert().isEqualTo(2)
+        (freshKernel.stateAt(counting, ref, first.stream.version)?.state as CartState).items
+            .assert().isEqualTo(mapOf("apple" to 1))
     }
 
     @Test
