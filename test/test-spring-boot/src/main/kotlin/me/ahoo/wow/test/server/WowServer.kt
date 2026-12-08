@@ -97,6 +97,63 @@ fun wowServer(
     clock: Clock? = null,
     topics: InMemoryTopics? = null,
     peers: List<FakePeer> = emptyList(),
+): WowServer = startWowServer(application, profiles, properties, sources, clock, topics, peers)
+
+/**
+ * Starts the Wow application [App] for a test in explicit in-memory mode ([WowTestInMemoryInitializer]), with
+ * [profiles] active (such as `"test"`), without activating the `dev` profile or modifying `wow.dev-profiles` in
+ * `application-test.yaml`.
+ *
+ * ```kotlin
+ * wowInMemoryServer<BankServer>("test").use { server ->
+ *     val alice = Caller.of(subject = "alice")
+ *     server.commands(alice).wait(OpenAccount("Alice"), "alice")
+ * }
+ * ```
+ */
+inline fun <reified App : Any> wowInMemoryServer(
+    vararg profiles: String,
+    properties: Map<String, Any?> = emptyMap(),
+    sources: List<Class<*>> = emptyList(),
+    clock: Clock? = null,
+    topics: InMemoryTopics? = null,
+    peers: List<FakePeer> = emptyList(),
+): WowServer = wowInMemoryServer(App::class.java, profiles.toList(), properties, sources, clock, topics, peers)
+
+/**
+ * Starts [application] as [wowServer] does, additionally applying [WowTestInMemoryInitializer] so the test opts into
+ * Wow's in-memory backend and in-memory topics under [profiles] (such as `listOf("test")`) without changing
+ * `wow-spring-boot`'s fail-closed `wow.dev-profiles` default. Explicit [properties] still override the in-memory
+ * defaults.
+ */
+fun wowInMemoryServer(
+    application: Class<*>,
+    profiles: List<String> = emptyList(),
+    properties: Map<String, Any?> = emptyMap(),
+    sources: List<Class<*>> = emptyList(),
+    clock: Clock? = null,
+    topics: InMemoryTopics? = null,
+    peers: List<FakePeer> = emptyList(),
+): WowServer = startWowServer(
+    application,
+    profiles,
+    properties,
+    sources,
+    clock,
+    topics,
+    peers,
+    initializers = listOf(WowTestInMemoryInitializer()),
+)
+
+private fun startWowServer(
+    application: Class<*>,
+    profiles: List<String>,
+    properties: Map<String, Any?>,
+    sources: List<Class<*>>,
+    clock: Clock?,
+    topics: InMemoryTopics?,
+    peers: List<FakePeer>,
+    initializers: List<ApplicationContextInitializer<ConfigurableApplicationContext>> = emptyList(),
 ): WowServer {
     val transport = topics?.let { mapOf(TRANSPORT to MEMORY) }.orEmpty()
     val called = peers.associate { "${peerContextKey(it.context)}.url" to it.url }
@@ -104,7 +161,7 @@ fun wowServer(
         value?.let { "--$key=$it" }
     }
     val builder = SpringApplicationBuilder(application, *sources.toTypedArray()).profiles(*profiles.toTypedArray())
-        .initializers(OWN_EVENT_LOOPS)
+        .initializers(OWN_EVENT_LOOPS, *initializers.toTypedArray())
     clock?.let { given -> builder.initializers(singleton(CLOCK, given)) }
     topics?.let { given -> builder.initializers(singleton(TOPICS, given)) }
     val context = builder.run(*arguments.toTypedArray())

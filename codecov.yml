@@ -30,6 +30,8 @@ ignore:
   - test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/Eventually.kt
   # inline reified overloads: JaCoCo cannot attribute inline bodies, which run at each call site; FilterExpressionsTest covers all overloads
   - test/test-dsl/src/main/kotlin/me/ahoo/wow/test/FilterExpressions.kt
+  # inline reified wowServer<App> / wowInMemoryServer<App> / bean<T>: JaCoCo cannot attribute inline bodies; WowServerTest and WowTestInMemoryTest cover them
+  - test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/WowServer.kt
 coverage:
   range: 60..100
   round: down

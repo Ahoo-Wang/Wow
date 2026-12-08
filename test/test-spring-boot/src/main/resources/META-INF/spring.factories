@@ -1,0 +1,2 @@
+org.springframework.test.context.ContextCustomizerFactory=\
+me.ahoo.wow.test.server.WowTestInMemoryContextCustomizerFactory
