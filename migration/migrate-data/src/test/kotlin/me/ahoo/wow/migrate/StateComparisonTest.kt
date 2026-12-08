@@ -288,7 +288,7 @@ class StateComparisonTest {
         }
 
     @Test
-    fun `a comparison is compared in full again when what it depends on changed, or it recorded no position`() =
+    fun `a comparison is compared in full again when what it depends on changed, or it recorded too much`() =
         runTest {
             imported()
             comparison(options = CompareOptions(fingerprint = "a")).compare(order)
@@ -296,12 +296,6 @@ class StateComparisonTest {
             printed.assert().contains(
                 "example-service.order is compared in full again: the map, a Manifest, the classpath (the V10 " +
                     "models), the sample, the time zone or the tool changed since the last comparison.",
-            )
-            checkpoints.update { it.with(order, it.comparisonOf(order)!!.copy(since = null)) }
-            comparison(options = CompareOptions(fingerprint = "b")).compare(order).changed.assert().isNull()
-            printed.assert().contains(
-                "example-service.order is compared in full again: the last comparison ran with an earlier version, " +
-                    "which recorded no position to compare again from.",
             )
             checkpoints.update { it.with(order, it.comparisonOf(order)!!.copy(differs = null)) }
             comparison(options = CompareOptions(fingerprint = "b")).compare(order).changed.assert().isNull()

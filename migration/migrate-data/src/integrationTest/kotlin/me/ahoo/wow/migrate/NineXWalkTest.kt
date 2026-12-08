@@ -195,16 +195,17 @@ class NineXWalkTest {
     }
 
     @Test
-    fun `an import resumes mid-run from a checkpoint an earlier version wrote, in a file or in the target`() = runBlocking {
+    fun `an import resumes mid-run from its checkpoint, in a file or in the target`() = runBlocking {
         NineXMongoStore.collidable(database, order.name)
         listOf("a" to "t1", "b" to "t1", "b" to "t2", "c" to "t1").forEach { (id, tenant) -> insertOrder(id, tenant) }
         // As the walk before this one wrote it, a page into the ids that collide: b of t1 imported, b of t2 not.
         val written = """
-            {"format":1,"aggregates":{"example-service.order":{"startedAt":1,"after":{"id":"b","tenantId":"t1"},"completed":false}}}
+            {"format":1,"aggregates":{"example-service.order":{"startedAt":1,"completed":false,
+            "ranges":[{"after":{"id":"b","tenantId":"t1"}}]}}}
         """.trimIndent()
         val file = directory.resolve("checkpoints.json").also { Files.writeString(it, written) }
         val table = MongoCheckpointTable(NineXMongoStore.client, "${database.name}_target").also { it.createSchema() }
-        table.write("order-service", 0, WowJson.mapper.readValue(written, ImportCheckpoints::class.java), emptyMap())
+        table.write("order-service", 0, ImportCheckpoints.read(written, "the checkpoints"), emptyMap())
         listOf(
             FileCheckpointRepository(file),
             TargetCheckpointRepository(table, "order-service", CheckpointLock.None),
@@ -228,8 +229,6 @@ class NineXWalkTest {
             }
             checkpoints.load().of(order)!!.also {
                 it.completed.assert().isTrue()
-                // One range from the earlier version's position, which now holds it.
-                it.after.assert().isNull()
                 it.ranges!!.single().after.assert().isEqualTo(NineXAggregateId("c", "t1"))
             }
         }

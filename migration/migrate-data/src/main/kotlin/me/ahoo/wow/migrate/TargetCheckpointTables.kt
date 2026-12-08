@@ -60,7 +60,10 @@ internal class PostgresCheckpointTable(
                     null
                 } else {
                     StoredCheckpoints(
-                        WowJson.mapper.readValue(row.getString("checkpoints"), ImportCheckpoints::class.java),
+                        ImportCheckpoints.read(
+                            row.getString("checkpoints"),
+                            "The checkpoints of migration $name in $CHECKPOINTS",
+                        ),
                         row.getLong("version"),
                         fencesOf(row.getString("fences")),
                     )
@@ -115,7 +118,7 @@ internal class PostgresCheckpointTable(
                             add(
                                 RecordedKey(
                                     rows.getLong("sequence").toString(),
-                                    WowJson.mapper.readValue(rows.getString("imported_key"), ImportedKey::class.java),
+                                    ImportedKey.read(rows.getString("imported_key"), "A key of $KEYS_TABLE"),
                                 ),
                             )
                         }
@@ -262,7 +265,10 @@ internal class MongoCheckpointTable(
 
     override fun load(name: String): StoredCheckpoints? = checkpoints.find(Filters.eq(ID, name)).first()?.let {
         StoredCheckpoints(
-            WowJson.mapper.readValue(it.getString(CHECKPOINTS_FIELD), ImportCheckpoints::class.java),
+            ImportCheckpoints.read(
+                it.getString(CHECKPOINTS_FIELD),
+                "The checkpoints of migration $name in $CHECKPOINTS",
+            ),
             it.getLong(VERSION),
             fencesOf(it),
         )
@@ -314,7 +320,7 @@ internal class MongoCheckpointTable(
         return keys.find(Filters.and(filters)).sort(Sorts.ascending(ID)).limit(limit).map {
             RecordedKey(
                 it.getObjectId(ID).toHexString(),
-                WowJson.mapper.readValue(it.getString(IMPORTED_KEY), ImportedKey::class.java),
+                ImportedKey.read(it.getString(IMPORTED_KEY), "A key of $KEYS"),
             )
         }.toList()
     }

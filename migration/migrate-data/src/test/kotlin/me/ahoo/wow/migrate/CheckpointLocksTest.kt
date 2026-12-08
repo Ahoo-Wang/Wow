@@ -369,7 +369,7 @@ class CheckpointLocksTest {
         TargetCheckpointRepository(table, "order-service", held(CheckpointRole.IMPORT to 2))
             .update { it.with(CART, AggregateCheckpoint(startedAt = 2)) }
         // A run of another role writes as before, keeping the import's fence.
-        compare.update { it.with(CART, CompareCheckpoint(compared = 1)) }
+        compare.update { it.with(CART, CompareCheckpoint(since = ComparisonStart(emptyMap(), 0, "f"), compared = 1)) }
         table.load("order-service")!!.fences.assert().isEqualTo(mapOf("import" to 2L, "compare" to 1L))
 
         val fenced = assertThrows<MigrationException> {
@@ -422,7 +422,8 @@ class CheckpointLocksTest {
             if (between) {
                 between = false
                 // The table calls back on the thread the update blocks on.
-                runBlocking { comparing.update { it.with(CART, CompareCheckpoint(compared = 7)) } }
+                val compared = CompareCheckpoint(since = ComparisonStart(emptyMap(), 0, "f"), compared = 7)
+                runBlocking { comparing.update { it.with(CART, compared) } }
             }
         }
         tailing.update { it.with(CART, AggregateCheckpoint(startedAt = 1, tailedTo = 9)) }
