@@ -141,7 +141,7 @@ class SearchStore(
     )
 
     private fun found(answer: Answer, id: String): Boolean = answer.status == ShopFlows.OK &&
-        json.readTree(answer.body).values().any { it["aggregateId"]?.asString() == id }
+        json.readTree(answer.body)["list"].values().any { it["aggregateId"]?.asString() == id }
 
     /**
      * The documents of [index] as a search counts them (`_count`), from the shop's probe pod; null when it does not

@@ -40,7 +40,9 @@ function ordering(shipAnswer = (): Answer => ({ json: result() })) {
     [
       "POST",
       /^\/eshop-ordering\/order\/snapshot\/query$/,
-      () => ({ json: [snapshot("SO-261031-1", ORDER, { ownerId: "alice" })] }),
+      () => ({
+        json: { list: [snapshot("SO-261031-1", ORDER, { ownerId: "alice" })], limited: false },
+      }),
     ],
     [
       "GET",

@@ -142,7 +142,12 @@ describe("the basket", () => {
       [
         "POST",
         /^\/eshop-catalog\/product\/snapshot\/query$/,
-        () => ({ json: [snapshot("mug", { name: "Wow mug", price: 8.5, status: "PUBLISHED" })] }),
+        () => ({
+          json: {
+            list: [snapshot("mug", { name: "Wow mug", price: 8.5, status: "PUBLISHED" })],
+            limited: false,
+          },
+        }),
       ],
       ["POST", /change-basket-item-quantity$/, () => ({ json: result() })],
     ]);

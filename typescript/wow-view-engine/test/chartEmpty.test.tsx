@@ -68,7 +68,9 @@ describe('a chart of no groups', () => {
   });
 
   async function board(config: AnalysisViewConfig) {
-    const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+    });
     const store = new MemoryViewStore({ instances: [{ ...pending, config }] });
     const engine = new ViewEngine({
       resources: resourcesOf(

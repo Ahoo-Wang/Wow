@@ -251,9 +251,16 @@ class ScheduleJobModelTest {
         aggregateSpec(model, id = "other", tenantId = Caller.DEFAULT_TENANT) {
             whenCommand(EnableJob("unknown")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
             whenCommand(EnableJob("nightly")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
-            whenCommand(EnableJob("nightly", partition = 0)) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
             whenCommand(EnableJob("sweep")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
-            whenCommand(EnableJob("sweep", partition = 1)) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
+        }
+        aggregateSpec(model, id = "sweep~-1~0", tenantId = Caller.DEFAULT_TENANT) {
+            whenCommand(EnableJob("sweep")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
+        }
+        aggregateSpec(model, id = "sweep~0~x", tenantId = Caller.DEFAULT_TENANT) {
+            whenCommand(EnableJob("sweep")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
+        }
+        aggregateSpec(model, id = "sweep~0~0~1", tenantId = Caller.DEFAULT_TENANT) {
+            whenCommand(EnableJob("sweep")) { expectRejected(FrameworkCodes.SCHEDULE_JOB_INVALID) }
         }
         aggregateSpec(model, id = "invoice", tenantId = "acme") {
             whenCommand(EnableJob("invoice", JobRule(timeZone = "Mars/Olympus"))) {
@@ -312,7 +319,7 @@ class ScheduleJobModelTest {
         assertThrownBy<IllegalArgumentException> { ScheduleJobModel.shardRef("billing", "sweep", 4, 4) }
         val ref = refs[1]
         aggregateSpec(model, id = ref.id, tenantId = ref.tenantId) {
-            whenCommand(EnableJob("sweep", partition = 1)) {
+            whenCommand(EnableJob("sweep")) {
                 expectEvents(JobEnabled("sweep", sweep.rule, partition = 1))
                 expectState { partition.assert().isEqualTo(1) }
             }

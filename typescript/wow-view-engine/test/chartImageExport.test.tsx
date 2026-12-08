@@ -91,7 +91,10 @@ function show(
           },
         }),
       ],
-      () => testSource({ aggregate: vi.fn(() => Promise.resolve([...rows])) }),
+      () =>
+        testSource({
+          aggregate: vi.fn(() => Promise.resolve({ rows: [...rows] })),
+        }),
     ),
     store: new MemoryViewStore({
       instances: [
@@ -220,7 +223,9 @@ describe('the chart as a picture', () => {
           }),
         ],
         () =>
-          testSource({ aggregate: vi.fn(() => Promise.resolve([...ROWS])) }),
+          testSource({
+            aggregate: vi.fn(() => Promise.resolve({ rows: [...ROWS] })),
+          }),
       ),
       store: new MemoryViewStore({
         instances: [

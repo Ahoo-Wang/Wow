@@ -298,7 +298,9 @@ describe('导出数据… on an analysis panel (D25 Q28)', () => {
   it('is not offered over a panel with no group on screen', async () => {
     const { user } = open({
       panels: [chart('table')],
-      source: testSource({ aggregate: vi.fn(() => Promise.resolve([])) }),
+      source: testSource({
+        aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+      }),
     });
     await waitFor(() =>
       expect(

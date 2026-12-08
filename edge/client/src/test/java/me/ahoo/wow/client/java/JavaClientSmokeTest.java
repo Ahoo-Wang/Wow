@@ -139,7 +139,7 @@ class JavaClientSmokeTest {
     void snapshotsShouldBeReadAsTheContractsStateClass() {
         String record = "{\"tenantId\":\"t1\",\"aggregateId\":\"p-1\",\"version\":1,\"deleted\":false,"
             + "\"firstEventTime\":1,\"lastEventTime\":2,\"state\":{\"to\":\"bob\"}}";
-        peer.reply(new Reply(200, Map.of("Content-Type", "application/json"), ("[" + record + "]").getBytes(), null, false));
+        peer.reply(new Reply(200, Map.of("Content-Type", "application/json"), ("{\"list\":[" + record + "],\"limited\":false}").getBytes(), null, false));
         List<Snapshot<ParcelState>> listed = parcels.list(ListQuery.of(MatchAllFilter.INSTANCE));
         assertEquals("bob", listed.get(0).getState().getTo());
         assertEquals("bob", parcels.listAsync(ListQuery.of(MatchAllFilter.INSTANCE)).join().get(0).getState().getTo());

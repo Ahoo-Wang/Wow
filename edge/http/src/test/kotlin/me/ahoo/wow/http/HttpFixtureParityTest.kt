@@ -50,8 +50,8 @@ class HttpFixtureParityTest {
         queried.save("c-1", owner = "alice", items = 2)
         val rows = queried.query("""{"kind":"list","filter":{"op":"match-all"}}""", user = "bob")
         rows.status.assert().isEqualTo(200)
-        rows.body!!.size().assert().isEqualTo(1)
-        rows.body[0]["aggregateId"].asString().assert().isEqualTo("c-1")
+        rows.body!!["list"].size().assert().isEqualTo(1)
+        rows.body["list"][0]["aggregateId"].asString().assert().isEqualTo("c-1")
 
         val policyOnly = QueryNode(
             manifest = manifest,

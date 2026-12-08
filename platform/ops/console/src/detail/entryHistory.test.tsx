@@ -190,10 +190,13 @@ describe("an entry's history", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         requests.push(new Request(input, init));
-        return new Response(JSON.stringify(STREAMS.slice(0, 1)), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify({ list: STREAMS.slice(0, 1), limited: false }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
       }),
     );
     try {

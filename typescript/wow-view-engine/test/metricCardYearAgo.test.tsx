@@ -275,7 +275,9 @@ describe('a chart edit asking for the year before', () => {
   it('runs the question again with the hidden metric', async () => {
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([{ day: day(22), orders: 12 }] as RecordData[]),
+        Promise.resolve({
+          rows: [{ day: day(22), orders: 12 }] as RecordData[],
+        }),
       ),
     });
     const config = card({}, { metrics: [ORDERS] });
@@ -325,10 +327,12 @@ describe('a line chart edit asking for a line Wow computes', () => {
   it('runs the question again with the hidden metric (D88)', async () => {
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([
-          { day: day(21), orders: 10 },
-          { day: day(22), orders: 12 },
-        ] as RecordData[]),
+        Promise.resolve({
+          rows: [
+            { day: day(21), orders: 10 },
+            { day: day(22), orders: 12 },
+          ] as RecordData[],
+        }),
       ),
     });
     const line = (derived: { kind: 'previous'; metric: string }[]) => ({
@@ -382,7 +386,9 @@ describe('choosing what the last period is measured against', () => {
   async function open(definition: DataViewDefinition, trend = {}) {
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([{ day: day(22), orders: 12 }] as RecordData[]),
+        Promise.resolve({
+          rows: [{ day: day(22), orders: 12 }] as RecordData[],
+        }),
       ),
     });
     const engine = new ViewEngine({

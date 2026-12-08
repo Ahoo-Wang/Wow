@@ -54,8 +54,7 @@ class EventQueryRoutesTest {
 
     private fun versions(answer: Answer): List<Int> {
         answer.status.assert().isEqualTo(200)
-        val rows = if (answer.body!!.isArray) answer.body else answer.body!!["list"]
-        return rows!!.values().map { it["version"].asInt() }
+        return answer.body!!["list"].values().map { it["version"].asInt() }
     }
 
     @Test
@@ -63,7 +62,8 @@ class EventQueryRoutesTest {
         history()
         val answer = events("""{"kind":"list","filter":{"op":"aggregate-id","value":"c-1"}}""")
         versions(answer).assert().containsExactly(1, 2, 3)
-        val first = answer.body!![0]
+        answer.body!!["limited"].asBoolean().assert().isFalse()
+        val first = answer.body!!["list"][0]
         first["aggregateId"].asString().assert().isEqualTo("c-1")
         first["tenantId"].asString().assert().isEqualTo(TENANT)
         first["commitTime"].asLong().assert().isEqualTo(1000)
@@ -175,7 +175,7 @@ class EventQueryRoutesTest {
                 """"groupBy":[{"type":"terms","field":"body.sku","alias":"sku"}],"metrics":[{"type":"count","alias":"n"}]}""",
         )
         rows.status.assert().isEqualTo(200)
-        rows.body!!.values().map { it["sku"].asString() to it["n"].asLong() }
+        rows.body!!["rows"].values().map { it["sku"].asString() to it["n"].asLong() }
             .assert().containsExactly("apple" to 2L, "pear" to 2L, "plum" to 2L)
     }
 

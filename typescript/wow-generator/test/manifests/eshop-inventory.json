@@ -743,10 +743,6 @@
         "job": {
           "type": "string"
         },
-        "partition": {
-          "type": ["integer", "null"],
-          "format": "int32"
-        },
         "rule": {
           "anyOf": [
             {

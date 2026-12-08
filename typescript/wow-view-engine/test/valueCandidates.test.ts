@@ -288,7 +288,7 @@ function answering(rows: (query: AggregationQuery) => RecordData[]) {
   const aggregate = vi.fn((query: AggregationQuery, options?: SourceOptions) =>
     Promise.resolve(rows(query)).then(answer => {
       options?.signal?.throwIfAborted();
-      return answer;
+      return { rows: answer };
     }),
   );
   return { source: testSource({ aggregate }) as ViewSource, aggregate };

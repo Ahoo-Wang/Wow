@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client/dsl — 160 names, from src/dsl.ts.
+# @ahoo-wang/wow-client/dsl — 162 names, from src/dsl.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 value AGGREGATION_LIMITS
@@ -19,6 +19,7 @@ type  AggregationMetric
 type  AggregationMetricOptions
 value AggregationMetricType
 type  AggregationQuery
+type  AggregationResult
 type  AnalysisDescriptor
 type  AnalysisSortDescriptor
 type  AnyAggregationMetric
@@ -88,6 +89,7 @@ type  HistogramAggregationOptions
 type  KnownQueryErrorCode
 type  LimitsDescriptor
 type  ListQuery
+type  ListResult
 type  LogicalFilter
 value MAX_CURSOR_SORT_FIELDS
 type  MatchFilter

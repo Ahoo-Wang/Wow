@@ -79,7 +79,8 @@ class CatalogSearchQueryableTest {
 
     /** The price the product list, served by the Elasticsearch copy, holds for the product [id]. */
     private fun listed(id: String): BigDecimal {
-        val list = post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""", EMPLOYEE).assertOk().body!!
+        val list = post(PRODUCTS, """{"kind":"list","filter":{"op":"id","value":"$id"}}""", EMPLOYEE)
+            .assertOk().body!!["list"]
         return list.values().single()["state"]["price"].decimalValue()
     }
 

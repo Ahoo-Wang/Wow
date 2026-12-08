@@ -120,7 +120,7 @@ class MongoHostTest {
             """{"kind":"list","filter":{"op":"eq","field":"state.owner","value":"query-mona"}}""",
         )
         listed.status.assert().isEqualTo(200)
-        listed.body!!.values().map { it["aggregateId"].asString() }.assert()
+        listed.body!!["list"].values().map { it["aggregateId"].asString() }.assert()
             .containsExactly(opened.body!!["ref"]["id"].asString())
         host.post("/bank/account/snapshot/query", """{"kind":"count","filter":{"op":"match-all"},"limit":1}""")
             .body!!["count"].asLong().assert().isEqualTo(1)
@@ -134,7 +134,7 @@ class MongoHostTest {
         host.post("/bank/account/$id/deposit", """{"amount":7}""").status.assert().isEqualTo(200)
         val listed = host.post("/bank/account/events/query", """{"kind":"list","filter":{"op":"id","value":"$id"}}""")
         listed.status.assert().isEqualTo(200)
-        listed.body!!.values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
+        listed.body!!["list"].values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
         // Per-event analytics expand the events; a commit's events are counted one by one.
         val expanded = host.post(
             "/bank/account/events/query",
@@ -142,8 +142,8 @@ class MongoHostTest {
                 """"metrics":[{"type":"count","alias":"n"}]}""",
         )
         expanded.status.assert().isEqualTo(200)
-        expanded.body!![0]["n"].asLong().assert().isEqualTo(
-            listed.body!!.values().sumOf { it["events"].size() }.toLong(),
+        expanded.body!!["rows"][0]["n"].asLong().assert().isEqualTo(
+            listed.body!!["list"].values().sumOf { it["events"].size() }.toLong(),
         )
         val counted = host.post("/bank/account/events/query", """{"kind":"count","filter":{"op":"match-all"}}""")
         counted.body!!["count"].asLong().assert().isGreaterThanOrEqualTo(2)

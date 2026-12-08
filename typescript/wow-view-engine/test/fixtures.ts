@@ -299,7 +299,9 @@ export function testSource(overrides: Partial<ViewSource> = {}): ViewSource {
       Promise.resolve({ nextCursor: 'cursor-2', list: [...ROWS] }),
     ),
     aggregate: vi.fn(() =>
-      Promise.resolve([{ warehouse: 'CN', orders: 2, amount_sum: 30 }]),
+      Promise.resolve({
+        rows: [{ warehouse: 'CN', orders: 2, amount_sum: 30 }],
+      }),
     ),
     ...overrides,
   };

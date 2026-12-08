@@ -237,7 +237,7 @@ class ViewStoreKafkaTest {
         "/view-store/view/snapshot/query",
         """{"kind":"list","filter":{"op":"eq","field":"state.definitionId","value":"$definition"}}""",
         who,
-    ).assertOk().json.values().toList()
+    ).assertOk().json["list"].values().toList()
 
     private companion object {
         const val ALICE_ID = "alice"

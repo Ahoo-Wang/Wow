@@ -189,11 +189,11 @@ internal object ScheduleJobRuntime {
     ): List<Pair<AggregateRef, Any>> = jobs.filter { it.scope != JobScope.TENANT }.flatMap { job ->
         val enabled = options[job.name]?.enabled ?: true
         val instances = if (job.scope == JobScope.SHARDED) {
-            (0 until partitions).map { ScheduleJobModel.shardRef(context, job.name, it, partitions) to it }
+            (0 until partitions).map { ScheduleJobModel.shardRef(context, job.name, it, partitions) }
         } else {
-            listOf(ScheduleJobModel.refOf(context, job.name) to null)
+            listOf(ScheduleJobModel.refOf(context, job.name))
         }
-        instances.map { (ref, partition) -> ref to (if (enabled) EnableJob(job.name, null, partition) else DisableJob()) }
+        instances.map { ref -> ref to (if (enabled) EnableJob(job.name) else DisableJob()) }
     }
 
     /**

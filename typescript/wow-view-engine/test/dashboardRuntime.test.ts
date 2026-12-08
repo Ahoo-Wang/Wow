@@ -629,10 +629,12 @@ describe('DashboardViewRuntime child results', () => {
       // which is the probe row saying there is a second group.
       source: testSource({
         aggregate: vi.fn(() =>
-          Promise.resolve([
-            { warehouse: 'CN', orders: 2 },
-            { warehouse: 'JP', orders: 1 },
-          ]),
+          Promise.resolve({
+            rows: [
+              { warehouse: 'CN', orders: 2 },
+              { warehouse: 'JP', orders: 1 },
+            ],
+          }),
         ),
       }),
     });

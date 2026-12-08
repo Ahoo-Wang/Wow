@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.admission.QueryBudget
@@ -50,7 +51,7 @@ class QueryRoutesTest {
 
     private fun ids(answer: Answer): List<String> {
         answer.status.assert().isEqualTo(200)
-        return answer.body!!.values().map { it["aggregateId"].asString() }
+        return answer.body!!["list"].values().map { it["aggregateId"].asString() }
     }
 
     @Test
@@ -64,8 +65,9 @@ class QueryRoutesTest {
         )
         answer.contentType.assert().isEqualTo("application/json")
         ids(answer).assert().containsExactly("c-1", "c-3")
-        answer.body!![0]["state"]["items"].asInt().assert().isEqualTo(3)
-        answer.body!![0]["ownerId"].asString().assert().isEqualTo("alice")
+        answer.body!!["limited"].asBoolean().assert().isFalse()
+        answer.body!!["list"][0]["state"]["items"].asInt().assert().isEqualTo(3)
+        answer.body!!["list"][0]["ownerId"].asString().assert().isEqualTo("alice")
         // Bob sees only his.
         ids(node.query("""{"kind":"list","filter":{"op":"match-all"}}""", user = "bob")).assert().containsExactly("c-2")
         // A query of its own deletion state reads the deleted ones.
@@ -222,7 +224,7 @@ class QueryRoutesTest {
             """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"numeric","function":"sum","expression":{"type":"field","field":"state.items"},"alias":"items"}]}""",
         )
         answer.status.assert().isEqualTo(200)
-        answer.body!![0]["items"].asLong().assert().isEqualTo(5)
+        answer.body!!["rows"][0]["items"].asLong().assert().isEqualTo(5)
     }
 
     @Test
@@ -239,15 +241,49 @@ class QueryRoutesTest {
                 """"sort":[{"field":"items","direction":"desc"}]}""",
         )
         top.status.assert().isEqualTo(200)
-        top.body!!.values().map { it["items"].asInt() }.assert().containsExactly(3)
+        top.body!!["rows"].values().map { it["items"].asInt() }.assert().containsExactly(3)
     }
 
     @Test
-    fun `a list naming no limit should run with the default list size`() {
+    fun `a list naming no limit should run with the default list size and say when it was limited`() {
+        // 101 matching rows without a limit: cut at the default list size (100) with limited=true.
+        val hundredOne = QueryNode()
+        (1..101).forEach { hundredOne.save("c-$it", items = it) }
+        val cut = hundredOne.query("""{"kind":"list","filter":{"op":"match-all"}}""")
+        ids(cut).assert().hasSize(HttpQueries.DEFAULT_LIST_SIZE)
+        cut.body!!["limited"].asBoolean().assert().isTrue()
+        // All 101 requested explicitly: whole, limited=false.
+        val whole = hundredOne.query("""{"kind":"list","filter":{"op":"match-all"},"limit":101}""")
+        ids(whole).assert().hasSize(101)
+        whole.body!!["limited"].asBoolean().assert().isFalse()
+
         val small = QueryNode(defaultListSize = 2)
         (1..3).forEach { small.save("c-$it") }
-        ids(small.query("""{"kind":"list","filter":{"op":"match-all"}}""")).assert().hasSize(2)
-        ids(small.query("""{"kind":"list","filter":{"op":"match-all"},"limit":3}""")).assert().hasSize(3)
+        val smallCut = small.query("""{"kind":"list","filter":{"op":"match-all"}}""")
+        ids(smallCut).assert().hasSize(2)
+        smallCut.body!!["limited"].asBoolean().assert().isTrue()
+        val smallExact = small.query("""{"kind":"list","filter":{"op":"match-all"},"limit":3}""")
+        ids(smallExact).assert().hasSize(3)
+        smallExact.body!!["limited"].asBoolean().assert().isFalse()
+        // At maxListSize, look-ahead still runs after admission without exceeding the budget.
+        val capped = QueryNode(
+            entryPolicy = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, maxListSize = 2)),
+            defaultListSize = 2,
+        )
+        (1..3).forEach { capped.save("c-$it") }
+        val atMax = capped.query("""{"kind":"list","filter":{"op":"match-all"},"limit":2}""")
+        ids(atMax).assert().hasSize(2)
+        atMax.body!!["limited"].asBoolean().assert().isTrue()
+        // Unbounded (defaultListSize = 0, maxListSize = 0) returns every match with limited=false.
+        val open = QueryNode(
+            entryPolicy = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, maxListSize = 0)),
+            defaultListSize = 0,
+        )
+        (1..3).forEach { open.save("c-$it") }
+        val all = open.query("""{"kind":"list","filter":{"op":"match-all"}}""")
+        ids(all).assert().hasSize(3)
+        all.body!!["limited"].asBoolean().assert().isFalse()
+
         node.query("""{"kind":"list","filter":{"op":"match-all"},"limit":5000}""")
             .assertQueryProblem(400, FrameworkCodes.QUERY_INVALID)
             .violations().assert().contains(QueryErrorCodes.SIZE_OUT_OF_RANGE)
@@ -503,6 +539,8 @@ private class OutOfRange(private val delegate: QueryGateway) : QueryGateway by d
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow { throw QueryOutOfRangeException() }
 
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult = throw QueryOutOfRangeException()
+
     override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
         throw QueryOutOfRangeException()
 }
@@ -514,6 +552,9 @@ private class FailingList(private val delegate: QueryGateway) : QueryGateway by 
         emit(json.createObjectNode().put("aggregateId", "c-1"))
         throw QueryExecutionException("The backend is down.")
     }
+
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
+        throw QueryExecutionException("The backend is down.")
 
     override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
         throw QueryExecutionException("The backend is down.")

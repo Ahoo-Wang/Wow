@@ -42,6 +42,8 @@ import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.JobState
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.admission.CommandBody
+import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
@@ -206,11 +208,39 @@ class ScheduleJobsNodeTest {
     @Test
     fun `a sharded job ticks every partition's instance, each slot once`(): Unit = runBlocking {
         val backends = TimedBackends(partitions = 4)
-        node("node-1", backends, listOf(SHARDED)).also { it.start() }
+        val node = node("node-1", backends, listOf(SHARDED)).also { it.start() }
         eventually { ticks.filter { it.slot >= 2 }.mapNotNull { it.partition }.toSet() == setOf(0, 1, 2, 3) }
         val byPartitionAndSlot = ticks.groupBy { it.partition to it.slot }
         byPartitionAndSlot.values.forEach { it.size.assert().isEqualTo(1) }
         ticks.mapNotNull { it.partition }.toSet().assert().containsExactlyInAnyOrder(0, 1, 2, 3)
+        // Disabling and enabling through the gateway by job name acts on every partition's instance.
+        val shards = (0 until 4).map { ScheduleJobModel.shardRef(SHOP, SHARDED.name, it, 4) }
+        val disable = node.gateway.execute(
+            ServerCommandRequest(
+                context = SHOP,
+                aggregate = ScheduleJobs.AGGREGATE,
+                command = ScheduleJobs.DISABLE_JOB,
+                body = CommandBody.Value(DisableJob()),
+                caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+                aggregateId = SHARDED.name,
+            ),
+        )
+        disable.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        disable.ref.id.assert().isEqualTo(SHARDED.name)
+        eventually { shards.all { node.tickTimer(it)?.status == TimerStatus.CANCELLED } }
+        val enable = node.gateway.execute(
+            ServerCommandRequest(
+                context = SHOP,
+                aggregate = ScheduleJobs.AGGREGATE,
+                command = ScheduleJobs.ENABLE_JOB,
+                body = CommandBody.Value(EnableJob(SHARDED.name)),
+                caller = Caller.of(Caller.DEFAULT_TENANT, subject = "operator"),
+                aggregateId = SHARDED.name,
+            ),
+        )
+        enable.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        enable.ref.id.assert().isEqualTo(SHARDED.name)
+        eventually { shards.all { node.tickTimer(it)?.status == TimerStatus.PENDING } }
     }
 
     @Test
@@ -403,7 +433,7 @@ class ScheduleJobsNodeTest {
         refused.error?.code.assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
         ScheduleJobRuntime.startup(SHOP, listOf(EVERY_SECOND_TENANT), emptyMap(), 4).assert().isEmpty()
         ScheduleJobRuntime.startup(SHOP, listOf(SHARDED), emptyMap(), 2).map { it.second }.assert()
-            .containsExactly(EnableJob("shard", partition = 0), EnableJob("shard", partition = 1))
+            .containsExactly(EnableJob("shard"), EnableJob("shard"))
         SubscriptionFactory.NONE.jobs(SHOP).assert().isEmpty()
         (SubscriptionFactory.NONE + SubscriptionBindings(mapOf(SHOP to listOf(handler(NIGHTLY))))).jobs(SHOP)
             .assert().isEqualTo(mapOf("Jobs.onnightly" to NIGHTLY))

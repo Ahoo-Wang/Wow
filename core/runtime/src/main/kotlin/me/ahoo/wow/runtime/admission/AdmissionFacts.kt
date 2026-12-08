@@ -99,6 +99,8 @@ internal sealed interface Admission {
         val transformedFrom: TransformedFrom?,
         /** The synchronous call the command came with, from a service identity. */
         val call: CallContext? = null,
+        /** Per-partition commands when [command] addresses a sharded job by its name; empty otherwise. */
+        val shards: List<Command<*>> = emptyList(),
     ) : Admission
 
     class Refused(val result: CommandResult) : Admission, Transformed

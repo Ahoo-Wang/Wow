@@ -43,16 +43,16 @@ describe('rowSource', () => {
   it('answers a repeated aggregation from memory, each time with its own copy', async () => {
     const rows: RecordData[] = [{ amount: 1 }, { amount: 2 }];
     const source = rowSource(rows);
-    const first = (await source.aggregate(totals)) as RecordData[];
-    expect(first).toEqual([{ amount: 3 }]);
-    first[0].amount = 1_000;
+    const first = await source.aggregate(totals);
+    expect(first).toEqual({ rows: [{ amount: 3 }] });
+    (first.rows as RecordData[])[0].amount = 1_000;
     // A story's rows are fixed for its source's life; changing one under it
     // shows which answers come from memory.
     rows[0].amount = 100;
-    expect(await source.aggregate(totals)).toEqual([{ amount: 3 }]);
-    expect(await source.aggregate({ ...totals, limit: 10 })).toEqual([
-      { amount: 102 },
-    ]);
+    expect(await source.aggregate(totals)).toEqual({ rows: [{ amount: 3 }] });
+    expect(await source.aggregate({ ...totals, limit: 10 })).toEqual({
+      rows: [{ amount: 102 }],
+    });
   });
 
   it('keeps the time column in order and reads its own clock', async () => {

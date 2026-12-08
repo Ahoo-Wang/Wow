@@ -210,7 +210,6 @@ class ClickHouseSink internal constructor(
             throw refusal(foreign)
         }
         statements.execute(ClickHouseCatalog.ddl(schema.database))
-        addCatalogColumns()
         schema.ddl.forEach { statements.execute(it) }
         addStored()
         addComputed()
@@ -220,14 +219,6 @@ class ClickHouseSink internal constructor(
             return lineage
         }
         return lineage.then(fingerprint).also { statements.execute(schema.flatView(it)) }
-    }
-
-    /** Adds columns added to `wow_catalog` within format 1 that an existing table lacks. */
-    private suspend fun addCatalogColumns() {
-        val actual = statements.columns(schema.database, ClickHouseCatalog.TABLE).mapTo(HashSet()) { it.name }
-        if (actual.isNotEmpty()) {
-            ClickHouseCatalog.addedColumns(schema.database, actual).forEach { statements.execute(it) }
-        }
     }
 
     /**

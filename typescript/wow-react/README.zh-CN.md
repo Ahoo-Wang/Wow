@@ -135,7 +135,7 @@ export function PaidOrderPages({
 页面加载中或读完最后一页之后，`fetchNext()` 什么也不做。`fetchNext()` 失败时保留已有的行和游标，
 再调用一次就重试那一页；新的查询和 `execute()` 从第一页重新开始，`reset()` 清空已有的行。
 
-`useAggregateQuery` 运行一个聚合（通常是 `client.aggregate`），把它的行保存为 `result`，每组一行。
+`useAggregateQuery` 运行一个聚合（通常是 `client.aggregate`），把它的 `{ rows }` 结果保存为 `result`，每组一行。
 
 ## 流式读取列表
 
@@ -263,10 +263,10 @@ export function OrderCount({
 | Hook                | 查询                        | 结果                                         |
 | ------------------- | --------------------------- | -------------------------------------------- |
 | `useSingleQuery`    | `singleQuery(…)`            | `result`：一条                               |
-| `useListQuery`      | `listQuery(…)`              | `result`：若干行                             |
+| `useListQuery`      | `listQuery(…)`              | `result`：`{ list, limited }`                |
 | `usePagedQuery`     | `pagedQuery(…)`             | `result`：`{ total, exact, list }`           |
 | `useCountQuery`     | `{ filter, limit? }`        | `result`：`{ count, exact }`                 |
-| `useAggregateQuery` | `{ groupBy?, metrics, … }`  | `result`：若干行，每组一行                   |
+| `useAggregateQuery` | `{ groupBy?, metrics, … }`  | `result`：`{ rows }`，每组一行               |
 | `useCursorQuery`    | `{ filter, sort?, size? }`  | 已读各页的 `items`、`hasMore`、`fetchNext()` |
 | `useStreamQuery`    | `listQuery(…)`，以 SSE 事件 | `items` 陆续到达、`position`，结束后 `done`  |
 

@@ -105,7 +105,7 @@ function appliedBar(): HTMLElement | null {
  */
 describe('the analysis result while its first answer is on its way', () => {
   it('draws the toolbar, the conditions and the caption around a skeleton of the table', async () => {
-    const waiting = deferred<Record<string, unknown>[]>();
+    const waiting = deferred<{ rows: Record<string, unknown>[] }>();
     open(testSource({ aggregate: () => waiting.promise }), { filter: CN });
 
     const bar = await toolbar();
@@ -132,7 +132,7 @@ describe('the analysis result while its first answer is on its way', () => {
     expect(caption?.hasAttribute('data-loading')).toBe(true);
     expect(caption?.getAttribute('aria-hidden')).toBe('true');
 
-    waiting.resolve([{ warehouse: 'CN', orders: 2 }]);
+    waiting.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] });
     await waitFor(() => expect(screen.getByRole('table')).toBeDefined());
 
     // The same toolbar and the same bar — not drawn anew once rows arrived.
@@ -143,7 +143,7 @@ describe('the analysis result while its first answer is on its way', () => {
   });
 
   it('draws a chart area when the view is a chart', async () => {
-    const waiting = deferred<Record<string, unknown>[]>();
+    const waiting = deferred<{ rows: Record<string, unknown>[] }>();
     open(testSource({ aggregate: () => waiting.promise }), {
       layout: 'chart',
     });
@@ -155,15 +155,15 @@ describe('the analysis result while its first answer is on its way', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Table' }));
     await waitFor(() => expect(slot('analysis-table-skeleton')).not.toBeNull());
 
-    waiting.resolve([{ warehouse: 'CN', orders: 2 }]);
+    waiting.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] });
     await waitFor(() => expect(screen.getByRole('table')).toBeDefined());
   });
 
   it('keeps the rows on screen through a refresh, with no skeleton over them', async () => {
-    const later = deferred<Record<string, unknown>[]>();
+    const later = deferred<{ rows: Record<string, unknown>[] }>();
     const aggregate = vi
       .fn()
-      .mockResolvedValueOnce([{ warehouse: 'CN', orders: 2 }])
+      .mockResolvedValueOnce({ rows: [{ warehouse: 'CN', orders: 2 }] })
       .mockReturnValueOnce(later.promise);
     open(testSource({ aggregate }));
     await waitFor(() => expect(screen.getByRole('table')).toBeDefined());
@@ -174,7 +174,7 @@ describe('the analysis result while its first answer is on its way', () => {
     expect(screen.getByRole('table')).toBeDefined();
     expect(slot('analysis-table-skeleton')).toBeNull();
     expect(slot('analysis-caption')?.hasAttribute('data-loading')).toBe(false);
-    later.resolve([{ warehouse: 'CN', orders: 3 }]);
+    later.resolve({ rows: [{ warehouse: 'CN', orders: 3 }] });
     await waitFor(() => expect(screen.getByText('3')).toBeDefined());
   });
 });
@@ -190,7 +190,7 @@ describe('the analysis result when its query fails', () => {
     const aggregate = vi
       .fn()
       .mockRejectedValueOnce(new Error('gateway down'))
-      .mockResolvedValue([{ warehouse: 'CN', orders: 2 }]);
+      .mockResolvedValue({ rows: [{ warehouse: 'CN', orders: 2 }] });
     open(testSource({ aggregate }), { filter: CN });
 
     const strip = await waitFor(() => {
@@ -264,7 +264,8 @@ describe('the analysis result when its query fails', () => {
  * the record view's does, chosen by the same rule.
  */
 describe('the analysis result when no group matched', () => {
-  const nothing = () => testSource({ aggregate: vi.fn(async () => []) });
+  const nothing = () =>
+    testSource({ aggregate: vi.fn(async () => ({ rows: [] })) });
 
   /**
    * With no condition in force the range is every record, and nothing the
@@ -308,7 +309,7 @@ describe('the analysis result when no group matched', () => {
   });
 
   it('takes a view whose conditions moved back to the saved ones', async () => {
-    const aggregate = vi.fn(async () => []);
+    const aggregate = vi.fn(async () => ({ rows: [] }));
     open(testSource({ aggregate }), { filter: CN });
     await waitFor(() => expect(slot('analysis-empty')).not.toBeNull());
 

@@ -110,7 +110,7 @@ class AnalyticsCatalogServerTest {
         state["tenantColumn"].asString().assert().isEqualTo("tenant")
 
         // The sources are read by the catalog's roles only.
-        val ids = node.sources().assertOk().json.values().map { it["aggregateId"].asString() }
+        val ids = node.sources().assertOk().json["list"].values().map { it["aggregateId"].asString() }
         ids.assert().contains(id)
         // Anyone else may not read them (UI-35): the query is right, the caller is not one of the catalog's readers.
         node.sources(Who.NOBODY_IN_PARTICULAR).assertProblem(FORBIDDEN, "wow.auth.forbidden")

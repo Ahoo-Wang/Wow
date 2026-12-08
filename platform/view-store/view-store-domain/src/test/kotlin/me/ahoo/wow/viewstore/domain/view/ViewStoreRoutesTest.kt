@@ -198,9 +198,9 @@ class ViewStoreRoutesTest {
     fun `the system views should be every definition's when the definition is absent or blank`() = runBlocking<Unit> {
         val reads = Reads(system = listOf(system))
         val routes = ViewStoreRoutes(reads)
-        routes.systemViews(call("alice"), null).assert().containsExactly(system)
-        routes.systemViews(call("alice"), " ").assert().containsExactly(system)
-        routes.systemViews(call("alice"), "other").assert().isEmpty()
+        routes.systemViews(call("alice"), null).views.assert().containsExactly(system)
+        routes.systemViews(call("alice"), " ").views.assert().containsExactly(system)
+        routes.systemViews(call("alice"), "other").views.assert().isEmpty()
         reads.asked.assert().containsExactly(
             "systemViews($TENANT, $APP, null)",
             "systemViews($TENANT, $APP, null)",

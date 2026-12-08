@@ -104,6 +104,7 @@ class SnapshotPolicyGatewayTest {
         val unqueried = listOf<suspend () -> Any?>(
             { gateway.single(SingleQuery(MatchAllFilter), caller) },
             { gateway.list(ListQuery(MatchAllFilter), caller).toList() },
+            { gateway.listResult(ListQuery(MatchAllFilter), caller) },
             { gateway.paged(PagedQuery(MatchAllFilter), caller) },
             { gateway.cursor(CursorQuery(MatchAllFilter), caller) },
             { gateway.count(CountQuery(MatchAllFilter), caller) },

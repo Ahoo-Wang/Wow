@@ -206,7 +206,7 @@ abstract class ViewStoreContract {
         val created = store.post(refusedView, body, ADMIN.system).assertOk().id
         created.assert().isEqualTo(refusedView.removePrefix("/view-store/view/").removeSuffix("/create-view"))
         store.post(VIEW_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$created"}}""", ADMIN.system)
-            .assertOk().json.values().map { it["version"].asInt() }.assert().containsExactly(1)
+            .assertOk().json["list"].values().map { it["version"].asInt() }.assert().containsExactly(1)
         store.post(PREFERENCES, preferences, ADMIN.system, ifMatch(0)).assertOk().json["version"].asInt().assert()
             .isEqualTo(1)
         // A caller of another tenant naming (system) alone names its own tenant's (system), which is not reserved.
@@ -321,7 +321,8 @@ abstract class ViewStoreContract {
         // The resolver makes (shared) the caller's own owner, so both written forms resolve to the caller's own place
         // and record actedElsewhere = false (#8167).
         val events = """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
-        store.post(VIEW_EVENTS, events, CAROL.shared).assertOk().json.values().single()["operator"]["actedElsewhere"]
+        store.post(VIEW_EVENTS, events, CAROL.shared)
+            .assertOk().json["list"].values().single()["operator"]["actedElsewhere"]
             .asBoolean().assert().isFalse()
     }
 
@@ -340,9 +341,10 @@ abstract class ViewStoreContract {
         // A view's events and state are read in its application, as its snapshot is queried (review A3-11).
         val events = """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
         store.post(VIEW_EVENTS, events, ALICE)
-            .assertOk().json.values().map { it["version"].asInt() }.assert().containsExactly(1)
+            .assertOk().json["list"].values().map { it["version"].asInt() }.assert().containsExactly(1)
         store.post(VIEW_EVENTS, events, ALICE.withoutApp).assertProblem(BAD_REQUEST, "wow.query.malformed")
-        store.post(VIEW_EVENTS, events, ALICE.inApp("other-console")).assertOk().json.values().assert().isEmpty()
+        store.post(VIEW_EVENTS, events, ALICE.inApp("other-console"))
+            .assertOk().json["list"].values().assert().isEmpty()
         store.get("/view-store/view/$id/state", ALICE).assertOk()
         store.get("/view-store/view/$id/state", ALICE.withoutApp).assertProblem(BAD_REQUEST, "wow.query.malformed")
         store.get("/view-store/view/$id/state", ALICE.inApp("other-console"))
@@ -434,7 +436,8 @@ abstract class ViewStoreContract {
 
     @Test
     fun `the configured system views should be served read-only beside the stored ones`() {
-        val listed = store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE).assertOk().json.values()
+        val listed = store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE)
+            .assertOk().json["views"].values()
         listed.map { it["id"].asString() }.assert().containsExactly("all-orders", "open-orders")
         listed.first().let { view ->
             view["title"].asString().assert().isEqualTo("All orders")
@@ -446,10 +449,12 @@ abstract class ViewStoreContract {
             view["config"]["columns"][0].asString().assert().isEqualTo("id")
         }
         // Another tenant and another application see their own entries.
-        store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE_ELSEWHERE).assertOk().json.values()
+        store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE_ELSEWHERE)
+            .assertOk().json["views"].values()
             .map { it["id"].asString() }.assert().containsExactly("all-orders", "open-orders", "tenant-2-only")
-        store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE.inApp("other-console")).assertOk()
-            .json.values().map { it["id"].asString() }.assert().containsExactly("all-orders", "other-console-only")
+        store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE.inApp("other-console"))
+            .assertOk().json["views"].values()
+            .map { it["id"].asString() }.assert().containsExactly("all-orders", "other-console-only")
         store.get("$VIEW_BY_ID/open-orders", BOB).assertOk().json.let { view ->
             view["title"].asString().assert().isEqualTo("Open orders")
             view["scope"].asString().assert().isEqualTo("system")
@@ -467,7 +472,8 @@ abstract class ViewStoreContract {
             """{"definitionId":"$SYSTEM_DEFINITION","title":"Open orders, stored","config":$DASHBOARD}""",
             ADMIN.system,
         ).assertOk()
-        val merged = store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE).assertOk().json.values()
+        val merged = store.get("$SYSTEM_VIEWS_PATH?definitionId=$SYSTEM_DEFINITION", ALICE)
+            .assertOk().json["views"].values()
         merged.map { it["id"].asString() to it["source"].asString() }.assert()
             .containsExactly("all-orders" to "configured", "open-orders" to "stored")
         store.get("$VIEW_BY_ID/open-orders", ALICE).assertOk().json.let { stored ->
@@ -477,7 +483,7 @@ abstract class ViewStoreContract {
             stored["source"].asString().assert().isEqualTo("stored")
             stored["revision"].asString().assert().hasSize(16)
         }
-        store.get(SYSTEM_VIEWS_PATH, ALICE).assertOk().json.values().map { it["id"].asString() }.assert()
+        store.get(SYSTEM_VIEWS_PATH, ALICE).assertOk().json["views"].values().map { it["id"].asString() }.assert()
             .contains("all-orders", "open-orders")
     }
 

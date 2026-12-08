@@ -116,7 +116,8 @@ class ElasticsearchSnapshotCopyRemovedTest {
         """{"kind":"list","filter":{"op":"eq","field":"state.owner","value":"$prefix"}}""",
     )
 
-    private fun Host.listed(): List<String> = query().body?.values()?.map { it["aggregateId"].asString() }.orEmpty()
+    private fun Host.listed(): List<String> =
+        query().body?.get("list")?.values()?.map { it["aggregateId"].asString() }.orEmpty()
 
     /** The copy's snapshot query is refused, naming why, and lists nothing. */
     private fun Host.refused() {
