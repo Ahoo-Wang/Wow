@@ -370,6 +370,12 @@
     "status" : 409,
     "description" : "The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store."
   }, {
+    "code" : "wow.query.indexes-unsettled",
+    "status" : 409,
+    "description" : "The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand.",
+    "retry" : "new-request",
+    "retryAfter" : 1
+  }, {
     "code" : "wow.call.command-forbidden",
     "status" : 403,
     "description" : "The calling service may not call this command: its wow.callers.<service>.commands do not list it."

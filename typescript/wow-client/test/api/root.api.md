@@ -1093,6 +1093,7 @@ export const FrameworkErrorCodes: {
     readonly QUERY_MIN_VERSION_NOT_REACHED: "wow.query.min-version-not-reached";
     readonly QUERY_BUSY: "wow.query.busy";
     readonly QUERY_DATASET_UNAVAILABLE: "wow.query.dataset-unavailable";
+    readonly QUERY_INDEXES_UNSETTLED: "wow.query.indexes-unsettled";
     readonly CALL_COMMAND_FORBIDDEN: "wow.call.command-forbidden";
     readonly PEER_UNAVAILABLE: "wow.peer.unavailable";
 };
