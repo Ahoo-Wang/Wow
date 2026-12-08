@@ -1,0 +1,137 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.clickhouse.sink
+
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest.Companion.client
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest.Companion.execute
+import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
+import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
+import me.ahoo.wow.spi.Ddl
+import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+
+/**
+ * How the Sink's tables keep their rows, checked against what ClickHouse answers (#8546): a table of another engine,
+ * order or partition is refused by `auto` and by `validate`, naming the difference, since a read with `FINAL` then
+ * counts otherwise; a history table kept for another time than `history.ttl` says has its TTL changed by `auto` and is
+ * refused by `validate`, naming the statement that changes it.
+ */
+class ClickHouseSinkEngineTest {
+    private val database = "wow_engine_${databases.incrementAndGet()}"
+
+    init {
+        execute("CREATE DATABASE IF NOT EXISTS $database")
+    }
+
+    private fun sinks(ddl: Ddl = Ddl.AUTO, ttl: Duration? = null) = ClickHouseSinks(
+        ClientStatements(client),
+        SinkFixtures.MANIFEST,
+        ClickHouseSinkOptions(database, ddl = ddl, aggregates = mapOf(ORDER to AggregateSinkOptions(historyTtl = ttl))),
+    )
+
+    private fun refusal(ddl: Ddl, ttl: Duration? = null): String? =
+        runCatching { kotlinx.coroutines.runBlocking { sinks(ddl, ttl).sinkOf("shop", "order").prepare() } }
+            .exceptionOrNull()?.message
+
+    @Test
+    fun `the tables the Sink makes should be the Sink's, with and without a history TTL`(): Unit = runTest {
+        sinks(ttl = 30.days).sinkOf("shop", "order").write(listOf(recordOf()))
+        sinks(Ddl.VALIDATE, 30.days).sinkOf("shop", "order").prepare()
+        val schema = sinks().schemaOf(ORDER)
+        ClientStatements(client).engine(database, schema.state).assert()
+            .isEqualTo(ClickHouseEngine("ReplacingMergeTree", "version", "tenant_id, aggregate_id", "", null))
+    }
+
+    @Test
+    fun `a state table of another order should be refused by auto and by validate, naming both orders`(): Unit = runTest {
+        val schema = sinks().schemaOf(ORDER)
+        (schema.ddl + schema.flatView(FlatLineage.EMPTY.then(schema.flatFingerprint))).forEach { statement ->
+            execute(statement.replace("ORDER BY (tenant_id, aggregate_id)\n", "ORDER BY (tenant_id)\n"))
+        }
+        listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+            refusal(ddl).assert().contains(
+                "are not the Sink's",
+                "shop_order_state is ordered by (tenant_id), where the Sink orders it by (tenant_id, aggregate_id)",
+            )
+        }
+    }
+
+    @Test
+    fun `a history TTL set after the tables were made should be refused by validate and applied by auto`(): Unit =
+        runTest {
+            sinks().sinkOf("shop", "order").write(listOf(recordOf()))
+            val schema = sinks().schemaOf(ORDER)
+            val modify = "MODIFY TTL toDateTime(commit_time) + toIntervalSecond(${30.days.inWholeSeconds})"
+
+            refusal(Ddl.VALIDATE, 30.days).assert().contains(
+                "${schema.stateEvents} keeps its rows for another time than history.ttl says",
+                "ALTER TABLE `$database`.`${schema.stateEvents}` $modify",
+                "ALTER TABLE `$database`.`${schema.events}` $modify",
+            )
+            sinks(ttl = 30.days).sinkOf("shop", "order").prepare()
+            sinks(Ddl.VALIDATE, 30.days).sinkOf("shop", "order").prepare()
+            ClientStatements(client).engine(database, schema.events)?.ttl.assert()
+                .isEqualTo("toDateTime(commit_time) + toIntervalSecond(${30.days.inWholeSeconds})")
+
+            // Unset again, auto removes it.
+            refusal(Ddl.VALIDATE).assert().contains("ALTER TABLE `$database`.`${schema.stateEvents}` REMOVE TTL")
+            sinks().sinkOf("shop", "order").prepare()
+            sinks(Ddl.VALIDATE).sinkOf("shop", "order").prepare()
+            ClientStatements(client).engine(database, schema.events)?.ttl.assert().isNull()
+        }
+
+    @Test
+    fun `a Distributed table should have the engine of its local table, whose TTL is changed on its cluster`(): Unit =
+        runTest {
+            execute(
+                "CREATE TABLE $database.history_local (tenant_id String, commit_time DateTime64(3)) " +
+                    "ENGINE = ReplacingMergeTree " +
+                    "PARTITION BY toYYYYMM(commit_time) ORDER BY tenant_id",
+            )
+            execute(
+                "CREATE TABLE $database.history AS $database.history_local " +
+                    "ENGINE = Distributed('default', $database, history_local, rand())",
+            )
+            val engine = ClientStatements(client).engine(database, "history")
+            engine.assert().isEqualTo(
+                ClickHouseEngine(
+                    "ReplacingMergeTree",
+                    null,
+                    "tenant_id",
+                    "toYYYYMM(commit_time)",
+                    null,
+                    "`$database`.`history_local`",
+                    "'default'",
+                ),
+            )
+            val expected = engine!!.copy(ttl = "toDateTime(commit_time) + toIntervalSecond(60)")
+            sinks().schemaOf(ORDER).ttlStatement("history", expected, engine).assert().isEqualTo(
+                "ALTER TABLE `$database`.`history_local` ON CLUSTER 'default' MODIFY TTL " +
+                    "toDateTime(commit_time) + toIntervalSecond(60)",
+            )
+            execute(
+                "CREATE TABLE $database.elsewhere AS $database.history_local " +
+                    "ENGINE = Distributed('default', $database, gone)",
+            )
+            ClientStatements(client).engine(database, "elsewhere").assert().isNull()
+        }
+
+    private companion object {
+        val databases = AtomicInteger()
+    }
+}

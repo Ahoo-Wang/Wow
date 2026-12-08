@@ -50,6 +50,9 @@ internal interface ClickHouseStatements {
 
     /** The comment of [database]'s table or view [name], empty when it has none; null when there is no such one. */
     suspend fun comment(database: String, name: String): String?
+
+    /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
+    suspend fun engine(database: String, name: String): ClickHouseEngine?
 }
 
 /**
@@ -105,11 +108,54 @@ internal class ClientStatements(
         ).firstOrNull()?.getString("comment")
     }
 
+    override suspend fun engine(database: String, name: String): ClickHouseEngine? = dispatcher.clickhouse {
+        val found = tableOf(database, name) ?: return@clickhouse null
+        if (found.engine != DISTRIBUTED) {
+            return@clickhouse found.engine()
+        }
+        // A Distributed table in front of a local one: Distributed('<cluster>', <database>, <table>[, <sharding key>]).
+        val (cluster, localDatabase, localTable) =
+            ClickHouseEngine.arguments(DISTRIBUTED, found.engineFull).takeIf { it.size >= DISTRIBUTED_ARGUMENTS }
+                ?: return@clickhouse null
+        val local = tableOf(unquoted(localDatabase), unquoted(localTable)) ?: return@clickhouse null
+        local.engine().copy(table = "`${unquoted(localDatabase)}`.`${unquoted(localTable)}`", cluster = cluster)
+    }
+
+    /** A row of `system.tables`, its engine's columns. */
+    private class TableRow(
+        val engine: String,
+        val engineFull: String,
+        val sortingKey: String,
+        val partitionKey: String,
+    ) {
+        fun engine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
+    }
+
+    private fun tableOf(database: String, name: String): TableRow? = client.queryAll(
+        "SELECT engine, engine_full, sorting_key, partition_key FROM system.tables " +
+            "WHERE database = {database:String} AND name = {name:String}",
+        mapOf<String, Any>("database" to database, "name" to name),
+    ).firstOrNull()?.let {
+        TableRow(
+            it.getString("engine"),
+            it.getString("engine_full"),
+            it.getString("sorting_key"),
+            it.getString("partition_key"),
+        )
+    }
+
+    /** An identifier as an engine's argument writes it: bare, or in backquotes or single quotes. */
+    private fun unquoted(identifier: String): String = identifier.trim().removeSurrounding("`").removeSurrounding("'")
+
     companion object {
         const val DEDUPLICATE_VIEWS: String = "deduplicate_blocks_in_dependent_materialized_views"
         const val MAX_PARTITIONS: String = "max_partitions_per_insert_block"
         const val SKIP_UNKNOWN_FIELDS: String = "input_format_skip_unknown_fields"
         const val IGNORE_UNKNOWN_TUPLE_KEYS: String = "input_format_json_ignore_unknown_keys_in_named_tuple"
         private const val MATERIALIZED = "MATERIALIZED"
+        private const val DISTRIBUTED = "Distributed"
+
+        /** The cluster, the database and the table a `Distributed` engine names first. */
+        private const val DISTRIBUTED_ARGUMENTS = 3
     }
 }

@@ -157,7 +157,10 @@ class PostgresSnapshotQueryStorageTest {
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("ALTER TABLE $table ALTER COLUMN version TYPE text") }
         }
-        val schema = QueryFixtures.schema(type, storage(type).binding(type)!!.storage)
+        // A store that checks refuses a table of another column type (#8546); one under none reads what it finds.
+        val unchecked =
+            PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context, PostgresQueryOptions(Ddl.NONE))
+        val schema = QueryFixtures.schema(type, unchecked.binding(type)!!.storage)
         checkNotNull(schema.field(QueryField("version"))).capabilities
             .assert().containsExactly(QueryCapability.PRESENCE)
         checkNotNull(schema.field(QueryField("state.status"))).capabilities
