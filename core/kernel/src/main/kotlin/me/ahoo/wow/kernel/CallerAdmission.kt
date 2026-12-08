@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -100,16 +101,18 @@ class CallerAdmission private constructor(
         )
 
         /**
-         * The admission of a command of [type] that [caller] sends, acting in [target] when it names one, to an
-         * aggregate whose ref names the tenant [named] (null for none), or why it is refused:
+         * The admission of a command of [type], an aggregate of [ownership], that [caller] sends, acting in [target] when
+         * it names one, to an aggregate whose ref names the tenant [named] (null for none), or why it is refused:
          *
          * - a target that acts in exactly the caller's own tenant and scope is no target ([TenantPolicy.targetOf],
          *   #7498): the request is the caller's own, which any caller sends; one the service reserves stays a target.
          *   A [called] one's root stands as it is;
          * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]) or the service
-         *   reserves it ([TenantPolicy.reservedTargets], which any caller names and which reaches nothing else):
-         *   [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous call ([called]) names its root's scope, which
-         *   is checked apart;
+         *   reserves it for a type of [ownership] ([TenantPolicy.reserves] of a type, which any caller names and which
+         *   reaches nothing else): a reserved target that names another tenant than the caller's opens no aggregate
+         *   of its tenant ([Ownership.TENANT]), which checks no owner, so the owner it names would restrict nothing
+         *   there (#8454), the read side's rule (#8059). [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous
+         *   call ([called]) names its root's scope, which is checked apart;
          * - the tenant is [tenants]' ([TenantPolicy.tenantOf]): a target naming another than the type's fixed one is
          *   [FrameworkCodes.COMMAND_MALFORMED]. A call's root tenant is its target's, and the call says which tenant
          *   its saga acts for ([acting]): a root tenant that is that one names none, so a type of a fixed tenant is in
@@ -133,8 +136,10 @@ class CallerAdmission private constructor(
          * the result's type changes is answered anew), of a relayed request at the peer's intake, and of the test DSL.
          */
         @JvmStatic
+        @Suppress("LongParameterList")
         fun admit(
             type: AggregateType,
+            ownership: Ownership,
             caller: Caller,
             target: TargetScope?,
             named: String?,
@@ -146,8 +151,10 @@ class CallerAdmission private constructor(
             // A request's target of the caller's own tenant and scope is none, unless the service reserves it; a call's
             // root is checked apart.
             val kept = if (called) target else tenants.targetOf(caller, target)
-            // A target only a cross-scope caller names: one the service does not reserve.
-            val elsewhere = kept != null && !caller.crossScope && !tenants.reserves(caller, kept)
+            // A target only a cross-scope caller names: one the service does not reserve for this type, in the tenant
+            // the caller came from.
+            val elsewhere =
+                kept != null && !caller.crossScope && !tenants.reserves(caller, kept, ownership, caller.tenantId)
             if (!called && elsewhere) {
                 return Refused(FrameworkCodes.AUTH_FORBIDDEN, TenantPolicy.CANNOT_ACT_ELSEWHERE)
             }

@@ -129,7 +129,14 @@ private fun routeCallOf(case: EntryCase): EntryAnswer {
     runBlocking { call.commands.wait(CommandRequest.of(AddItem("apple"), CART)) }
     val sent = commands.calls.single()
     val sender = checkNotNull(sent.caller) { "routeCall sends as its caller" }
-    val admitted = CallerAdmission.admit(cartModel.type, sender, sent.request.targetScope, null, case.tenants)
+    val admitted = CallerAdmission.admit(
+        cartModel.type,
+        case.ownership,
+        sender,
+        sent.request.targetScope,
+        null,
+        case.tenants,
+    )
     return when (admitted) {
         is CallerAdmission -> EntryAnswer.admitted(admitted, case.ownership)
         is CallerAdmission.Refused -> EntryAnswer.Refused(admitted.code, admitted.message)

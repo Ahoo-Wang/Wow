@@ -37,6 +37,7 @@ import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.policy.QueryEntryPolicy
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -220,7 +221,12 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val gateways = DatasetQueryGateways.of(datasets, catalog, factory, policies = listOf(ScopeQueryPolicy()))
+        val gateways = DatasetQueryGateways.of(
+            datasets,
+            catalog,
+            factory,
+            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+        )
         gateways[orders.name]!!.count(
             CountQuery(MatchAllFilter),
             QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)

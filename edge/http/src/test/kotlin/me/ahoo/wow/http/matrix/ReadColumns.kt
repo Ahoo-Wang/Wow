@@ -76,9 +76,9 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
-import me.ahoo.wow.test.routeCall
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.test.matrix.MatrixKey
+import me.ahoo.wow.test.routeCall
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 

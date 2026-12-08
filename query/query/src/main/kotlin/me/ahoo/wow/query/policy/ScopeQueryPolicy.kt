@@ -98,12 +98,16 @@ fun interface QueryOwnership {
 class ScopeQueryPolicy(
     private val tenants: TenantPolicy = TenantPolicy.CALLERS,
     override val order: Int = ORDER,
-    private val ownerships: QueryOwnership = QueryOwnership.OWNERS,
+    /**
+     * Who each aggregate type belongs to besides its tenant ([QueryOwnership.of] the Manifest): no default, since both
+     * the owner this policy restricts and the reserved targets' rule its [QueryTargets] checks read it (#8454).
+     */
+    private val ownerships: QueryOwnership,
     crossTenant: Boolean = false,
     private val access: AccessPolicies = AccessPolicies.NONE,
 ) : QueryPolicy {
     /** The read side's scope rules, which an HTTP caller is checked against again. */
-    private val targets = QueryTargets(tenants, crossTenant, ownerships)
+    private val targets = QueryTargets(tenants, ownerships, crossTenant)
 
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
         targets.recheck(context.aggregateType, caller)

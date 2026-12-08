@@ -503,7 +503,7 @@ A platform role is a role by whose name a service grants platform-wide power: th
 - **No exemption.** A deployment with a single tenant moves the accounts that hold these roles to `(platform)`, in CoSec or whichever identity service issues them.
 - **Development callers.** The host's development callers never act across scopes: `Wow-Roles` sets roles, and a platform role among them counts only with `Wow-Tenant: (platform)`.
 
-A service may also reserve targets (`ReservedTargets`, `@ExperimentalWowApi`), as the view store reserves its owner `(shared)` and the system views of `(platform)`: any caller its resolver gives may name one in `Wow-Scope`. That is all a reserved target grants. It gives no reach, since only a cross-scope caller reaches every tenant, on the operator's routes as anywhere, and no other target; who may write there is the authorizer's to decide.
+A service may also reserve targets (`ReservedTargets`, `@ExperimentalWowApi`), as the view store reserves its owner `(shared)` and the system views of `(platform)`: any caller its resolver gives may name one in `Wow-Scope`. That is all a reserved target grants. It gives no reach, since only a cross-scope caller reaches every tenant, on the operator's routes as anywhere, and no other target; who may write there is the authorizer's to decide. A reserved target that names another tenant than the caller's opens no aggregate there that belongs to its tenant (`Ownership.TENANT`): such an aggregate checks no owner, so the owner the target names would restrict nothing. Its reads and its commands are refused 403 `wow.auth.forbidden`, as for a target the caller may not name, on every entry, a service route's `call.queries` and `call.commands` included.
 
 ## Tenants
 

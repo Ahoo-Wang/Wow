@@ -32,6 +32,7 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -88,7 +89,12 @@ class PublicRouteParametersTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val gateways = DatasetQueryGateways.of(datasets, catalog, storage, policies = listOf(ScopeQueryPolicy()))
+        val gateways = DatasetQueryGateways.of(
+            datasets,
+            catalog,
+            storage,
+            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+        )
         HttpNode(manifest = queryManifest()) { HttpQueries(datasets = gateways, displayShared = true) }
     }
 

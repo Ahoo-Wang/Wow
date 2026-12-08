@@ -56,6 +56,7 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorageAdapter
 import me.ahoo.wow.query.policy.AccessFixtures
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
@@ -83,7 +84,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     fun `the caller's tenant pins the dataset's tenant column`() = runTest {
         val backend = RecordingBackend()
         val caller = QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
-        gateway(backend, policies = listOf(ScopeQueryPolicy()))
+        gateway(backend, policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
             .list(ListQuery(EqualFilter(QueryField("city"), "Hangzhou"), limit = 10), caller).toList()
             .assert().hasSize(1)
         val admitted = backend.admitted.single()
@@ -105,7 +106,10 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
                 gateway(
                     backend,
                     dataset,
-                    listOf(ScopeQueryPolicy(access = access), AccessQueryPolicy(access)),
+                    listOf(
+                        ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access),
+                        AccessQueryPolicy(access)
+                    ),
                     adapter = adapter
                 )
                     .count(CountQuery(MatchAllFilter), caller)
@@ -150,7 +154,10 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             AccessFixtures::aggregatesOf,
             missingAtRead = "pass the policy.",
         )
-        val policies = listOf(ScopeQueryPolicy(access = access), AccessQueryPolicy(access))
+        val policies = listOf(
+            ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access),
+            AccessQueryPolicy(access)
+        )
         assertThrows<IllegalStateException> {
             gateway(RecordingBackend(), bound(AccessFixtures.DOCUMENT), policies, adapter = ACCESS_ADAPTER)
                 .count(CountQuery(MatchAllFilter), U1)
@@ -170,7 +177,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val gateway = gateway(
             backend,
             bound(AccessFixtures.DOCUMENT),
-            listOf(ScopeQueryPolicy(access = access), AccessQueryPolicy(access)),
+            listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, access = access), AccessQueryPolicy(access)),
             adapter = ACCESS_ADAPTER,
         )
         val city = QueryField("city")
@@ -254,7 +261,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
 
     @Test
     fun `an HTTP caller built directly reaches no further than the read side's rules (R5-C-1)`() = runTest {
-        val gateway = gateway(policies = listOf(ScopeQueryPolicy()))
+        val gateway = gateway(policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
         val operator = Caller(tenantId = "t1", crossScope = true)
         val across = QueryCaller(operator, QueryEntry.HTTP, crossTenant = CrossTenant.ALL)
         assertThrows<QueryTargetException> { gateway.count(CountQuery(MatchAllFilter), across) }
@@ -271,7 +278,9 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             entry = QueryEntry.HTTP,
         )
         assertThrows<QuerySchemaValidationException> {
-            gateway(policies = listOf(ScopeQueryPolicy())).count(CountQuery(MatchAllFilter), caller)
+            gateway(
+                policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            ).count(CountQuery(MatchAllFilter), caller)
         }.message.assert().contains("[spaceId]")
     }
 
@@ -356,7 +365,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val backend = RecordingBackend()
         val city = EqualFilter(QueryField("city"), "Hangzhou")
         suspend fun count(tenant: String) {
-            gateway(backend, tenantless, listOf(ScopeQueryPolicy()))
+            gateway(backend, tenantless, listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)))
                 .count(CountQuery(city), QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP))
                 .assert().isEqualTo(CountResult(1, exact = true))
         }

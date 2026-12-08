@@ -503,7 +503,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:orderin
 - **没有豁免。** 只有一个租户的部署把持有这些角色的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中。
 - **开发调用方。** 宿主的开发调用方从不跨作用域行事：`Wow-Roles` 设置角色，其中的平台角色只在 `Wow-Tenant: (platform)` 时有效。
 
-服务也可以保留目标（`ReservedTargets`，`@ExperimentalWowApi`），例如视图存储保留它的所有者 `(shared)` 和 `(platform)` 的系统视图：服务的解析器给出的任何调用方都可以在 `Wow-Scope` 里指明它们。保留目标授予的仅此而已：它不带来到达范围（只有跨作用域的调用方能到达每个租户，在运维路由上也是如此），也不带来别的目标；谁能在那里写入由授权器决定。
+服务也可以保留目标（`ReservedTargets`，`@ExperimentalWowApi`），例如视图存储保留它的所有者 `(shared)` 和 `(platform)` 的系统视图：服务的解析器给出的任何调用方都可以在 `Wow-Scope` 里指明它们。保留目标授予的仅此而已：它不带来到达范围（只有跨作用域的调用方能到达每个租户，在运维路由上也是如此），也不带来别的目标；谁能在那里写入由授权器决定。指明的租户不是调用方自己租户的保留目标，不开放那里属于租户的聚合（`Ownership.TENANT`）：这类聚合不检查所有者，目标指明的所有者在那里什么也限制不了。对它的读取和命令一律答 403 `wow.auth.forbidden`，与调用方不能指明的目标相同，在每个入口都是如此，服务路由的 `call.queries` 与 `call.commands` 也包括在内。
 
 ## 租户 {#tenants}
 
