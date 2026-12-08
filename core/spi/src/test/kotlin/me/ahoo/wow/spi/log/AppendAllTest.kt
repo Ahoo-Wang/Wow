@@ -117,7 +117,7 @@ class AppendAllTest {
             type: AggregateType,
             tenantId: String,
             requestId: String,
-        ): EventStreamRecord? = null
+        ): RequestLookup? = null
 
         override suspend fun claimCreation(
             type: AggregateType,
@@ -125,6 +125,10 @@ class AppendAllTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = error(
+            "Not voided here."
+        )
 
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 

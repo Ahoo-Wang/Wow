@@ -26,6 +26,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.aggregate.exists', 'Aggregate exists'],
   ['wow.aggregate.version-mismatch', 'Version mismatch'],
   ['wow.command.request-id-reused', 'Request id reused'],
+  ['wow.command.request-voided', 'Request voided'],
   ['wow.command.contended', 'Command contended'],
   ['wow.aggregate.deleted', 'Aggregate deleted'],
   ['wow.command.busy', 'Command busy'],

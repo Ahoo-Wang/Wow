@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.requireChains
 
 /**
@@ -78,8 +79,11 @@ class InMemoryEventLog(
     /** Its `appendAll` appends one stream at a time under the one lock, whichever partitions. */
     override val appendsAcrossPartitions: Boolean get() = true
 
-    /** The streams committed for each (tenant, request id), in commit order: at most one per aggregate type. */
-    private val requests = HashMap<Pair<String, String>, MutableList<EventStreamRecord>>()
+    /**
+     * What holds each request key, (type, tenant, request id): the stream committed for it, or a void
+     * ([RequestLookup.Voided]), which lives here alone, so that no other read of the log sees it.
+     */
+    private val requests = HashMap<RequestKey, RequestLookup>()
     private val aggregateEntries = HashMap<AggregateRef, MutableList<LogEntry>>()
     private val entries = List(partitions) { ArrayList<LogEntry>() }
     private val appended = List(partitions) { MutableStateFlow(0L) }
@@ -104,9 +108,12 @@ class InMemoryEventLog(
     }
 
     private fun appendLocked(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-        val request = stream.ref.tenantId to stream.requestId
-        requests[request]?.firstOrNull { it.ref.type == stream.ref.type }
-            ?.let { return AppendOutcome.AlreadyCommitted(it) }
+        val request = RequestKey(stream.ref.type, stream.ref.tenantId, stream.requestId)
+        when (val held = requests[request]) {
+            is EventStreamRecord -> return AppendOutcome.AlreadyCommitted(held)
+            RequestLookup.Voided -> return AppendOutcome.Voided
+            null -> Unit
+        }
         // Its entry is made by its first commit alone: an aggregate whose first append conflicted is none.
         val current = streams[stream.ref]?.size ?: 0
         if (stream.version != current + 1) {
@@ -116,7 +123,7 @@ class InMemoryEventLog(
         if (held.add(stream.ref.type)) {
             served[stream.ref.type]?.let { walks.putIfAbsent(stream.ref.type, AccessWalk.created(it)) }
         }
-        requests.getOrPut(request) { ArrayList() } += stream
+        requests[request] = stream
         val partition = Partitioner.partitionOf(stream.ref, partitions)
         val log = entries[partition]
         val position = LogPosition(partition, log.size + 1L)
@@ -136,7 +143,8 @@ class InMemoryEventLog(
                 if ((stream.accessVersion ?: 0) > asOf) continue
                 val restamped = stream.copyWith(access = access, accessVersion = asOf)
                 aggregate[version - 1] = restamped
-                requests[ref.tenantId to stream.requestId]?.replaceAll { if (it === stream) restamped else it }
+                val request = RequestKey(ref.type, ref.tenantId, stream.requestId)
+                if (requests[request] === stream) requests[request] = restamped
                 val entry = checkNotNull(aggregateEntries[ref])[version - 1]
                 val moved = entry.copyWith(stream = restamped)
                 checkNotNull(aggregateEntries[ref])[version - 1] = moved
@@ -206,8 +214,16 @@ class InMemoryEventLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         lock.withLock { aggregateEntries[ref]?.getOrNull(version - 1)?.position }
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
-        lock.withLock { requests[tenantId to requestId]?.firstOrNull { it.ref.type == type } }
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
+        lock.withLock { requests[RequestKey(type, tenantId, requestId)] }
+
+    /** The void is an entry of the request index alone ([requests]), put where no stream holds the key. */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = lock.withLock {
+        requests.getOrPut(RequestKey(ref.type, ref.tenantId, requestId)) { RequestLookup.Voided }
+    }
+
+    /** A request key: unique within an aggregate type and tenant. */
+    private data class RequestKey(val type: AggregateType, val tenantId: String, val requestId: String)
 
     /** No claim: a request is keyed per (tenant, request) and type, so a second attempt under another id meets it. */
     override suspend fun claimCreation(

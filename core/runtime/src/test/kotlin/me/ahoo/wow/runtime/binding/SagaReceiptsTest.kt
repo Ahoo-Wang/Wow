@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
@@ -214,7 +215,7 @@ class SagaReceiptsTest {
             rejected.causation.correlationId.assert().isEqualTo(all.first().commandId)
             decided.assert().containsExactly(rejectedId("o-1"))
             // The compensation is committed, caused by the rejected command; the order is not parked.
-            val compensated = log.findByRequestId(CART, TENANT, compensationId("o-1"))!!
+            val compensated = log.findByRequestId(CART, TENANT, compensationId("o-1")).committed()!!
             compensated.ref.assert().isEqualTo(cart)
             compensated.causation.assert().isEqualTo(Causation(all.first().commandId, rejectedId("o-1")))
             // The receipt names the version the rejected decision saw, the one before the compensation.
@@ -240,7 +241,7 @@ class SagaReceiptsTest {
             committed.executionId.assert().isEqualTo(ExecutionId(ORDER.context, SAGA, ORDER.ref(TENANT, "o-c"), 1))
             // What the handler derives is committed, caused by the committed command, but the wait does not follow it.
             val thanks = compensationId("o-c", "CartSaga.onRemoved")
-            val derived = log.findByRequestId(CART, TENANT, thanks)!!
+            val derived = log.findByRequestId(CART, TENANT, thanks).committed()!!
             derived.causation.assert().isEqualTo(Causation(all.first().commandId, rejectedId("o-c")))
             all.flatMap { it.derived }.assert().doesNotContain(thanks)
             rejections.assert().isEmpty()
@@ -295,10 +296,14 @@ class SagaReceiptsTest {
         node.fill()
         node.place("o-r", FORBIDDEN_ITEM).last().status.assert().isEqualTo(CommandResult.Status.REJECTED)
         rejections.single().ref.assert().isEqualTo(cart)
-        log.findByRequestId(CART, TENANT, compensationId("o-r"))!!.ref.assert().isEqualTo(cart)
+        log.findByRequestId(CART, TENANT, compensationId("o-r")).committed()!!.ref.assert().isEqualTo(cart)
         node.place("o-c", "apple").last().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         commits.single().ref.assert().isEqualTo(cart)
-        log.findByRequestId(CART, TENANT, compensationId("o-c", "CartSaga.onRemoved"))!!.ref.assert().isEqualTo(cart)
+        log.findByRequestId(
+            CART,
+            TENANT,
+            compensationId("o-c", "CartSaga.onRemoved")
+        ).committed()!!.ref.assert().isEqualTo(cart)
     }
 
     @Test

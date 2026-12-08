@@ -250,6 +250,19 @@ public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/Eve
 	public final fun two tenants may use the same aggregate id ()V
 }
 
+public abstract class me/ahoo/wow/tck/log/EventLogVoidCases : me/ahoo/wow/tck/log/EventLogFixtures {
+	public fun <init> ()V
+	public final fun a group whose member meets a void fails that member and its aggregate's later streams alone ()V
+	public final fun a request committed before its void keeps its key, the void answering the stream and writing nothing ()V
+	public final fun a second void answers the first ()V
+	public final fun a void and an append of one request racing, exactly one of them holds the key ()V
+	public final fun a void holds its own tenant's and type's key only ()V
+	public final fun a void lies where its aggregate's append meets it, whichever partition that is ()V
+	public final fun a void named by another aggregate of the key's type and tenant answers what holds the key, writing none ()V
+	public final fun a void takes no place in the log, which no head, frontier or tail sees ()V
+	public final fun a voided request is never appended, and its lookups answer the void ()V
+}
+
 public abstract class me/ahoo/wow/tck/log/EventLogWriterCases : me/ahoo/wow/tck/log/EventLogBatchCases {
 	public final fun a tail across nodes delivers every commit once and in order, past a writer held in flight ()V
 	public final fun an aggregate's next version, appended by another node, lies after its last and a tail gives them in order ()V

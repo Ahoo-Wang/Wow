@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.requireChains
@@ -260,6 +261,13 @@ class PostgresEventLog(
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
         aggregateReads.findByRequestId(type, tenantId, requestId)
+
+    /**
+     * Refused: this log keeps no voids yet, so it never answers as if it had voided a request. Its lookups and appends
+     * meet no void, as none can be written to it. The store's voids come with #8491's change of the store.
+     */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        throw IllegalStateException("PostgreSQL's log keeps no voids yet: request $requestId of $ref cannot be voided.")
 
     /**
      * No claim: the request key is `(tenant_id, request_id)` per aggregate table, so a second attempt's stream under

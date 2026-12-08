@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.binding.SHOP
 import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -119,14 +120,14 @@ class TimerAdmissionTest {
             unassigned.requestId.assert().isEqualTo("wow:shop.order/$TENANT/o-1#key@1#1")
             firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.COMMITTED)
             firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.DUPLICATE)
-            val created = log.findByRequestId(CART, SHARED, unassigned.requestId)!!
+            val created = log.findByRequestId(CART, SHARED, unassigned.requestId).committed()!!
             created.ref.tenantId.assert().isEqualTo(SHARED)
             created.ref.isAssigned.assert().isTrue()
             log.read(created.ref).toList().size.assert().isEqualTo(1)
 
             // The next slot is another request, which creates another aggregate.
             firer.fire(timer(CART.unassigned(TENANT), slot = 2)).assert().isEqualTo(TimerOutcomes.COMMITTED)
-            log.findByRequestId(CART, SHARED, "wow:shop.order/$TENANT/o-1#key@1#2")!!.ref.assert()
+            log.findByRequestId(CART, SHARED, "wow:shop.order/$TENANT/o-1#key@1#2").committed()!!.ref.assert()
                 .isNotEqualTo(created.ref)
         }
 

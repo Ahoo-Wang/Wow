@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
+import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * How one execution makes sure its request is not committed already: from the
@@ -110,9 +111,14 @@ internal class RequestCheck(
             return unknownLookup(lookupFailure, suppress)
         }
         lookedUp = existing == null
-        return existing?.let {
-            foundAt = it.version
-            duplicateOf(it)
+        return when (existing) {
+            null -> null
+            is EventStreamRecord -> {
+                foundAt = existing.version
+                duplicateOf(existing)
+            }
+
+            RequestLookup.Voided -> voided()
         }
     }
 
@@ -160,6 +166,12 @@ internal class RequestCheck(
         }
         return lookUp()?.let { answered(loaded, it) }
     }
+
+    /**
+     * The answer to the command when its request was voided ([EventLog.voidRequest]): refused for good, on every
+     * attempt of the request, since none ever commits.
+     */
+    fun voided(): CommandOutcome = voided(command)
 
     /** The answer to the command when [existing] committed its request: a duplicate, or a refusal. */
     fun duplicateOf(existing: EventStreamRecord): CommandOutcome =

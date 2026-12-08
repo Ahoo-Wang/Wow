@@ -1059,6 +1059,7 @@ export const FrameworkErrorCodes: {
     readonly AGGREGATE_EXISTS: "wow.aggregate.exists";
     readonly AGGREGATE_VERSION_MISMATCH: "wow.aggregate.version-mismatch";
     readonly COMMAND_REQUEST_ID_REUSED: "wow.command.request-id-reused";
+    readonly COMMAND_REQUEST_VOIDED: "wow.command.request-voided";
     readonly COMMAND_CONTENDED: "wow.command.contended";
     readonly AGGREGATE_DELETED: "wow.aggregate.deleted";
     readonly COMMAND_BUSY: "wow.command.busy";

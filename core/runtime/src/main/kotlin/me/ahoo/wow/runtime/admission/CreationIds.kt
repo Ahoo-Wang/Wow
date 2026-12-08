@@ -20,13 +20,17 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.voidedMessage
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * The streams already committed for a request, and the claims of creations not committed yet: what admission reads
@@ -36,8 +40,11 @@ import me.ahoo.wow.spi.log.Partitioner
  */
 @InternalWowApi
 interface CommittedRequests {
-    /** The stream committed for [requestId] within [tenantId] in aggregate type [type], if any. */
-    suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord?
+    /**
+     * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
+     * or [RequestLookup.Voided] ([EventLog.findByRequestId]).
+     */
+    suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup?
 
     /**
      * The claim of the aggregate the creation of [requestId] targets: [claim] when the request has none, else its
@@ -53,8 +60,7 @@ interface CommittedRequests {
         /** Nothing is ever committed or claimed: every creation without an id takes a new one, of one partition. */
         @JvmField
         val NONE: CommittedRequests = object : CommittedRequests {
-            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
-                null
+            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? = null
 
             override suspend fun claim(
                 type: AggregateType,
@@ -76,7 +82,7 @@ interface CommittedRequests {
          */
         @JvmStatic
         fun of(logOf: (AggregateType) -> EventLog?): CommittedRequests = object : CommittedRequests {
-            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+            override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
                 logOf(type)?.findByRequestId(type, tenantId, requestId)
 
             override suspend fun claim(
@@ -122,6 +128,10 @@ class CreationIds(
      * targets: that of the stream its request committed, else a new one aimed at the request's partition, else that of
      * the request's claim, else a new one, claimed.
      * An aggregate of [ownership] checks only that part of the scope.
+     *
+     * A request that was voided ([RequestLookup.Voided]) never commits: it is refused here, with
+     * [FrameworkCodes.COMMAND_REQUEST_VOIDED], before anything is drawn or claimed, as the kernel answers every other attempt
+     * of it. A void says nothing of the aggregate its request was for, so no id could be given that meets it.
      */
     suspend fun idOf(
         type: AggregateType,
@@ -131,9 +141,11 @@ class CreationIds(
         ownership: Ownership = Ownership.OWNER,
     ): String {
         val caller = ownership.scopeOf(scope)
-        val stream = committed.find(type, tenantId, requestId)
-        if (stream != null) {
-            return if (admits(stream.scope, caller)) stream.ref.id else besides(stream.ref)
+        when (val found = committed.find(type, tenantId, requestId)) {
+            is EventStreamRecord -> return if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
+            RequestLookup.Voided ->
+                throw FrameworkErrors.problemOf(FrameworkCodes.COMMAND_REQUEST_VOIDED, voidedMessage(requestId))
+            null -> Unit
         }
         val partitions = committed.partitions(type)
         val partition = Partitioner.partitionOfRequest(type, tenantId, requestId, partitions)

@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.readSnapshotTailApart
@@ -213,6 +214,13 @@ abstract class EventLogFixtures internal constructor() {
         operator = operator,
         access = access,
     )
+
+    /** The stream a request's lookup found, or null when it found nothing; a void fails the case. */
+    internal fun RequestLookup?.committed(): EventStreamRecord? = when (this) {
+        null -> null
+        is EventStreamRecord -> this
+        RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
+    }
 
     /** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
     internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {

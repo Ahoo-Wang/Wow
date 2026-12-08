@@ -370,6 +370,11 @@
       "description": "The request id was used by another command."
     },
     {
+      "code": "wow.command.request-voided",
+      "status": 409,
+      "description": "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
+    },
+    {
       "code": "wow.command.contended",
       "status": 409,
       "description": "Concurrent writers kept winning the version; retrying with the same request id is safe.",

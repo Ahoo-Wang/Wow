@@ -31,6 +31,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -284,7 +285,12 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
         started()
         val first = place(wait = WaitPlan.of(Hop.handled("order.failing")))
         coordinator.execute(order, first).status.assert().isEqualTo(CommandResult.Status.FAILED)
-        eventually { runtime.hasHandled("order.failing", log.findByRequestId(first.ref, first.requestId)!!).not() }
+        eventually {
+            runtime.hasHandled(
+                "order.failing",
+                log.findByRequestId(first.ref, first.requestId).committed()!!
+            ).not()
+        }
         val result = coordinator.execute(order, first.copyWith(id = "c-retry"))
         result.duplicate.assert().isTrue()
         result.hop.assert().isEqualTo(Hop.committed("shop"))

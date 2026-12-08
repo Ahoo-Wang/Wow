@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -286,7 +286,7 @@ class CommandValueAdmissionTest {
         EventLog by delegate {
         val lookups = AtomicInteger()
 
-        override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
             lookups.incrementAndGet()
             return delegate.findByRequestId(type, tenantId, requestId)
         }

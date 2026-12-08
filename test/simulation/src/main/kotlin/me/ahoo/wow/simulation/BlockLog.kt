@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import java.util.TreeMap
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
@@ -331,6 +332,10 @@ internal class BlockLog(
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         entriesOf(ref, version, version).singleOrNull()?.position
+
+    /** Refused: the model, like MongoDB's log it models, keeps no voids yet (#8491's change of the stores). */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        throw IllegalStateException("The block log keeps no voids yet: request $requestId of $ref cannot be voided.")
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
         store.entries().firstOrNull {

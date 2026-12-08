@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.tck.log.EventLogSpec
 import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
@@ -91,7 +92,7 @@ class UnwritableTypeTest {
             type: AggregateType,
             tenantId: String,
             requestId: String,
-        ): EventStreamRecord? = null
+        ): RequestLookup? = null
 
         override suspend fun claimCreation(
             type: AggregateType,
@@ -99,6 +100,10 @@ class UnwritableTypeTest {
             requestId: String,
             claim: CreationClaim,
         ): CreationClaim = claim
+
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = error(
+            "Not voided here."
+        )
 
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
             entries.filter { it.position.partition == partition && (after == null || it.position.sequence > after) }

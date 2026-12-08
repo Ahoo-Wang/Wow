@@ -28,6 +28,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.aggregate.exists` | 409 | `none` | Aggregate exists | The aggregate already exists. |
 | `wow.aggregate.version-mismatch` | 409 | `none` | Version mismatch | The aggregate is not at the expected version (412 when the request carried If-Match). |
 | `wow.command.request-id-reused` | 409 | `none` | Request id reused | The request id was used by another command. |
+| `wow.command.request-voided` | 409 | `none` | Request voided | The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id. |
 | `wow.command.contended` | 409 | `same-request` | Command contended | Concurrent writers kept winning the version; retrying with the same request id is safe. |
 | `wow.aggregate.deleted` | 410 | `none` | Aggregate deleted | The aggregate is deleted; only RestoreAggregate applies. |
 | `wow.command.busy` | 429 | `same-request` | Command busy | The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. |

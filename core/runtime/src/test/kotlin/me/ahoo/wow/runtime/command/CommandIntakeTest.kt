@@ -26,6 +26,7 @@ import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
@@ -88,7 +89,9 @@ class CommandIntakeTest : CommandIntakeFixtures() {
             topics.messages(COMMANDS).single().key.assert().isEqualTo(lane.toString())
             // Decided is not yet committed: the intake's checkpoint moves once the commit is in the log.
             eventually { checkpoint(stockNode, lane) == 1L }
-            val created = checkNotNull(stockBackends.backends(STOCK).log.findByRequestId(ITEM, TENANT, "r-new-1"))
+            val created = checkNotNull(
+                stockBackends.backends(STOCK).log.findByRequestId(ITEM, TENANT, "r-new-1").committed()
+            )
             created.ref.isAssigned.assert().isTrue()
             // Sent again (a saga that handled its commit again): the same request finds the item it created.
             sender.send(reserve.copyWith(id = "new-1-again"))

@@ -1334,6 +1334,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field COMMAND_MALFORMED Ljava/lang/String;
 	public static final field COMMAND_REFUSED Ljava/lang/String;
 	public static final field COMMAND_REQUEST_ID_REUSED Ljava/lang/String;
+	public static final field COMMAND_REQUEST_VOIDED Ljava/lang/String;
 	public static final field COMMAND_UNDECLARED_EVENT Ljava/lang/String;
 	public static final field COMMAND_UNHANDLED Ljava/lang/String;
 	public static final field COMMAND_UNKNOWN Ljava/lang/String;

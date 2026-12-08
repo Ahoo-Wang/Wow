@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
@@ -104,7 +105,7 @@ class KernelReservationExpiryTest {
         var emptyNextRead = false
         private var failNextRead = false
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             beforeLookup?.takeIf { it.first == ref }?.also { beforeLookup = null }?.second?.invoke()
             return delegate.findByRequestId(ref, requestId)
         }
@@ -226,6 +227,19 @@ class KernelReservationExpiryTest {
             reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request), TTL)
                 .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         }
+        expire()
+
+        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        find("ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-2"), null, version = 1))
+    }
+
+    @Test
+    fun `a key whose holder's request was voided is another owner's once it expired`() = runTest {
+        crashing.crashing = false
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-voided"), TTL)
+            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        // A void means the request never commits, so never with the key: the hold keeps nothing.
+        log.voidRequest(user("u-1"), "r-voided")
         expire()
 
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)

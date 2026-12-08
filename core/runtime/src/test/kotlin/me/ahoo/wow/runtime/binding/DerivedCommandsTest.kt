@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -105,7 +106,7 @@ class DerivedCommandsTest {
                 )
             val add = Command("c-new", "c-new", CART.unassigned(TENANT), AddItems(listOf("apple")))
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
-            log.findByRequestId(CART, TENANT, "c-new")!!.ref.id.assert().isEqualTo("cart-n1")
+            log.findByRequestId(CART, TENANT, "c-new").committed()!!.ref.id.assert().isEqualTo("cart-n1")
             // Handling the commit again derives the same request: it finds the cart it created and draws no id.
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
             drawn.assert().isEqualTo(1)

@@ -167,6 +167,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.log.Transport` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.PartitionLineage` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.Partitioner` | object | `wow-spi` |
+| `me.ahoo.wow.spi.log.RequestLookup` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.log.SnapshotTailReader` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.log.TailPacer` | class | `wow-spi` |
 | `me.ahoo.wow.spi.log.TailPolling` | class | `wow-spi` |
@@ -339,6 +340,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.tck.log.EventLogReadCases` | class | `wow-tck` |
 | `me.ahoo.wow.tck.log.EventLogRecordCases` | class | `wow-tck` |
 | `me.ahoo.wow.tck.log.EventLogSpec` | class | `wow-tck` |
+| `me.ahoo.wow.tck.log.EventLogVoidCases` | class | `wow-tck` |
 | `me.ahoo.wow.tck.log.EventLogWriterCases` | class | `wow-tck` |
 | `me.ahoo.wow.tck.reservation.ReservationStoreSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.sink.SinkSpec` | class | `wow-tck` |

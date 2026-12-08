@@ -84,7 +84,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
                 it.access.assert().isEqualTo(north)
                 it.accessVersion.assert().isEqualTo(4)
             }
-            checkNotNull(log.findByRequestId(type, "tenant", history[0].requestId)).access.assert().isEqualTo(north)
+            checkNotNull(
+                log.findByRequestId(type, "tenant", history[0].requestId).committed()
+            ).access.assert().isEqualTo(north)
             // A tail read, the subscriptions', reads the stamp too.
             withTimeout(tailTimeout) {
                 log.tail(Partitioner.partitionOf(ref, log.partitions)).take(history.size).toList()

@@ -24,6 +24,8 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.id.AggregateIdGenerator
@@ -32,7 +34,9 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
 
 /** The ids of the creation commands that name none (decision D191). */
@@ -123,16 +127,32 @@ class CreationIdsTest {
                 .exceptionOrNull()!!.message.assert().contains("has no owner to take it from")
         }
 
+    @Test
+    fun `a voided request is refused with COMMAND_REQUEST_VOIDED before an id is drawn or claimed`(): Unit = runBlocking {
+        val claims = Claims()
+        claims.log.voidRequest(type.ref("t", "o-1"), "r-1")
+        val creations = drawing(claims)
+
+        val refused = assertThrows<WowProblemException> { creations.idOf(type, "t", "r-1", Scope("alice", "s-1")) }
+
+        refused.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        refused.status.assert().isEqualTo(409)
+        refused.retryable.assert().isFalse()
+        refused.message.assert().contains("r-1")
+        drawn.assert().isEqualTo(0)
+        claims.held.assert().isEmpty()
+    }
+
     /** The ids of [committed], drawn as `<type>-n<count>`. */
     private fun drawing(committed: CommittedRequests) =
         CreationIds(IdGenerators(aggregates = AggregateIdGenerator { "${it.name}-n${++drawn}" }), committed)
 
     /** A log of four partitions that claims, as MongoDB's: the request's first claim holds. */
-    private inner class Claims(private val log: InMemoryEventLog = InMemoryEventLog(partitions = PARTITIONS)) :
+    private inner class Claims(val log: InMemoryEventLog = InMemoryEventLog(partitions = PARTITIONS)) :
         CommittedRequests {
         val held = ConcurrentHashMap<String, CreationClaim>()
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
             log.findByRequestId(type, tenantId, requestId)
 
         override suspend fun claim(

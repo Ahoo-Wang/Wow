@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
@@ -446,6 +447,13 @@ class MongoEventLog(
 
     override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
         aggregateReads.findByRequestId(type, tenantId, requestId)
+
+    /**
+     * Refused: this log keeps no voids yet, so it never answers as if it had voided a request. Its lookups and appends
+     * meet no void, as none can be written to it. The store's voids come with #8491's change of the store.
+     */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        throw IllegalStateException("MongoDB's log keeps no voids yet: request $requestId of $ref cannot be voided.")
 
     /** The request key is unique within a partition: a creation's id is claimed ([MongoCreationClaims]). */
     override suspend fun claimCreation(

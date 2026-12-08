@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.LruStateCache
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -75,12 +76,12 @@ class CountingEventLog(private val delegate: EventLog, private val counters: Cou
         return delegate.read(ref, fromVersion, toVersion)
     }
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
         counters.dedupReads.increment()
         return delegate.findByRequestId(ref, requestId)
     }
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? {
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
         counters.dedupReads.increment()
         return delegate.findByRequestId(type, tenantId, requestId)
     }

@@ -51,6 +51,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Opened
@@ -257,7 +258,7 @@ abstract class NodeHealthFixtures {
             return log.appendedElsewhere(cursors)
         }
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             check()
             return log.findByRequestId(ref, requestId)
         }
@@ -266,7 +267,7 @@ abstract class NodeHealthFixtures {
             type: me.ahoo.wow.api.aggregate.AggregateType,
             tenantId: String,
             requestId: String,
-        ): EventStreamRecord? {
+        ): RequestLookup? {
             check()
             return log.findByRequestId(type, tenantId, requestId)
         }
