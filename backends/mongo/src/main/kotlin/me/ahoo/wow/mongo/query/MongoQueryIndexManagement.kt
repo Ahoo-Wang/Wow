@@ -109,7 +109,7 @@ internal object MongoQueryIndexManagement {
         val built = buildEach(database, admin, collection, pending, everyShard)
         val (created, held) = built.created to built.held
         val after = found(database, admin, collection)
-        val answered = created + held.map { it.name }
+        val answered = created + built.stood + held.map { it.name }
         val waiting = pending.filter { it.name !in answered && it.name !in after.valid && it.name !in after.builds }
             .map { building(it, null, MongoIndexBuild.WAITING) }
         // Built by this call on a shard that lacked it: missing there before, whatever the listing said.
@@ -179,7 +179,11 @@ internal object MongoQueryIndexManagement {
                 MongoIndexBuild.Outcome.BUILT -> created += index.name
                 MongoIndexBuild.Outcome.STOOD -> stood += index.name
                 MongoIndexBuild.Outcome.JOINED -> return Built(created, stood, emptyList())
-                else -> return Built(created, stood, listOf(building(index, null, outcome.phase)))
+                MongoIndexBuild.Outcome.KILLED, MongoIndexBuild.Outcome.INTERRUPTED -> {
+                    val killed = outcome == MongoIndexBuild.Outcome.KILLED
+                    val phase = if (killed) MongoIndexBuild.WAITING else MongoIndexBuild.INTERRUPTED_PHASE
+                    return Built(created, stood, listOf(building(index, null, phase)))
+                }
             }
         }
         return Built(created, stood, emptyList())
@@ -219,7 +223,7 @@ internal object MongoQueryIndexManagement {
      * sparseness, and no other option (a hidden index, a collation, a uniqueness, an expiry, a storage engine's).
      */
     private fun MongoQueryIndex.isExactly(spec: Document): Boolean {
-        val key = spec.get("key", Document::class.java) ?: return false
+        val key = spec["key"] as Document
         val options = spec.filter { (field, value) -> field !in IGNORED && !(field in FLAGS && value == false) }.keys
         return (options - IDENTITY_FIELDS - PLANNED_OPTIONS).isEmpty() &&
             key.keys.toList() == keys && key.values.all { (it as? Number)?.toDouble() == 1.0 } &&
@@ -232,7 +236,7 @@ internal object MongoQueryIndexManagement {
             database.runCommand(
                 Document("listIndexes", collection).append("includeIndexBuildInfo", true)
                     .append("cursor", Document("batchSize", Int.MAX_VALUE)),
-            ).get("cursor", Document::class.java)?.getList("firstBatch", Document::class.java).orEmpty()
+            ).let { it["cursor"] as Document }.getList("firstBatch", Document::class.java)
         } catch (failure: MongoCommandException) {
             if (failure.errorCode == NAMESPACE_NOT_FOUND) emptyList() else throw failure
         }
@@ -240,16 +244,16 @@ internal object MongoQueryIndexManagement {
         val builds = HashMap<String, QueryIndexBuild>()
         val specs = HashMap<String, Document>()
         listed.forEach { entry ->
-            val spec = entry.get("spec", Document::class.java) ?: return@forEach
-            val name = spec.getString("name") ?: return@forEach
+            val spec = entry["spec"] as Document
+            val name: String = spec.getString("name")
             specs[name] = spec
             val info = entry.get("indexBuildInfo", Document::class.java)
             if (info == null) {
                 valid += name
             } else {
                 val opid = info["opid"]
-                val (done, total) = opid?.let { progressOf(admin, it) } ?: (null to null)
-                builds[name] = QueryIndexBuild(name, opid?.let { "opid $it" }, info.getString("phaseStr"), done, total)
+                val (done, total) = progressOf(admin, opid)
+                builds[name] = QueryIndexBuild(name, "opid $opid", info.getString("phaseStr"), done, total)
             }
         }
         return Found(valid, builds, specs)
@@ -260,7 +264,7 @@ internal object MongoQueryIndexManagement {
      * build runs on a thread of the server's own, of no user, which `$currentOp` lists only with every user's
      * operations and the idle ones: to a user who may see them (`inprog`, as `clusterMonitor` grants), else to none.
      */
-    private fun progressOf(admin: MongoDatabase, opid: Any): Pair<Long?, Long?> {
+    private fun progressOf(admin: MongoDatabase, opid: Any?): Pair<Long?, Long?> {
         val stage = Document("\$currentOp", Document("allUsers", true).append("idleConnections", true))
         val progress = try {
             admin.aggregate(listOf(stage, Document("\$match", Document("opid", opid)))).first()

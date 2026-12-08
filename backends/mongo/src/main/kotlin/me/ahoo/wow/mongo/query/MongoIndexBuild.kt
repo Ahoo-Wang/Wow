@@ -72,15 +72,6 @@ internal class MongoIndexBuild(
 
         /** Another's build of the index runs: answered as that build. */
         JOINED,
-        ;
-
-        /** The phase a build that ended so is answered in, building again when asked again. */
-        val phase: String?
-            get() = when (this) {
-                KILLED -> WAITING
-                INTERRUPTED -> INTERRUPTED_PHASE
-                else -> null
-            }
     }
 
     /** What the watch did to the build's operations. */
@@ -188,7 +179,7 @@ internal class MongoIndexBuild(
     /** Whether the index is listed, standing or building: the build has started. */
     private fun listed(): Boolean = try {
         database.runCommand(Document("listIndexes", collection).append("cursor", Document("batchSize", Int.MAX_VALUE)))
-            .get("cursor", Document::class.java)?.getList("firstBatch", Document::class.java).orEmpty()
+            .let { it["cursor"] as Document }.getList("firstBatch", Document::class.java)
             .any { it.getString("name") == index.name }
     } catch (failure: MongoException) {
         false
@@ -232,7 +223,7 @@ internal class MongoIndexBuild(
         val START_LOCK_WAIT: Duration = 1.seconds
 
         const val WAITING = "waiting for the collection's lock"
-        private const val INTERRUPTED_PHASE = "interrupted before it finished"
+        const val INTERRUPTED_PHASE = "interrupted before it finished"
         private val POLL: Duration = 50.milliseconds
 
         private const val COMMENT = "wow-index-build"
