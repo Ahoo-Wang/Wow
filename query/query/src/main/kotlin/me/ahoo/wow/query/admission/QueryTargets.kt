@@ -224,13 +224,13 @@ class QueryTargets(
 
     /**
      * Refuses an in-process [caller]'s read of [type] in the [target] its entry admitted with no type ([acting]), which
-     * opens none by itself, where its identity may not act across scopes and the target does not open the type to the
-     * tenant it came from ([TenantPolicy.opens]), as [check] refuses it. Whatever policy admitted the target (the
-     * node's, or a test's call of its own), the type's ownership is this read's.
+     * opens none by itself, where its identity may not act across scopes (one without an identity may not) and the
+     * target does not open the type to the tenant it came from ([TenantPolicy.opens]), as [check] refuses it. Whatever
+     * policy admitted the target (the node's, or a test's call of its own), the type's ownership is this read's.
      */
     private fun checkOpens(type: AggregateType, caller: QueryCaller, target: TargetScope) {
-        val identity = caller.caller ?: return
-        if (!identity.crossScope && !TenantPolicy.opens(target, ownerships.ownershipOf(type), caller.originTenantId)) {
+        val reach = caller.caller?.crossScope == true
+        if (!reach && !TenantPolicy.opens(target, ownerships.ownershipOf(type), caller.originTenantId)) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, CANNOT_READ_ELSEWHERE)
         }
     }

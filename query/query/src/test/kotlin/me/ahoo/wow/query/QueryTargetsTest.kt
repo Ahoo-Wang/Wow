@@ -298,6 +298,9 @@ class QueryTargetsTest {
             val unknown = QueryCaller(acting, entry, targetScope = system)
             refusal { targets.recheck(wording, unknown) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
         }
+        // Nor does one with a target and no identity at all, in process as over HTTP.
+        refusal { targets.recheck(wording, QueryCaller(null, QueryEntry.IN_PROCESS, targetScope = system)) }
+            .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
     }
 
     @Test
