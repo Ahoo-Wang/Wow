@@ -50,7 +50,6 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
@@ -62,6 +61,7 @@ import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.describe
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -287,7 +287,7 @@ class QueryStreamsTest {
                 ManifestFixtures.ORDER,
                 backend,
                 countingSchema,
-                authorizer = ReadAuthorizer { _, _ -> ReadAuthorization.Denied.of("Not allowed.") },
+                authorizer = ReadAuthorizer { _, _ -> Authorization.Denied.of("Not allowed.") },
             )
             val bySecret = ListQuery(
                 MatchAllFilter,

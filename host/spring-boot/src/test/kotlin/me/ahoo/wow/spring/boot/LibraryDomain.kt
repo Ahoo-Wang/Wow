@@ -28,8 +28,8 @@ import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 
 const val LIBRARY = "library"
 const val NO_ACCOUNT = "library.book.no-account"
@@ -118,12 +118,12 @@ class LibraryModels : ModelProvider {
  * (the ops service's `ReaderRole`). Trusted code, which has no caller, is not asked.
  */
 class LibrarianRole : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization {
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
         val roles = caller.attributes[Caller.ROLES].orEmpty()
         return if (read.type.context != LIBRARY || LIBRARIAN in roles) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of("${caller.subject} reads no book: it needs $LIBRARIAN.")
+            Authorization.Denied.of("${caller.subject} reads no book: it needs $LIBRARIAN.")
         }
     }
 }

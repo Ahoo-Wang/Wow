@@ -38,6 +38,33 @@ public final class me/ahoo/wow/spi/VirtualThreads {
 	public final fun getDispatcher ()Lkotlinx/coroutines/CoroutineDispatcher;
 }
 
+public abstract interface class me/ahoo/wow/spi/auth/Authorization {
+}
+
+public final class me/ahoo/wow/spi/auth/Authorization$Allowed : me/ahoo/wow/spi/auth/Authorization {
+	public static final field INSTANCE Lme/ahoo/wow/spi/auth/Authorization$Allowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/auth/Authorization$Denied : me/ahoo/wow/spi/auth/Authorization {
+	public static final field Companion Lme/ahoo/wow/spi/auth/Authorization$Denied$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/spi/auth/Authorization$Denied;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/auth/Authorization$Denied;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/auth/Authorization$Denied$Companion {
+	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/spi/auth/Authorization$Denied;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/auth/Authorization$Denied;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/auth/Authorization$Denied$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/auth/Authorization$Denied;
+}
+
 public abstract interface class me/ahoo/wow/spi/call/CommandCaller {
 	public abstract fun call (Lme/ahoo/wow/spi/call/OutgoingCall;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun reaches (Ljava/lang/String;)Z

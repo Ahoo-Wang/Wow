@@ -81,7 +81,7 @@ class AggregateSpec<S : Any> private constructor(
     private val reservations = ForkableReservationStore(origin?.reservations.orEmpty())
     private val ids = origin?.ids?.copy() ?: SequentialIds()
 
-    /** The kernel's view of [policy]: none until one is given, the default scope rule deciding. */
+    /** The kernel's view of [policy]: resolved through [WritePolicies.of] when [governedBy] runs. */
     private var writePolicies: WritePolicies = WritePolicies.NONE
     private val kernel = Kernel(
         log,
@@ -129,14 +129,18 @@ class AggregateSpec<S : Any> private constructor(
 
     /**
      * The access policy the service registers for the aggregate ([aggregateSpec]'s `policy`), which the kernel decides
-     * the commands under, on their callers' claims, as a node's does: none by default, the default scope rule deciding.
-     * A fork keeps it.
+     * the commands under, on their callers' claims, as a node's does: null for a model that declares no access
+     * attributes, where the default scope rule decides; a model that declares access attributes requires one. A fork
+     * keeps it.
      */
     private var policy: AccessPolicy<S>? = null
 
-    /** Decides the commands under [policy] from now on, resolved as a node resolves it, with its refusals. */
+    /**
+     * Decides the commands under [policy] from now on, resolved as a node resolves it ([WritePolicies.of]), with its
+     * refusals: a model that declares access attributes without a policy fails with the node's own refusal.
+     */
     internal fun governedBy(policy: AccessPolicy<S>?) {
-        writePolicies = policy?.let { WritePolicies.of(listOf(it), listOf(model)) } ?: WritePolicies.NONE
+        writePolicies = WritePolicies.of(listOfNotNull(policy), listOf(model))
         this.policy = policy
     }
 
@@ -430,8 +434,8 @@ class AggregateSpec<S : Any> private constructor(
             commandScope,
             headers = origin?.headersOf(headers) ?: headers,
             operator = operator ?: origin?.operator,
-            // As the gateway's: the caller, the anonymous one for none, which a policy decides the command on.
-            caller = sender ?: Caller.ANONYMOUS,
+            // As the gateway's acting caller: the caller (anonymous for none) acting in the admitted tenant and scope.
+            caller = (sender ?: Caller.ANONYMOUS).copyWith(tenantId = ref.tenantId, scope = commandScope),
         )
     }
 

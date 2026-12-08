@@ -15,10 +15,10 @@ package me.ahoo.wow.viewstore.server
 
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.lifecycle.TransferOwner
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.commandIs
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.api.view.ShareView

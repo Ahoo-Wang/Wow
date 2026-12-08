@@ -445,6 +445,16 @@ class CoSecNode(
             .returnResult()
         return result.status.value() to result.responseBody?.takeIf { it.isNotBlank() }?.let(json::readTree)
     }
+
+    /** Sends `GET [path]` with [headers] and answers the status and the JSON body. */
+    fun get(path: String, headers: Map<String, String> = emptyMap()): Pair<Int, JsonNode?> {
+        val result = client.get().uri(path)
+            .headers { http -> headers.forEach { (name, value) -> http.set(name, value) } }
+            .exchange()
+            .expectBody(String::class.java)
+            .returnResult()
+        return result.status.value() to result.responseBody?.takeIf { it.isNotBlank() }?.let(json::readTree)
+    }
 }
 
 val json: JsonMapper = JsonMapper.builder().build()

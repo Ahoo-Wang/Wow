@@ -15,8 +15,8 @@ package me.ahoo.wow.ops.server
 
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * Who reads the entries: a caller with one of [OpsRoles.READERS] reads every entry, and any
@@ -32,11 +32,11 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
  * rows. So this decides every read, whether or not CoSec decides the commands (#7510).
  */
 class ReaderRole : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization =
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
         if (caller.roles.any { it in OpsRoles.READERS }) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of(
+            Authorization.Denied.of(
                 "${caller.subject ?: "An anonymous caller"} reads no parked entry: it needs ${OpsRoles.VIEWER} or " +
                     "${OpsRoles.OPERATOR}.",
             )

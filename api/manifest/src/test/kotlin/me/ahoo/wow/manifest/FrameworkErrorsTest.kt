@@ -64,6 +64,7 @@ class FrameworkErrorsTest {
                 "wow.subscription.parked" to 500,
                 "wow.wait.timeout" to 504,
                 "wow.route.malformed" to 400,
+                "wow.route.not-found" to 404,
                 "wow.query.malformed" to 400,
                 "wow.query.invalid" to 400,
                 "wow.query.failed" to 500,
@@ -118,6 +119,7 @@ class FrameworkErrorsTest {
             "wow.storage.unavailable",
             "wow.schedule.not-due",
             "wow.wait.timeout",
+            "wow.route.not-found",
             "wow.query.min-version-not-reached",
             "wow.query.busy",
             "wow.peer.unavailable",
@@ -150,6 +152,12 @@ class FrameworkErrorsTest {
             status.assert().isEqualTo(FrameworkErrors.INTERNAL_ERROR_STATUS)
             retry.assert().isEqualTo(RetryAdvice.NONE)
             retryAfter.assert().isNull()
+        }
+        FrameworkErrors.problemOf("shop.clerks-only", "Only clerks.").apply {
+            status.assert().isEqualTo(FrameworkErrors.DOMAIN_REJECTION_STATUS)
+            retry.assert().isEqualTo(RetryAdvice.NONE)
+            retryAfter.assert().isNull()
+            message.assert().isEqualTo("Only clerks.")
         }
     }
 

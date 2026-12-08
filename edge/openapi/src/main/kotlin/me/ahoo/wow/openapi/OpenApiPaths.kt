@@ -42,6 +42,7 @@ internal class OpenApiPaths(
     private val errors = ErrorResponses(manifest, options.errorStatuses, options.filterCodes)
     private val commandOperations = CommandOperations(manifest, options, schemas, errors)
     private val routeOperations = ServiceRouteOperations(schemas, errors)
+    private val space = OpenApiParameters.space(options)
     private val paths = LinkedHashMap<String, LinkedHashMap<String, Any?>>()
 
     /** The error responses the operations refer to, once [write] has run. */
@@ -58,14 +59,15 @@ internal class OpenApiPaths(
     }
 
     /**
-     * Adds [operation] at [path], with `Wow-Scope` and `Wow-Space` among its parameters: the public port reads both on
-     * every route, where a `Wow-Scope` that does not parse is 400 (#7528) and a space the caller does not act in 403
-     * (the authenticator's), so every operation takes them.
+     * Adds [operation] at [path], with `Wow-Scope` and the host's space header ([OpenApiOptions.spaceHeader],
+     * `Wow-Space` by default) among its parameters: the public port reads both on every route, where a `Wow-Scope`
+     * that does not parse is 400 (#7528) and a space the caller does not act in 403 (the authenticator's), so every
+     * operation takes them.
      */
     private fun add(method: String, path: String, operation: Map<String, Any?>) {
         @Suppress("UNCHECKED_CAST")
         val parameters = operation["parameters"] as List<Map<String, Any?>>?
-        val missing = listOf(Http.SCOPE_HEADER, Http.SPACE_HEADER).map(OpenApiParameters::ref)
+        val missing = listOf(OpenApiParameters.ref(Http.SCOPE_HEADER), space.asParameter())
             .filterNot { parameters.orEmpty().contains(it) }
         val read = if (missing.isEmpty()) operation else operation + ("parameters" to parameters.orEmpty() + missing)
         paths.getOrPut(path) { LinkedHashMap() }[method.lowercase(Locale.ROOT)] = read

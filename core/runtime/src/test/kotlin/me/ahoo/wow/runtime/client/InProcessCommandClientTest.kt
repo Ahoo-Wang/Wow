@@ -393,6 +393,11 @@ class InProcessCommandClientTest {
         crashed.status.assert().isEqualTo(500)
         crashed.retry.assert().isEqualTo(RetryAdvice.NONE)
         InProcessCommandClient.problemOf(failed("wow.something.new")).status.assert().isEqualTo(500)
+        InProcessCommandClient.problemOf(failed("shop.clerks-only")).status.assert().isEqualTo(422)
+        InProcessCommandClient.problemOf(failed("shop.cart.closed")) { code, context ->
+            if (code == "shop.cart.closed" && context == "shop") 409 else null
+        }.status.assert().isEqualTo(409)
+        InProcessCommandClient.problemOf(failed("shop.clerks-only")) { _, _ -> 422 }.status.assert().isEqualTo(422)
         val down = InProcessCommandClient.problemOf(failed(ResultCodes.STORAGE_UNAVAILABLE))
         down.status.assert().isEqualTo(503)
         down.retryAfter.assert().isEqualTo(1.seconds)

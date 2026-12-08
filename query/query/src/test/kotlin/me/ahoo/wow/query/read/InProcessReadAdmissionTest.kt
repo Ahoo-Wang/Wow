@@ -40,6 +40,7 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
@@ -51,10 +52,10 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -211,7 +212,7 @@ class InProcessReadAdmissionTest {
             QueryEngine.Builder(sensitiveManifest)
                 .snapshots(storage)
                 .tenants(TenantPolicy.fixed(mapOf(cart to "warehouse")))
-                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> ReadAuthorization.Denied.of("Not allowed.") }))
+                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> Authorization.Denied.of("Not allowed.") }))
                 .build(),
             ReadModels.NONE,
         )
@@ -226,6 +227,54 @@ class InProcessReadAdmissionTest {
             }
             refused.status.assert().isEqualTo(403)
             refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
+    }
+
+    @Test
+    fun `in-process read denial resolves undeclared, context-declared, and overridden application codes (#8562)`() {
+        val contextManifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = manifest.contexts.single().aggregates,
+                    errors = listOf(ErrorManifest("shop.cart.closed", 409, "Cart closed.")),
+                ),
+            ),
+            defs = manifest.defs,
+        )
+        fun api(denial: Authorization.Denied, overrides: Map<String, Int> = emptyMap()) = InProcessQueryApi(
+            QueryEngine.Builder(contextManifest)
+                .snapshots(storage)
+                .tenants(TenantPolicy.fixed(mapOf(cart to "warehouse")))
+                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> denial }))
+                .build(),
+            ReadModels.NONE,
+            statusOverrides = overrides,
+        ).of(Caller.of(tenantId = "warehouse", subject = "alice"))
+
+        listOf(
+            Triple(Authorization.Denied.of("Only clerks.", "shop.clerks-only"), emptyMap(), 422),
+            Triple(Authorization.Denied.of("Cart is closed.", "shop.cart.closed"), emptyMap(), 409),
+            Triple(
+                Authorization.Denied.of("Cart is closed.", "shop.cart.closed"),
+                mapOf("shop.cart.closed" to 403),
+                403,
+            ),
+        ).forEach { (denial, overrides, expectedStatus) ->
+            val queries = api(denial, overrides)
+            val listRefused = assertThrows<WowProblemException> {
+                runBlocking { queries.snapshots(cart).list(ListQuery(MatchAllFilter, limit = 10)).toList() }
+            }
+            listRefused.status.assert().isEqualTo(expectedStatus)
+            listRefused.code.assert().isEqualTo(denial.code)
+            listRefused.message.assert().isEqualTo(denial.message)
+
+            val stateRefused = assertThrows<WowProblemException> {
+                runBlocking { queries.snapshots(cart).state("c-1") }
+            }
+            stateRefused.status.assert().isEqualTo(expectedStatus)
+            stateRefused.code.assert().isEqualTo(denial.code)
+            stateRefused.message.assert().isEqualTo(denial.message)
         }
     }
 

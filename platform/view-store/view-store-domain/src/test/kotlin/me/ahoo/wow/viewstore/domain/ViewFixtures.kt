@@ -13,9 +13,17 @@
 
 package me.ahoo.wow.viewstore.domain
 
+import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState
+import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesStateAccess
+import me.ahoo.wow.viewstore.domain.view.ViewState
+import me.ahoo.wow.viewstore.domain.view.ViewStateAccess
+import me.ahoo.wow.viewstore.domain.wording.DatasetWordingState
+import me.ahoo.wow.viewstore.domain.wording.DatasetWordingStateAccess
 
 /** What the view store's specifications send: owners, callers and configs. */
 object ViewFixtures {
@@ -72,6 +80,22 @@ object ViewFixtures {
 
     val SHARED: Scope = owner(ViewStoreContext.SHARED_OWNER_ID)
     val SYSTEM: Scope = owner(ViewStoreContext.SYSTEM_OWNER_ID)
+
+    /** The view store's access policies, as `ViewStoreConfiguration` registers them on the server. */
+    val viewAccess: AccessPolicy<ViewState> = accessPolicy {
+        read { caller -> allOf(ViewStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
+        write { caller -> ownerAndSpace(caller) }
+    }
+
+    val preferencesAccess: AccessPolicy<ViewPreferencesState> = accessPolicy {
+        read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
+        write { caller -> ownerAndSpace(caller) }
+    }
+
+    val wordingAccess: AccessPolicy<DatasetWordingState> = accessPolicy {
+        read { caller -> allOf(DatasetWordingStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
+        write { caller -> ownerAndSpace(caller) }
+    }
 
     fun recordConfig(): Map<String, Any?> = mapOf("kind" to "record", "columns" to listOf("id", "status"))
 

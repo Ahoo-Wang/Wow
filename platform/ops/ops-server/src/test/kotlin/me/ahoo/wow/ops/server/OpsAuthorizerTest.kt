@@ -31,11 +31,10 @@ import me.ahoo.wow.ops.api.parked.Skip
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.schema.QueryModel
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
 class OpsAuthorizerTest {
@@ -92,19 +91,19 @@ class OpsAuthorizerTest {
                 QueryType.LIST,
                 QueryEntry.HTTP
             )
-            role.authorize(operator, read).assert().isEqualTo(ReadAuthorization.Allowed)
-            role.authorize(viewer, read).assert().isEqualTo(ReadAuthorization.Allowed)
+            role.authorize(operator, read).assert().isEqualTo(Authorization.Allowed)
+            role.authorize(viewer, read).assert().isEqualTo(Authorization.Allowed)
             val stranger = Caller.of(
                 subject = "sam",
                 attributes = mapOf(Caller.ROLES to listOf("someone.else"))
             )
             listOf(Caller.of(subject = "nora"), stranger).forEach { reader ->
-                val refused = role.authorize(reader, read) as ReadAuthorization.Denied
+                val refused = role.authorize(reader, read) as Authorization.Denied
                 refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
                 refused.message.assert().startsWith("${reader.subject} reads no parked entry")
             }
             // A caller without a subject, which the edge answers 401 before it reads, is named as anonymous.
-            (role.authorize(Caller.ANONYMOUS, read) as ReadAuthorization.Denied)
+            (role.authorize(Caller.ANONYMOUS, read) as Authorization.Denied)
                 .message.assert().startsWith("An anonymous caller reads no parked entry")
         }
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
 /** A node's service route authorizers, all asked as its command authorizers are: the first denial is the answer. */

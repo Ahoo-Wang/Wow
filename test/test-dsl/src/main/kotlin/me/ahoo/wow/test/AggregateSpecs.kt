@@ -75,8 +75,9 @@ import java.util.stream.Stream
  *
  * [policy] is the aggregate's access policy, which a specification needs whenever the service registers one for the
  * aggregate: the kernel decides each command under it, on the claims of the command's caller (the anonymous caller for
- * a command without one), as a node's does, and a service caller is trusted. Without one, the default scope rule
- * decides.
+ * a command without one), as a node's does, and a service caller is trusted. A model that declares access attributes
+ * requires a [policy]: omitting it fails with the node's own refusal, since nothing is granted by omission. Without
+ * one on a model that declares no access attributes, the default scope rule decides.
  *
  * The whole specification is one test; [aggregateSpecTests] makes the same specification a tree of tests instead.
  */

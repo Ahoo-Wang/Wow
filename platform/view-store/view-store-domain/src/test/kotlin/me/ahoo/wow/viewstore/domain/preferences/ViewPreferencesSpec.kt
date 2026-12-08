@@ -25,6 +25,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
 import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
+import me.ahoo.wow.viewstore.domain.ViewFixtures.preferencesAccess
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
@@ -35,7 +36,7 @@ class ViewPreferencesSpec {
 
     /** Alice's preferences, written by her from the application by default. */
     private fun spec(block: AggregateSpec<ViewPreferencesState>.() -> Unit) =
-        aggregateSpec(model, id = ID, caller = user(ALICE), block = block)
+        aggregateSpec(model, id = ID, caller = user(ALICE), policy = preferencesAccess, block = block)
 
     @Test
     fun `preferences should be created on the first write and replaced on the next`() = spec {

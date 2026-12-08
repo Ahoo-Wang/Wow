@@ -62,7 +62,7 @@ Any other request under a context's path is a `404` problem.
 | `Accept: text/event-stream` | Commands, `list` queries | Server-sent events (below) |
 | `Last-Event-ID` | Streamed `list` queries | The position to resume after |
 | `Wow-Scope` | Every route | For a caller allowed to act across scopes: the tenant, owner and space to act in, an RFC 8941 dictionary, `tenant="t1", owner="u1", space="s1"`. A tenant alone keeps the caller's own owner and space, and `?0` names no owner or no space ([below](#wow-scope)). One that does not parse is `400 wow.request.malformed` on every route |
-| `Wow-Space` | Every route | The space, among the caller's own, to act in |
+| `Wow-Space` | Every route | The space, among the caller's own, to act in (`CoSec-Space-Id` on a CoSec host, where the OpenAPI document lists `CoSec-Space-Id` instead and `Wow-Space` is answered `400 wow.request.malformed`) |
 | `traceparent`, `tracestate`, `baggage` | Commands | The W3C trace context, kept as the command's trace; without `traceparent`, the other two are not read |
 
 The headers `wow.http.request-facts` lists are copied into the command and written into its event stream.

@@ -27,9 +27,9 @@ import me.ahoo.wow.example.eshop.payment.api.payment.EshopPaymentContract
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStateView
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import me.ahoo.wow.kernel.memory.InMemoryTopics
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandTransformer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.test.server.Answer
