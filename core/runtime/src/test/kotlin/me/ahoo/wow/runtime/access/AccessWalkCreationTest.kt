@@ -133,6 +133,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
                 leases,
                 options,
                 observer = observer,
+                time = walkTime,
             )
             first.serve()
             committed(log, listOf("d-1"), "sales")

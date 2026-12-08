@@ -153,6 +153,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 leases,
                 options,
                 observer = observer,
+                time = walkTime,
             )
 
             first.maintain().assert().isFalse()
@@ -258,6 +259,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             leases,
             options,
             observer = observer,
+            time = walkTime,
         )
 
         first.maintain().assert().isFalse()

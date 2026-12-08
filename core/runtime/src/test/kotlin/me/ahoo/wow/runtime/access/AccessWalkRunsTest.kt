@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -32,12 +33,14 @@ import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * A walk's runs: taken over once a dead node's lease expires, a failing run logged and the next one run, a run past its
@@ -76,16 +79,23 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val clock = TestClock()
         val leases = InMemoryLeaseStore(clock)
         val inWalkOrder = log.aggregates(type, null, ids.size).refs.map { it.id }
-        // A slow walk that its run's deadline leaves part way, its lease held: what a node's death leaves behind.
+        // A slow walk that its run's deadline leaves part way, its lease held: what a node's death leaves behind. Each
+        // page it reads takes 100 ms of its clock, so the deadline 250 ms on passes after its third page (#8489).
+        val time = TestTimeSource()
+        val slow = object : EventLog by log, AccessWalks by log {
+            override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                log.aggregates(type, after, limit).also { time += 100.milliseconds }
+        }
         val dying = AccessWalking(
             "office",
             "service/office",
             "n-1",
             listOf(model),
-            Kernel(log),
-            { log },
+            Kernel(slow),
+            { slow },
             leases,
             AccessStampOptions(walkBatch = 1, walkRate = 10, interval = 250.milliseconds),
+            time = time,
         )
         dying.maintain().assert().isTrue()
         val left = log.walk(type)!!
@@ -104,6 +114,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             { taking },
             leases,
             options,
+            time = walkTime,
         )
         // While the dead node's lease lives, the walk stays its own.
         next.maintain().assert().isFalse()
@@ -210,12 +221,14 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         }
 
     @Test
-    fun `a walk past its run's deadline is left for the next run, which goes on from its cursor`(): Unit = runBlocking {
+    fun `a walk past its run's deadline is left for the next run, which goes on from its cursor`() = runTest {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
+        // On the test's virtual time: the pace's 100 ms pause after each aggregate passes the 50 ms deadline.
         val walking = walkingOf(
             log,
-            options = AccessStampOptions(walkBatch = 1, walkRate = 10, interval = 50.milliseconds)
+            options = AccessStampOptions(walkBatch = 1, walkRate = 10, interval = 50.milliseconds),
+            time = testScheduler.timeSource,
         )
         walking.maintain().assert().isTrue()
         log.walk(type)!!.walked.assert().isLessThan(3)

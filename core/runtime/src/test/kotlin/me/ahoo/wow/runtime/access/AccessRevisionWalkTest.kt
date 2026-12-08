@@ -56,6 +56,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         leases,
         options,
         snapshots = snapshots,
+        time = walkTime,
     )
 
     /** A log whose history the fixtures' model walked: stamped with its departments as written. */
