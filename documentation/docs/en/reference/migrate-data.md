@@ -397,6 +397,10 @@ The import also records each key it reserves, before reserving it, so a later im
 - the reserved keys are rows of `wow_migrate_imported_key`;
 - each change is a compare-and-set on the stored version, retried on a conflict.
 
+Both tables are recorded in `wow_format` at format 1, as the stores' are. The tool creates them on PostgreSQL whatever the target's `ddl`; on MongoDB they follow `target.ddl`, as the stores' collections do. A table or collection of either name that exists without its record is refused, as a store refuses one: drop it, and the migration starts again from its 9.x source.
+
+**Read strictly.** A section, property or line this version of the tool does not know refuses the run, naming it: a newer version wrote it, so resume with that version. The tool never rewrites what a newer one wrote without it. The reserved keys' file starts with its format mark, `{"format":1}`, and a file without it is refused.
+
 ### One run of each kind at a time
 
 A run that writes the checkpoints holds the role of its command until it ends:

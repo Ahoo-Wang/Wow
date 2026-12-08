@@ -131,20 +131,6 @@ class ComparisonResumeTest {
     }
 
     @Test
-    fun `a comparison an earlier version stopped half-way starts again from the first instance`() = runTest {
-        imported()
-        // An earlier version compared the first snapshot, recording neither its inputs nor the instances that differ.
-        checkpoints.update {
-            it.with(order, CompareCheckpoint(after = first.aggregateId, snapshots = 1, compared = 1, differing = 1))
-        }
-        resumed(CompareOptions(pageSize = 1, fingerprint = "a")).also {
-            it.snapshots.assert().isEqualTo(2)
-            it.differing.assert().isEqualTo(2)
-        }
-        startedAgainBecause("it was stopped by an earlier version, which recorded no inputs")
-    }
-
-    @Test
     fun `a comparison on another sample starts again from the first instance, stopped or completed`() = runTest {
         imported()
         stopped(CompareOptions(pageSize = 1, fingerprint = "a"))

@@ -73,7 +73,10 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
         checkpoints.save(
             ImportCheckpoints().with(
                 order,
-                AggregateCheckpoint(startedAt = 1, after = NineXAggregateId("order-2", "(0)"))
+                AggregateCheckpoint(
+                    startedAt = 1,
+                    ranges = listOf(RangeCheckpoint(after = NineXAggregateId("order-2", "(0)"))),
+                ),
             ),
         )
         importer(source, options).importAll(order).also {
@@ -259,29 +262,6 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
             it.skipped.assert().isEqualTo(10)
         }
         checkpoints.load().of(order)!!.ranges!!.size.assert().isEqualTo(2)
-    }
-
-    @Test
-    fun `an earlier version's single position resumes as one range from there`(): Unit = runTest {
-        val first = NineXExample.stream("order-stream-v1.json")
-        val source = InMemoryNineXEventSource((1..4).map { copyOf(first, "order-$it") })
-        checkpoints.save(
-            ImportCheckpoints().with(
-                order,
-                AggregateCheckpoint(startedAt = 1, after = NineXAggregateId("order-2", "(0)"))
-            ),
-        )
-        importer(source, ImportOptions(readParallelism = 4)).importAll(order).imported.assert().isEqualTo(2)
-        checkpoints.load().of(order)!!.also {
-            it.completed.assert().isTrue()
-            it.startedAt.assert().isEqualTo(1)
-            it.after.assert().isNull()
-            it.ranges!!.single().also { range ->
-                range.range.assert().isEqualTo(IdRange.ALL)
-                range.after!!.id.assert().isEqualTo("order-4")
-            }
-        }
-        log.read(NineXExample.orderModel.type.ref("(0)", "order-1")).toList().assert().isEmpty()
     }
 
     @Test

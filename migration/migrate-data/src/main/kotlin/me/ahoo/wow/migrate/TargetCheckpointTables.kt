@@ -24,6 +24,8 @@ import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.Updates
+import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
 import org.bson.Document
@@ -36,19 +38,21 @@ import javax.sql.DataSource
  * migration, its checkpoints the JSON the checkpoint file holds; and `wow_migrate_imported_key`, one row per key, in
  * the order recorded (`sequence`). A key write reads the fences in the same transaction, `FOR SHARE`, so a write of
  * the checkpoints waits for it, and it for one in progress.
+ *
+ * Both tables are recorded in `wow_format` at [FORMAT], as the stores' are ([PostgresFormat]): the tool creates them
+ * whatever the target's `ddl`, and refuses a table that exists without its record.
  */
 internal class PostgresCheckpointTable(
     private val dataSource: DataSource,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : CheckpointTable {
-    /** Creates the tables when missing, one run at a time: two `CREATE TABLE IF NOT EXISTS` at once may fail. */
+    /**
+     * Creates the tables when missing, each recorded at [FORMAT], as the stores create theirs ([PostgresFormat.schema]):
+     * under the lock every creation of the database takes, then checked with their keys and index.
+     */
     fun createSchema() {
-        transaction { connection ->
-            connection.prepareStatement("SELECT pg_advisory_xact_lock(hashtext(?))").use {
-                it.setString(1, CHECKPOINTS)
-                it.execute()
-            }
-            connection.createStatement().use { statement -> DDL.forEach(statement::execute) }
+        dataSource.connection.use { connection ->
+            PostgresFormat.schema(connection, Ddl.AUTO, listOf(CHECKPOINTS to FORMAT, KEYS_TABLE to FORMAT), DDL)
         }
     }
 
@@ -60,7 +64,10 @@ internal class PostgresCheckpointTable(
                     null
                 } else {
                     StoredCheckpoints(
-                        WowJson.mapper.readValue(row.getString("checkpoints"), ImportCheckpoints::class.java),
+                        ImportCheckpoints.read(
+                            row.getString("checkpoints"),
+                            "The checkpoints of migration $name in $CHECKPOINTS",
+                        ),
                         row.getLong("version"),
                         fencesOf(row.getString("fences")),
                     )
@@ -115,7 +122,7 @@ internal class PostgresCheckpointTable(
                             add(
                                 RecordedKey(
                                     rows.getLong("sequence").toString(),
-                                    WowJson.mapper.readValue(rows.getString("imported_key"), ImportedKey::class.java),
+                                    ImportedKey.read(rows.getString("imported_key"), "A key of $KEYS_TABLE"),
                                 ),
                             )
                         }
@@ -164,6 +171,9 @@ internal class PostgresCheckpointTable(
         const val CHECKPOINTS = "wow_migrate_checkpoint"
         const val KEYS_TABLE = "wow_migrate_imported_key"
 
+        /** The format of both tables, as `wow_format` records it. */
+        const val FORMAT: Int = 1
+
         private val DDL = listOf(
             """
             CREATE TABLE IF NOT EXISTS $CHECKPOINTS (
@@ -207,7 +217,8 @@ internal class PostgresCheckpointTable(
  * retried.
  *
  * Its collections follow the target's [ddl], as the stores' do: `auto` creates them, `validate` only checks that both
- * collections and the keys' index exist, and `none` does neither.
+ * collections and the keys' index exist, and `none` does neither. Both are recorded in `wow_format` at [FORMAT], as
+ * the stores' are ([MongoFormat.claim]): a collection that exists without its record is refused.
  */
 internal class MongoCheckpointTable(
     private val client: MongoClient,
@@ -224,6 +235,7 @@ internal class MongoCheckpointTable(
      * target missing any of them, naming what to create.
      */
     fun createSchema() {
+        listOf(CHECKPOINTS, KEYS).forEach { MongoFormat.claim(database, it, FORMAT, ddl) }
         when (ddl) {
             Ddl.AUTO -> {
                 if (CHECKPOINTS !in database.listCollectionNames()) {
@@ -262,7 +274,10 @@ internal class MongoCheckpointTable(
 
     override fun load(name: String): StoredCheckpoints? = checkpoints.find(Filters.eq(ID, name)).first()?.let {
         StoredCheckpoints(
-            WowJson.mapper.readValue(it.getString(CHECKPOINTS_FIELD), ImportCheckpoints::class.java),
+            ImportCheckpoints.read(
+                it.getString(CHECKPOINTS_FIELD),
+                "The checkpoints of migration $name in $CHECKPOINTS",
+            ),
             it.getLong(VERSION),
             fencesOf(it),
         )
@@ -314,7 +329,7 @@ internal class MongoCheckpointTable(
         return keys.find(Filters.and(filters)).sort(Sorts.ascending(ID)).limit(limit).map {
             RecordedKey(
                 it.getObjectId(ID).toHexString(),
-                WowJson.mapper.readValue(it.getString(IMPORTED_KEY), ImportedKey::class.java),
+                ImportedKey.read(it.getString(IMPORTED_KEY), "A key of $KEYS"),
             )
         }.toList()
     }
@@ -351,6 +366,9 @@ internal class MongoCheckpointTable(
     companion object {
         const val CHECKPOINTS = "wow_migrate_checkpoint"
         const val KEYS = "wow_migrate_imported_key"
+
+        /** The format of both collections, as `wow_format` records it. */
+        const val FORMAT: Int = 1
         private const val KEYS_INDEX = "wow_migrate_imported_key_by_name"
         private const val NAMESPACE_EXISTS = 48
         private const val ID = "_id"
