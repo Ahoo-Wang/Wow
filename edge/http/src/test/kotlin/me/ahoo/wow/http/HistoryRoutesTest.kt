@@ -118,6 +118,8 @@ class HistoryRoutesTest {
         body["ref"]["id"].asString().assert().isEqualTo("c-1")
         val commits = body["commits"]
         commits.size().assert().isEqualTo(3)
+        body.has("next").assert().isTrue()
+        body["next"].isNull.assert().isTrue()
         val second = commits[1]
         second["version"].asInt().assert().isEqualTo(2)
         second["commitTime"].asLong().assert().isEqualTo(2000L)
@@ -134,20 +136,71 @@ class HistoryRoutesTest {
     @Test
     fun `a trace takes a range and a limit`() {
         history()
-        fun versions(query: String) =
-            node.get("/shop/cart/c-1/state/trace?$query").body!!["commits"].values().map { it["version"].asInt() }
-        versions("from=2").assert().isEqualTo(listOf(2, 3))
-        versions("to=2").assert().isEqualTo(listOf(1, 2))
-        versions("from=2&to=2").assert().isEqualTo(listOf(2))
-        versions("limit=2").assert().isEqualTo(listOf(1, 2))
-        versions("from=3&limit=${StateHandler.MAX_TRACE_LIMIT}").assert().isEqualTo(listOf(3))
+        fun page(query: String): Pair<List<Int>, Int?> {
+            val body = node.get("/shop/cart/c-1/state/trace?$query").body!!
+            body.has("next").assert().describedAs(query).isTrue()
+            val versions = body["commits"].values().map { it["version"].asInt() }
+            val next = body["next"].takeUnless { it.isNull }?.asInt()
+            return versions to next
+        }
+        page("from=2").assert().isEqualTo(listOf(2, 3) to null)
+        page("to=2").assert().isEqualTo(listOf(1, 2) to null)
+        page("from=2&to=2").assert().isEqualTo(listOf(2) to null)
+        page("limit=2").assert().isEqualTo(listOf(1, 2) to 3)
+        page("from=1&to=2&limit=1").assert().isEqualTo(listOf(1) to 2)
+        page("from=2&to=2&limit=1").assert().isEqualTo(listOf(2) to null)
+        page("from=3&limit=${StateHandler.MAX_TRACE_LIMIT}").assert().isEqualTo(listOf(3) to null)
     }
 
     @Test
-    fun `a trace with no commit is 404, a parameter that is not one 400`() {
+    fun `a trace pages a history of exactly limit commits to an empty page with null next, while missing or hidden aggregates stay 404`() {
         history()
-        node.get("/shop/cart/c-1/state/trace?from=4").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        // A history of exactly `limit` commits answers `next: null` at its head, and asking past the head answers
+        // 200 with an empty page and `next: null` rather than 404.
+        val exact = node.get("/shop/cart/c-1/state/trace?from=1&limit=3")
+        exact.status.assert().isEqualTo(200)
+        exact.body!!["commits"].values().map { it["version"].asInt() }.assert().isEqualTo(listOf(1, 2, 3))
+        exact.body!!["next"].isNull.assert().isTrue()
+
+        val pastHead = node.get("/shop/cart/c-1/state/trace?from=4&limit=3")
+        pastHead.status.assert().isEqualTo(200)
+        pastHead.contentType.assert().isEqualTo("application/json")
+        pastHead.body!!["ref"]["id"].asString().assert().isEqualTo("c-1")
+        pastHead.body!!["commits"].isEmpty.assert().isTrue()
+        pastHead.body!!.has("next").assert().isTrue()
+        pastHead.body!!["next"].isNull.assert().isTrue()
+
+        // Multi-page walk over an exact multiple of `limit` (4 commits, limit 2).
+        add("""{"sku":"fig","quantity":4}""", 4000)
+        val walked = mutableListOf<Int>()
+        var from: Int? = 1
+        var pages = 0
+        while (from != null) {
+            val answer = node.get("/shop/cart/c-1/state/trace?from=$from&limit=2")
+            answer.status.assert().isEqualTo(200)
+            walked += answer.body!!["commits"].values().map { it["version"].asInt() }
+            from = answer.body!!["next"].takeUnless { it.isNull }?.asInt()
+            pages++
+        }
+        walked.assert().isEqualTo(listOf(1, 2, 3, 4))
+        pages.assert().isEqualTo(2)
+        val afterWalk = node.get("/shop/cart/c-1/state/trace?from=5&limit=2")
+        afterWalk.status.assert().isEqualTo(200)
+        afterWalk.body!!["commits"].isEmpty.assert().isTrue()
+        afterWalk.body!!["next"].isNull.assert().isTrue()
+
+        // Missing and hidden aggregates remain 404 even when `from` would be past the head.
+        node.get("/shop/cart/c-2/state/trace?from=1").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        node.get("/shop/cart/c-2/state/trace?from=5").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        node.get("/shop/cart/c-1/state/trace?from=1", user = "bob").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        node.get("/shop/cart/c-1/state/trace?from=5", user = "bob").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+    }
+
+    @Test
+    fun `a trace of a missing aggregate is 404, a parameter that is not one 400`() {
+        history()
         node.get("/shop/cart/c-2/state/trace").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        node.get("/shop/cart/c-2/state/trace?from=4").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
         listOf(
             "from=0",
             "from=one",

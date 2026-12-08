@@ -203,8 +203,17 @@ internal object WowSchemas {
             "Who sent a command.",
         ),
         STATE_TRACE to objectSchema(
-            mapOf("ref" to schemaRef(AGGREGATE_REF), "commits" to array(schemaRef(COMMIT_VIEW))),
-            listOf("ref", "commits"),
+            linkedMapOf(
+                "ref" to schemaRef(AGGREGATE_REF),
+                "commits" to array(schemaRef(COMMIT_VIEW)),
+                "next" to obj(
+                    "type" to listOf("integer", "null"),
+                    "format" to "int32",
+                    "minimum" to 1,
+                    "description" to "The next page's `from` version, or null at the end of the trace.",
+                ),
+            ),
+            listOf("ref", "commits", "next"),
         ),
         COMMIT_VIEW to commitView(),
         COMMITTED_EVENT to objectSchema(

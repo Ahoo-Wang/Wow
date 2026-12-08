@@ -226,7 +226,7 @@ class OutsideTheBodyRoutesTest {
         getState("/shop/cart/c-1/state?verison=1").violation("verison", QueryErrorCodes.INVALID_REQUEST)
         getState("/shop/cart/c-1/state/trace?form=1").violation("form", QueryErrorCodes.INVALID_REQUEST)
         getState("/shop/cart/c-1/state/trace?limit=010").violation("limit", QueryErrorCodes.INVALID_VALUE)
-        getState("/shop/cart/c-1/state/trace?from=1&to=1&limit=1").status.assert().isEqualTo(404)
+        getState("/shop/cart/c-1/state/trace?from=1&to=1&limit=1").status.assert().isEqualTo(200)
         // Kept: a cache condition that does not parse fails open.
         getState("/shop/cart/c-1/state", "If-None-Match" to "garbage").status.assert().isEqualTo(200)
     }

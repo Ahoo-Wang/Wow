@@ -72,6 +72,14 @@ class WowSchemasTest {
         OpenApiChecks.validate(document, WowSchemas.PROBLEM, PROBLEM).assert().isEmpty()
         OpenApiChecks.validate(document, WowSchemas.SNAPSHOT, STATE).assert().isEmpty()
         OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, TRACE).assert().isEmpty()
+        OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, TRACE.replace("\"next\":null", "\"next\":2"))
+            .assert().isEmpty()
+        OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, """{"ref":$REF,"commits":[],"next":null}""")
+            .assert().isEmpty()
+        OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, """{"ref":$REF,"commits":[]}""")
+            .assert().isNotEmpty()
+        OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, """{"ref":$REF,"commits":[],"next":0}""")
+            .assert().isNotEmpty()
         OpenApiChecks.validate(document, WowSchemas.EVENT_STREAM, STREAM).assert().isEmpty()
         OpenApiChecks.validate(document, WowSchemas.EVENT_STREAM, STREAM.replace(STREAM_ACCESS, "null")).assert()
             .isEmpty()
@@ -181,7 +189,7 @@ class WowSchemasTest {
         private const val TRACE = """{"ref":$REF,"commits":[{"version":1,"commitTime":2,"commandId":"c",
             "requestId":"r","commandType":"t","events":[{"name":"e","revision":1,"body":{}}],
             "scope":{"ownerId":null,"spaceId":null},"deleted":false,"access":{},"state":{},
-            "operator":{"id":"o","tenantId":"t","actedElsewhere":false}}]}"""
+            "operator":{"id":"o","tenantId":"t","actedElsewhere":false}}],"next":null}"""
         private const val STREAM_ACCESS = """{"owner":"o","space":null,"region":"east"}"""
         private const val STREAM = """{"aggregateId":"i","tenantId":"t","version":1,"commitTime":2,"commandId":"c",
             "requestId":"r","commandType":"t","ownerId":"o","spaceId":null,"operator":null,
