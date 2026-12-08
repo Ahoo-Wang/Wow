@@ -30,12 +30,21 @@ class ContractClassesTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "order",
-                            state = StateManifest(Manifest.schemaRef("sample.OrderState")),
-                            commands = listOf(CommandManifest("Open", schema = Manifest.schemaRef("sample.Open"))),
-                            events = listOf(EventManifest("Opened", schema = Manifest.schemaRef("sample.Opened"))),
+                            state = StateManifest(Manifest.schemaRef("sample.order")),
+                            commands = listOf(
+                                CommandManifest("Open", schema = Manifest.schemaRef("sample.order.Open"))
+                            ),
+                            events = listOf(
+                                EventManifest("Opened", schema = Manifest.schemaRef("sample.order.Opened"))
+                            ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "sample.order" to mapOf("type" to "object", CLASS_KEYWORD to "sample.OrderState"),
+                "sample.order.Open" to mapOf("type" to "object", CLASS_KEYWORD to "sample.Open"),
+                "sample.order.Opened" to mapOf("type" to "object", CLASS_KEYWORD to "sample.Opened"),
             ),
         ),
     )

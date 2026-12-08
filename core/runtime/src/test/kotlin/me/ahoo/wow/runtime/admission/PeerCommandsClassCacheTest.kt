@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -33,15 +34,15 @@ class PeerCommandsClassCacheTest {
 
     private val aggregate = AggregateManifest(
         name = "item",
-        state = StateManifest(Manifest.schemaRef("sample.ItemState")),
+        state = StateManifest(Manifest.schemaRef("stock.item")),
         commands = listOf(
             CommandManifest(
                 "Reserve",
-                schema = Manifest.schemaRef(Reserve::class.java.name),
+                schema = Manifest.schemaRef("stock.item.Reserve"),
                 creation = Creation.ALLOWED,
             ),
-            CommandManifest("Missing", schema = Manifest.schemaRef(MISSING_CLASS), creation = Creation.NONE),
-            CommandManifest("Broken", schema = Manifest.schemaRef(BROKEN_CLASS), creation = Creation.NONE),
+            CommandManifest("Missing", schema = Manifest.schemaRef("stock.item.Missing"), creation = Creation.NONE),
+            CommandManifest("Broken", schema = Manifest.schemaRef("stock.item.Broken"), creation = Creation.NONE),
         ),
     )
 
@@ -50,7 +51,15 @@ class PeerCommandsClassCacheTest {
         peers = listOf(
             ManifestFragment(
                 source = "stock-api",
-                manifest = Manifest(contexts = listOf(ContextManifest("stock", aggregates = listOf(aggregate)))),
+                manifest = Manifest(
+                    contexts = listOf(ContextManifest("stock", aggregates = listOf(aggregate))),
+                    defs = mapOf(
+                        "stock.item" to mapOf("type" to "object", CLASS_KEYWORD to "sample.ItemState"),
+                        "stock.item.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to Reserve::class.java.name),
+                        "stock.item.Missing" to mapOf("type" to "object", CLASS_KEYWORD to MISSING_CLASS),
+                        "stock.item.Broken" to mapOf("type" to "object", CLASS_KEYWORD to BROKEN_CLASS),
+                    ),
+                ),
             ),
         ),
     )

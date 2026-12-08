@@ -32,6 +32,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
@@ -91,12 +92,12 @@ class ComputedAggregateIdTest {
                             commands = aggregate.commands + listOf(
                                 CommandManifest(
                                     "Replenish",
-                                    schema = Manifest.schemaRef(Replenish::class.java.name),
+                                    schema = Manifest.schemaRef("$STOCK.item.Replenish"),
                                     idProperty = "item",
                                 ),
                                 CommandManifest(
                                     "Receive",
-                                    schema = Manifest.schemaRef(Receive::class.java.name),
+                                    schema = Manifest.schemaRef("$STOCK.item.Receive"),
                                     creation = Creation.ALLOWED,
                                     idProperty = "item",
                                 ),
@@ -105,6 +106,10 @@ class ComputedAggregateIdTest {
                     },
                 )
             },
+            defs = manifest.defs + mapOf(
+                "$STOCK.item.Replenish" to mapOf("type" to "object", CLASS_KEYWORD to Replenish::class.java.name),
+                "$STOCK.item.Receive" to mapOf("type" to "object", CLASS_KEYWORD to Receive::class.java.name),
+            ),
         )
     }
 

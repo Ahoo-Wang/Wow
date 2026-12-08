@@ -290,17 +290,28 @@ class ClientSettingsTest {
             aggregates = listOf(
                 AggregateManifest(
                     "box",
-                    state = StateManifest(Manifest.schemaRef("mail.BoxState")),
-                    commands = listOf(CommandManifest("DeliverItems", schema = Manifest.schemaRef(DELIVER))),
+                    state = StateManifest(Manifest.schemaRef("mail.box")),
+                    commands = listOf(
+                        CommandManifest("DeliverItems", schema = Manifest.schemaRef("mail.box.DeliverItems"))
+                    ),
                 ),
             ),
         )
         // The same naming rule as a node's (decision D293): :manifest's CommandIndex over the peers' contracts.
-        val names = CommandIndex(listOf(Manifest(contexts = listOf(mail))))
+        val names = CommandIndex(
+            listOf(
+                Manifest(
+                    contexts = listOf(mail),
+                    defs = mapOf(
+                        "mail.box.DeliverItems" to mapOf("type" to "object", "x-wow-class" to DELIVER),
+                    ),
+                ),
+            ),
+        )
         val deliver = HttpCommandClientTest.DeliverItems::class.java
         names.commandTypeOf("mail.box", deliver).assert().isEqualTo("mail.box.DeliverItems")
         names.commandTypeOf("mail.other", deliver).assert().isNull()
-        names.aggregatesOf(Manifest.schemaRef(deliver.name)).assert().containsExactly("mail.box")
+        names.aggregatesOfClass(deliver.name).assert().containsExactly("mail.box")
     }
 
     private companion object {

@@ -41,8 +41,10 @@ class ListedSubtypesFieldsTest {
         fun constants(state: String): List<String> = constantsOf(loader.loadClass("sample.${state}Properties"))
 
         /** The paths of [state]'s schema. */
-        fun paths(state: String): List<String> =
-            StateFields.of(Manifest.schemaRef("sample.$state"), defs).map { it.path }
+        fun paths(state: String): List<String> {
+            val stateKey = defs.entries.first { (_, v) -> (v as? Map<*, *>)?.get(CLASS) == "sample.$state" }.key
+            return StateFields.of(Manifest.schemaRef(stateKey), defs).map { it.path }
+        }
 
         /**
          * How the schema describes the elements of [state]'s list [elements]: the keyword that holds the classes

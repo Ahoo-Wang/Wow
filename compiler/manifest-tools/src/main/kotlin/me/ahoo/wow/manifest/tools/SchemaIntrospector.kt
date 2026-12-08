@@ -34,6 +34,7 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.json.JsonMapper
@@ -148,22 +149,24 @@ internal class SchemaIntrospector(
         }
         // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
         requireHiddenUnanswered(marks, aggregates)
-        val defs = fragment.defs + described(generated, aggregates)
+        val rewritten = NeutralSchemaKeys.rewrite(fragment, generated, ::loadOrNull)
+        val normalized = rewritten.manifest
+        val defs = normalized.defs
         // A sensitive value is under names a query path can take, or every masked read of its payload would refuse it.
-        val unmaskable = UnmaskableSensitives.problems(fragment.contexts, defs)
+        val unmaskable = UnmaskableSensitives.problems(normalized.contexts, defs)
         check(unmaskable.isEmpty()) { UnmaskableSensitives.problem(unmaskable) }
         // Nor below a recursive reference, which no path reaches.
-        val recursive = UnmaskableSensitives.recursions(fragment.contexts, defs)
+        val recursive = UnmaskableSensitives.recursions(normalized.contexts, defs)
         check(recursive.isEmpty()) { UnmaskableSensitives.recursionProblem(recursive) }
         // A walk follows a $ref of #/$defs/<key> alone: any other reference, wherever it sits, is refused (#7691).
         requireFollowed(defs)
         // A write-only property is removed by its name: where that would not be decided, refused (#7711).
-        UnmaskableSensitives.requireRemovable(fragment.contexts, defs)
+        UnmaskableSensitives.requireRemovable(normalized.contexts, defs)
         // Nor in a shape no read masks as strings ([me.ahoo.wow.manifest.SensitiveSchemas], which the reader asks too).
-        val unmasked = UnmaskableSensitives.unmasked(fragment.contexts, defs)
+        val unmasked = UnmaskableSensitives.unmasked(normalized.contexts, defs)
         check(unmasked.isEmpty()) { UnmaskableSensitives.unmaskedProblem(unmasked) }
         // An alias names one field of each payload, or the reader refuses the payload's schema.
-        val aliases = QueryAliasPlaces.problems(fragment.contexts, defs)
+        val aliases = QueryAliasPlaces.problems(normalized.contexts, defs)
         check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
         // Closed-world refusal of unclassed shapes, #7959 round-trip checks, and schema-vs-WrittenModel parity (#7812).
         WrittenModelRefusals.requireSupported(
@@ -173,21 +176,45 @@ internal class SchemaIntrospector(
             declared = declaredOverrides.keys,
             models = models,
         )
-        val writtenRoots = (states + events + commands + responses).associateBy { it.name }
+        val writtenRoots = writtenRootsOf(normalized, defs)
         WrittenSchemaParity.require(writtenRoots, defs, declaredOverrides.keys, models)
-        return fragment.copyWith(
+        return normalized.copyWith(
             contexts =
-            fragment.contexts.map { context ->
+            normalized.contexts.map { context ->
                 context.copyWith(
                     aggregates =
                     context.aggregates.map { aggregate ->
-                        val stateType = load(Manifest.schemaKey(aggregate.state.schema))
+                        val stateType = stateClassOf(aggregate.state.schema, defs)
                         val fingerprint = fingerprint(stateType)
                         aggregate.copyWith(state = aggregate.state.copyWith(fingerprint = fingerprint))
                     },
                 )
             },
-        ).copyWith(defs = (defs + queryIndexes(fragment, queryKeywords, defs)).toSortedMap())
+        ).copyWith(defs = (defs + queryIndexes(normalized, queryKeywords, defs)).toSortedMap())
+    }
+
+    /** Neutral `$defs` key to JVM class for every state, event, command and route response in [manifest]. */
+    private fun writtenRootsOf(manifest: Manifest, defs: Map<String, Any?>): Map<String, Class<*>> = buildMap {
+        fun record(ref: String) {
+            if (!Manifest.isSchemaRef(ref)) return
+            val key = Manifest.schemaKey(ref)
+            val binary = schemaClassName(ref, defs) ?: return
+            loadOrNull(binary)?.let { putIfAbsent(key, it) }
+        }
+        manifest.contexts.forEach { context ->
+            context.aggregates.forEach { aggregate ->
+                record(aggregate.state.schema)
+                aggregate.events.forEach { record(it.schema) }
+                aggregate.commands.forEach { record(it.schema) }
+            }
+            context.commands.forEach { record(it.schema) }
+            context.routes.mapNotNull { it.response }.flatMap(Manifest::refsOf).forEach(::record)
+        }
+    }
+
+    private fun stateClassOf(schemaRef: String, defs: Map<String, Any?>): Class<*> {
+        val binary = schemaClassName(schemaRef, defs) ?: Manifest.schemaKey(schemaRef)
+        return load(binary)
     }
 
     /** The classes of the system commands [fragment] lists, by their full names, that its defs do not hold. */
@@ -195,22 +222,6 @@ internal class SchemaIntrospector(
         fragment.contexts.flatMap { context -> context.commands + context.aggregates.flatMap { it.commands } }
             .filter { it.system }.map { Manifest.schemaKey(it.schema) }.distinct().filter { it !in fragment.defs }
             .mapNotNull { name -> SYSTEM_BODIES[name]?.let { name to it } }.toMap()
-
-    /**
-     * The [generated] schemas, each command's and event's described as its entry of [aggregates] says: the compiler
-     * read that description from the class's KDoc too, which introspection cannot see.
-     */
-    private fun described(
-        generated: Map<String, Map<String, Any?>>,
-        aggregates: List<AggregateManifest>,
-    ): Map<String, Any?> {
-        val descriptions = aggregates.flatMap { aggregate ->
-            aggregate.commands.map { it.schema to it.description } + aggregate.events.map { it.schema to it.description }
-        }.mapNotNull { (ref, description) -> description?.let { Manifest.schemaKey(ref) to it } }.toMap()
-        return generated.mapValues { (key, schema) ->
-            descriptions[key]?.let { SchemaWords.entryDescription(schema, it) } ?: schema
-        }
-    }
 
     /**
      * The state schemas of [fragment] that declare query indexes, with their `x-wow-index` ([QueryIndexes]); fails
@@ -226,17 +237,18 @@ internal class SchemaIntrospector(
             val names = mutableMapOf<String, String>()
             context.aggregates.mapNotNull { aggregate ->
                 val key = Manifest.schemaKey(aggregate.state.schema)
-                val state = load(key)
+                val state = stateClassOf(aggregate.state.schema, defs)
                 val indexes = QueryIndexes.of(
                     aggregate.name,
                     state,
                     queryKeywords.propertyIndexes(state),
                     defs,
                     aggregate.access.map { it.name },
+                    stateKey = key,
                 )
                 if (indexes.isEmpty()) return@mapNotNull null
                 val owner = "${context.name}.${aggregate.name}"
-                indexed.put(key, owner)?.let { other ->
+                indexed.put(state.name, owner)?.let { other ->
                     error(
                         "The state ${state.name} declares query indexes, so it is the state of one aggregate " +
                             "only, but $other and $owner share it."

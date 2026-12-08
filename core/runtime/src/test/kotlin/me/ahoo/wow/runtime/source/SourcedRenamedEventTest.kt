@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.FunctionManifest
@@ -185,19 +186,23 @@ class SourcedRenamedEventTest {
                         aggregates = listOf(
                             AggregateManifest(
                                 "order",
-                                state = StateManifest(Manifest.schemaRef("sales.Order")),
+                                state = StateManifest(Manifest.schemaRef("sales.order")),
                                 events = listOf(
                                     EventManifest(
                                         name = "Shipped",
                                         aliases = listOf("Dispatched"),
                                         revision = 2,
-                                        schema = Manifest.schemaRef(Shipped::class.java.name),
+                                        schema = Manifest.schemaRef("sales.order.Shipped"),
                                     ),
                                 ),
                             ),
                         ),
                         published = listOf(PublishedManifest("order", ORDER_TOPIC, includeState = false)),
                     ),
+                ),
+                defs = mapOf(
+                    "sales.order" to mapOf("type" to "object", CLASS_KEYWORD to "sales.Order"),
+                    "sales.order.Shipped" to mapOf("type" to "object", CLASS_KEYWORD to Shipped::class.java.name),
                 ),
             ),
         )

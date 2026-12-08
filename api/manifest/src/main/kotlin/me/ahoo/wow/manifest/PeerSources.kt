@@ -36,15 +36,21 @@ object PeerSources {
         if (manifest.contexts.none { context -> context.subscriptions.any { it.source.eventSchemas.isNotEmpty() } }) {
             return manifest
         }
-        val owners = contracts.flatMap { it.contexts }.flatMap { context ->
-            context.aggregates.flatMap { aggregate ->
-                aggregate.events.map { it.schema to "${context.name}.${aggregate.name}" }
+        val owners = contracts.flatMap { contract ->
+            contract.contexts.flatMap { context ->
+                context.aggregates.flatMap { aggregate ->
+                    aggregate.events.mapNotNull { event ->
+                        schemaClassName(event.schema, contract.defs)?.let { binary ->
+                            binary to "${context.name}.${aggregate.name}"
+                        }
+                    }
+                }
             }
         }.groupBy({ it.first }, { it.second }).mapValues { (_, aggregates) -> aggregates.distinct() }
         val problems = mutableListOf<String>()
         val contexts = manifest.contexts.map { context ->
             val subscriptions = context.subscriptions.map { subscription ->
-                resolved(context.name, subscription, owners, problems, locate)
+                resolved(context.name, subscription, manifest.defs, owners, problems, locate)
             }
             context.copyWith(subscriptions = subscriptions)
         }
@@ -69,6 +75,7 @@ object PeerSources {
     private fun resolved(
         context: String,
         subscription: SubscriptionManifest,
+        defs: Map<String, Any?>,
         owners: Map<String, List<String>>,
         problems: MutableList<String>,
         locate: (String) -> String?,
@@ -77,14 +84,21 @@ object PeerSources {
         if (source.eventSchemas.isEmpty()) return subscription
         val where = "subscription $context/${subscription.name}"
         val aggregates = source.eventSchemas.map { schema ->
-            val candidates = owners[schema].orEmpty()
+            val binary = schemaClassName(schema, defs)
+            if (binary == null) {
+                problems += "$where takes ${Manifest.schemaKey(schema)}, whose schema carries no $CLASS_KEYWORD"
+                return@map null
+            }
+            val candidates = owners[binary].orEmpty()
             when (candidates.size) {
-                0 -> problems += "$where takes ${Manifest.schemaKey(schema)}, which no peer contract on the class " +
-                    "path lists as an event: " + unlisted(Manifest.schemaKey(schema), locate)
+                0 ->
+                    problems += "$where takes $binary, which no peer contract on the class " +
+                        "path lists as an event: " + unlisted(binary, locate)
 
                 1 -> Unit
-                else -> problems += "$where takes ${Manifest.schemaKey(schema)}, an event of " +
-                    "${candidates.sorted().joinToString()}: name one with @OnEvent(aggregates = [...QUALIFIED_NAME])"
+                else ->
+                    problems += "$where takes $binary, an event of " +
+                        "${candidates.sorted().joinToString()}: name one with @OnEvent(aggregates = [...QUALIFIED_NAME])"
             }
             candidates.singleOrNull()
         }

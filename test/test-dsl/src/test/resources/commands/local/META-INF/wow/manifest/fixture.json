@@ -5,10 +5,20 @@
       "aggregates": [
         {
           "name": "order",
-          "state": { "schema": "#/$defs/sample.OrderState" },
-          "commands": [{ "name": "Place", "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Place" }]
+          "state": { "schema": "#/$defs/shop.order" },
+          "commands": [{ "name": "Place", "schema": "#/$defs/shop.order.Place" }]
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "shop.order": {
+      "type": "object",
+      "x-wow-class": "sample.OrderState"
+    },
+    "shop.order.Place": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Place"
+    }
+  }
 }

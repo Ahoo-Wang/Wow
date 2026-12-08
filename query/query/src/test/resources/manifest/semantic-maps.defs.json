@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$SemanticMapsState" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "deadlines" : {

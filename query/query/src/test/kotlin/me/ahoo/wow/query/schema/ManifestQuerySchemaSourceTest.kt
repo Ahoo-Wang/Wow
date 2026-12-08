@@ -145,12 +145,12 @@ class ManifestQuerySchemaSourceTest {
                 "ItemListAndMapState" to listOf("state.items", "state.itemsById.k1"),
                 "TwoItemListsState" to listOf("state.first", "state.second"),
             )
-            ITEM_STATE_DEFS.keys.map { it.substringAfterLast('$') }.assert()
+            ITEM_STATE_DEFS.keys.map { it.substringAfterLast('.') }.assert()
                 .containsExactlyInAnyOrderElementsOf(items.keys)
             ITEM_STATE_DEFS.forEach { (state, defs) ->
                 val schema = schemaOf(ManifestQuerySchemaSource(manifest(defs, state)))
                 val descriptor = schema.describe(QueryBudget.HTTP_DEFAULT, defaultListSize = null)
-                items.getValue(state.substringAfterLast('$')).forEach { item ->
+                items.getValue(state.substringAfterLast('.')).forEach { item ->
                     schema.value("$item.endDate").run {
                         kind.assert().isEqualTo(QueryValueKind.SCALAR)
                         valueTypes.assert().containsExactly(QueryValueType.INTEGER)

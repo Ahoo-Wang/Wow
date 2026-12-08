@@ -99,8 +99,10 @@ class Derived : Based("x")
  */
 class CreatorRequirednessTest {
     private fun schemaOf(type: Class<*>): Map<*, *> =
-        SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)).defs
-            .getValue(type.name) as Map<*, *>
+        SchemaIntrospectorFixtures.defOf(
+            SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)),
+            type,
+        )
 
     private fun Map<*, *>.required(): List<String> = (this["required"] as? List<*>).orEmpty().map { "$it" }.sorted()
 

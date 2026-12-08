@@ -14,7 +14,7 @@
           "name": "payment",
           "description": "The payment of an order through the payment gateway",
           "state": {
-            "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState",
+            "schema": "#/$defs/eshop-payment.payment",
             "fingerprint": "023c24b7e46d7376"
           },
           "snapshot": {
@@ -24,7 +24,7 @@
             {
               "name": "ChargebackNotified",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified",
+              "schema": "#/$defs/eshop-payment.payment.ChargebackNotified",
               "creation": "none",
               "routes": [
                 {
@@ -43,7 +43,7 @@
             {
               "name": "ConfirmPayment",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment",
+              "schema": "#/$defs/eshop-payment.payment.ConfirmPayment",
               "creation": "none",
               "produces": ["PaymentSucceeded"],
               "routes": [
@@ -58,7 +58,7 @@
             {
               "name": "FailPayment",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.FailPayment",
+              "schema": "#/$defs/eshop-payment.payment.FailPayment",
               "creation": "none",
               "produces": ["PaymentFailed"],
               "routes": [
@@ -73,7 +73,7 @@
             {
               "name": "RefundPayment",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment",
+              "schema": "#/$defs/eshop-payment.payment.RefundPayment",
               "creation": "none",
               "produces": ["PaymentRefunded"],
               "routes": [
@@ -87,7 +87,7 @@
             {
               "name": "RequestPayment",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment",
+              "schema": "#/$defs/eshop-payment.payment.RequestPayment",
               "creation": "required",
               "produces": ["PaymentRequested"],
               "routes": [
@@ -173,28 +173,28 @@
               "name": "PaymentFailed",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed",
+              "schema": "#/$defs/eshop-payment.payment.PaymentFailed",
               "description": "The gateway declined a payment"
             },
             {
               "name": "PaymentRefunded",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded",
+              "schema": "#/$defs/eshop-payment.payment.PaymentRefunded",
               "description": "A payment was refunded"
             },
             {
               "name": "PaymentRequested",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested",
+              "schema": "#/$defs/eshop-payment.payment.PaymentRequested",
               "description": "A payment was requested"
             },
             {
               "name": "PaymentSucceeded",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded",
+              "schema": "#/$defs/eshop-payment.payment.PaymentSucceeded",
               "description": "The gateway approved a payment"
             }
           ],
@@ -624,121 +624,7 @@
     }
   ],
   "$defs": {
-    "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment": {
-      "type": "object",
-      "properties": {
-        "transactionId": {
-          "type": "string"
-        }
-      },
-      "required": ["transactionId"],
-      "title": "Confirm a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["reason"],
-      "title": "Fail a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["reason"],
-      "title": "The gateway declined a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["reason"],
-      "title": "A payment was refunded",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested": {
-      "type": "object",
-      "properties": {
-        "amount": {
-          "type": "number",
-          "format": "decimal"
-        },
-        "orderId": {
-          "type": "string"
-        }
-      },
-      "required": ["amount", "orderId"],
-      "title": "A payment was requested",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded": {
-      "type": "object",
-      "properties": {
-        "transactionId": {
-          "type": "string"
-        }
-      },
-      "required": ["transactionId"],
-      "title": "The gateway approved a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment": {
-      "type": "object",
-      "properties": {
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["reason"],
-      "title": "Refund a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment"
-    },
-    "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment": {
-      "type": "object",
-      "properties": {
-        "amount": {
-          "type": "number",
-          "format": "decimal",
-          "exclusiveMinimum": 0
-        },
-        "orderId": {
-          "type": "string"
-        }
-      },
-      "required": ["amount", "orderId"],
-      "title": "Request a payment",
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment"
-    },
-    "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified": {
-      "type": "object",
-      "properties": {
-        "disputeId": {
-          "type": "string"
-        },
-        "merchantReference": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": ["disputeId", "merchantReference", "reason"],
-      "x-wow-class": "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified",
-      "description": "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
-    },
-    "me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState": {
+    "eshop-payment.payment": {
       "type": "object",
       "properties": {
         "amount": {
@@ -762,6 +648,120 @@
       },
       "required": ["amount", "orderId", "status"],
       "x-wow-class": "me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+    },
+    "eshop-payment.payment.ChargebackNotified": {
+      "type": "object",
+      "properties": {
+        "disputeId": {
+          "type": "string"
+        },
+        "merchantReference": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["disputeId", "merchantReference", "reason"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified",
+      "description": "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
+    },
+    "eshop-payment.payment.ConfirmPayment": {
+      "type": "object",
+      "properties": {
+        "transactionId": {
+          "type": "string"
+        }
+      },
+      "required": ["transactionId"],
+      "title": "Confirm a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment"
+    },
+    "eshop-payment.payment.FailPayment": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["reason"],
+      "title": "Fail a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.FailPayment"
+    },
+    "eshop-payment.payment.PaymentFailed": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["reason"],
+      "title": "The gateway declined a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed"
+    },
+    "eshop-payment.payment.PaymentRefunded": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["reason"],
+      "title": "A payment was refunded",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded"
+    },
+    "eshop-payment.payment.PaymentRequested": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "format": "decimal"
+        },
+        "orderId": {
+          "type": "string"
+        }
+      },
+      "required": ["amount", "orderId"],
+      "title": "A payment was requested",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested"
+    },
+    "eshop-payment.payment.PaymentSucceeded": {
+      "type": "object",
+      "properties": {
+        "transactionId": {
+          "type": "string"
+        }
+      },
+      "required": ["transactionId"],
+      "title": "The gateway approved a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded"
+    },
+    "eshop-payment.payment.RefundPayment": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": ["reason"],
+      "title": "Refund a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment"
+    },
+    "eshop-payment.payment.RequestPayment": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "type": "number",
+          "format": "decimal",
+          "exclusiveMinimum": 0
+        },
+        "orderId": {
+          "type": "string"
+        }
+      },
+      "required": ["amount", "orderId"],
+      "title": "Request a payment",
+      "x-wow-class": "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment"
     },
     "wow.lifecycle.DeleteAggregate": {
       "type": "object",

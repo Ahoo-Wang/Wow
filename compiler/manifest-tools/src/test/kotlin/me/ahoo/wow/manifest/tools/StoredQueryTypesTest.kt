@@ -114,7 +114,7 @@ class StoredQueryTypesTest {
         val completed = introspector.complete(
             fragment(PlainState::class.java, commands = listOf(PlainCommand::class.java)),
         )
-        completed.defs.keys.assert().contains(PlainCommand::class.java.name)
+        completed.defs.keys.assert().contains("shop.sharing.PlainCommand")
     }
 
     private fun fragment(

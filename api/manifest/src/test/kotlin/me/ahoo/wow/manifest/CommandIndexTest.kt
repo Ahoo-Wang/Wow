@@ -19,10 +19,12 @@ import org.junit.jupiter.api.Test
 class CommandIndexTest {
     class Refresh
 
-    private val schema = Manifest.schemaRef(Refresh::class.java.name)
+    private val schema = Manifest.schemaRef("peer.alpha.Refresh")
+    private val defs =
+        mapOf("peer.alpha.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name))
 
     private fun aggregate(name: String, commands: List<CommandManifest>) =
-        AggregateManifest(name, state = StateManifest(Manifest.schemaRef("audit.$name.State")), commands = commands)
+        AggregateManifest(name, state = StateManifest(Manifest.schemaRef("audit.$name")), commands = commands)
 
     /** peer.alpha and peer.beta both decide [Refresh]; peer.gamma decides none. */
     private val index = CommandIndex(
@@ -32,11 +34,21 @@ class CommandIndexTest {
                     ContextManifest(
                         "peer",
                         aggregates = listOf(
-                            aggregate("alpha", listOf(CommandManifest("Refresh", schema = schema))),
-                            aggregate("beta", listOf(CommandManifest("Refresh", schema = schema))),
+                            aggregate(
+                                "alpha",
+                                listOf(CommandManifest("Refresh", schema = Manifest.schemaRef("peer.alpha.Refresh")))
+                            ),
+                            aggregate(
+                                "beta",
+                                listOf(CommandManifest("Refresh", schema = Manifest.schemaRef("peer.beta.Refresh")))
+                            ),
                             aggregate("gamma", emptyList()),
                         ),
                     ),
+                ),
+                defs = mapOf(
+                    "peer.alpha.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
+                    "peer.beta.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
                 ),
             ),
         ),
@@ -46,7 +58,9 @@ class CommandIndexTest {
     fun `a command class several aggregates decide is named on each of them`() {
         index.commandTypeOf("peer.alpha", Refresh::class.java).assert().isEqualTo("peer.alpha.Refresh")
         index.commandTypeOf("peer.beta", Refresh::class.java).assert().isEqualTo("peer.beta.Refresh")
-        index.aggregatesOf(schema).assert().containsExactly("peer.alpha", "peer.beta")
+        index.aggregatesOf(Manifest.schemaRef("peer.alpha.Refresh")).assert().containsExactly("peer.alpha", "peer.beta")
+        index.aggregatesOfClass(Refresh::class.java.name).assert().containsExactly("peer.alpha", "peer.beta")
+        index.classNameOf("peer.alpha.Refresh").assert().isEqualTo(Refresh::class.java.name)
     }
 
     @Test
@@ -55,14 +69,29 @@ class CommandIndexTest {
             contexts = listOf(
                 ContextManifest(
                     context,
-                    aggregates = aggregates.map { aggregate(it, listOf(CommandManifest("Refresh", schema = schema))) },
+                    aggregates = aggregates.map {
+                        aggregate(
+                            it,
+                            listOf(CommandManifest("Refresh", schema = Manifest.schemaRef("$context.$it.Refresh")))
+                        )
+                    },
                 ),
             ),
+            defs = aggregates.associate {
+                "$context.$it.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name)
+            },
         )
         val ordered = CommandIndex(listOf(manifest("peer", "zeta", "beta"), manifest("other", "alpha")))
-        ordered.aggregatesOf(schema).assert().containsExactly("peer.zeta", "peer.beta", "other.alpha")
-        ordered.commandTypeOf(schema).assert().isEqualTo("peer.zeta.Refresh")
+        ordered.aggregatesOf(Manifest.schemaRef("peer.zeta.Refresh")).assert()
+            .containsExactly("peer.zeta", "peer.beta", "other.alpha")
+        ordered.aggregatesOfClass(
+            Refresh::class.java.name
+        ).assert().containsExactly("peer.zeta", "peer.beta", "other.alpha")
+        ordered.commandTypeOfClass(Refresh::class.java.name).assert().isEqualTo("peer.zeta.Refresh")
         ordered.commandTypeOf("other.alpha", Refresh::class.java).assert().isEqualTo("other.alpha.Refresh")
+        // A public Manifest without x-wow-class resolves aggregatesOf(schema) by the schema key itself.
+        val stripped = CommandIndex(listOf(manifest("peer", "zeta", "beta").withoutClassNames()))
+        stripped.aggregatesOf(Manifest.schemaRef("peer.zeta.Refresh")).assert().containsExactly("peer.zeta")
     }
 
     @Test
@@ -70,7 +99,7 @@ class CommandIndexTest {
         fun manifest(schema: String, path: String): Manifest {
             val refresh = CommandManifest("Refresh", schema = schema, routes = listOf(RouteManifest("POST", path)))
             val peer = ContextManifest("peer", aggregates = listOf(aggregate("alpha", listOf(refresh))))
-            return Manifest(contexts = listOf(peer))
+            return Manifest(contexts = listOf(peer), defs = defs)
         }
         val other = Manifest.schemaRef("other.Refresh")
         val both = CommandIndex(listOf(manifest(schema, "/first"), manifest(other, "/second")))

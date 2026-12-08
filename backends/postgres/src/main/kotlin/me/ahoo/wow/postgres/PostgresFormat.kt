@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Ddl
 import java.sql.Connection
 
@@ -23,7 +24,8 @@ import java.sql.Connection
  * without a record (Wow did not record its layout), so this version of Wow never reads or writes a layout it does not
  * know. Nothing is converted from one version to another.
  */
-internal object PostgresFormat {
+@InternalWowApi
+object PostgresFormat {
     /** The table of format versions, shared by every structure in the database. */
     const val TABLE = "wow_format"
 

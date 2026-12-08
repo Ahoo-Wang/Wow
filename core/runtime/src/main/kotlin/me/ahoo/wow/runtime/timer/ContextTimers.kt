@@ -22,7 +22,6 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandTypes
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -57,7 +56,7 @@ internal class ContextCommandTypes(models: Collection<AggregateModel<*>>, privat
      */
     override fun aggregatesOf(command: Class<*>): List<AggregateType> {
         val local = models.values.filter { model -> model.commandTypes.any { it.type == command } }.map { it.type }
-        return (local + contracts.aggregatesOf(Manifest.schemaRef(command.name))).distinct()
+        return (local + contracts.aggregatesOfClass(command.name)).distinct()
     }
 
     /**

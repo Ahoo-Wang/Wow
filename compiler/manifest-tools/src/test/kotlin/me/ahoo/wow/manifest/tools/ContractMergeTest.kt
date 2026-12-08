@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ContractException
@@ -64,7 +65,7 @@ class ContractMergeTest {
                     ),
                 ),
             ),
-            defs = mapOf("billing.Charged" to mapOf("type" to "object")),
+            defs = mapOf("billing.Charged" to mapOf("type" to "object", CLASS_KEYWORD to "billing.Charged")),
         )
         ManifestJson.write(manifest, File(classes, "${Manifest.FRAGMENT_DIRECTORY}/payment.json"))
     }
@@ -94,14 +95,19 @@ class ContractMergeTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "invoice",
-                            state = StateManifest(Manifest.schemaRef("billing.InvoiceState")),
+                            state = StateManifest(Manifest.schemaRef("billing.invoice")),
                             commands = listOf(
-                                CommandManifest("Issue", schema = Manifest.schemaRef("billing.Issue")),
-                                CommandManifest("Void", schema = Manifest.schemaRef("billing.Void")),
+                                CommandManifest("Issue", schema = Manifest.schemaRef("billing.invoice.Issue")),
+                                CommandManifest("Void", schema = Manifest.schemaRef("billing.invoice.Void")),
                             ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "billing.invoice" to mapOf("type" to "object", CLASS_KEYWORD to "billing.InvoiceState"),
+                "billing.invoice.Issue" to mapOf("type" to "object", CLASS_KEYWORD to "billing.Issue"),
+                "billing.invoice.Void" to mapOf("type" to "object", CLASS_KEYWORD to "billing.Void"),
             ),
         )
         // The contract of version 1, beside the types of version 2, which no longer hold `Void`.
@@ -139,11 +145,17 @@ class ContractMergeTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "invoice",
-                            state = StateManifest(Manifest.schemaRef("billing.InvoiceState")),
-                            events = listOf(EventManifest("Charged", schema = Manifest.schemaRef("billing.Charged"))),
+                            state = StateManifest(Manifest.schemaRef("billing.invoice")),
+                            events = listOf(
+                                EventManifest("Charged", schema = Manifest.schemaRef("billing.invoice.Charged"))
+                            ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "billing.invoice" to mapOf("type" to "object", CLASS_KEYWORD to "billing.InvoiceState"),
+                "billing.invoice.Charged" to mapOf("type" to "object", CLASS_KEYWORD to "billing.Charged"),
             ),
         )
         val contract = entry("billing-contract", contract = billing)

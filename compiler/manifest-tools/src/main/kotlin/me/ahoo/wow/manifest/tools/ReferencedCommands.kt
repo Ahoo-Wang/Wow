@@ -31,7 +31,11 @@ import me.ahoo.wow.spi.SystemCommandGroups
  * is compared under the command's name. What a peer's contract changed otherwise is its own gate's to say. A name of
  * a context neither the current Manifest nor a peer contract holds is one the gate cannot tell of ([hint]).
  */
-internal class ReferencedCommands(baseline: Manifest, current: Manifest, peers: List<Manifest>) {
+internal class ReferencedCommands(
+    private val baseline: Manifest,
+    private val current: Manifest,
+    peers: List<Manifest>
+) {
     private val systemCommands = SystemCommandGroups.SENT_BY_A_SAGA.namesByClass
     private val recordedNames = CommandReferences(listOf(baseline), systemCommands)
     private val builtNames = CommandReferences(listOf(current), systemCommands)
@@ -54,7 +58,9 @@ internal class ReferencedCommands(baseline: Manifest, current: Manifest, peers: 
 
     /** The names of the [references] the baseline holds, each as the command is named now. */
     fun recorded(references: List<String>): List<String> = references.map { reference ->
-        val name = recordedNames.wireNameOf(reference) ?: peerNames.wireNameOf(reference) ?: reference
+        val name = recordedNames.wireNameOf(reference, baseline.defs)
+            ?: peerNames.wireNameOf(reference, baseline.defs)
+            ?: reference
         renamed[name] ?: name
     }
 
@@ -62,7 +68,9 @@ internal class ReferencedCommands(baseline: Manifest, current: Manifest, peers: 
      * The names of the [references] the current Manifest holds: its assembly named every one the peer contracts name,
      * so a class left there is one they do not.
      */
-    fun built(references: List<String>): List<String> = references.map { builtNames.wireNameOf(it) ?: it }
+    fun built(references: List<String>): List<String> = references.map {
+        builtNames.wireNameOf(it, current.defs) ?: it
+    }
 
     /**
      * What a [removed] name may be when a name was added beside it, which the gate cannot tell: a reference written by

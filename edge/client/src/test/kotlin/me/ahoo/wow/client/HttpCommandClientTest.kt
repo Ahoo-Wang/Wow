@@ -525,11 +525,11 @@ class HttpCommandClientTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "box",
-                            state = StateManifest(Manifest.schemaRef("mail.boxState")),
+                            state = StateManifest(Manifest.schemaRef("mail.box")),
                             commands = listOf(
                                 CommandManifest(
                                     "Seal",
-                                    schema = Manifest.schemaRef(Seal::class.java.name),
+                                    schema = Manifest.schemaRef("mail.box.Seal"),
                                     creation = Creation.ALLOWED,
                                     routes = listOf(RouteManifest("POST", "/mail/box/seal")),
                                 ),
@@ -538,6 +538,7 @@ class HttpCommandClientTest {
                     ),
                 ),
             ),
+            defs = mapOf("mail.box.Seal" to mapOf("type" to "object", "x-wow-class" to Seal::class.java.name)),
         )
         val bySealRoute = WowClient.openService(
             SERVICE,

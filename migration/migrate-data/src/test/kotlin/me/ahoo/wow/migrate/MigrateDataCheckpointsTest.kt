@@ -112,7 +112,12 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
         val aggregate = NineXAggregate("example-service", "order")
         val checkpoints = ImportCheckpoints().with(
             aggregate,
-            AggregateCheckpoint(startedAt = 1, after = NineXAggregateId("o-1", "(0)"), completed = true, tailedTo = 9),
+            AggregateCheckpoint(
+                startedAt = 1,
+                completed = true,
+                tailedTo = 9,
+                ranges = listOf(RangeCheckpoint(after = NineXAggregateId("o-1", "(0)"), completed = true)),
+            ),
         )
         repository.save(checkpoints)
         repository.load().assert().isEqualTo(checkpoints)

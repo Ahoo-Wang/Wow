@@ -3,13 +3,13 @@
 
 /**
  * Make a shared view personal
- * - key: `me.ahoo.wow.viewstore.api.view.ClaimView`
+ * - key: `view-store.view.ClaimView`
  */
 export type ClaimView = Record<string, never>;
 
 /**
  * Clear the wording of a dataset
- * - key: `me.ahoo.wow.viewstore.api.wording.ClearDatasetWording`
+ * - key: `view-store.dataset_wording.ClearDatasetWording`
  */
 export interface ClearDatasetWording {
   dataset: string;
@@ -18,7 +18,7 @@ export interface ClearDatasetWording {
 
 /**
  * Create a view
- * - key: `me.ahoo.wow.viewstore.api.view.CreateView`
+ * - key: `view-store.view.CreateView`
  */
 export interface CreateView {
   config: Record<string, unknown>;
@@ -29,13 +29,13 @@ export interface CreateView {
 
 /**
  * A dataset's wording was cleared
- * - key: `me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared`
+ * - key: `view-store.dataset_wording.DatasetWordingCleared`
  */
 export type DatasetWordingCleared = Record<string, unknown>;
 
 /**
  * A dataset's wording was set
- * - key: `me.ahoo.wow.viewstore.api.wording.DatasetWordingSet`
+ * - key: `view-store.dataset_wording.DatasetWordingSet`
  */
 export interface DatasetWordingSet {
   appId: string;
@@ -46,7 +46,7 @@ export interface DatasetWordingSet {
 }
 
 
-/** - key: `me.ahoo.wow.viewstore.domain.wording.DatasetWordingState` */
+/** - key: `view-store.dataset_wording` */
 export interface DatasetWordingState {
   appId: string;
   dataset: string;
@@ -59,7 +59,7 @@ export interface DatasetWordingState {
 
 /**
  * Rename a view
- * - key: `me.ahoo.wow.viewstore.api.view.RenameView`
+ * - key: `view-store.view.RenameView`
  */
 export interface RenameView {
   title: string;
@@ -68,7 +68,7 @@ export interface RenameView {
 
 /**
  * Save a view's config
- * - key: `me.ahoo.wow.viewstore.api.view.SaveView`
+ * - key: `view-store.view.SaveView`
  */
 export interface SaveView {
   config: Record<string, unknown>;
@@ -77,7 +77,7 @@ export interface SaveView {
 
 /**
  * Set the wording of a dataset
- * - key: `me.ahoo.wow.viewstore.api.wording.SetDatasetWording`
+ * - key: `view-store.dataset_wording.SetDatasetWording`
  */
 export interface SetDatasetWording {
   dataset: string;
@@ -89,7 +89,7 @@ export interface SetDatasetWording {
 
 /**
  * Set the view preferences of a definition
- * - key: `me.ahoo.wow.viewstore.api.preferences.SetViewPreferences`
+ * - key: `view-store.view_preferences.SetViewPreferences`
  */
 export interface SetViewPreferences {
   autoRun?: boolean | null;
@@ -102,25 +102,25 @@ export interface SetViewPreferences {
 
 /**
  * Make a view shared
- * - key: `me.ahoo.wow.viewstore.api.view.ShareView`
+ * - key: `view-store.view.ShareView`
  */
 export type ShareView = Record<string, never>;
 
-/** - key: `me.ahoo.wow.viewstore.api.SystemViewList` */
+/** - key: `view-store.SystemViewList` */
 export interface SystemViewList {
   views: { config: Record<string, unknown>; definitionId: string; id: string; kind: ViewKind; revision: string; scope: ViewAudience; source?: SystemViewSource; title: string; version?: number | null; }[];
 }
 
 
-/** - key: `me.ahoo.wow.viewstore.api.SystemViewSource` */
+/** - key: `view-store.SystemViewSource` */
 export type SystemViewSource = 'configured' | 'stored';
 
-/** - key: `me.ahoo.wow.viewstore.api.ViewAudience` */
+/** - key: `view-store.ViewAudience` */
 export type ViewAudience = 'personal' | 'shared' | 'system';
 
 /**
  * A 9.x view moved to another audience; history only, never produced
- * - key: `me.ahoo.wow.viewstore.api.view.ViewAudienceChanged`
+ * - key: `view-store.view.ViewAudienceChanged`
  */
 export interface ViewAudienceChanged {
   audience: ViewAudience;
@@ -130,7 +130,7 @@ export interface ViewAudienceChanged {
 
 /**
  * A shared view was made personal to toOwnerId, who becomes its owner
- * - key: `me.ahoo.wow.viewstore.api.view.ViewClaimed`
+ * - key: `view-store.view.ViewClaimed`
  */
 export interface ViewClaimed {
   toOwnerId: string;
@@ -139,7 +139,7 @@ export interface ViewClaimed {
 
 /**
  * A view was saved
- * - key: `me.ahoo.wow.viewstore.api.view.ViewCreated`
+ * - key: `view-store.view.ViewCreated`
  */
 export interface ViewCreated {
   appId: string;
@@ -151,7 +151,7 @@ export interface ViewCreated {
 }
 
 
-/** - key: `me.ahoo.wow.viewstore.api.ViewEntry` */
+/** - key: `view-store.ViewEntry` */
 export interface ViewEntry {
   config: Record<string, unknown>;
   definitionId: string;
@@ -165,12 +165,12 @@ export interface ViewEntry {
 }
 
 
-/** - key: `me.ahoo.wow.viewstore.api.ViewKind` */
+/** - key: `view-store.ViewKind` */
 export type ViewKind = 'record' | 'analysis' | 'dashboard';
 
 /**
  * A definition's view preferences were set
- * - key: `me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet`
+ * - key: `view-store.view_preferences.ViewPreferencesSet`
  */
 export interface ViewPreferencesSet {
   appId: string;
@@ -182,7 +182,7 @@ export interface ViewPreferencesSet {
 }
 
 
-/** - key: `me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState` */
+/** - key: `view-store.view_preferences` */
 export interface ViewPreferencesState {
   appId: string;
   autoRun?: boolean | null;
@@ -195,7 +195,7 @@ export interface ViewPreferencesState {
 
 /**
  * A view was renamed
- * - key: `me.ahoo.wow.viewstore.api.view.ViewRenamed`
+ * - key: `view-store.view.ViewRenamed`
  */
 export interface ViewRenamed {
   title: string;
@@ -204,7 +204,7 @@ export interface ViewRenamed {
 
 /**
  * A view's config was overwritten
- * - key: `me.ahoo.wow.viewstore.api.view.ViewSaved`
+ * - key: `view-store.view.ViewSaved`
  */
 export interface ViewSaved {
   config: Record<string, unknown>;
@@ -214,11 +214,11 @@ export interface ViewSaved {
 
 /**
  * A view was made shared; its owner becomes (shared)
- * - key: `me.ahoo.wow.viewstore.api.view.ViewShared`
+ * - key: `view-store.view.ViewShared`
  */
 export type ViewShared = Record<string, unknown>;
 
-/** - key: `me.ahoo.wow.viewstore.domain.view.ViewState` */
+/** - key: `view-store.view` */
 export interface ViewState {
   appId: string;
   audience: ViewAudience;

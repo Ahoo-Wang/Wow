@@ -64,6 +64,7 @@ internal object QueryIndexes {
         propertyIndexes: List<PropertyIndex>,
         defs: Map<String, Any?>,
         access: List<String>,
+        stateKey: String = state.name,
     ): List<Map<String, Any>> {
         val classIndexes = state.getAnnotationsByType(QueryIndex::class.java).map { index ->
             val on = index.on
@@ -80,7 +81,7 @@ internal object QueryIndexes {
                 check(repeated.isEmpty()) { "$declarer repeats the key ${repeated.joinToString()}." }
             }
             keys.forEach { key ->
-                check(key in access.map { "$ACCESS_PREFIX$it" } || isKnownPath(key, state, defs)) {
+                check(key in access.map { "$ACCESS_PREFIX$it" } || isKnownPath(key, stateKey, defs)) {
                     "$declarer has the unknown key [$key]: a key is one of ${SYSTEM_FIELDS.joinToString()}, an " +
                         "access.<name> its aggregate declares, or a state.* path of the state schema."
                 }
@@ -112,12 +113,12 @@ internal object QueryIndexes {
             .trim('_')
             .lowercase()
 
-    private fun isKnownPath(key: String, state: Class<*>, defs: Map<String, Any?>): Boolean {
+    private fun isKnownPath(key: String, stateKey: String, defs: Map<String, Any?>): Boolean {
         if (key in SYSTEM_FIELDS) return true
         if (!key.startsWith(STATE_PREFIX)) return false
         val segments = key.removePrefix(STATE_PREFIX).split('.')
         if (segments.any { it.isEmpty() }) return false
-        return holds(defs[state.name], segments, defs, 0)
+        return holds(defs[stateKey], segments, defs, 0)
     }
 
     /** Whether [schema] holds the property path [segments]. */

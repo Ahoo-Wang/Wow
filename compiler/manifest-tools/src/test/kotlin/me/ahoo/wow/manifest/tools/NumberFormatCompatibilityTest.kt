@@ -225,9 +225,9 @@ class NumberFormatCompatibilityTest {
         /** The schema of each number as the generator describes it ([SchemaIntrospector]), by its Kotlin class. */
         @Suppress("UNCHECKED_CAST")
         private val SCHEMAS: Map<String, Map<String, Any?>> by lazy {
-            val defs = SchemaIntrospector(Numbers::class.java.classLoader)
-                .complete(QueryKeywordsTest.fragment(Numbers::class.java)).defs
-            val properties = (defs.getValue(Numbers::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+            val completed = SchemaIntrospector(Numbers::class.java.classLoader)
+                .complete(QueryKeywordsTest.fragment(Numbers::class.java))
+            val properties = SchemaIntrospectorFixtures.defOf(completed, Numbers::class.java)["properties"] as Map<*, *>
             properties.entries.associate { (name, schema) ->
                 (name as String).replaceFirstChar(Char::uppercase) to schema as Map<String, Any?>
             }

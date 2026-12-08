@@ -53,9 +53,9 @@ import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryRoutes
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import me.ahoo.wow.spi.json.query.decode
@@ -496,8 +496,8 @@ internal class HttpQueryApi(
 /**
  * The aggregate types of the peers by their state classes, and the classes of their events: a [StateView] names its
  * aggregate, the view a peer's api generates; the contracts on the class path name each aggregate's state schema
- * (`#/$defs/<binary name>`), whose class a caller queries the snapshots of, and each event's schema, whose class (its
- * `x-wow-class`, else its key) an event body is decoded as when [classLoader] has it. An aggregate's events are known
+ * (`#/$defs/<key>`), whose class (`x-wow-class`) a caller queries the snapshots of, and each event's schema, whose
+ * class (`x-wow-class`) an event body is decoded as when [classLoader] has it. An aggregate's events are known
  * by the names a node answers them under ([EventManifest.namesIn][me.ahoo.wow.manifest.EventManifest.namesIn]):
  * `context.aggregate.<name>`, for its name and each former one, as a published stream's consumer knows them.
  */
@@ -515,7 +515,7 @@ internal class PeerModels(
      */
     fun typeOf(stateType: Class<*>): AggregateType {
         StateView.typeOf(stateType)?.let { return it }
-        val found = types[Manifest.schemaRef(stateType.name)].orEmpty()
+        val found = types[stateType.name].orEmpty()
         requireUse(found.isNotEmpty()) { "No contract has an aggregate whose state is ${stateType.name}." }
         requireUse(found.size == 1) { "The aggregates $found share the state ${stateType.name}: query them by type." }
         return found.single()
@@ -543,21 +543,24 @@ internal class PeerModels(
     }
 
     companion object {
-        /** The aggregates of every context in [manifests], by their state schema, and the classes of their events. */
+        /** The aggregates of every context in [manifests], by their state `x-wow-class`, and the classes of their events. */
         fun of(manifests: List<Manifest>): PeerModels = PeerModels(
             manifests.flatMap { manifest ->
                 manifest.contexts.flatMap { context ->
-                    context.aggregates.map { it.state.schema to AggregateType(context.name, it.name) }
+                    context.aggregates.mapNotNull { aggregate ->
+                        schemaClassName(aggregate.state.schema, manifest.defs)?.let { binary ->
+                            binary to AggregateType(context.name, aggregate.name)
+                        }
+                    }
                 }
             }.groupBy({ it.first }, { it.second }).mapValues { (_, types) -> types.distinct() },
             manifests.flatMap { manifest ->
                 manifest.contexts.flatMap { context ->
                     context.aggregates.map { aggregate ->
                         AggregateType(context.name, aggregate.name) to aggregate.events
-                            .filter { Manifest.isSchemaRef(it.schema) }
                             .flatMap { event ->
-                                val key = Manifest.schemaKey(event.schema)
-                                val className = (manifest.defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String ?: key
+                                val className = schemaClassName(event.schema, manifest.defs)
+                                    ?: return@flatMap emptyList()
                                 val declared = Declared(className, event.revision)
                                 event.namesIn(context.name, aggregate.name).map { it to declared }
                             }.toMap()

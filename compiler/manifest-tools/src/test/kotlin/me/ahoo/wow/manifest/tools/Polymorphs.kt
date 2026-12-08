@@ -23,7 +23,7 @@ object Polymorphs {
 
     /** The schema of [holder]'s property [name], resolved; an array's or a map's is its items' or its values'. */
     fun property(defs: Map<String, Any?>, holder: Class<*>, name: String): Map<*, *> {
-        val owner = resolved(defs, defs.getValue(holder.name) as Map<*, *>)
+        val owner = resolved(defs, SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), holder))
         val schema = resolved(defs, (owner["properties"] as Map<*, *>)[name] as Map<*, *>)
         val element = schema["items"] ?: schema["additionalProperties"].takeIf { it is Map<*, *> }
         return element?.let { resolved(defs, it as Map<*, *>) } ?: schema

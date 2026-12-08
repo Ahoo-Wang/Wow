@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -48,16 +49,25 @@ class PeerEventsTest {
         aggregates = listOf(
             AggregateManifest(
                 name = "payment",
-                state = StateManifest(Manifest.schemaRef("sample.PaymentState")),
+                state = StateManifest(Manifest.schemaRef("payment.payment")),
                 events = listOf(
-                    EventManifest("Paid", revision = 2, schema = Manifest.schemaRef(Paid::class.java.name)),
-                    EventManifest("Refunded", schema = Manifest.schemaRef("sample.NotOnTheClassPath")),
+                    EventManifest("Paid", revision = 2, schema = Manifest.schemaRef("payment.payment.Paid")),
+                    EventManifest("Refunded", schema = Manifest.schemaRef("payment.payment.Refunded")),
                 ),
             ),
         ),
     )
 
-    private val events = PeerEvents(listOf(payment))
+    private val paymentDefs: Map<String, Any?> = mapOf(
+        "payment.payment" to mapOf("type" to "object", CLASS_KEYWORD to "sample.PaymentState"),
+        "payment.payment.Paid" to mapOf("type" to "object", CLASS_KEYWORD to Paid::class.java.name),
+        "payment.payment.Refunded" to mapOf("type" to "object", CLASS_KEYWORD to "sample.NotOnTheClassPath"),
+    )
+
+    private fun manifest(context: ContextManifest, defs: Map<String, Any?> = paymentDefs) =
+        Manifest(contexts = listOf(context), defs = defs)
+
+    private val events = PeerEvents(listOf(manifest(payment)))
 
     private fun payload(name: String, revision: Int, body: String) =
         StateEventPayload.of(name, revision, json.readTree(body))
@@ -102,7 +112,7 @@ class PeerEventsTest {
         // Paid was Settled; it also keeps Charged, a full name of the aggregate it was under before, and legacy.Paid,
         // a value with one dot, which is taken as written, as a full name (`ManifestMerger`'s rule of a former name).
         val renamed = PeerEvents(
-            listOf(payment.withAliases("Paid" to listOf("Settled", "billing.charge.Charged", "legacy.Paid"))),
+            listOf(manifest(payment.withAliases("Paid" to listOf("Settled", "billing.charge.Charged", "legacy.Paid")))),
         )
         val decoded = renamed.decode(
             PAYMENT,
@@ -132,7 +142,7 @@ class PeerEventsTest {
 
     @Test
     fun `a former name whose class is not on the class path should stay as it was published`() {
-        val renamed = PeerEvents(listOf(payment.withAliases("Refunded" to listOf("Returned"))))
+        val renamed = PeerEvents(listOf(manifest(payment.withAliases("Refunded" to listOf("Returned")))))
         renamed.decode(PAYMENT, listOf(payload("payment.payment.Returned", 1, """{"a":1}""")), codec).single()
             .assert().isEqualTo(PublishedEvent.of("payment.payment.Returned", 1, """{"a":1}"""))
     }
@@ -145,18 +155,27 @@ class PeerEventsTest {
             aggregates = listOf(
                 AggregateManifest(
                     name = "charge",
-                    state = StateManifest(Manifest.schemaRef("sample.ChargeState")),
+                    state = StateManifest(Manifest.schemaRef("billing.charge")),
                     events = listOf(
                         EventManifest(
                             name = "Charged",
                             aliases = listOf("payment.payment.Paid", "legacy.ledger.Entry"),
-                            schema = Manifest.schemaRef(Charged::class.java.name),
+                            schema = Manifest.schemaRef("billing.charge.Charged"),
                         ),
                     ),
                 ),
             ),
         )
-        val both = PeerEvents(listOf(payment.withAliases("Paid" to listOf("legacy.ledger.Entry")), billing))
+        val billingDefs = mapOf(
+            "billing.charge" to mapOf("type" to "object", CLASS_KEYWORD to "sample.ChargeState"),
+            "billing.charge.Charged" to mapOf("type" to "object", CLASS_KEYWORD to Charged::class.java.name),
+        )
+        val both = PeerEvents(
+            listOf(
+                manifest(payment.withAliases("Paid" to listOf("legacy.ledger.Entry"))),
+                manifest(billing, billingDefs),
+            ),
+        )
         fun on(type: AggregateType, name: String, body: String) =
             both.decode(type, listOf(payload(name, if (type == PAYMENT) 2 else 1, body)), codec).single()
 
@@ -211,7 +230,7 @@ class PeerEventsTest {
     @Test
     fun `a missing event class is looked up once across decode and requireRevisions`() {
         val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader)
-        val cached = PeerEvents(listOf(payment), loader)
+        val cached = PeerEvents(listOf(manifest(payment)), loader)
         val missing = payload("payment.payment.Refunded", 1, "{}")
         repeat(3) {
             cached.decode(PAYMENT, listOf(missing), codec).single().assert()
@@ -231,13 +250,17 @@ class PeerEventsTest {
             aggregates = listOf(
                 AggregateManifest(
                     name = "payment",
-                    state = StateManifest(Manifest.schemaRef("sample.PaymentState")),
-                    events = listOf(EventManifest("Broken", schema = Manifest.schemaRef(brokenName))),
+                    state = StateManifest(Manifest.schemaRef("payment.payment")),
+                    events = listOf(EventManifest("Broken", schema = Manifest.schemaRef("payment.payment.Broken"))),
                 ),
             ),
         )
+        val brokenDefs = mapOf(
+            "payment.payment" to mapOf("type" to "object", CLASS_KEYWORD to "sample.PaymentState"),
+            "payment.payment.Broken" to mapOf("type" to "object", CLASS_KEYWORD to brokenName),
+        )
         val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader, broken = setOf(brokenName))
-        val cached = PeerEvents(listOf(brokenContext), loader)
+        val cached = PeerEvents(listOf(manifest(brokenContext, brokenDefs)), loader)
         val event = payload("payment.payment.Broken", 1, "{}")
         repeat(2) {
             cached.decode(PAYMENT, listOf(event), codec).single().assert()
@@ -250,7 +273,7 @@ class PeerEventsTest {
     @Test
     fun `a present event class is looked up once across decode and requireRevisions`() {
         val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader)
-        val cached = PeerEvents(listOf(payment), loader)
+        val cached = PeerEvents(listOf(manifest(payment)), loader)
         repeat(2) {
             cached.decode(PAYMENT, listOf(payload("payment.payment.Paid", 2, """{"amount":3}""")), codec)
                 .single().assert().isEqualTo(Paid(3))

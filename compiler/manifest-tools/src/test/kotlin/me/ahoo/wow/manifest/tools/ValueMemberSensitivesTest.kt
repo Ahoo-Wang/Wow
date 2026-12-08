@@ -193,7 +193,7 @@ class ValueMemberSensitivesTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> =
-        (complete(stateFragment(type)).defs[type.name] as Map<String, Any?>)["properties"]
+        SchemaIntrospectorFixtures.defOf(complete(stateFragment(type)), type)["properties"]
             as Map<String, Map<String, Any?>>
 
     private fun refusal(state: Class<*>): String =

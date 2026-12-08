@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.eachEvent
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.FunctionManifest
@@ -110,33 +111,39 @@ class SourcedRevisionTest {
     }
 
     /** The sales contract the consumer holds: its `Shipped` at [revision], the class of that release. */
-    private fun sales(revision: Int) = ManifestFragment(
-        "sales-api.jar!/META-INF/wow/contract.json",
-        Manifest(
-            contexts = listOf(
-                ContextManifest(
-                    "sales",
-                    aggregates = listOf(
-                        AggregateManifest(
-                            "order",
-                            state = StateManifest(Manifest.schemaRef("sales.Order")),
-                            events = listOf(
-                                EventManifest(
-                                    name = "Shipped",
-                                    revision = revision,
-                                    schema = Manifest.schemaRef(
-                                        (if (revision == 1) ShippedV1::class.java else ShippedV2::class.java).name,
+    private fun sales(revision: Int): ManifestFragment {
+        val shippedClass = (if (revision == 1) ShippedV1::class.java else ShippedV2::class.java).name
+        return ManifestFragment(
+            "sales-api.jar!/META-INF/wow/contract.json",
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        "sales",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                "order",
+                                state = StateManifest(Manifest.schemaRef("sales.order")),
+                                events = listOf(
+                                    EventManifest(
+                                        name = "Shipped",
+                                        revision = revision,
+                                        schema = Manifest.schemaRef("sales.order.Shipped"),
                                     ),
+                                    EventManifest(name = "Noted", schema = Manifest.schemaRef("sales.order.Noted")),
                                 ),
-                                EventManifest(name = "Noted", schema = Manifest.schemaRef(Noted::class.java.name)),
                             ),
                         ),
+                        published = listOf(PublishedManifest("order", ORDER_TOPIC, includeState = false)),
                     ),
-                    published = listOf(PublishedManifest("order", ORDER_TOPIC, includeState = false)),
+                ),
+                defs = mapOf(
+                    "sales.order" to mapOf("type" to "object", CLASS_KEYWORD to "sales.Order"),
+                    "sales.order.Shipped" to mapOf("type" to "object", CLASS_KEYWORD to shippedClass),
+                    "sales.order.Noted" to mapOf("type" to "object", CLASS_KEYWORD to Noted::class.java.name),
                 ),
             ),
-        ),
-    )
+        )
+    }
 
     private fun node(
         revision: Int,

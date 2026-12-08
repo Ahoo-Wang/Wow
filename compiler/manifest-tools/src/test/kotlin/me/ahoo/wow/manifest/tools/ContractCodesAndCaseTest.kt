@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
@@ -134,7 +135,10 @@ class ContractCodesAndCaseTest {
         contexts = contexts.map { (context, state) ->
             ContextManifest(context, aggregates = listOf(aggregate("cart", state)))
         },
-    ).copyWith(defs = contexts.associate { it.second to state } + ("shop.Open" to mapOf("type" to "object")))
+    ).copyWith(
+        defs = contexts.associate { it.second to (state + (CLASS_KEYWORD to it.second)) } +
+            ("shop.Open" to mapOf("type" to "object", CLASS_KEYWORD to "shop.Open")),
+    )
 
     private fun sources(contract: Manifest, packages: Map<String, String> = mapOf("shop" to "shop.api")) =
         ContractSources.of(contract, packages, queryFields = false) { false }
@@ -148,7 +152,13 @@ class ContractCodesAndCaseTest {
                     aggregates = listOf(aggregate("cart", "shop.CartState"), aggregate("basket", second)),
                 ),
             ),
-        ).copyWith(defs = mapOf("shop.CartState" to state, second to state, "shop.Open" to mapOf("type" to "object")))
+        ).copyWith(
+            defs = mapOf(
+                "shop.CartState" to (state + (CLASS_KEYWORD to "shop.CartState")),
+                second to (state + (CLASS_KEYWORD to second)),
+                "shop.Open" to mapOf("type" to "object", CLASS_KEYWORD to "shop.Open"),
+            ),
+        )
         refusal { sources(contract("shop.Cartstate")) }.assert().isEqualTo(
             "The generated files shop/CartStateView.kt, for the view of the state shop.CartState of shop.cart, and " +
                 "shop/CartstateView.kt, for the view of the state shop.Cartstate of shop.basket, are apart only by " +

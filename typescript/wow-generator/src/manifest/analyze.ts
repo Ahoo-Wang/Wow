@@ -31,6 +31,7 @@ import {
 import type { ContextModel, ManifestModel, TypeModel } from './model';
 import { checkContexts, checkNames } from './nameRules';
 import {
+  aggregateTypeName,
   checkGeneratedNames,
   contextDirectory,
   contextTypeName,
@@ -83,7 +84,17 @@ export function analyzeManifest(document: ManifestDocument): {
     key => types.schemaOf(key) && !types.inlined(key),
   );
   const reserved = generatedNames(manifest);
-  types.name([...keys].sort(compareNames), reserved);
+  // An aggregate's state keyed by its aggregate type (`<context>.<aggregate>`) is named `<Aggregate>State`.
+  const stateNames = new Map<string, string>();
+  for (const context of contexts) {
+    for (const aggregate of context.aggregates ?? []) {
+      const stateKey = schemaKey(aggregate.state.schema);
+      if (stateKey === `${context.name}.${aggregate.name}`) {
+        stateNames.set(stateKey, `${aggregateTypeName(aggregate)}State`);
+      }
+    }
+  }
+  types.name([...keys].sort(compareNames), reserved, stateNames);
   // A type a caller sends that holds a read-only property, at any depth, is
   // declared again as its input, which leaves that property optional.
   const declared = new Set(keys);

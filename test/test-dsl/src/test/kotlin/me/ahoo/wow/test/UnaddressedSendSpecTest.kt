@@ -183,16 +183,21 @@ class UnaddressedSendSpecTest {
                         "aggregates" to listOf(
                             mapOf(
                                 "commands" to listOf(
-                                    mapOf("schema" to "#/\$defs/A", "routes" to listOf(mapOf("path" to "/a/{id}/x"))),
-                                    mapOf("schema" to "#/\$defs/B", "routes" to listOf(mapOf("path" to "/b/x"))),
-                                    mapOf("schema" to "#/\$defs/C"),
+                                    mapOf("schema" to "#/\$defs/shop.order.A", "routes" to listOf(mapOf("path" to "/a/{id}/x"))),
+                                    mapOf("schema" to "#/\$defs/shop.order.B", "routes" to listOf(mapOf("path" to "/b/x"))),
+                                    mapOf("schema" to "#/\$defs/shop.order.C"),
                                     mapOf("routes" to listOf(mapOf("path" to "/d/{id}/x"))),
                                 ),
                             ),
                         ),
                     ),
                 ),
+                "\$defs" to mapOf(
+                    "shop.order.A" to mapOf("type" to "object", "x-wow-class" to "sample.A"),
+                    "shop.order.B" to mapOf("type" to "object", "x-wow-class" to "sample.B"),
+                    "shop.order.C" to mapOf("type" to "object", "x-wow-class" to "sample.C"),
+                ),
             ),
-        ).assert().containsExactly("#/\$defs/A")
+        ).assert().containsExactly("sample.A")
     }
 }

@@ -10,6 +10,6 @@
     "ops/parked/commandClient.ts": "ae3fd09729e997aa7e830e1f5a69b29dd855eece70b27e7ca18cf10722953f5b",
     "ops/parked/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "ops/parked/queryClient.ts": "39125bcd66972b94554a48ec77588bb58475fa6ce95ce7f6bf0e8df0e4c562ff",
-    "ops/types.ts": "5529b8bb1c6beb6b1b3ce46161b5145d1795187d34a9683faf163c0b2d761f7b"
+    "ops/types.ts": "ccddf8bc194b1a3add416b71b8b242cc208c09605bbfa61a0e00a2f845a1c429"
   }
 }

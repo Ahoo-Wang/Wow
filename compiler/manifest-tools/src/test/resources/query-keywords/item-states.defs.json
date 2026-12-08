@@ -1,6 +1,6 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListState" : {
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListState" : {
+  "shop.ItemListState" : {
+    "shop.ItemListState" : {
       "type" : "object",
       "properties" : {
         "items" : {
@@ -37,49 +37,21 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListState"
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemMapState" : {
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item" : {
-      "type" : "object",
-      "properties" : {
-        "endDate" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "startDate" : {
-          "type" : "integer",
-          "format" : "int64",
-          "x-wow-temporal" : {
-            "unit" : "milliseconds"
-          }
-        },
-        "type" : {
-          "type" : "string",
-          "enum" : [ "A", "B" ],
-          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemType"
-        }
-      },
-      "required" : [ "startDate", "type" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
-    },
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemMapState" : {
+  "shop.ItemMapState" : {
+    "shop.ItemMapState" : {
       "type" : "object",
       "properties" : {
         "itemsById" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
+            "$ref" : "#/$defs/shop.ItemMapState.Item"
           }
         }
       },
       "required" : [ "itemsById" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemMapState"
-    }
-  },
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListAndMapState" : {
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item" : {
+    },
+    "shop.ItemMapState.Item" : {
       "type" : "object",
       "properties" : {
         "endDate" : {
@@ -104,29 +76,29 @@
       },
       "required" : [ "startDate", "type" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
-    },
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListAndMapState" : {
+    }
+  },
+  "shop.ItemListAndMapState" : {
+    "shop.ItemListAndMapState" : {
       "type" : "object",
       "properties" : {
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
+            "$ref" : "#/$defs/shop.ItemListAndMapState.Item"
           }
         },
         "itemsById" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
+            "$ref" : "#/$defs/shop.ItemListAndMapState.Item"
           }
         }
       },
       "required" : [ "items", "itemsById" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemListAndMapState"
-    }
-  },
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$TwoItemListsState" : {
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item" : {
+    },
+    "shop.ItemListAndMapState.Item" : {
       "type" : "object",
       "properties" : {
         "endDate" : {
@@ -151,25 +123,53 @@
       },
       "required" : [ "startDate", "type" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
-    },
-    "me.ahoo.wow.manifest.tools.QueryKeywordsTest$TwoItemListsState" : {
+    }
+  },
+  "shop.TwoItemListsState" : {
+    "shop.TwoItemListsState" : {
       "type" : "object",
       "properties" : {
         "first" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
+            "$ref" : "#/$defs/shop.TwoItemListsState.Item"
           }
         },
         "second" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
+            "$ref" : "#/$defs/shop.TwoItemListsState.Item"
           }
         }
       },
       "required" : [ "first", "second" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$TwoItemListsState"
+    },
+    "shop.TwoItemListsState.Item" : {
+      "type" : "object",
+      "properties" : {
+        "endDate" : {
+          "type" : [ "integer", "null" ],
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "startDate" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "type" : {
+          "type" : "string",
+          "enum" : [ "A", "B" ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$ItemType"
+        }
+      },
+      "required" : [ "startDate", "type" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Item"
     }
   }
 }
