@@ -85,6 +85,25 @@ class GlobalErrorsTest {
             throw WowProblemException("$CONTEXT.catalog.origin", 520, RetryAdvice.SAME_REQUEST, null, "Origin down.")
         }
         GET("/app/empty") { throw WowProblemException(CART_EMPTY, 409, RetryAdvice.NONE, null, "The cart is empty.") }
+        GET("/app/unauthenticated") {
+            throw WowProblemException("iam.auth.invalid-credentials", 401, RetryAdvice.NONE, null, "Invalid password.")
+        }
+        GET("/app/auth-forbidden") {
+            throw WowProblemException("wow.auth.forbidden", 403, RetryAdvice.NONE, null, "Not allowed.")
+        }
+        GET("/app/relayed-unauthenticated") {
+            throw WowProblemException(
+                "wow.auth.unauthenticated",
+                401,
+                RetryAdvice.NONE,
+                null,
+                "Missing service credential.",
+                result = null,
+                cause = null,
+                violations = emptyList(),
+                relayed = true,
+            )
+        }
     }
 
     /** The routes served as a host serves them: its exception handlers sorted, this one first. */
@@ -180,6 +199,27 @@ class GlobalErrorsTest {
     fun `a domain code's title should be its description on an application route too (#7528)`() {
         // Its context's table names it, though the route has no context to resolve it in.
         get("/app/empty").body!!["title"].asString().assert().isEqualTo("The cart has no item.")
+    }
+
+    @Test
+    fun `a local 401 or 403 WowProblemException should answer with its own status while a relayed 401 answers 502`() {
+        val unauthenticated = get("/app/unauthenticated")
+        unauthenticated.status.assert().isEqualTo(401)
+        unauthenticated.contentType.assert().isEqualTo("application/problem+json")
+        unauthenticated.body!!["code"].asString().assert().isEqualTo("iam.auth.invalid-credentials")
+        unauthenticated.body["detail"].asString().assert().isEqualTo("Invalid password.")
+
+        val authForbidden = get("/app/auth-forbidden")
+        authForbidden.status.assert().isEqualTo(403)
+        authForbidden.contentType.assert().isEqualTo("application/problem+json")
+        authForbidden.body!!["code"].asString().assert().isEqualTo("wow.auth.forbidden")
+        authForbidden.body["detail"].asString().assert().isEqualTo("Not allowed.")
+
+        val relayed = get("/app/relayed-unauthenticated")
+        relayed.status.assert().isEqualTo(502)
+        relayed.contentType.assert().isEqualTo("application/problem+json")
+        relayed.body!!["detail"].asString().assert().isEqualTo("A downstream service refused the request.")
+        relayed.body.toString().assert().doesNotContain("Missing service credential")
     }
 
     @Test

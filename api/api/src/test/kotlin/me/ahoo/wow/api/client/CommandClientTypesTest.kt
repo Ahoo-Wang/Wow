@@ -243,6 +243,19 @@ class CommandClientTypesTest {
         problem.cause.assert().isNull()
         problem.message.assert().isEqualTo("Busy.")
         problem.retryAfter.assert().isEqualTo(1.seconds)
+        problem.relayed.assert().isFalse()
+        val relayed = WowProblemException(
+            "wow.auth.unauthenticated",
+            401,
+            RetryAdvice.NONE,
+            null,
+            "Relayed.",
+            result = null,
+            cause = null,
+            violations = emptyList(),
+            relayed = true,
+        )
+        relayed.relayed.assert().isTrue()
     }
 
     @Test

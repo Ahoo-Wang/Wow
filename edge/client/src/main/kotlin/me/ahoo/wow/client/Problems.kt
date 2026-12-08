@@ -116,6 +116,7 @@ class PeerProblem(
             result,
             cause,
             violations,
+            relayed = true,
         )
     }
 

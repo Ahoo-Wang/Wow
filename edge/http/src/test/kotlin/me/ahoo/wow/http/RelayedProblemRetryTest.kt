@@ -86,14 +86,59 @@ class RelayedProblemRetryTest {
                 RetryAdvice.NONE,
                 null,
                 "Service checkout is not listed in wow.callers.checkout.commands.",
+                result = null,
+                cause = null,
+                violations = emptyList(),
+                relayed = true,
             ),
-            WowProblemException("wow.auth.unauthenticated", 401, RetryAdvice.NONE, null, "No service identity."),
+            WowProblemException(
+                "wow.auth.unauthenticated",
+                401,
+                RetryAdvice.NONE,
+                null,
+                "No service identity.",
+                result = null,
+                cause = null,
+                violations = emptyList(),
+                relayed = true,
+            ),
+            WowProblemException(
+                "wow.auth.forbidden",
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Peer denied caller.",
+                result = null,
+                cause = null,
+                violations = emptyList(),
+                relayed = true,
+            ),
         )
         refusals.forEach { failure ->
             listOf(node(failure).get("/shop/relayed"), ordinary(failure)).forEach { answer ->
                 answer.status.assert().isEqualTo(502)
                 answer.body!!["detail"].asString().assert().isEqualTo("A downstream service refused the request.")
-                answer.body.toString().assert().doesNotContain("wow.callers", "checkout", "No service identity")
+                answer.body.toString().assert()
+                    .doesNotContain("wow.callers", "checkout", "No service identity", "Peer denied")
+            }
+        }
+    }
+
+    @Test
+    fun `a local 401 or 403 WowProblemException keeps its status on service and application routes`() {
+        val locals = listOf(
+            WowProblemException("iam.auth.invalid-credentials", 401, RetryAdvice.NONE, null, "Bad password."),
+            WowProblemException("wow.auth.unauthenticated", 401, RetryAdvice.NONE, null, "Token expired."),
+            WowProblemException("wow.auth.forbidden", 403, RetryAdvice.NONE, null, "Access denied."),
+            WowProblemException("wow.call.command-forbidden", 403, RetryAdvice.NONE, null, "Command denied."),
+        )
+        locals.forEach { failure ->
+            listOf(node(failure).get("/shop/relayed"), ordinary(failure)).forEach { answer ->
+                answer.status.assert().describedAs(failure.code).isEqualTo(failure.status)
+                answer.contentType.assert().isEqualTo("application/problem+json")
+                answer.body!!["code"].asString().assert().isEqualTo(failure.code)
+                answer.body["status"].asInt().assert().isEqualTo(failure.status)
+                answer.body["detail"].asString().assert().isEqualTo(failure.message)
             }
         }
     }

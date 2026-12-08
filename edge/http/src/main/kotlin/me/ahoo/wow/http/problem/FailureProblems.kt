@@ -121,11 +121,12 @@ class FailureProblems(
     }
 
     /**
-     * The problem for a [WowProblemException] thrown on a route: a peer's refusal of this calling service (401,
-     * 403 `wow.call.*`, or 403 `wow.auth.*` without a command's rejection result) is answered as 502 with a fixed detail
-     * and logged, never exposing internal service or configuration details or relaying a 401 (#7791); a relayed command's
-     * own `wow.auth.*` rejection (which carries its [WowProblemException.result]) and every other problem stay as they
-     * are.
+     * The problem for a [WowProblemException] thrown on a route: a relayed peer's refusal of this calling service
+     * ([WowProblemException.relayed] is true and 401, 403 `wow.call.*`, or 403 `wow.auth.*` without a command's
+     * rejection result) is answered as 502 with a fixed detail and logged, never exposing internal service or
+     * configuration details or relaying a peer's 401 (#7791); this service's own local [WowProblemException]
+     * (`relayed == false`), a relayed command's own `wow.auth.*` rejection (which carries its
+     * [WowProblemException.result]) and every other problem stay as they are.
      */
     private fun relayed(failure: WowProblemException, context: String?, log: Boolean): Problem {
         if (!isPeerRefusal(failure)) return statuses.problemOf(failure, context)
@@ -258,11 +259,14 @@ class FailureProblems(
         private val logger = KotlinLogging.logger {}
 
         private fun isPeerRefusal(failure: WowProblemException): Boolean =
-            failure.status == UNAUTHORIZED ||
-                failure.status == FORBIDDEN &&
+            failure.relayed &&
                 (
-                    failure.code.startsWith(CALL_PREFIX) ||
-                        failure.code.startsWith(AUTH_PREFIX) && failure.result == null
+                    failure.status == UNAUTHORIZED ||
+                        failure.status == FORBIDDEN &&
+                        (
+                            failure.code.startsWith(CALL_PREFIX) ||
+                                failure.code.startsWith(AUTH_PREFIX) && failure.result == null
+                            )
                     )
 
         /**

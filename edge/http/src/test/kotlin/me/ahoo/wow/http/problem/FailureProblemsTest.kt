@@ -244,6 +244,14 @@ class FailureProblemsTest {
         asked.assert().isEmpty()
     }
 
+    private fun relayedProblem(
+        code: String,
+        status: Int,
+        message: String,
+        retry: RetryAdvice = RetryAdvice.NONE,
+        result: CommandResult? = null,
+    ) = WowProblemException(code, status, retry, null, message, result, cause = null, violations = emptyList(), relayed = true)
+
     @Test
     fun `a failure of the framework's own is never offered to a mapper, even as the cause of another`() {
         // Claims whatever it is asked about but the wrapper an async boundary puts around a failure.
@@ -258,7 +266,7 @@ class FailureProblemsTest {
         val wrapped = listOf(
             unauthenticated,
             WowProblemException(IDP_DOWN, 503, RetryAdvice.NONE, null, "Down."),
-            WowProblemException(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, RetryAdvice.NONE, null, "No service header."),
+            relayedProblem(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, "No service header."),
             CommandRejectedException(rejection),
         ).map { CompletionException(it) }
         val events = logged {
@@ -278,28 +286,14 @@ class FailureProblemsTest {
     fun `a peer refusal of the calling service is answered 502 with fixed detail and logged (#7791)`() {
         val problems = problems()
         val peerRefusals = listOf(
-            WowProblemException(
+            relayedProblem(
                 FrameworkCodes.CALL_COMMAND_FORBIDDEN,
                 403,
-                RetryAdvice.NONE,
-                null,
                 "Service basket may not call ordering.CreateOrder; list it in wow.callers.basket.commands.",
             ),
-            WowProblemException(
-                FrameworkCodes.AUTH_UNAUTHENTICATED,
-                401,
-                RetryAdvice.NONE,
-                null,
-                "Missing Wow-Service credential.",
-            ),
-            WowProblemException(
-                FrameworkCodes.AUTH_FORBIDDEN,
-                403,
-                RetryAdvice.NONE,
-                null,
-                "Caller forbidden on peer.",
-            ),
-            WowProblemException("http.401", 401, RetryAdvice.NONE, null, "Proxy 401 page."),
+            relayedProblem(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, "Missing Wow-Service credential."),
+            relayedProblem(FrameworkCodes.AUTH_FORBIDDEN, 403, "Caller forbidden on peer."),
+            relayedProblem("http.401", 401, "Proxy 401 page."),
         )
         val events = logged {
             peerRefusals.forEach { failure ->
@@ -313,19 +307,60 @@ class FailureProblemsTest {
         events.filter { it.level == Level.ERROR && "A peer refused this service" in it.formattedMessage }
             .assert().hasSize(peerRefusals.size)
         // A domain 403 or a 503 wow.auth.unavailable stays relayed as it is.
-        val domainForbidden = problems.problemOf(
-            WowProblemException("shop.order.locked", 403, RetryAdvice.NONE, null, "Order is locked."),
-            CONTEXT,
-        )
+        val domainForbidden = problems.problemOf(relayedProblem("shop.order.locked", 403, "Order is locked."), CONTEXT)
         domainForbidden.status.assert().isEqualTo(403)
         domainForbidden.code.assert().isEqualTo("shop.order.locked")
         domainForbidden.detail.assert().isEqualTo("Order is locked.")
         val authDown = problems.problemOf(
-            WowProblemException(FrameworkCodes.AUTH_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST, null, "Auth down."),
+            relayedProblem(FrameworkCodes.AUTH_UNAVAILABLE, 503, "Auth down.", retry = RetryAdvice.NEW_REQUEST),
             CONTEXT,
         )
         authDown.status.assert().isEqualTo(503)
         authDown.code.assert().isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE)
+    }
+
+    @Test
+    fun `a local 401 or 403 WowProblemException passes through with its own status instead of 502`() {
+        val problems = problems()
+        val localProblems = listOf(
+            WowProblemException(
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                401,
+                RetryAdvice.NONE,
+                null,
+                "Invalid username or password.",
+            ),
+            WowProblemException(
+                "iam.auth.invalid-credentials",
+                401,
+                RetryAdvice.NONE,
+                null,
+                "The credentials were rejected.",
+            ),
+            WowProblemException(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Caller is not permitted.",
+            ),
+            WowProblemException(
+                FrameworkCodes.CALL_COMMAND_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Caller cannot invoke command.",
+            ),
+        )
+        val events = logged {
+            localProblems.forEach { failure ->
+                val problem = problems.problemOf(failure, CONTEXT)
+                problem.status.assert().describedAs(failure.code).isEqualTo(failure.status)
+                problem.code.assert().isEqualTo(failure.code)
+                problem.detail.assert().isEqualTo(failure.message)
+            }
+        }
+        events.none { "A peer refused this service" in it.formattedMessage }.assert().isTrue()
     }
 
     @Test
@@ -343,13 +378,11 @@ class FailureProblemsTest {
             signalTime = 1,
         )
         val callerForbidden = problems.problemOf(
-            WowProblemException(
+            relayedProblem(
                 FrameworkCodes.AUTH_FORBIDDEN,
                 403,
-                RetryAdvice.NONE,
-                null,
                 "mary may not check out.",
-                callerForbiddenResult,
+                result = callerForbiddenResult,
             ),
             CONTEXT,
         )
@@ -358,13 +391,11 @@ class FailureProblemsTest {
         callerForbidden.detail.assert().isEqualTo("mary may not check out.")
         callerForbidden.result.assert().isEqualTo(callerForbiddenResult)
         val callForbiddenWithResult = problems.problemOf(
-            WowProblemException(
+            relayedProblem(
                 FrameworkCodes.CALL_COMMAND_FORBIDDEN,
                 403,
-                RetryAdvice.NONE,
-                null,
                 "Service basket may not call Checkout.",
-                callerForbiddenResult,
+                result = callerForbiddenResult,
             ),
             CONTEXT,
         )
