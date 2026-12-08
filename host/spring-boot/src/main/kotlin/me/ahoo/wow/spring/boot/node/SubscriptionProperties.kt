@@ -29,7 +29,7 @@ import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
 
 /** The runtime's own defaults, which these keys default to. */
-private val DEFAULT_SUBSCRIPTION = SubscriptionOptions()
+internal val DEFAULT_SUBSCRIPTION = SubscriptionOptions()
 private val DEFAULT_PARKED = ParkedRetryOptions()
 private val DEFAULT_SYSTEMIC = SystemicFailureOptions()
 private val DEFAULT_BACKPRESSURE = BackpressureOptions()

@@ -116,8 +116,24 @@ class ViewStoreReservedReachTest {
         }
     }
 
+    @Test
+    fun `a caller of another tenant naming the system views should read none of the platform's dataset wording`() {
+        // The dataset wording is its tenant's: the reserved system target names the owner (system), which a type of
+        // its tenant checks nothing of, so it opens none of (platform)'s wording to a caller of another (#8059, #8454).
+        startViewStore().use { store ->
+            val alice = Who.user("alice", "acme")
+            store.post(WORDING_QUERY, LIST, alice.system).assertProblem(403, "wow.auth.forbidden")
+            store.get(WORDING_STATE, alice.system).assertProblem(403, "wow.auth.forbidden")
+            // A caller of the platform tenant reads its own tenant's wording under the same target.
+            store.post(WORDING_QUERY, LIST, Who.user("admin", Caller.PLATFORM_TENANT).system).assertOk()
+        }
+    }
+
     private companion object {
         const val NAME = "ViewAudienceSaga.onAudienceChanged"
+        const val WORDING_QUERY = "/view-store/dataset_wording/snapshot/query"
+        const val WORDING_STATE = "/view-store/dataset_wording/w-1/state"
+        const val LIST = """{"kind":"list","filter":{"op":"match-all"}}"""
         val VIEW = AggregateType(ViewStoreContext.NAME, "view")
 
         /** The platform's system writer, naming the system views, as the view store's console does. */

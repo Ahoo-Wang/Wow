@@ -17,7 +17,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** Options short enough for tests. */
+/**
+ * Options short enough for tests. The handler's timeout is the runtime's default, as a node runs with it, so every
+ * attempt goes through its worker's watch ([AttemptWatch]).
+ */
 fun testOptions(
     maxInFlight: Int = 1_024,
     maxAttempts: Int = 3,
@@ -25,7 +28,12 @@ fun testOptions(
     stopTimeout: Duration = 2.seconds,
 ): SubscriptionOptions = SubscriptionOptions(
     maxInFlight = maxInFlight,
-    retry = RetryPolicy(maxAttempts = maxAttempts, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),
+    retry = RetryPolicy(
+        maxAttempts = maxAttempts,
+        initialBackoff = 1.milliseconds,
+        maxBackoff = 5.milliseconds,
+        timeout = SubscriptionOptions().retry.timeout,
+    ),
     checkpointInterval = checkpointInterval,
     stopTimeout = stopTimeout,
     readRetry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 5.milliseconds),

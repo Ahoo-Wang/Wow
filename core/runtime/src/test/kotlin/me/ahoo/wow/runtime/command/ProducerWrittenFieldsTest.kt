@@ -141,6 +141,9 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             val held = reserve("c-held-reply", 1, item = ref.id)
             val ledger = stockBackends.backends(STOCK).ledger
             eventually { ledger.isParked(INTAKE, ref) }
+            // The held command waits behind the parking only once read past it: the checkpoint at the end says it was.
+            val partition = Partitioner.partitionOf(ref, PARTITIONS)
+            eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
             val intake = node.context(STOCK).intake!!
             intake.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.PARKED)
             ledger.isParked(INTAKE, ref).assert().isTrue()

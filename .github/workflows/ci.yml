@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [host, apps, runtime, gradle-plugin, tooling, rest]
+        shard: [host, apps, runtime, gradle-plugin, compiler, manifest-tools, rest]
         # The tests on Temurin 25, as Wow runs (D368), and on workflow_dispatch (nightly and release admission) on
         # Temurin 21 too, the floor Wow supports (D29): the toolchain compiles for 21 either way, and only the test JVM
         # is 25 (`-Pwow.test.java`). The JDK 25 legs upload the coverage and rehearse the publications; the JDK 21 legs
@@ -250,14 +250,16 @@ jobs:
       fail-fast: false
       matrix:
         # Each shard's projects are its `include` entry's; the scope job checks that the two lists agree.
-        shard: [eshop, host-platform, kafka-elasticsearch-clickhouse, mongo-postgres]
+        shard: [eshop, host, platform, kafka-elasticsearch-clickhouse, mongo-postgres]
         # On Temurin 25, and on workflow_dispatch on Temurin 21 too, as the check matrix.
         java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
         include:
           - shard: eshop
             projects: :eshop-e2e :eshop-ordering-server
-          - shard: host-platform
-            projects: :spring-boot :cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server
+          - shard: host
+            projects: :spring-boot
+          - shard: platform
+            projects: :cocache :spring-cloud :ops-server :view-store-server :analytics-catalog-server
           - shard: kafka-elasticsearch-clickhouse
             projects: :kafka :elasticsearch :clickhouse :routing-spike
           - shard: mongo-postgres
@@ -1567,17 +1569,28 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml
-      - name: Upload jvm-unit-tooling
-        if: hashFiles('coverage/coverage-jvm-unit-tooling/coverageReport.xml') != ''
+      - name: Upload jvm-unit-compiler
+        if: hashFiles('coverage/coverage-jvm-unit-compiler/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           flags: jvm-unit
-          name: jvm-unit-tooling
+          name: jvm-unit-compiler
           fail_ci_if_error: false
           verbose: true
           disable_search: true
-          files: ./coverage/coverage-jvm-unit-tooling/coverageReport.xml
+          files: ./coverage/coverage-jvm-unit-compiler/coverageReport.xml
+      - name: Upload jvm-unit-manifest-tools
+        if: hashFiles('coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: jvm-unit
+          name: jvm-unit-manifest-tools
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml
       - name: Upload jvm-unit-rest
         if: hashFiles('coverage/coverage-jvm-unit-rest/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -1600,17 +1613,28 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-integration-eshop/integrationCoverageReport.xml
-      - name: Upload integration-host-platform
-        if: hashFiles('coverage/coverage-integration-host-platform/integrationCoverageReport.xml') != ''
+      - name: Upload integration-host
+        if: hashFiles('coverage/coverage-integration-host/integrationCoverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
           flags: integration
-          name: integration-host-platform
+          name: integration-host
           fail_ci_if_error: false
           verbose: true
           disable_search: true
-          files: ./coverage/coverage-integration-host-platform/integrationCoverageReport.xml
+          files: ./coverage/coverage-integration-host/integrationCoverageReport.xml
+      - name: Upload integration-platform
+        if: hashFiles('coverage/coverage-integration-platform/integrationCoverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: integration
+          name: integration-platform
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-integration-platform/integrationCoverageReport.xml
       - name: Upload integration-kafka-elasticsearch-clickhouse
         if: hashFiles('coverage/coverage-integration-kafka-elasticsearch-clickhouse/integrationCoverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1

@@ -119,6 +119,10 @@ enum class QueryEntry {
  * - [vouched]: whether a calling service stated the [caller], and no credential of it was proved on this node: a
  *   peer's read on the internal port for a caller's request (#7729). The read authorizers are told it
  *   ([me.ahoo.wow.query.policy.ReadAction.vouched]); a nested lookup drops it with the caller ([inProcess]).
+ * - `originTenantId` (internal): the tenant of the caller as its entry authenticated it, before it acted in the
+ *   [targetScope], which the rule of a reserved target on a type reads (#8059, #8454). Whoever builds a caller with a
+ *   target states it ([QueryTargets.of], a service route's call); left out, a caller with a target has none, and reads
+ *   no type of its tenant under a reserved target naming a tenant.
  *
  * An edge never decides the tenant, the scope or the cross-tenant reach itself: it builds the caller of a request
  * through [QueryTargets.of], the one home of those rules. The constructor that states the cross-tenant
@@ -136,7 +140,7 @@ class QueryCaller @InternalWowApi constructor(
     val targetScope: TargetScope? = null,
     val revealsDisplay: Boolean = false,
     val vouched: Boolean = false,
-    internal val originTenantId: String? = caller?.tenantId,
+    internal val originTenantId: String? = caller?.tenantId.takeIf { targetScope == null },
 ) {
     init {
         require(!revealsDisplay || caller == null || caller.service) {

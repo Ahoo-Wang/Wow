@@ -93,7 +93,7 @@ val moduleProjects = listOf(
     "postgres", "mongo", "kafka", "clickhouse", "elasticsearch", "openapi", "http", "client", "cosec",
     "observability", "spring-boot", "cosid", "cocache-api", "cocache", "spring-cloud",
     "models", "migrate-data", "architecture",
-    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "ops-api", "ops-domain", "ops-server",
+    "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation", "ops-api", "ops-domain", "ops-server",
     "view-store-api", "view-store-domain", "view-store-server",
     "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server",
     "compiler", "gradle-plugin", "manifest-tools",
@@ -209,8 +209,9 @@ val integrationShardProjects = providers.gradleProperty("wow.integration.project
 // ci.yml runs `:check` in shards (its `check` matrix): `-Pwow.check.shard=<name>` narrows `:check`, and the test data
 // `coverageReport` reads, to the shard's modules. The named shards list theirs and `rest` takes every other module, so
 // each module is checked in exactly one shard. They are balanced by the CI jobs' task timings: `:spring-boot:test`,
-// `:runtime:test`, `:gradle-plugin:test`, and `:compiler:test` are the heaviest unit suites, so each sits in its own
-// shard (`host`, `runtime`, `gradle-plugin`, `tooling`), while the applications on the host sit together in `apps`.
+// `:runtime:test`, `:gradle-plugin:test`, `:compiler:test`, and `:manifest-tools:test` (plus `testOnSpringdocJackson`)
+// are the heaviest unit suites, so each sits in its own shard (`host`, `runtime`, `gradle-plugin`, `compiler`,
+// `manifest-tools`), while the applications on the host sit together in `apps`.
 // A module whose code other modules' tests exercise sits with them (CoSec, the HTTP edge and the client with the host,
 // the analytics catalog's domain with its server, the query engine with the services that query): Codecov merges the
 // shards' reports line by line but not branch by branch, so a branch covered half in one shard and half in another
@@ -225,7 +226,8 @@ val checkShards = mapOf(
     ),
     "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud"),
     "gradle-plugin" to includedProjects(":gradle-plugin"),
-    "tooling" to includedProjects(":compiler", ":manifest-tools", ":models"),
+    "compiler" to includedProjects(":compiler", ":models"),
+    "manifest-tools" to includedProjects(":manifest-tools"),
 )
 checkShards.forEach { (name, projects) ->
     val strays = projects - moduleProjects
@@ -760,6 +762,7 @@ configure(jacksonTestProjects) {
             )
             inputs.files(test.inputs.files).withPropertyName("testInputs")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
+                .ignoreEmptyDirectories()
         }
     }
     tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { dependsOn(springdocTest) }

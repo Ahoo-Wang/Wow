@@ -238,7 +238,7 @@ class CommandIntake internal constructor(
             // is a field the command or its caller refuses (#8089): never thrown to be retried and then parked.
             is WireCommand.Malformed -> return refuse(wire, wait, at, read.error)
         }
-        val relayed = admission.asItsCallers(received, wire.target, wire.actingTenant)
+        val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
         admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, at, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.

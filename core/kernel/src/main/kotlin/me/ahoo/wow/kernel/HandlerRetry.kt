@@ -25,7 +25,8 @@ import kotlin.time.Duration
  * - [maxAttempts]: the calls in all, at least 1.
  * - [initialBackoff]: the wait after the first failure; [maxBackoff]: the longest wait; [multiplier]: how much
  *   longer each next wait is.
- * - [timeout]: how long one attempt may run before it is cancelled and counted as failed.
+ * - [timeout]: how long one attempt may run before it is cancelled and counted as failed; [Duration.INFINITE] for as
+ *   long as it takes.
  * - [recoverable], [unrecoverable], [systemic]: the exception classes the handler classifies itself,
  *   each with its subclasses ([classify]); null when not given, never empty.
  */
@@ -114,7 +115,9 @@ class HandlerRetry @InternalWowApi constructor(
 
         /**
          * The budget of the `@Retry` settings given: a [maxAttempts] of 0 and blank durations are not given;
-         * durations are Kotlin's (`500ms`, `1m 30s`) or ISO-8601 (`PT2S`). Null when none is given.
+         * durations are Kotlin's (`500ms`, `1m 30s`) or ISO-8601 (`PT2S`). A [timeout] of zero (`0`, `0s`, `PT0S`) asks
+         * for none, an attempt running as long as it takes, as the host's `retry.timeout` of `0` does. Null when none
+         * is given.
          */
         @JvmStatic
         fun of(
@@ -149,12 +152,20 @@ class HandlerRetry @InternalWowApi constructor(
                 initialBackoff = duration("initialBackoff", initialBackoff),
                 maxBackoff = duration("maxBackoff", maxBackoff),
                 multiplier = multiplier.takeIf { it > 0.0 },
-                timeout = duration("timeout", timeout),
+                timeout = timeoutOf(timeout),
                 recoverable = recoverable.takeUnless { it.isEmpty() },
                 unrecoverable = unrecoverable.takeUnless { it.isEmpty() },
                 systemic = systemic.takeUnless { it.isEmpty() },
             ).takeUnless { it.isEmpty }
         }
+
+        /** `@Retry(timeout)`: not given when blank, none ([Duration.INFINITE]) when zero. */
+        private fun timeoutOf(text: String): Duration? =
+            if (text.trim() == "0") {
+                Duration.INFINITE
+            } else {
+                duration("timeout", text)?.let { if (it == Duration.ZERO) Duration.INFINITE else it }
+            }
 
         private fun duration(setting: String, text: String): Duration? {
             if (text.isBlank()) {

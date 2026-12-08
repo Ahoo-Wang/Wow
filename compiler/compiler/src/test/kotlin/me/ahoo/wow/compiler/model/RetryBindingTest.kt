@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.net.URLClassLoader
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -78,6 +79,10 @@ class RetryBindingTest {
             @OnEvent
             @Retry(maxBackoff = "1m", multiplier = 1.5, systemic = [Carrier.DownException::class])
             fun own(event: StateEvent<OrderState>) = Unit
+
+            @OnEvent
+            @Retry(timeout = "0")
+            fun unbounded(event: StateEvent<OrderState>) = Unit
         }
         """.trimIndent(),
     )
@@ -110,6 +115,8 @@ class RetryBindingTest {
         val down = loader.loadClass("sample.shop.Carrier\$DownException").asSubclass(Throwable::class.java)
         bindings.getValue("Board.own").retry.assert()
             .isEqualTo(HandlerRetry(maxBackoff = 60.seconds, multiplier = 1.5, systemic = listOf(down)))
+        // A timeout of 0 asks for none (#8425).
+        bindings.getValue("Board.unbounded").retry.assert().isEqualTo(HandlerRetry(timeout = Duration.INFINITE))
 
         val fragment = compilation.workingDir.walkTopDown()
             .first { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
@@ -140,6 +147,7 @@ class RetryBindingTest {
                 systemic = listOf("sample.shop.Carrier.DownException"),
             ),
         )
+        subscriptions.getValue("Board.unbounded").retry.assert().isEqualTo(RetryManifest(timeout = "PT0S"))
     }
 
     @Test
@@ -174,7 +182,7 @@ class RetryBindingTest {
             @Retry(maxAttempts = -1, initialBackoff = "soon")
             class Shaky {
                 @OnEvent
-                @Retry(maxBackoff = "-1s", timeout = "0s", multiplier = 0.5)
+                @Retry(maxBackoff = "-1s", timeout = "-2s", multiplier = 0.5)
                 fun onEvent(event: StateEvent<Order>) = Unit
             }
 
@@ -196,7 +204,7 @@ class RetryBindingTest {
             .contains("processor Shaky is annotated @Retry(maxAttempts = -1): a call is attempted at least once")
             .contains("processor Shaky is annotated @Retry(initialBackoff = \"soon\"): it is a duration")
             .contains("handler Shaky.onEvent is annotated @Retry(maxBackoff = \"-1s\"): it is never negative")
-            .contains("handler Shaky.onEvent is annotated @Retry(timeout = \"0s\"): it is positive")
+            .contains("handler Shaky.onEvent is annotated @Retry(timeout = \"-2s\"): it is never negative")
             .contains("handler Shaky.onEvent is annotated @Retry(multiplier = 0.5): a backoff never shrinks")
             .contains(
                 "handler Compensating.onRejected is annotated @Retry: an @OnRejected handler takes the budget of where"

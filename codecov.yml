@@ -71,8 +71,8 @@ coverage:
 # `integration` flag the integration shards' (their container-backed tests). The reports name each source file by
 # its repository path (test/code-coverage-report).
 #
-# A full run uploads `jvm-unit` once per shard of ci.yml's `check` matrix (6) and `integration` once per shard of its
-# `integration` matrix (4). Codecov judges a status that reads a flag (the components', and patch and project above)
+# A full run uploads `jvm-unit` once per shard of ci.yml's `check` matrix (7) and `integration` once per shard of its
+# `integration` matrix (5). Codecov judges a status that reads a flag (the components', and patch and project above)
 # only once the flag has `after_n_builds` sessions of this commit; carried-forward sessions count until the flag's
 # first real upload replaces them. The notifications wait for ci.yml's coverage job (`manual_trigger` above),
 # which uploads after every test job, so a run that uploads the JVM flags is judged on its own shards, and a pull
@@ -116,9 +116,9 @@ flag_management:
     carryforward: true
   individual_flags:
     - name: jvm-unit
-      after_n_builds: 6
+      after_n_builds: 7
     - name: integration
-      after_n_builds: 4
+      after_n_builds: 5
     - name: typescript-wow-client
       after_n_builds: 1
     - name: typescript-wow-generator
@@ -341,6 +341,10 @@ component_management:
       name: test-matrix
       paths:
         - test/matrix/src/main/**
+    - component_id: simulation
+      name: simulation
+      paths:
+        - test/simulation/src/main/**
     - component_id: wow-client
       name: wow-client
       paths:
