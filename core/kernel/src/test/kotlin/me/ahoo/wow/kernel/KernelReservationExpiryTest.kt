@@ -253,7 +253,7 @@ class KernelReservationExpiryTest {
     @Test
     fun `a key whose holder's request was voided is another owner's once it expired`() = runTest {
         crashing.crashing = false
-        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-voided"), TTL)
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-voided", 1), TTL)
             .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         // A void means the request never commits, so never with the key: the hold keeps nothing.
         log.voidRequest(user("u-1"), "r-voided")
