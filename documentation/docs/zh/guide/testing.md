@@ -82,7 +82,7 @@ class AccountSpec {
 
 时间停在 `start`（默认 2026-01-01T00:00:00Z），直到 `advanceTime` 推进它：决定把它读作 `scope.now`，它的提交也记录在这个时间。决定函数拿到的 ID 是顺序的：`id-1`、`id-2`，依此类推。
 
-只要服务为聚合注册了访问策略，规格就需要它：`aggregateSpec(model, caller = …, policy = documentAccess)`。这时内核像节点那样，按命令调用方的声明在策略下决定每条命令：没有调用方的命令属于匿名调用方，它不持有任何声明；服务调用方（`Caller.ofService(…)`）是受信的。声明了访问属性的模型总有策略，因为没有策略的节点不会启动（[所有权](./ownership#test-a-policy)）。没有 `policy` 时，由默认的作用域规则决定，和未注册策略的服务的节点一样。
+只要服务为聚合注册了访问策略，规格就需要它：`aggregateSpec(model, caller = …, policy = documentAccess)`。这时内核像节点那样，按命令调用方的声明在策略下决定每条命令：没有调用方的命令属于匿名调用方，它不持有任何声明；服务调用方（`Caller.ofService(…)`）是受信的。声明了访问属性的模型总有策略，因为没有策略的节点不会启动（[所有权](./ownership#test-a-policy)）；对这样的模型省略 `policy` 时，规格会以节点自己的拒绝信息失败，不因省略而授予任何权限。对未声明访问属性的模型不传 `policy` 时，由默认的作用域规则决定，和未注册策略的服务的节点一样。
 
 ### 断言 {#expect}
 

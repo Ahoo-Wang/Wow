@@ -17,17 +17,5 @@ import me.ahoo.wow.test.matrix.KnownDifference
 
 /** The cells of the entry matrix that answer otherwise on `main`, by the issue that holds each (#7610). */
 object KnownDifferences {
-    val ALL: List<KnownDifference<EntryAnswer>> = listOf(
-        // The test DSL's aggregate specification decides a governed aggregate's command on the sender's own scope, not
-        // the one it acts in, as a node does (#8520).
-        KnownDifference(
-            TenantTypeRows.OTHER_TENANT_OWNER_POLICY.key,
-            EntryColumn.TEST_DSL_AGGREGATE_SPEC.key,
-            8520,
-            EntryAnswer.Refused(
-                "wow.aggregate.forbidden",
-                "shop.cart/acme/c-1 would be out of the reach of the command's caller",
-            ),
-        ),
-    )
+    val ALL: List<KnownDifference<EntryAnswer>> = emptyList()
 }

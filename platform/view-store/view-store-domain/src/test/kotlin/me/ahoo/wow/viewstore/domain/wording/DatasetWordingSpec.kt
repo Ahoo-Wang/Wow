@@ -30,6 +30,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
 import me.ahoo.wow.viewstore.domain.ViewFixtures.nobody
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
+import me.ahoo.wow.viewstore.domain.ViewFixtures.wordingAccess
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test
@@ -41,7 +42,7 @@ class DatasetWordingSpec {
 
     /** The wording, written by no user from the application by default: it is the tenant's. */
     private fun spec(block: AggregateSpec<DatasetWordingState>.() -> Unit) =
-        aggregateSpec(model, id = ID, caller = nobody(), block = block)
+        aggregateSpec(model, id = ID, caller = nobody(), policy = wordingAccess, block = block)
 
     @Test
     fun `the wording should be set, read by anyone of the tenant, and cleared`() = spec {

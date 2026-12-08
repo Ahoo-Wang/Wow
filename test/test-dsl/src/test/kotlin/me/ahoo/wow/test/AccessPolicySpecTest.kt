@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -197,15 +198,51 @@ class AccessPolicySpecTest {
             }
             whenCommand(Edit("billed"), caller = Caller.ofService("billing")) { expectEventTypes(Edited::class) }
         }
-        // Without the policy the default scope rule decides: alice's owner scope changes it, whatever her department.
-        aggregateSpec(decided, caller = member("sales")) {
-            givenCommands(Draft("sales"))
-            asCaller(member("hr")) { whenCommand(Edit("moved")) { expectEventTypes(Edited::class) } }
-        }
+        // Nothing is granted by omission (#8563): omitting policy for a model that declares access attributes fails
+        // with the node's own refusal, in both aggregateSpec and aggregateSpecTests.
+        assertThrownBy<IllegalStateException> {
+            aggregateSpec(decided, caller = member("sales")) {
+                givenCommands(Draft("sales"))
+            }
+        }.hasMessageContaining(
+            "office.document",
+            "[department, sharedWith]",
+            "nothing is granted by omission",
+        )
+        assertThrownBy<IllegalStateException> {
+            aggregateSpecTests(decided, caller = member("sales")) {
+                givenCommands(Draft("sales"))
+            }
+        }.hasMessageContaining(
+            "office.document",
+            "[department, sharedWith]",
+            "nothing is granted by omission",
+        )
         // A command without a caller is the anonymous caller's, which holds no claim: nothing is granted by omission.
         aggregateSpec(decided, policy = documentAccess) {
             given(Created("sales"))
             whenCommand(Edit("anyone")) { expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND) }
+        }
+    }
+
+    @Test
+    fun `a cross-scope caller acting in a target scope is evaluated in that scope under a policy`() {
+        val byOwner = accessPolicy<Document> {
+            readWrite { caller -> ownerAndSpace(caller) }
+        }
+        val bobCrossing = Caller.of(scope = Scope("bob"), subject = "bob", crossScope = true)
+        aggregateSpec(decided, caller = member("sales"), policy = byOwner) {
+            givenCommands(Draft("sales"))
+            whenCommand(Edit("by bob alone"), caller = Caller.owner("bob")) {
+                expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            }
+            whenCommand(
+                Edit("by bob in alice's scope"),
+                target = TargetScope.of(scope = Scope("alice")),
+                caller = bobCrossing,
+            ) {
+                expectEventTypes(Edited::class)
+            }
         }
     }
 
