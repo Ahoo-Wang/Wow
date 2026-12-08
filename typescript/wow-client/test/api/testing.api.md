@@ -189,7 +189,7 @@ interface Problem {
     readonly detail?: string;
     readonly extensions?: Readonly<Record<string, unknown>>;
     readonly result?: RefusedResult;
-    readonly retry?: RetryAdvice;
+    readonly retry?: RetryAdvice | (string & {});
     // (undocumented)
     readonly status: number;
     // (undocumented)

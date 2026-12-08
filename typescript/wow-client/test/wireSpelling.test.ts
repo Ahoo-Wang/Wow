@@ -57,18 +57,17 @@ function declared(file: ts.SourceFile, names: readonly string[]): string[] {
 
 /**
  * Wow spells every value of its own enumerations lower-kebab on the wire, and
- * the client's types name them so: the result's enumerations, an aggregate's
- * ownership, and every enumeration of the generated Manifest types.
+ * the client's types name them so: the result's enumerations, and every
+ * enumeration of the generated Manifest types.
  */
 describe('the wire spelling of the types', () => {
-  it('should be lower-kebab for the result enumerations and the ownership', () => {
+  it('should be lower-kebab for the result enumerations', () => {
     const values = declared(source('../src/wire.ts'), [
       'Stage',
       'FunctionKind',
       'CommandResultStatus',
-      'Ownership',
     ]);
-    expect(values).toHaveLength(3 + 5 + 3 + 2);
+    expect(values).toHaveLength(3 + 5 + 3);
     expect(values.filter(value => !KEBAB.test(value))).toEqual([]);
   });
 

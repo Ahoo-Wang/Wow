@@ -179,7 +179,7 @@ A command refused at admission rejects the call before any result streams, with 
 
 A call that did not succeed rejects, mapped by the result's status as Kotlin's `CommandClient` maps it:
 
-- A rejected command, by its aggregate (the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids), rejects with a `CommandRejectedError`: its `code`, its `result` (whose `ref.id` is `null` when no aggregate id was decided yet), and the `problem` when the service answered one. Sending it again with the same request id is rejected again.
+- A rejected command, by its aggregate (the domain's code) or at admission (an unknown command, an invalid one, a caller the authorizer forbids), rejects with a `CommandRejectedError`: its `code`, its `error` (`ErrorInfo`), its `violations`, its `result` (whose `ref.id` is `null` when no aggregate id was decided yet), and the `problem` when the service answered one. Sending it again with the same request id is rejected again.
 - Anything else rejects with a `WowProblemError`: a request refused before admission (a body that does not parse, a caller the edge refuses), a technical failure (a busy or closing node, a store that is down, a wait that ran out), a failed result. It holds the RFC 9457 problem, its `status`, its Wow `code`, its `violations`, the `result` when the service sent one, and `retry`.
 
 Compare the code with the generated contract's `<Context>Contract.<Aggregate>.Errors` for the domain's rejections and with `FrameworkErrorCodes` for the framework's:
@@ -203,10 +203,10 @@ try {
   if (error instanceof CommandRejectedError) {
     switch (error.code) {
       case EshopOrderingContract.Order.Errors.WRONG_AMOUNT:
-        console.warn(error.result.error?.message);
+        console.warn(error.error.message);
         break;
       case FrameworkErrorCodes.COMMAND_INVALID:
-        for (const violation of error.result.error?.violations ?? [])
+        for (const violation of error.violations)
           console.warn(violation.path, violation.message);
         break;
       default:

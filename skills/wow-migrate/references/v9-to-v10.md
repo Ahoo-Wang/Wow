@@ -807,7 +807,7 @@ The TypeScript command client takes Kotlin's name and model (D356). Regenerate t
 | Before | After |
 |---|---|
 | `new CommandGateway(options, manifest)` | `new CommandClient(options, { manifest })`; without a Manifest it fetches the service's once (`GET /wow/manifest`) |
-| `resolveRejected: true`, then reading `result.status` and `result.error` | `try`/`catch`: a rejected command rejects with a `CommandRejectedError` (`code`, `result`, `problem`); anything else with a `WowProblemError` |
+| `resolveRejected: true`, then reading `result.status` and `result.error` | `try`/`catch`: a rejected command rejects with a `CommandRejectedError` (`code`, `error`, `violations`, `result`, `problem`); anything else with a `WowProblemError` |
 | A `WowProblemError` whose `result.status` is `rejected` | A `CommandRejectedError`, its `problem` set when the service answered one |
 | `wait: [wait.committed()]`, `wait: 'committed'` | `wait: WaitPlan.COMMITTED`, `WaitPlan.of(wait.committed())`, `parseWaitPlan('committed')`; `.within(ms)` for its timeout, `timeout` still overriding it |
 | A request's `routes` | The client's Manifest; a generated client carries its context's routes (`manifest.ts`) |
@@ -822,7 +822,7 @@ try {
   await orders.payOrder('order-1', { amount: '39.80', paymentId: 'pay-1' });
 } catch (error) {
   if (!(error instanceof CommandRejectedError)) throw error;
-  console.warn(error.code, error.result.error?.message);
+  console.warn(error.code, error.error.message);
 }
 ```
 

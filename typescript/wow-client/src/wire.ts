@@ -502,9 +502,6 @@ export type EventStreamField =
   | 'access.space'
   | 'events';
 
-/** How an aggregate belongs to its callers. */
-export type Ownership = 'owner' | 'tenant';
-
 /**
  * One dataset of `GET /wow/dataset`.
  *

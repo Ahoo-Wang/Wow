@@ -356,11 +356,13 @@ export class CommandRejectedError extends Error {
     });
     readonly cause?: unknown;
     get code(): string;
+    readonly error: ErrorInfo;
     // (undocumented)
     readonly name = "CommandRejectedError";
     readonly problem?: Problem;
     get requestId(): string;
     readonly result: RefusedResult;
+    readonly violations: readonly Violation[];
 }
 
 // @public
@@ -1346,9 +1348,6 @@ export interface Operator {
 const OR: unique symbol;
 
 // @public
-export type Ownership = 'owner' | 'tenant';
-
-// @public
 export interface OwnerTransferred {
     // (undocumented)
     readonly ownerId: string;
@@ -1438,7 +1437,7 @@ export interface Problem {
     readonly detail?: string;
     readonly extensions?: Readonly<Record<string, unknown>>;
     readonly result?: RefusedResult;
-    readonly retry?: RetryAdvice;
+    readonly retry?: RetryAdvice | (string & {});
     // (undocumented)
     readonly status: number;
     // (undocumented)
