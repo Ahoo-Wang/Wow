@@ -415,7 +415,7 @@ V10 订阅的名字是 `<processor>.<function>`。
 `export` 同时持有 `import` 角色，因为它写入导入和追尾所读的 9.x 存储。不同角色的运行共用检查点，各写各的条目，例如 `tail` 与 `compare` 并行。`check`、`draft-map` 和演练运行（dry run）不持有角色。
 
 - **检查点文件。** 每个角色是 `<checkpoint>.<role>.lock` 上的一把操作系统锁，进程无论怎样结束，系统都会释放它。发现锁被持有的运行立即失败，并给出锁文件记下的那次运行。
-- **保存在目标里的检查点。** 每个角色是目标自己的租约存储里的一份租约（`wow_lease`，组为 `wow.migrate.checkpoint/<name>`）：30 秒，每 10 秒续约一次。没有释放租约就停下的运行不再续约，它的租约就会过期。发现角色被持有的运行最多等一个租约期，等它结束后接手。持有者一直续约时，这次运行失败并给出持有者：
+- **保存在目标里的检查点。** 每个角色是目标自己的租约存储里的一份租约（`wow_lease`，服务为 `''`、组为 `wow.migrate.checkpoint/<name>`，即工具自己的组）：30 秒，每 10 秒续约一次。没有释放租约就停下的运行不再续约，它的租约就会过期。发现角色被持有的运行最多等一个租约期，等它结束后接手。持有者一直续约时，这次运行失败并给出持有者：
 
   ```text
   FAILED The checkpoint target:order-service is in use: tail on migrate-data-tail-5c7d9 (pid 1, run 019a…) holds its import lease, renewed while it runs (now until 2026-11-03T10:15:30Z). One import, import --final, tail or export runs on a checkpoint at a time: stop that run, or wait for it to end.

@@ -415,7 +415,7 @@ A run that writes the checkpoints holds the role of its command until it ends:
 `export` holds the `import` role too, since it writes into the 9.x store that the import and the tail read. Runs of different roles share the checkpoints, each writing its own entries, such as `tail` beside `compare`. `check`, `draft-map` and the dry runs hold no role.
 
 - **A checkpoint file.** Each role is an operating-system lock on `<checkpoint>.<role>.lock`, which the system frees when the process ends, however it ends. A run that finds the lock held fails at once, naming the run the lock file records.
-- **Checkpoints in the target.** Each role is a lease in the target's own lease store (`wow_lease`, group `wow.migrate.checkpoint/<name>`): 30 seconds, renewed every 10. A run that stopped without releasing its lease no longer renews it, so the lease expires. A run that finds a role held waits up to one lease for it to end, then takes it. If the holder keeps renewing it, the run fails, naming it:
+- **Checkpoints in the target.** Each role is a lease in the target's own lease store (`wow_lease`, service `''` and group `wow.migrate.checkpoint/<name>`, the tool's own): 30 seconds, renewed every 10. A run that stopped without releasing its lease no longer renews it, so the lease expires. A run that finds a role held waits up to one lease for it to end, then takes it. If the holder keeps renewing it, the run fails, naming it:
 
   ```text
   FAILED The checkpoint target:order-service is in use: tail on migrate-data-tail-5c7d9 (pid 1, run 019a…) holds its import lease, renewed while it runs (now until 2026-11-03T10:15:30Z). One import, import --final, tail or export runs on a checkpoint at a time: stop that run, or wait for it to end.

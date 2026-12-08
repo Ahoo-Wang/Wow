@@ -9,7 +9,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 
 ## 指标 {#metrics}
 
-标签写作 `name=value`；没有写值的标签，取其名字所说明的值。每个指标恰好带它那一行列出的标签；取值由框架命名的标签会列出全部取值，均为小写。标签与 Span 的属性同名（`wow.*`，有语义约定时用约定的名字：`error.type`、`messaging.destination.name`），取值有界：指标从不带聚合 ID、请求 ID 这类标识。分区标签 `wow.partition` 只出现在订阅位置的三个 Gauge 上。
+标签写作 `name=value`；没有写值的标签，取其名字所说明的值。每个指标恰好带它那一行列出的标签；取值由框架命名的标签会列出全部取值，均为小写。标签与 Span 的属性同名（`wow.*`，有语义约定时用约定的名字：`error.type`、`messaging.destination.name`），取值有界：指标从不带聚合 ID、请求 ID 这类标识。分区标签 `wow.partition` 只出现在订阅位置的三个 Gauge 上。组按它的各部分命名，与存储保存它们的方式一样：`wow.group` 是它在服务内的名字（上下文的日志为 `<context>`，另一个上下文的主题为 `topic:<topic>`，上下文的命令摄入为 `intake:<context>`；服务就是资源的 `service.name`）；订阅的指标带 `wow.incarnation`，即它的组所读主题的 id，不读任何主题的组（如日志的组）为空。
 
 ### 命令 {#commands}
 
@@ -42,18 +42,18 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 
 | 指标 | 类型 | 标签 | 度量 |
 | --- | --- | --- | --- |
-| `wow.subscription.lag` | Timer | `wow.group`, `wow.subscription` | 从提交到订阅处理它 |
-| `wow.subscription.position` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 订阅已处理到的日志位置 |
-| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 分区中该位置之后的条目 |
-| `wow.subscription.progress` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 该位置与日志头的比值，0 到 1：重建的进度 |
-| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 订阅在该分区中最早的一次尝试已运行的秒数，达到它的 stalled-after（[默认 1 分钟](./configuration#wow-subscription)）及以上时才计，否则为 0（命令接入与其他上下文主题的订阅只在停滞时才有）：分区的检查点在等它 |
-| `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.subscription` | 订阅当前停放的聚合，最多计到 `wow.node.max-parked`（10,000） |
-| `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | 被停放的条目（`wow.kind=parked`），以及自动重试已用尽的条目（`wow.kind=exhausted`） |
-| `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.subscription` | 该节点上订阅因系统性失败暂停的分区数，全部运行时为 0 |
-| `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | 暂停（`wow.kind=paused`）和恢复（`wow.kind=resumed`） |
-| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.subscription` | 该节点上订阅因背压被限速的分区数，全速运行时为 0 |
-| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | 限速（`wow.kind=throttled`）和恢复全速（`wow.kind=unthrottled`） |
-| `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.subscription`, `error.type` | 因背压被拒绝的处理尝试，按 problem 错误码 |
+| `wow.subscription.lag` | Timer | `wow.group`, `wow.incarnation`, `wow.subscription` | 从提交到订阅处理它 |
+| `wow.subscription.position` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 订阅已处理到的日志位置 |
+| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 分区中该位置之后的条目 |
+| `wow.subscription.progress` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 该位置与日志头的比值，0 到 1：重建的进度 |
+| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | 订阅在该分区中最早的一次尝试已运行的秒数，达到它的 stalled-after（[默认 1 分钟](./configuration#wow-subscription)）及以上时才计，否则为 0（命令接入与其他上下文主题的订阅只在停滞时才有）：分区的检查点在等它 |
+| `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 订阅当前停放的聚合，最多计到 `wow.node.max-parked`（10,000） |
+| `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 被停放的条目（`wow.kind=parked`），以及自动重试已用尽的条目（`wow.kind=exhausted`） |
+| `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅因系统性失败暂停的分区数，全部运行时为 0 |
+| `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 暂停（`wow.kind=paused`）和恢复（`wow.kind=resumed`） |
+| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅因背压被限速的分区数，全速运行时为 0 |
+| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 限速（`wow.kind=throttled`）和恢复全速（`wow.kind=unthrottled`） |
+| `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | 因背压被拒绝的处理尝试，按 problem 错误码 |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | 某个 topic 中当前版本无法解码的消息，被停放（`wow.outcome=parked`）或跳过（`wow.outcome=skipped`） |
 | `wow.timer.delay` | Timer | `wow.context` | 定时器在到期时间之后多晚触发 |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | 读取 topic 时要从分区已不再保留的 offset 开始的次数：消息因保留期而丢失 |
@@ -93,7 +93,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 
 ## Span {#spans}
 
-tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始的阶段，即请求的 trace 或消息的传播字段，是它们所指明的 Span 的子 Span；其他阶段是当前 Span 的子 Span。准入的父 Span 是当前 Span（若有），即请求的 server span。每个 Span 都以它的 `wow.outcome` 结束。失败只以它的完整类名记录在 Span 上，作为 `error.type` 和 Span 的状态描述：从不记录它的消息或堆栈，也没有异常事件，因为消息可能带有失败所涉及的值，而 Span 会离开节点去往追踪后端。消息和堆栈留在记录这次失败的地方，即节点的日志中。失败所答复的调用方收到的是问题（problem）：它的代码、详情和违规项，从不带堆栈。订阅由它的组和名字共同确定，即 `wow.group` 与 `wow.subscription`：每个上下文都有自己的 `wow.snapshot`。
+tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始的阶段，即请求的 trace 或消息的传播字段，是它们所指明的 Span 的子 Span；其他阶段是当前 Span 的子 Span。准入的父 Span 是当前 Span（若有），即请求的 server span。每个 Span 都以它的 `wow.outcome` 结束。失败只以它的完整类名记录在 Span 上，作为 `error.type` 和 Span 的状态描述：从不记录它的消息或堆栈，也没有异常事件，因为消息可能带有失败所涉及的值，而 Span 会离开节点去往追踪后端。消息和堆栈留在记录这次失败的地方，即节点的日志中。失败所答复的调用方收到的是问题（problem）：它的代码、详情和违规项，从不带堆栈。订阅由它的组和名字共同确定，即 `wow.group` 与 `wow.subscription`：每个上下文都有自己的 `wow.snapshot`。主题给出它的 id 时，`process <topic>` Span 带 `wow.incarnation`。
 
 | Span | 类型 | 属性 |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `decide <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name`, `wow.aggregate.id`, `wow.tenant.id` |
 | `append <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name`, `wow.aggregate.id`, `wow.aggregate.version` |
 | `handle <subscription>` | INTERNAL | `wow.group`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version` |
-| `process <topic>` | CONSUMER | `wow.group`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version`, `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type` |
+| `process <topic>` | CONSUMER | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version`, `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type` |
 | `send <topic>` | PRODUCER | `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type`, `messaging.batch.message_count` |
 | `fire <command type>` | INTERNAL | `wow.context`, `wow.timer.id`, `wow.aggregate.id` |
 | `query <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name`（数据集查询为 `wow.dataset`）, `wow.query.type` |

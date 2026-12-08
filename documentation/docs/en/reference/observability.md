@@ -9,7 +9,7 @@ Every name a Wow node reports to its monitoring. With `wow-observability` on the
 
 ## Metrics
 
-Tags are written as `name=value`; a tag without a value takes the value its name says. Each metric carries exactly the tags its row lists, and a tag whose values the framework names lists them all, in lower case. A tag is named as the span attribute it matches (`wow.*`, or a semantic convention's name where one exists: `error.type`, `messaging.destination.name`), and its values are bounded: no metric carries an identifier such as an aggregate or request id. The partition, `wow.partition`, is on the three gauges of a subscription's position alone.
+Tags are written as `name=value`; a tag without a value takes the value its name says. Each metric carries exactly the tags its row lists, and a tag whose values the framework names lists them all, in lower case. A tag is named as the span attribute it matches (`wow.*`, or a semantic convention's name where one exists: `error.type`, `messaging.destination.name`), and its values are bounded: no metric carries an identifier such as an aggregate or request id. The partition, `wow.partition`, is on the three gauges of a subscription's position alone. A group is named by its parts, as the stores keep them: `wow.group` is its name within the service (`<context>` for a context's log, `topic:<topic>` for another context's topic, `intake:<context>` for the context's command intake; the service is the resource's `service.name`), and a subscription's metrics carry `wow.incarnation`, the id of the topic its group reads, empty for a group that reads none, as a log's.
 
 ### Commands
 
@@ -42,18 +42,18 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 
 | Metric | Type | Tags | Measures |
 | --- | --- | --- | --- |
-| `wow.subscription.lag` | Timer | `wow.group`, `wow.subscription` | From a commit to a subscription handling it |
-| `wow.subscription.position` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | The log position a subscription has handled up to |
-| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | The entries of the partition after that position |
-| `wow.subscription.progress` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | That position over the log's head, 0 to 1: a rebuild's progress |
-| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | Seconds the subscription's oldest attempt in the partition has run, once that is its stalled-after ([1 minute by default](./configuration#wow-subscription)) or longer, else 0 (an intake's or another context's topic's only while it is stalled): the partition's checkpoint waits for it |
-| `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.subscription` | The aggregates the subscription has parked now, counted up to `wow.node.max-parked` (10,000) |
-| `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | Entries parked (`wow.kind=parked`), and entries whose automatic retries are spent (`wow.kind=exhausted`) |
-| `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.subscription` | The subscription's partitions on this node paused on a systemic failure, 0 while all run |
-| `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | Pauses (`wow.kind=paused`) and resumes (`wow.kind=resumed`) |
-| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.subscription` | The subscription's partitions on this node throttled on backpressure, 0 while all run at full speed |
-| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | Throttling (`wow.kind=throttled`) and back to full speed (`wow.kind=unthrottled`) |
-| `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.subscription`, `error.type` | Handling attempts refused on backpressure, by problem code |
+| `wow.subscription.lag` | Timer | `wow.group`, `wow.incarnation`, `wow.subscription` | From a commit to a subscription handling it |
+| `wow.subscription.position` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | The log position a subscription has handled up to |
+| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | The entries of the partition after that position |
+| `wow.subscription.progress` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | That position over the log's head, 0 to 1: a rebuild's progress |
+| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | Seconds the subscription's oldest attempt in the partition has run, once that is its stalled-after ([1 minute by default](./configuration#wow-subscription)) or longer, else 0 (an intake's or another context's topic's only while it is stalled): the partition's checkpoint waits for it |
+| `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The aggregates the subscription has parked now, counted up to `wow.node.max-parked` (10,000) |
+| `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Entries parked (`wow.kind=parked`), and entries whose automatic retries are spent (`wow.kind=exhausted`) |
+| `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node paused on a systemic failure, 0 while all run |
+| `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Pauses (`wow.kind=paused`) and resumes (`wow.kind=resumed`) |
+| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node throttled on backpressure, 0 while all run at full speed |
+| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Throttling (`wow.kind=throttled`) and back to full speed (`wow.kind=unthrottled`) |
+| `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | Handling attempts refused on backpressure, by problem code |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | Messages of a topic this version cannot decode, parked (`wow.outcome=parked`) or skipped (`wow.outcome=skipped`) |
 | `wow.timer.delay` | Timer | `wow.context` | How late a timer fires after its due time |
 | `wow.subscription.offset.gaps` | Counter | `messaging.destination.name` | Reads of a topic that were to start from an offset its partition no longer holds: messages lost to its retention |
@@ -93,7 +93,7 @@ The analytics catalog server reports two gauges of its own, in seconds, while it
 
 ## Spans
 
-The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from what arrived, a request's trace or a message's propagation fields, is the child of the span they name; any other is the child of the current span. The admission's parent is the current span when there is one, the request's server span. Every span ends with its `wow.outcome`. A failure is recorded on it by its full class name alone, as `error.type` and as the span's status description: never its message or its stack trace, and no exception event, since a message may hold a value the failure was about and a span leaves the node for the tracing backend. The message and the stack trace go where the failure is logged, in the node's log. A caller the failure is answered to gets a problem: its code, its detail and its violations, never a stack trace. A subscription is one by its group and its name, `wow.group` and `wow.subscription`: each context has its own `wow.snapshot`.
+The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from what arrived, a request's trace or a message's propagation fields, is the child of the span they name; any other is the child of the current span. The admission's parent is the current span when there is one, the request's server span. Every span ends with its `wow.outcome`. A failure is recorded on it by its full class name alone, as `error.type` and as the span's status description: never its message or its stack trace, and no exception event, since a message may hold a value the failure was about and a span leaves the node for the tracing backend. The message and the stack trace go where the failure is logged, in the node's log. A caller the failure is answered to gets a problem: its code, its detail and its violations, never a stack trace. A subscription is one by its group and its name, `wow.group` and `wow.subscription`: each context has its own `wow.snapshot`. A `process <topic>` span carries `wow.incarnation` when the topic tells its id.
 
 | Span | Kind | Attributes |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ The tracer is named `me.ahoo.wow`, at Wow's version. A stage that starts from wh
 | `decide <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name`, `wow.aggregate.id`, `wow.tenant.id` |
 | `append <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name`, `wow.aggregate.id`, `wow.aggregate.version` |
 | `handle <subscription>` | INTERNAL | `wow.group`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version` |
-| `process <topic>` | CONSUMER | `wow.group`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version`, `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type` |
+| `process <topic>` | CONSUMER | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.context`, `wow.aggregate.id`, `wow.aggregate.version`, `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type` |
 | `send <topic>` | PRODUCER | `messaging.system`, `messaging.destination.name`, `messaging.operation.name`, `messaging.operation.type`, `messaging.batch.message_count` |
 | `fire <command type>` | INTERNAL | `wow.context`, `wow.timer.id`, `wow.aggregate.id` |
 | `query <context>.<aggregate>` | INTERNAL | `wow.context`, `wow.aggregate.name` (a dataset's query: `wow.dataset`), `wow.query.type` |

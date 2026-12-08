@@ -100,7 +100,7 @@ wow:
 
 线上的取值都是小写，与 Wow 的其他地方一样：结果，以及条目的 `status`、`request` 和 `recoverable`。
 
-同一个开关还提供 `GET /wow/ops/subscriptions`，节点各订阅的只读视图：每个订阅按它的键，带有它的组、来源（`log` 或 `topic`）、停放数，以及每个分区的位置；在本节点运行的分区还有头部位置、滞后，以及是否暂停或限流。它还列出各组在已没有订阅的名字下保存的检查点（`orphans`），也就是改名留下的东西（[改名与回卷](#rename-and-rewind)）。这个视图属于整个服务，所以调用者必须能到达每个租户（否则 403）；再由路由授权器按保留上下文 `wow` 的路由 `ops.subscriptions` 判定（CoSec 中为 `wow:ops.subscriptions`），没有授权器时，每个这样的调用者都能读取。
+同一个开关还提供 `GET /wow/ops/subscriptions`，节点各订阅的只读视图：每个订阅按它的键，带有它运行的组、来源（`log` 或 `topic`）、停放数，以及每个分区的位置；在本节点运行的分区还有头部位置、滞后，以及是否暂停或限流。它还列出各组在已没有订阅的名字下保存的检查点（`orphans`），也就是改名留下的东西（[改名与回卷](#rename-and-rewind)）。组按它的各部分给出，与存储保存它们的方式一样：`service`；`group`，它在服务内的名字（上下文的日志为 `<context>`，另一个上下文的主题为 `topic:<topic>`，上下文的命令摄入为 `intake:<context>`）；`incarnation`，它所读主题的 id，不读任何主题的代时省略。停放路由和 webhook 也这样给出条目的组。这个视图属于整个服务，所以调用者必须能到达每个租户（否则 403）；再由路由授权器按保留上下文 `wow` 的路由 `ops.subscriptions` 判定（CoSec 中为 `wow:ops.subscriptions`），没有授权器时，每个这样的调用者都能读取。
 
 ## 改名与回卷 {#rename-and-rewind}
 
@@ -115,6 +115,6 @@ wow:
 
 每个服务还可以在聚合停放或重试用尽时通知一个 webhook：设置 `wow.ops.webhook.url`，`wow.ops.webhook.format` 设为 `generic`（Wow 的 JSON）或 `wecom`（企业微信机器人），并用 `wow.ops.webhook.events` 在 `parked` 和 `exhausted` 之间选择。
 
-Wow 的 JSON 是 `{"event", "service", "group", "at", "entry", "text"}`：`event` 是 `parked` 或 `exhausted`；`at` 是事件的时间，以纪元毫秒表示，与 `entry` 中的每个时间一样；`entry` 是停放的条目，与服务的运维路由写出的一样；`text` 是 Markdown 摘要，其中的时间写给人读。
+Wow 的 JSON 是 `{"event", "service", "group", "incarnation", "at", "entry", "text"}`：`event` 是 `parked` 或 `exhausted`；`service`、`group` 与 `incarnation` 是订阅运行的组，与 `GET /wow/ops/subscriptions` 给出的一样（不读任何主题的代时省略 `incarnation`）；`at` 是事件的时间，以纪元毫秒表示，与 `entry` 中的每个时间一样；`entry` 是停放的条目，与服务的运维路由写出的一样；`text` 是 Markdown 摘要，其中的时间写给人读。
 
 消息的 Markdown 摘要（企业微信消息的全部内容，Wow 的 JSON 中的 `text`）把聚合和停放原因写成文本。原因可能经由拒绝消息原样引用客户端发来的内容：不要把敏感值放进拒绝消息。它们写在一行里，CommonMark 在行内视为标记的字符（`` \ ` * _ ~ [ ] < ``）用反斜杠转义。`<` 之后还会加一个零宽空格，所以它也不会构成企业微信的标记，无论是提醒（`<@all>`）还是 `<font>`。所以客户端的文本不会给告警添加行、提醒、链接、强调或 HTML。其中的裸 URL 仍可能被会识别链接的渲染器变成链接，这时显示的就是这个 URL 本身。Wow 的 JSON 还在 `entry` 中原样携带这个条目：从摘要里复制的 ID 在每个 `<` 之后带着那个零宽空格。
