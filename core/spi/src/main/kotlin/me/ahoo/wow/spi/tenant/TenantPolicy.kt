@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.spi.tenant
 
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -22,6 +25,9 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.configNotNull
+
+/** The name a refusal of a reserved target gives its configuration: the declarations a service makes. */
+private const val RESERVED_TARGETS: String = "ReservedTargets"
 
 /**
  * Which tenant the aggregates of a type are in (replacing 9.x `@StaticTenantId`): by default the
@@ -112,29 +118,34 @@ fun interface TenantPolicy {
      *
      * It knows no type, and opens none by itself: it admits where a call acts (a service route's, before its handler
      * reads or sends anything) and which targets a caller may name at all. Each read of a type and each command is then
-     * held to the four-argument [reserves], which asks the type's ownership and the tenant the caller came from.
+     * held to [opens], which asks whether the owner the target names restricts the type for the caller, and the tenant
+     * the caller came from: the one rule of a reserved target on a type, which the read side's admission (`QueryTargets`,
+     * every typed read and its recheck) and the write side's (`CallerAdmission`, every command) ask (#8454, #8499).
      */
     fun reserves(caller: Caller, target: TargetScope): Boolean =
         reservedTargets.isNotEmpty() && ReservedTargets(reservedTargets).reserves(caller, target)
 
     /**
-     * Whether [target], which [caller] names, opens a type of [ownership] to a caller of the tenant [originTenantId]
-     * (#8059, #8454): it is reserved ([reserves]), and, for a type that belongs to its tenant ([Ownership.TENANT]),
-     * names no tenant but [originTenantId]. Such a type checks no owner, so the owner a reserved target names would
-     * restrict nothing in another tenant: it would open the whole of that tenant to any caller. A tenant-less target is
-     * the caller's own tenant. The one rule of a reserved target on a type, which the read side's admission
-     * (`QueryTargets`, every typed read and its recheck) and the write side's (`CallerAdmission`, every command) ask.
-     *
-     * [originTenantId] is the tenant of the caller as its entry authenticated it, before it acted in the target; null
-     * when it is not known, which opens no type of its tenant in a target naming a tenant.
+     * This policy with [targets] reserved too ([reservedTargets]); itself when there are none. A target that names a
+     * tenant and no owner is refused ([WowConfigurationException], #8499): to a caller of another tenant it would open
+     * no type ([opens]: only the owner it names restricts a type there), so it is a mistake to declare it; it names its
+     * owner, or names no tenant, the caller's own.
      */
-    fun reserves(caller: Caller, target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
-        reserves(caller, target) && opens(target, ownership, originTenantId)
-
-    /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
     fun withReserved(targets: Collection<TargetScope>): TenantPolicy {
         if (targets.isEmpty()) {
             return this
+        }
+        targets.forEach { target ->
+            val tenant = target.tenantId ?: return@forEach
+            configCheck(
+                target.scope?.ownerId != null,
+                RESERVED_TARGETS,
+                target,
+                "Name the owner the target reserves, or name no tenant: a target of no tenant is its caller's own.",
+            ) {
+                "The reserved target $target names the tenant $tenant and no owner: to a caller of another tenant it " +
+                    "opens only a type the owner it names restricts (#8499)."
+            }
         }
         val base = this
         val reserved = ReservedTargets(base.reservedTargets + targets)
@@ -150,16 +161,69 @@ fun interface TenantPolicy {
     @InternalWowApi
     companion object {
         /**
-         * Whether [target], once admitted, opens a type of [ownership] to a caller of the tenant [originTenantId], that
-         * may not act across scopes (#8059, #8454): a type that belongs to its tenant ([Ownership.TENANT]) only in no
-         * tenant but [originTenantId], since it checks no owner; any other type. The half of [reserves] of a type that
-         * the reservation of [target] does not decide: an entry that admitted the target with no type (a service
-         * route's call, `QueryTargets.acting`) asks it of each read of the call in process, whatever policy admitted
-         * it. A null [originTenantId], one not known, opens no such type in a target naming a tenant.
+         * Whether [target], once admitted, opens a type to a caller of the tenant [originTenantId] that may not act
+         * across scopes (#8059, #8454, #8499): in no tenant but [originTenantId] any type; in another, only a type the
+         * owner [target] names restricts for the caller ([ownerRestricts], [restrictsTo]), since there the owner it
+         * names is all that keeps the caller from that tenant's aggregates. [ownerRestricts] is asked in that case
+         * alone: only a request under a reserved target of another tenant, from a caller without reach, pays for it.
+         *
+         * The half of [reserves] of a type that the reservation of [target] does not decide: an entry that admitted the
+         * target with no type (a service route's call, `QueryTargets.acting`) asks it of each read of the call in
+         * process, whatever policy admitted it. A null [originTenantId], one not known, opens nothing but a type the
+         * owner a tenant-naming target names restricts.
          */
         @JvmStatic
-        fun opens(target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
-            ownership != Ownership.TENANT || target.tenantId == null || target.tenantId == originTenantId
+        fun opens(target: TargetScope, originTenantId: String?, ownerRestricts: () -> Boolean): Boolean =
+            target.tenantId == null || target.tenantId == originTenantId || ownerRestricts()
+
+        /**
+         * Whether an aggregate of [ownership], read or changed under [predicate] (its access policy's, for the caller
+         * acting in the target and for the action asked; null for one no policy governs, the default rule), is held to
+         * the owner [ownerId] the target names, so that the target opens it to a caller of another tenant (#8499):
+         * - with no policy, an aggregate of [Ownership.OWNER], whose default rule compares the acting caller's owner, the
+         *   target's; one of [Ownership.TENANT] checks no owner;
+         * - with a policy, its predicate requires the owner: a comparison of [AccessAttribute.OWNER] equal to [ownerId]
+         *   (what `ownerAndSpace(caller)` gives for the acting caller), as the predicate itself or as a conjunct of an
+         *   [AccessPredicate.AllOf] at any depth; under an [AccessPredicate.AnyOf], only when each of its branches does.
+         *   Anything else does not: one that compares claims alone, or the owner only in some branch, would open that
+         *   tenant's aggregates to any caller whose claims it accepts.
+         *
+         * The one place the answer is computed, for the read side (`AccessPolicies`) and the write side
+         * (`CallerAdmission`) alike; [notRestrictedByOwner] is the refusal it leads to under a policy.
+         */
+        @JvmStatic
+        fun restrictsTo(ownerId: String, ownership: Ownership, predicate: AccessPredicate?): Boolean =
+            if (predicate == null) ownership == Ownership.OWNER else requiresOwner(predicate, ownerId)
+
+        /**
+         * The refusal of a read or a command of [type], an aggregate of [ownership], under [target], a reserved target
+         * of another tenant than the caller's, whose access policy does not hold the caller to the owner [target]
+         * names ([restrictsTo]): what the service writes instead (#8499). A policy of an aggregate of its owner holds
+         * the caller to that owner by `ownerAndSpace(caller)`; one of an aggregate of its tenant cannot, since such an
+         * aggregate checks no owner, so the target is not to be reserved.
+         */
+        @JvmStatic
+        fun notRestrictedByOwner(target: TargetScope, type: AggregateType, ownership: Ownership): String {
+            val refused = "The reserved target of tenant ${target.tenantId} and owner ${target.scope?.ownerId} opens " +
+                "no $type to a caller of another tenant: "
+            return if (ownership == Ownership.OWNER) {
+                refused + "the access policy of $type does not hold the caller to that owner. Add " +
+                    "ownerAndSpace(caller) to the policy, or do not reserve the target."
+            } else {
+                refused + "a $type belongs to its tenant and checks no owner, which no policy changes. Do not reserve " +
+                    "the target for it."
+            }
+        }
+
+        private fun requiresOwner(predicate: AccessPredicate, ownerId: String): Boolean = when (predicate) {
+            is AccessPredicate.Comparison ->
+                predicate.attribute == AccessAttribute.OWNER &&
+                    predicate.operator == AccessOperator.EQUAL && predicate.values == listOf(ownerId)
+            is AccessPredicate.AllOf -> predicate.predicates.any { requiresOwner(it, ownerId) }
+            is AccessPredicate.AnyOf ->
+                predicate.predicates.isNotEmpty() && predicate.predicates.all { requiresOwner(it, ownerId) }
+            else -> false
+        }
 
         /**
          * Whether [caller] reaches what is in [tenantId], whatever tenant a type is fixed to: its own

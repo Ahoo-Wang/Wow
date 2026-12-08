@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.admission.CallContext
@@ -173,7 +174,12 @@ class NewerSenderForwardTest : ClusterTestCase() {
 
     /** Node-1's gateway: it admits a request with release N+1's [model], executed through node-1's coordinator. */
     private fun TestNode.gatewayOf(model: AggregateModel<Account>): CommandGateway =
-        CommandGateway(ModelRegistry(listOf(model)), mapOf(CONTEXT to coordinator), committed = CommittedRequests.NONE)
+        CommandGateway(
+            ModelRegistry(listOf(model)),
+            mapOf(CONTEXT to coordinator),
+            committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE
+        )
 
     /** A client's request for a deposit to the account [id], its body [json] as the client sent it. */
     private fun deposit(id: String, json: String, caller: Caller = clerk, call: CallContext? = null) =
@@ -390,6 +396,7 @@ class NewerSenderForwardTest : ClusterTestCase() {
                 mapOf(CONTEXT to one.coordinator),
                 transformers = listOf(same),
                 committed = CommittedRequests.NONE,
+                policies = WritePolicies.NONE,
             )
 
             val result = gateway.execute(deposit(id, """{"amount":1}"""))

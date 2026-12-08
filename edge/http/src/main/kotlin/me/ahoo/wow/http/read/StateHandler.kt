@@ -99,8 +99,10 @@ import java.time.format.DateTimeParseException
  * parameter of the read, #7661).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
- * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which opens no
- * aggregate of its tenant in another tenant than the caller's (403 `wow.auth.forbidden` for another, #8454), unless
+ * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which in another
+ * tenant than the caller's opens only an aggregate its owner restricts for the caller: none of an aggregate of its
+ * tenant, and a governed one only when its policy requires that owner (403 `wow.auth.forbidden` for another, #8454,
+ * #8499; a node without the query engine reads no policy, and holds its state reads to the default rule), unless
  * the aggregate type's tenant is fixed: then it is that tenant, and a `Wow-Scope` that names another
  * is 400 `wow.query.malformed`, as on the query routes. Whatever the caller may not see is 404 `wow.aggregate.not-found`, as a missing state is:
  * a state outside the caller's scope (an owner or a space it names and the state does not have; the

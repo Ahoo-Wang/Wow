@@ -45,6 +45,7 @@ import me.ahoo.wow.query.observe.QueryLogObserver
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
@@ -110,7 +111,8 @@ class QueryEngine private constructor(
      * them, and every gateway and state read checks an HTTP caller against them again ([QueryTargets.recheck]).
      */
     @InternalWowApi
-    val targets: QueryTargets = QueryTargets(tenants, ownerships, crossTenant)
+    val targets: QueryTargets =
+        QueryTargets(tenants, ownerships, access.ownerRestrictions { datasets[it]?.dataset }, crossTenant)
 
     private val snapshotGateways = snapshots.associateBy { it.aggregateType }
     private val eventGateways = events.associateBy { it.aggregateType }
@@ -333,9 +335,8 @@ class QueryEngine private constructor(
             resolveLineage(access)
             val catalog = catalog()
             val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
-            // A dataset of a governed aggregate's rows reads as that aggregate's ownership (#8454).
-            val ownerships = QueryOwnership.of(manifest).withDatasets(datasets::get, access)
-            val scope = scopePolicies(ownerships, access)
+            val ownerships = QueryOwnership.of(manifest)
+            val scope = scopePolicies(ownerships, access.ownerRestrictions(datasets::get), access)
             val gatewayPolicies = scope + accessPolicy(access) + policies
             datasets.requireAccess(access)
             val snapshots = snapshotGateways(catalog, gatewayPolicies, observer)
@@ -473,8 +474,18 @@ class QueryEngine private constructor(
          * The scope policy every gateway runs first, the owner applying to the aggregates the Manifest says belong to
          * their owners, the owner and space to those without an access policy of their own.
          */
-        private fun scopePolicies(ownerships: QueryOwnership, access: AccessPolicies): List<QueryPolicy> = listOf(
-            ScopeQueryPolicy(tenants, ownerships = ownerships, crossTenant = crossTenant, access = access),
+        private fun scopePolicies(
+            ownerships: QueryOwnership,
+            restrictions: OwnerRestrictions,
+            access: AccessPolicies,
+        ): List<QueryPolicy> = listOf(
+            ScopeQueryPolicy(
+                tenants,
+                ownerships = ownerships,
+                restrictions = restrictions,
+                crossTenant = crossTenant,
+                access = access,
+            ),
         )
 
         /** The access policies' query policy, when an aggregate has one. */

@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
@@ -80,6 +81,7 @@ class CallWaitOriginTest {
             mapOf(CONTEXT to coordinator),
             committed = CommittedRequests.NONE,
             tenants = tenants,
+            policies = WritePolicies.NONE,
         )
     }
     private val tokens = DeclaredServices.resolver(TENANT)

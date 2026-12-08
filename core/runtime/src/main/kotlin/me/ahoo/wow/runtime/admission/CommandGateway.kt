@@ -42,6 +42,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.RejectionLog
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.ZeroAwaitingCounter
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.BodyId
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.OwnId
@@ -170,6 +171,13 @@ class CommandGateway @InternalWowApi constructor(
      * node passes its contexts' logs' ([CommittedRequests.of]), with no default, so that no caller forgets them.
      */
     committed: CommittedRequests,
+    /**
+     * The access policies the node's kernel holds each command to ([WritePolicies]), which admission reads too: a
+     * reserved target of another tenant than its caller's opens a type a policy governs only when the policy's write
+     * predicate requires the target's owner (#8499). The node passes its own, with no default, so that no caller
+     * forgets them.
+     */
+    private val policies: WritePolicies,
     /** Sees each admission; the admitted command executes in the admission's trace. */
     private val observer: Observer = Observer.NONE,
     /**
@@ -205,7 +213,7 @@ class CommandGateway @InternalWowApi constructor(
     private val peerAdmission: PeerAdmission?
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
-    private val transformations = Transformations(registry, transformers, tenants, this.authorizer)
+    private val transformations = Transformations(registry, transformers, tenants, this.authorizer, policies)
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
     internal val gate = NodeGate(started)
@@ -490,6 +498,7 @@ class CommandGateway @InternalWowApi constructor(
         val answer = CallerAdmission.admit(
             facts.type,
             model.ownership,
+            policies.of(facts.type),
             sender,
             target,
             request.tenantId,

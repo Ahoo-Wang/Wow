@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
@@ -262,7 +263,12 @@ class CommandGatewayTest : CommandGatewayFixtures() {
     @Test
     fun `every context of the registry needs a coordinator`() {
         runCatching {
-            CommandGateway(ModelRegistry(listOf(model)), emptyMap(), committed = CommittedRequests.NONE)
+            CommandGateway(
+                ModelRegistry(listOf(model)),
+                emptyMap(),
+                committed = CommittedRequests.NONE,
+                policies = WritePolicies.NONE
+            )
         }.exceptionOrNull().assert().isInstanceOf(IllegalArgumentException::class.java)
         runCatching { ModelRegistry(listOf(model, model)) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
@@ -273,11 +279,22 @@ class CommandGatewayTest : CommandGatewayFixtures() {
         val emptyManifest = me.ahoo.wow.manifest.Manifest(service = me.ahoo.wow.manifest.ServiceInfo("relay"))
         val peers = PeerCommands(me.ahoo.wow.runtime.contract.ContractDirectory.of(emptyManifest))
         assertThrows<IllegalArgumentException> {
-            CommandGateway(ModelRegistry(emptyList()), emptyMap(), committed = CommittedRequests.NONE, peers = peers)
+            CommandGateway(
+                ModelRegistry(emptyList()),
+                emptyMap(),
+                committed = CommittedRequests.NONE,
+                peers = peers,
+                policies = WritePolicies.NONE
+            )
         }.message.assert().contains("wait coordinator")
 
         // Without peers, an empty gateway constructs cleanly and refuses commands as unhandled.
-        val empty = CommandGateway(ModelRegistry(emptyList()), emptyMap(), committed = CommittedRequests.NONE)
+        val empty = CommandGateway(
+            ModelRegistry(emptyList()),
+            emptyMap(),
+            committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE
+        )
         val unhandled = empty.execute(request(command = "OpenCart", body = "{}"))
         unhandled.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         unhandled.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)

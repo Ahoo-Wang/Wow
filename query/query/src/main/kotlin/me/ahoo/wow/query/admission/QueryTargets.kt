@@ -23,6 +23,8 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -35,9 +37,10 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
  *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
  *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. Where a reserved target names another tenant than
- *   the caller's, a type whose ownership is [Ownership.TENANT] is not opened by it (#8059, #8454): the tenant policy's
- *   one rule ([TenantPolicy.reserves] of a type), asked with [ownerships], which the type-free checks ([acting],
- *   [admit]) leave to each read of a type, in process too ([recheck]). A target that acts
+ *   the caller's, it opens only a type the owner it names restricts for the caller (#8059, #8454, #8499): the tenant
+ *   policy's one rule ([TenantPolicy.opens]), asked with what [restrictions] answer (an [Ownership.TENANT] type checks
+ *   no owner; a governed one is restricted when its policy's predicate requires the owner), which the type-free
+ *   checks ([acting], [admit]) leave to each read of a type, in process too ([recheck]). A target that acts
  *   in exactly the caller's own tenant and scope is no target unless the service reserves it ([TenantPolicy.targetOf],
  *   #7498), which any caller names: [of], [acting] and [admit] take it as none. The tenants it reads across (`reads`)
  *   take a cross-scope caller alone.
@@ -55,6 +58,11 @@ class QueryTargets(
      * since the reserved targets' rule reads it, and so does every scope check of the same reads ([ownershipOf]).
      */
     private val ownerships: QueryOwnership,
+    /**
+     * What a reserved target of another tenant opens of each type ([AccessPolicies.ownerRestrictions], or
+     * [OwnerRestrictions.BY_OWNERSHIP] with no policy): no default, since the reserved targets' rule reads it (#8499).
+     */
+    private val restrictions: OwnerRestrictions,
     private val crossTenant: Boolean = false,
 ) {
     /** Who [type] belongs to besides its tenant: the one answer the scope checks of these reads and its rule read. */
@@ -138,6 +146,7 @@ class QueryTargets(
      * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
      * entry acts there ([acting]). A reserved target opens [type] to the tenant [originTenantId] the caller came from,
      * which each caller states (the identity of [recheck] already acts in the target); a check of no [type] opens none.
+     * A caller that may act across scopes names any target, and is asked nothing more.
      */
     @Suppress("LongParameterList")
     private fun check(
@@ -148,32 +157,60 @@ class QueryTargets(
         originTenantId: String?,
         elsewhere: String = CANNOT_READ_ELSEWHERE,
     ) {
-        val named = target != null && !opens(type, caller, target, originTenantId)
-        if ((named || reads != null) && !caller.crossScope) {
-            throw QueryTargetException(QueryErrors.FORBIDDEN, elsewhere)
-        }
-        if (reads != null && !crossTenant) {
-            throw QueryTargetException(
-                QueryErrors.FORBIDDEN,
-                "Cross-tenant queries are off (wow.query.allow-cross-tenant).",
-            )
-        }
+        val refusal = when {
+            caller.crossScope -> null
+            reads != null -> elsewhere
+            else -> target?.let { refusalOf(type, caller, it, originTenantId, elsewhere) }
+        } ?: "Cross-tenant queries are off (wow.query.allow-cross-tenant).".takeIf { reads != null && !crossTenant }
+        refusal?.let { throw QueryTargetException(QueryErrors.FORBIDDEN, it) }
     }
 
     /**
-     * Whether the service's reserved targets open [type] (a type-free check when null, which opens none by itself) for
-     * [caller] under [target], by the tenant policy's one rule ([TenantPolicy.reserves] of a type): a reserved target
-     * naming another tenant than [originTenantId] does not open an [Ownership.TENANT] type (#8059, #8454).
+     * Why [caller], who may not act across scopes, may not read [type] (a type-free check when null, which opens none
+     * by itself) under [target]: [elsewhere] for a target the service does not reserve; else what the tenant policy's
+     * one rule ([TenantPolicy.opens]) refuses for a reserved target naming another tenant than [originTenantId], whose
+     * owner does not restrict the type for the caller acting there ([refusalAt], #8059, #8454, #8499); null when it may.
      */
-    private fun opens(
+    private fun refusalOf(
         type: AggregateType?,
         caller: Caller,
         target: TargetScope,
         originTenantId: String?,
-    ): Boolean = if (type == null) {
-        tenants.reserves(caller, target)
-    } else {
-        tenants.reserves(caller, target, ownerships.ownershipOf(type), originTenantId)
+        elsewhere: String,
+    ): String? {
+        if (!tenants.reserves(caller, target)) {
+            return elsewhere
+        }
+        val acting = caller.copyWith(
+            tenantId = target.tenantId ?: caller.tenantId,
+            scope = target.scope ?: caller.scope
+        )
+        return type?.let { refusalAt(it, target, originTenantId, acting, elsewhere) }
+    }
+
+    /**
+     * Why [target], a reserved target or one an entry admitted with no type, does not open [type] to [acting], the
+     * caller of the tenant [originTenantId] acting in it, by [TenantPolicy.opens]: a governed type's policy that does not
+     * hold the caller to the target's owner says so and what to write ([TenantPolicy.notRestrictedByOwner]); any other,
+     * [elsewhere]; null when it opens it. What [restrictions] answer is asked only where the target names another
+     * tenant: no other read builds a policy's predicate for it.
+     */
+    private fun refusalAt(
+        type: AggregateType,
+        target: TargetScope,
+        originTenantId: String?,
+        acting: Caller?,
+        elsewhere: String,
+    ): String? {
+        val opens = TenantPolicy.opens(target, originTenantId) {
+            val owner = target.scope?.ownerId
+            acting != null && owner != null && restrictions.restricts(type, ownerships.ownershipOf(type), acting, owner)
+        }
+        if (opens) {
+            return null
+        }
+        return restrictions.governedOwnership(type)?.let { TenantPolicy.notRestrictedByOwner(target, type, it) }
+            ?: elsewhere
     }
 
     /**
@@ -229,9 +266,12 @@ class QueryTargets(
      * policy admitted the target (the node's, or a test's call of its own), the type's ownership is this read's.
      */
     private fun checkOpens(type: AggregateType, caller: QueryCaller, target: TargetScope) {
-        val reach = caller.caller?.crossScope == true
-        if (!reach && !TenantPolicy.opens(target, ownerships.ownershipOf(type), caller.originTenantId)) {
-            throw QueryTargetException(QueryErrors.FORBIDDEN, CANNOT_READ_ELSEWHERE)
+        val identity = caller.caller
+        if (identity?.crossScope == true) {
+            return
+        }
+        refusalAt(type, target, caller.originTenantId, identity, CANNOT_READ_ELSEWHERE)?.let { refusal ->
+            throw QueryTargetException(QueryErrors.FORBIDDEN, refusal)
         }
     }
 
@@ -255,7 +295,8 @@ class QueryTargets(
 
         /** Every type in its caller's tenant, no target reserved, and no cross-tenant read. */
         @JvmField
-        val DEFAULT: QueryTargets = QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS)
+        val DEFAULT: QueryTargets =
+            QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS, OwnerRestrictions.BY_OWNERSHIP)
 
         /**
          * Refuses [caller] when it is no service identity and its subject is one the framework reserves, as the edge

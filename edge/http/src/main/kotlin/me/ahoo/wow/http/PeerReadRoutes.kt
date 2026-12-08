@@ -112,11 +112,11 @@ fun peerReadRoutes(
     val authenticator = rootAuthenticator(statuses, options.platformRoles)
     // A peer's read names its target in its root, where a request on the public port names it in Wow-Scope.
     val headers = RequestHeaders(statuses, targetOf = PeerRoots::targetOf)
-    // The read side's scope rules are:query's, over the tenants commands act in and the Manifest's ownerships (a
-    // governed aggregate's for a dataset of its rows), which the reserved targets' rule and the state reads' scope
-    // check both read, as the query engine's do (#8454).
-    val ownerships = QueryOwnership.of(manifest).withDatasets({ queries.datasets[it]?.dataset }, queries.access)
-    val targets = QueryTargets(gateway.tenants, ownerships, queries.crossTenant)
+    // The read side's scope rules are:query's, over the tenants commands act in, the Manifest's ownerships, which the
+    // reserved targets' rule and the state reads' scope check both read, and what a reserved target of another tenant
+    // opens of each type, by its access policy (a dataset's by its rows' aggregate's), as the query engine's do (#8499).
+    val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
+    val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
     // A peer's reads: the failures the framework knows, never the application's mappers.
     val problems = FailureProblems(statuses)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)

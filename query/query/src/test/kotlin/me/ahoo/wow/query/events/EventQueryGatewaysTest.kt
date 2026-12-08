@@ -56,6 +56,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
@@ -118,7 +119,9 @@ class EventQueryGatewaysTest {
         type,
         binding.backend,
         schema,
-        policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership { ownership })),
+        policies = listOf(
+            ScopeQueryPolicy(ownerships = QueryOwnership { ownership }, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+        ),
         entryPolicy = entryPolicy,
         unpinned = unpinned,
         reading = reading,
@@ -397,7 +400,9 @@ class EventQueryGatewaysTest {
             type,
             aliasBinding.backend,
             aliasProvider,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership { Ownership.OWNER })),
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            ),
             entryPolicy = QueryEntryPolicy(inProcessTimeout = null),
         )
     }

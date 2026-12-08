@@ -47,6 +47,7 @@ import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.AggregateManifest
@@ -565,6 +566,7 @@ class SagaCallBindingTest {
                 ModelRegistry(listOf(model)),
                 mapOf("mail" to coordinator),
                 committed = CommittedRequests.NONE,
+                policies = WritePolicies.NONE,
             )
         }
 

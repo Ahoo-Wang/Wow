@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.id.Ids
 import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
@@ -343,8 +344,7 @@ class Kernel(
         val commandType = model.commandType(command.body.javaClass)
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
-        requests.beforeWaiting()?.let { return it }
-        awaitScheduled(command, requests)
+        command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
         return runAdmitted(model, decider, command, commandType, requests, wait, appending)
     }
 
@@ -367,7 +367,16 @@ class Kernel(
         val deciding = DecidingCommand(command.ref, command.requestId)
         var attempts = 0
         while (attempts < maxAttempts) {
-            val (loaded, cached) = source.load(model, requests)
+            val (loaded, cached) = try {
+                source.load(model, requests)
+            } catch (unavailable: StorageUnavailableException) {
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Thrown unless the request is already committed.
+                failure: Throwable,
+            ) {
+                return requests.loadFailed(failure)
+            }
             // Checked after every load: a reload may hold the request another node committed meanwhile.
             requests.beforeDeciding(loaded)?.let { return it }
             val refused = try {
@@ -382,9 +391,12 @@ class Kernel(
                 return requests.standing(loaded, cached, it) ?: continue
             }
             // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
-            val attempt =
-                attemptOn(command, requests, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
-                    ?: continue
+            val attempt = try {
+                attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+            } catch (notDue: ScheduleNotDueException) {
+                // Its late wait would hold the queue too long: answered as a failure, unless the request is committed.
+                return requests.failed(notDue)
+            } ?: continue
             val prepared = try {
                 preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
             } catch (
@@ -430,22 +442,6 @@ class Kernel(
     }
 
     /**
-     * Waits for the slot [command] was sent for, when a schedule sent it ([SlotWaits.awaitDue]); one no schedule sent goes on at
-     * once. A command that waited has its request id looked up again before it is decided ([RequestCheck.waited]):
-     * another node may have committed it meanwhile. Inlined, so a command that is not scheduled makes no call for it.
-     */
-    @Suppress("NOTHING_TO_INLINE")
-    private suspend inline fun awaitScheduled(command: Command<*>, requests: RequestCheck) {
-        command.schedule?.let {
-            val now = clock()
-            if (now < it.due) {
-                slots.awaitDue(command, it.due, now)
-                requests.waited()
-            }
-        }
-    }
-
-    /**
      * An attempt of [command] on [loaded], at this kernel's time read once, as for any command ([AttemptScopes.openDue]);
      * null when that reading finds a scheduled command before its slot's due time (the clock stepped back while the
      * state loaded), once it waited for the slot ([SlotWaits.awaitLate]). Inlined, so a command that is not scheduled makes no
@@ -454,13 +450,12 @@ class Kernel(
     @Suppress("NOTHING_TO_INLINE")
     private suspend inline fun attemptOn(
         command: Command<*>,
-        requests: RequestCheck,
         loaded: CachedState,
         wait: WaitContext?,
         noinline encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
     ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt)
-        ?: slots.awaitLate(command, requests)
+        ?: slots.awaitLate(command)
 
     /**
      * The committed state of [ref] at [version], read-only (the state a subscription hands over when

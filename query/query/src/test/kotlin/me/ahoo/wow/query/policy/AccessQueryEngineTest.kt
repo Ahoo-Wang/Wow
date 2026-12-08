@@ -402,6 +402,37 @@ class AccessQueryEngineTest {
         }
 
     @Test
+    fun `a reserved target of another tenant should open a dataset whose policy holds the owner (#8499)`(): Unit =
+        runBlocking {
+            val rows = InMemoryDatasetStorage()
+            fun row(id: String, document: String) = WowJson.mapper.createObjectNode().put("row_id", id)
+                .put("tenant_id", "acme").put("document_id", document)
+            val binding = rows.put("document_rows", listOf(row("r-team", "d-team"), row("r-bob", "d-bob")))
+            rows.putAccess(DOCUMENT, "acme", "d-team", 1, mapOf("owner" to "(team)"))
+            rows.putAccess(DOCUMENT, "acme", "d-bob", 1, mapOf("owner" to "bob"))
+            val dataset = QueryDataset.of(AggregateType("docs", "document_rows")) {
+                tenant("tenant_id")
+                identity("row_id")
+                access("docs.document", "document_id")
+                storage(binding)
+                listOf("row_id", "tenant_id", "document_id").forEach { field(it) { types(QueryValueType.STRING) } }
+            }
+            // The documents belong to their owner, and their policy holds every caller to its owner and space.
+            val owned = accessPolicy<DocumentState> { readWrite { caller -> ownerAndSpace(caller) } }
+            val team = TargetScope.of("acme", Scope("(team)"))
+            val engine = QueryEngine.Builder(MANIFEST)
+                .tenants(TenantPolicy.CALLERS.withReserved(listOf(team)))
+                .datasets(QueryDatasets(listOf(dataset)), rows)
+                .accessPolicies(listOf(owned), AccessFixtures::aggregatesOf)
+                .build()
+            val gina = Caller.of("globex", Scope("gina"), "gina")
+            // Opened, and read as the owner the target names: (team)'s rows alone.
+            val reader = engine.targets.of(dataset.name, gina, team)
+            engine.datasets[dataset.name]!!.list(ListQuery(MatchAllFilter, limit = 100), reader).toList()
+                .map { it["row_id"].stringValue() }.assert().containsExactly("r-team")
+        }
+
+    @Test
     fun `a dataset bound to an aggregate the node does not have should be refused, now and as it joins`() {
         val orders = QueryDatasetTest.orders()
         fun bound(aggregate: AggregateType) = QueryDataset(

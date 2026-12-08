@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.DecideFunction
 import me.ahoo.wow.kernel.RejectionCodes
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.ConcurrentHashMap
@@ -44,6 +45,8 @@ internal class Transformations(
     transformers: List<CommandTransformer>,
     private val tenants: TenantPolicy,
     private val authorizer: CommandAuthorizer,
+    /** The node's write policies, the gateway's: the one of a result's type, if any ([CallerAdmission.admit]). */
+    private val policies: WritePolicies,
 ) {
     /** The transformers, by the full type name of the command they take. */
     val transformers: Map<String, CommandTransformer> = transformersOf(registry, transformers)
@@ -105,8 +108,10 @@ internal class Transformations(
         // target are those admission admitted for the request, so it refuses nothing else again, for a tenant policy
         // whose `targetOf` answers the same when asked twice, as the framework's does. A result not admitted is the
         // request's refusal, its ref and function the request's.
+        val ownership = targetModel.ownership
+        val policy = policies.of(targetType)
         val answer =
-            CallerAdmission.admit(targetType, targetModel.ownership, caller, target, null, tenants, called, acting)
+            CallerAdmission.admit(targetType, ownership, policy, caller, target, null, tenants, called, acting)
         if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
         val targetTenant = (answer as CallerAdmission).tenantId
         facts.function = functionOf(targetType, result.type)

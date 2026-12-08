@@ -55,6 +55,7 @@ import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.http.wowRoutes
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
@@ -407,6 +408,7 @@ class CoSecNode(
         authorizer = authorizer,
         transformers = transformers + listOfNotNull(importer.takeIf { mounted }),
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     /**

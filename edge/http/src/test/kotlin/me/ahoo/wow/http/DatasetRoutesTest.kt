@@ -42,6 +42,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorization
@@ -182,7 +183,9 @@ class DatasetRoutesTest {
             datasets,
             catalog,
             storage,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)),
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            ),
             authorizer = authorizer,
         )
         return HttpNode(manifest = queryManifest()) {

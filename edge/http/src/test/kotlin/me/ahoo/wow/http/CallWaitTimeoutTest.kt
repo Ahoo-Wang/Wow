@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CallContext
@@ -65,6 +66,7 @@ class CallWaitTimeoutTest {
                 ),
             ),
             committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE,
         )
     }
     private val calls: WebTestClient = WebTestClient

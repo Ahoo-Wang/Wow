@@ -73,6 +73,7 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -733,7 +734,9 @@ class OpenApiAgreementTest {
             datasets,
             catalog,
             rows,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            )
         )
         return DatasetQueryGateways(gateways.all.map(::FailingDataset))
     }

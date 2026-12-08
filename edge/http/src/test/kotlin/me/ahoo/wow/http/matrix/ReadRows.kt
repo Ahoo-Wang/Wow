@@ -183,5 +183,49 @@ object ReadRows {
         ReadCase(TenantTypeRows.NO_TENANT, Allowed("acme", null, null)),
     )
 
-    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY + TENANT_TYPE
+    /** Where a cart its policy reads every one of lies before a read: owned by none, which no read is held to. */
+    private val TENANT_CART = Allowed("acme", null, null)
+
+    /** Where a cart its policy holds to the owner lies before a read: owned by `(team)`, the owner a read is held to. */
+    private val TEAM_CART = Allowed("acme", "(team)", null)
+
+    /**
+     * A node without the query engine reads no access policy: its state reads are held to the default rule, the owner
+     * `(team)` the target names compared with the cart's, which no owner holds (#8499).
+     */
+    private val READS_BY_DEFAULT_RULE = ReadOutside(
+        "a node without the query engine reads no access policy: the default rule decides its state reads, and the " +
+            "owner the target names restricts them",
+    ) { case, column ->
+        val notFound = if (column == ReadColumn.STATE_READ_WITHOUT_ENGINE) {
+            Refused(FrameworkCodes.AGGREGATE_NOT_FOUND, "No state of shop.cart/acme/c-1.")
+        } else {
+            // The Kotlin client answers a state it is not found as none.
+            Refused("not-found", "no state")
+        }
+        readOf(case, column).assert().isEqualTo(notFound)
+    }
+
+    private val WITHOUT_ENGINE =
+        listOf(ReadColumn.STATE_READ_WITHOUT_ENGINE, ReadColumn.PEER_STATE_READ_WITHOUT_ENGINE)
+            .associateWith { READS_BY_DEFAULT_RULE }
+
+    /**
+     * A reserved target on a cart an access policy governs (#8499): one that names another tenant than the caller's
+     * opens it only when the policy holds the caller to the owner it names; the others read as the policy lets them.
+     */
+    private val GOVERNED = listOf(
+        ReadCase(
+            TenantTypeRows.OTHER_TENANT_UNRESTRICTED,
+            Refused(FrameworkCodes.AUTH_FORBIDDEN, TenantTypeRows.NOT_RESTRICTED),
+            WITHOUT_ENGINE,
+            seededAt = TENANT_CART,
+        ),
+        ReadCase(TenantTypeRows.OTHER_TENANT_UNRESTRICTED_WITH_REACH, TENANT_CART, WITHOUT_ENGINE),
+        ReadCase(TenantTypeRows.OWN_TENANT_UNRESTRICTED, TENANT_CART, WITHOUT_ENGINE),
+        ReadCase(TenantTypeRows.OTHER_TENANT_OWNER_POLICY, TEAM_CART),
+        ReadCase(TenantTypeRows.OTHER_TENANT_READ_OWNER_POLICY, TEAM_CART),
+    )
+
+    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY + TENANT_TYPE + GOVERNED
 }

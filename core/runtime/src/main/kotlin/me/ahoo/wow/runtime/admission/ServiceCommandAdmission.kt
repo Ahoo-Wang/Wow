@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -86,6 +87,12 @@ internal class ServiceCommandAdmission(
      * refused when its caller holds one outside the platform tenant ([callerRefusalOf], #7786).
      */
     private val platformRoles: PlatformRoles,
+    /**
+     * The access policies the node's kernel holds each command to
+     * ([me.ahoo.wow.runtime.node.AdmissionPlugins.policies]): a relayed caller's request is admitted by its type's, as
+     * the gateway admits it (#8499).
+     */
+    private val policies: WritePolicies,
     /** This node's service name: a service caller naming this service itself is exempt from [callPermits]. */
     private val service: String = "",
     /**
@@ -96,7 +103,16 @@ internal class ServiceCommandAdmission(
 ) {
     /** Returns a copy for a context's command intake, checking service callers against [callPermits] for [service]. */
     fun withCallPermits(service: String, callPermits: CommandPermits): ServiceCommandAdmission =
-        ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles, service, callPermits)
+        ServiceCommandAdmission(
+            validators,
+            creations,
+            tenants,
+            authorizer,
+            platformRoles,
+            policies,
+            service,
+            callPermits,
+        )
 
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
@@ -281,7 +297,7 @@ internal class ServiceCommandAdmission(
         acting: String?,
     ): CallerAnswer {
         val named = ref.tenantId.takeUnless { it == acting }
-        return CallerAdmission.admit(ref.type, model.ownership, caller, target, named, tenants)
+        return CallerAdmission.admit(ref.type, model.ownership, policies.of(ref.type), caller, target, named, tenants)
     }
 
     /**
