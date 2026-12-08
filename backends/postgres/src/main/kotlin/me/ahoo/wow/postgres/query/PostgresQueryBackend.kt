@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
+import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
@@ -272,11 +273,8 @@ class PostgresQueryBackend internal constructor(
             set(SnapshotFields.ACCESS, WowJson.mapper.readTree(row.getString("access")))
             put(SnapshotFields.FIRST_EVENT_TIME, row.getLong("first_event_time"))
             put(SnapshotFields.LAST_EVENT_TIME, row.getLong("last_event_time"))
-            set(SnapshotFields.OPERATOR, row.getString("operator")?.let(WowJson.mapper::readTree) ?: nodes.nullNode())
-            set(
-                SnapshotFields.FIRST_OPERATOR,
-                row.getString("first_operator")?.let(WowJson.mapper::readTree) ?: nodes.nullNode(),
-            )
+            set(SnapshotFields.OPERATOR, PostgresOperators.record(row.getString("operator")))
+            set(SnapshotFields.FIRST_OPERATOR, PostgresOperators.record(row.getString("first_operator")))
             // An aggregate without schedules keeps none: the column is null, the record's object empty.
             set(
                 SnapshotFields.SCHEDULES,
@@ -314,7 +312,7 @@ class PostgresQueryBackend internal constructor(
         /** [record] with only what [query]'s projection keeps: its includes (all when none), less its excludes. */
         fun project(query: AdmittedQuery<Queryable<*>>, record: ObjectNode): ObjectNode {
             val projection = query.query.projection
-            fun paths(fields: List<QueryField<*>>) = fields.map { query.physicalPath(it).split('.') }
+            fun paths(fields: List<QueryField<*>>) = fields.map { query.field(it).logicalField.path.split('.') }
             return RecordProjection.project(record, paths(projection.include), paths(projection.exclude))
         }
     }

@@ -15,9 +15,11 @@ package me.ahoo.wow.elasticsearch.snapshot
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
-import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
+import me.ahoo.wow.elasticsearch.ElasticsearchOperators
+import me.ahoo.wow.elasticsearch.renamePath
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -27,58 +29,68 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * The snapshot document of the Elasticsearch snapshot index: each field of the snapshot record
- * under its own name, at the top level ([RECORD_FIELDS]): the state as the object `state`, the access attributes as an
- * object of them, the operators as `{id, tenantId, actedElsewhere}` or null, the schedules as the object
- * of each rule by its key, `{type, ...}`; beside them the store's own fields, which no record shows:
- * the state's schema fingerprint, its state revision and, when it is marked stale, the version it was marked at.
+ * The snapshot document of the Elasticsearch snapshot index: each field of the snapshot record under its stored
+ * `snake_case` name ([PHYSICAL]), at the top level: the state as the object `state`, the access attributes as an
+ * object of them, the operators as `{id, tenant_id, acted_elsewhere}` or null, the schedules as the object of each
+ * rule by its key, `{type, ...}`; beside them the store's own fields, which no record shows: the state's schema
+ * fingerprint, its state revision and, when it is marked stale, the version it was marked at.
  *
- * The state is written and read as Wow's JSON: its numbers keep their exact value and form, since
- * Elasticsearch keeps the `_source` it was given.
+ * The state is written and read as Wow's JSON: its numbers keep their exact value and form, since Elasticsearch keeps
+ * the `_source` it was given.
  */
 internal object ElasticsearchSnapshotDocuments {
-    const val TENANT_ID = SnapshotFields.TENANT_ID
-    const val AGGREGATE_ID = SnapshotFields.AGGREGATE_ID
-    const val VERSION = SnapshotFields.VERSION
-    const val OWNER_ID = SnapshotFields.OWNER_ID
-    const val SPACE_ID = SnapshotFields.SPACE_ID
-    const val DELETED = SnapshotFields.DELETED
-    const val ACCESS = SnapshotFields.ACCESS
-    const val FIRST_EVENT_TIME = SnapshotFields.FIRST_EVENT_TIME
-    const val LAST_EVENT_TIME = SnapshotFields.LAST_EVENT_TIME
-    const val OPERATOR = SnapshotFields.OPERATOR
-    const val FIRST_OPERATOR = SnapshotFields.FIRST_OPERATOR
-    const val SCHEDULES = SnapshotFields.SCHEDULES
-    const val STATE = SnapshotFields.STATE
-    const val SCHEMA_FINGERPRINT = "schemaFingerprint"
-    const val STATE_REVISION = "stateRevision"
-    const val STALE_VERSION = "staleVersion"
+    const val TENANT_ID = "tenant_id"
+    const val AGGREGATE_ID = "aggregate_id"
+    const val VERSION = "version"
+    const val OWNER_ID = "owner_id"
+    const val SPACE_ID = "space_id"
+    const val DELETED = "deleted"
+    const val ACCESS = "access"
+    const val FIRST_EVENT_TIME = "first_event_time"
+    const val LAST_EVENT_TIME = "last_event_time"
+    const val OPERATOR = "operator"
+    const val FIRST_OPERATOR = "first_operator"
+    const val SCHEDULES = "schedules"
+    const val STATE = "state"
+    const val SCHEMA_FINGERPRINT = "schema_fingerprint"
+    const val STATE_REVISION = "state_revision"
+    const val STALE_VERSION = "stale_version"
 
-    private const val OPERATOR_ID = "id"
-    private const val OPERATOR_TENANT_ID = "tenantId"
-    private const val OPERATOR_ACTED_ELSEWHERE = "actedElsewhere"
-
-    /** The fields of a snapshot record, in the record's order (`SnapshotRecord.toQueryRecord()`). */
-    val RECORD_FIELDS: List<String> = listOf(
-        TENANT_ID,
-        AGGREGATE_ID,
-        VERSION,
-        OWNER_ID,
-        SPACE_ID,
-        DELETED,
-        ACCESS,
-        FIRST_EVENT_TIME,
-        LAST_EVENT_TIME,
-        OPERATOR,
-        FIRST_OPERATOR,
-        SCHEDULES,
-        STATE,
+    /** The stored name of each top-level field of a snapshot record, in the record's order (`SnapshotRecord.toQueryRecord()`). */
+    val PHYSICAL: Map<String, String> = linkedMapOf(
+        SnapshotFields.TENANT_ID to TENANT_ID,
+        SnapshotFields.AGGREGATE_ID to AGGREGATE_ID,
+        SnapshotFields.VERSION to VERSION,
+        SnapshotFields.OWNER_ID to OWNER_ID,
+        SnapshotFields.SPACE_ID to SPACE_ID,
+        SnapshotFields.DELETED to DELETED,
+        SnapshotFields.ACCESS to ACCESS,
+        SnapshotFields.FIRST_EVENT_TIME to FIRST_EVENT_TIME,
+        SnapshotFields.LAST_EVENT_TIME to LAST_EVENT_TIME,
+        SnapshotFields.OPERATOR to OPERATOR,
+        SnapshotFields.FIRST_OPERATOR to FIRST_OPERATOR,
+        SnapshotFields.SCHEDULES to SCHEDULES,
+        SnapshotFields.STATE to STATE,
     )
+
+    /** The record field of each stored top-level field. */
+    val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
 
     /** The store's own fields, which a query never returns. */
     val STORE_FIELDS: List<String> = listOf(SCHEMA_FINGERPRINT, STATE_REVISION, STALE_VERSION)
 
+    private val LOGICAL_OPERATORS: Set<String> = setOf(SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR)
+    private val PHYSICAL_OPERATORS: Set<String> = setOf(OPERATOR, FIRST_OPERATOR)
+
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
+
+    /** [path], a logical path of the snapshot model, where the document stores it. */
+    fun physical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, PHYSICAL, LOGICAL_OPERATORS, ElasticsearchOperators.PHYSICAL)
+
+    /** [path], a path of the document, as the logical path it stores. */
+    fun logical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, LOGICAL, PHYSICAL_OPERATORS, ElasticsearchOperators.LOGICAL)
 
     /** The document of [snapshot], marked stale at [staleVersion] when it is given. */
     fun document(snapshot: SnapshotRecord, staleVersion: Int? = null): ObjectNode = nodes.objectNode().apply {
@@ -93,8 +105,8 @@ internal object ElasticsearchSnapshotDocuments {
         set(ElasticsearchAccessPresence.NULL_FIELD, ElasticsearchAccessPresence.nullsJson(snapshot.access))
         put(FIRST_EVENT_TIME, snapshot.firstEventTime)
         put(LAST_EVENT_TIME, snapshot.lastEventTime)
-        set(OPERATOR, operator(snapshot.operator))
-        set(FIRST_OPERATOR, operator(snapshot.firstOperator))
+        set(OPERATOR, ElasticsearchOperators.document(snapshot.operator))
+        set(FIRST_OPERATOR, ElasticsearchOperators.document(snapshot.firstOperator))
         set(
             SCHEDULES,
             nodes.objectNode().also { rules ->
@@ -120,8 +132,8 @@ internal object ElasticsearchSnapshotDocuments {
             lastEventTime = document.path(LAST_EVENT_TIME).longValue(),
             // A document that holds no access attributes reads as one with none.
             access = AccessValues.of(document.get(ACCESS)).orEmpty(),
-            operator = operatorOf(document.path(OPERATOR)),
-            firstOperator = operatorOf(document.path(FIRST_OPERATOR)),
+            operator = ElasticsearchOperators.of(document.path(OPERATOR)),
+            firstOperator = ElasticsearchOperators.of(document.path(FIRST_OPERATOR)),
             schedules = document.path(SCHEDULES).let { rules ->
                 rules.propertyNames().associateWith { key ->
                     WowJson.mapper.treeToValue(rules.path(key), ScheduleRule::class.java)
@@ -149,26 +161,14 @@ internal object ElasticsearchSnapshotDocuments {
      * absent.
      */
     fun record(document: ObjectNode): ObjectNode = nodes.objectNode().apply {
-        RECORD_FIELDS.forEach { field -> document.get(field)?.let { set(field, it) } }
-    }
-
-    private fun operator(operator: Operator?): JsonNode = if (operator == null) {
-        nodes.nullNode()
-    } else {
-        nodes.objectNode()
-            .put(OPERATOR_ID, operator.id)
-            .put(OPERATOR_TENANT_ID, operator.tenantId)
-            .put(OPERATOR_ACTED_ELSEWHERE, operator.actedElsewhere)
-    }
-
-    private fun operatorOf(node: JsonNode): Operator? = if (node.isObject) {
-        Operator(
-            node.path(OPERATOR_ID).stringValue(),
-            node.path(OPERATOR_TENANT_ID).stringValue(),
-            node.path(OPERATOR_ACTED_ELSEWHERE).booleanValue(),
-        )
-    } else {
-        null
+        PHYSICAL.forEach { (logical, physical) ->
+            val value = document.get(physical) ?: return@forEach
+            when (logical) {
+                SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR ->
+                    set(logical, ElasticsearchOperators.record(value))
+                else -> set(logical, value)
+            }
+        }
     }
 
     private fun ObjectNode.textOrNull(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()

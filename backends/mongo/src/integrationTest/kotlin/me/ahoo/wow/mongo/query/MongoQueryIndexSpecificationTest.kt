@@ -40,9 +40,9 @@ class MongoQueryIndexSpecificationTest {
         "ctx",
         "order",
         "ix_marker",
-        listOf("tenant_id", "accessNull", "_id"),
+        listOf("tenant_id", "access_null", "_id"),
         collection = name,
-        partial = Document("deleted", false).append("accessNull", Document("\$exists", true)),
+        partial = Document("deleted", false).append("access_null", Document("\$exists", true)),
     )
 
     private fun manage(): QueryIndexReport =
@@ -52,7 +52,7 @@ class MongoQueryIndexSpecificationTest {
 
     /** An index of the operator's of the planned keys, its partial filter's fields in the other order, with [options]. */
     private fun operatorIndex(options: IndexOptions = IndexOptions()) {
-        val filter = Document("accessNull", Document("\$exists", true)).append("deleted", false)
+        val filter = Document("access_null", Document("\$exists", true)).append("deleted", false)
         collection.createIndex(index.keyDocument(), options.name(OPERATOR).partialFilterExpression(filter))
     }
 

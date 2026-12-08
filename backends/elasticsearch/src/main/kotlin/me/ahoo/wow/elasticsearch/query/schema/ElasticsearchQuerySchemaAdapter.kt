@@ -19,12 +19,14 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
+import me.ahoo.wow.elasticsearch.events.ElasticsearchEventDocuments
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMappingResolver
 import me.ahoo.wow.elasticsearch.query.ElasticsearchMappedField
 import me.ahoo.wow.elasticsearch.query.hasArrayBranch
 import me.ahoo.wow.elasticsearch.query.isElementScope
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -106,6 +108,18 @@ internal class ElasticsearchQuerySchemaAdapter(
                 nullElementSort = SupportMode.NONE,
             )
 
+        private fun physicalPath(model: QueryModel, path: QueryPathTemplate): QueryPathTemplate = when (model) {
+            QueryModel.SNAPSHOT -> ElasticsearchSnapshotDocuments.physical(path)
+            QueryModel.EVENTS -> ElasticsearchEventDocuments.physical(path)
+            else -> path
+        }
+
+        private fun logicalPath(model: QueryModel, path: QueryPathTemplate): QueryPathTemplate = when (model) {
+            QueryModel.SNAPSHOT -> ElasticsearchSnapshotDocuments.logical(path)
+            QueryModel.EVENTS -> ElasticsearchEventDocuments.logical(path)
+            else -> path
+        }
+
         /**
          * What the index mapping proves about [logicalSchema]: per path, the capabilities its field kinds and options
          * can execute and the (multi-)field each binds to (the Catalog applies the storage-independent rules), and
@@ -117,33 +131,34 @@ internal class ElasticsearchQuerySchemaAdapter(
             model: QueryModel = QueryModel.SNAPSHOT,
         ): QueryStorageFacts {
             val nestedPaths = mapping.fields.filterValues { it.kind == Property.Kind.Nested }.keys
-            val paths = mapping.logicalBindingPaths(logicalSchema)
+            val paths = mapping.logicalBindingPaths(logicalSchema, model)
             val arrayPaths = paths.filter { path ->
                 logicalSchema.value(path)?.hasArrayBranch() == true &&
                     path.segments.none { it is QueryPathSegment.Key }
-            }.mapTo(linkedSetOf()) { it.field(emptyList()).path }
+            }.mapTo(linkedSetOf()) { physicalPath(model, it).field(emptyList()).path }
             // A nested mapping whose logical value is no element scope cannot be read element by element.
             val invalidNested = nestedPaths.filterTo(linkedSetOf()) { path ->
-                logicalSchema.value(path.template())?.isElementScope() != true
+                logicalSchema.value(logicalPath(model, path.template()))?.isElementScope() != true
             }
-            mapping.warnTruncatedDecimals(logicalSchema, paths)
+            mapping.warnTruncatedDecimals(logicalSchema, paths, model)
             val bindings = paths.associateWith { path ->
                 val value = checkNotNull(logicalSchema.value(path))
-                val symbolic = path.segments.any { it is QueryPathSegment.Key }
-                val source = if (symbolic) null else path.field(emptyList()).path
+                val physical = physicalPath(model, path)
+                val symbolic = physical.segments.any { it is QueryPathSegment.Key }
+                val source = if (symbolic) null else physical.field(emptyList()).path
                 val projection = when {
                     source in METADATA_FIELDS -> null
                     source != null && source in mapping.fields -> mapping.fields.getValue(
                         source
                     ).projectionPath?.let { target ->
-                        if (target == source) path else target.sourceTemplate(arrayPaths + nestedPaths)
+                        if (target == source) physical else target.sourceTemplate(arrayPaths + nestedPaths)
                     }
-                    else -> path
+                    else -> physical
                 }?.takeIf { mapping.sourceAvailable(it) }
                 QueryValueBindings(
                     bindings = mapping.valueBindings(
                         model,
-                        path,
+                        physical,
                         source,
                         value,
                         invalidNested,
@@ -151,7 +166,7 @@ internal class ElasticsearchQuerySchemaAdapter(
                         arrayPaths,
                     ),
                     projectionPath = projection,
-                    responsePath = projection,
+                    responsePath = projection?.let { logicalPath(model, it) },
                 )
             }
             // A search that names no field searches the record's fields searched by words (outside every element):
@@ -215,13 +230,14 @@ internal class ElasticsearchQuerySchemaAdapter(
         private fun ElasticsearchIndexMapping.warnTruncatedDecimals(
             logicalSchema: LogicalQuerySchema,
             paths: Collection<QueryPathTemplate>,
+            model: QueryModel,
         ) {
             if (provisional) return
             paths.forEach { path ->
                 if (path.segments.any { it is QueryPathSegment.Key }) return@forEach
                 val decimal = logicalSchema.value(path)?.scalarValueTypes()?.contains(QueryValueType.DECIMAL) == true
                 if (!decimal) return@forEach
-                val source = path.field(emptyList()).path
+                val source = physicalPath(model, path).field(emptyList()).path
                 val mapped = fields[source] ?: return@forEach
                 if (mapped.kind !in INTEGER_KINDS || !truncatedDecimalWarnings.add("$indexName:$source")) return@forEach
                 log.warn {
@@ -294,13 +310,16 @@ internal class ElasticsearchQuerySchemaAdapter(
 
         /** Specialize only observed keys, preserving the declaration's named overrides. */
         private fun ElasticsearchIndexMapping.logicalBindingPaths(
-            logicalSchema: LogicalQuerySchema
+            logicalSchema: LogicalQuerySchema,
+            model: QueryModel,
         ): Set<QueryPathTemplate> =
             buildSet {
                 addAll(logicalSchema.values.keys.filter { it.segments.isNotEmpty() })
                 logicalSchema.values.keys.filter { it.segments.any { part -> part is QueryPathSegment.Key } }
                     .forEach { template ->
-                        fields.keys.mapNotNullTo(this) { template.withMappedKeys(it) }
+                        fields.keys.mapNotNullTo(this) { mapped ->
+                            template.withMappedKeys(logicalPath(model, mapped.template()).field(emptyList()).path)
+                        }
                     }
             }
 
@@ -405,9 +424,9 @@ internal class ElasticsearchQuerySchemaAdapter(
          * The presence of a field a built-in store marks with a field of its own, as Elasticsearch indexes nothing for a
          * null, an empty array or an object of them:
          * - an events index cannot tell an `access` object of null values from a missing one, so whether a stream is
-         *   stamped is its `accessVersion`;
+         *   stamped is its `access_version`;
          * - under `access`, a multiple attribute that is present and empty reads as one the document lacks, so whether
-         *   a snapshot or a stream holds an attribute is its `accessPresent.<name>` ([ElasticsearchAccessPresence]).
+         *   a snapshot or a stream holds an attribute is its `access_present.<name>` ([ElasticsearchAccessPresence]).
          *   That field is mapped once a document holds it; until then no document holds the attribute, and the
          *   unmapped field matches none, as it should.
          */

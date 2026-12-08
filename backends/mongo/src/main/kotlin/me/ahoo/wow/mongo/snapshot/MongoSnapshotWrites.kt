@@ -92,7 +92,7 @@ internal object MongoSnapshotWrites {
      * null; absent when there is none. A policy's `IS_NULL` of a declared attribute compiles to an equality on this
      * field, answered index-only by its partial multikey index ([me.ahoo.wow.mongo.query.MongoQueryIndexes], #7425).
      */
-    const val ACCESS_NULL = "accessNull"
+    const val ACCESS_NULL = "access_null"
 
     /** The declared attributes [access] holds as null, sorted, built-ins excluded. */
     fun nullsOf(access: Map<String, Any?>): List<String> =

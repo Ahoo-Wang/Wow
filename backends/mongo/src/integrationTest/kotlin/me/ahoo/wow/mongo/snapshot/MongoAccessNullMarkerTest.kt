@@ -57,7 +57,7 @@ import org.bson.Document
 import org.junit.jupiter.api.Test
 
 /**
- * #7425: MongoDB snapshots record declared access attributes held as explicit null in `accessNull`, indexed by the
+ * #7425: MongoDB snapshots record declared access attributes held as explicit null in `access_null`, indexed by the
  * managed `access_null_marker` index so a policy's `IS_NULL` count answers index-only (`COUNT_SCAN`, 0 documents read).
  */
 class MongoAccessNullMarkerTest {

@@ -74,10 +74,10 @@ internal abstract class ElasticsearchAggregationCompilerFixtures {
             "test",
             TypeMapping.of {
                 it.properties("deleted") { it.boolean_ { it } }
-                    .properties("aggregateId") { it.keyword { it } }
-                    .properties("tenantId") { it.keyword { it } }
-                    .properties("ownerId") { it.keyword { it } }
-                    .properties("spaceId") { it.keyword { it } }
+                    .properties("aggregate_id") { it.keyword { it } }
+                    .properties("tenant_id") { it.keyword { it } }
+                    .properties("owner_id") { it.keyword { it } }
+                    .properties("space_id") { it.keyword { it } }
                     .properties("amount") { it.long_ { it } }
                     .properties("createdAt") { it.long_ { it } }
                     .properties("name") { it.text { it.fields("keyword") { it.keyword { it } } } }

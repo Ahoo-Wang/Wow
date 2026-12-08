@@ -24,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode
  * a policy tells them apart (an empty set does not contain a value; a missing attribute never grants).
  *
  * [FIELD] holds `true` under each attribute present: a single one with a value, a multiple one, empty or not. The
- * presence of `access.<name>` reads `accessPresent.<name>` ([markerOf]), on a snapshot's document and on a stream's. A
+ * presence of `access.<name>` reads `access_present.<name>` ([markerOf]), on a snapshot's document and on a stream's. A
  * document written before an attribute was declared lacks it there too, as the attribute is missing from it, until the
  * next write of its aggregate (a commit, or the access walk's rewrite) records it.
  *
@@ -38,10 +38,10 @@ import tools.jackson.databind.node.ObjectNode
  */
 internal object ElasticsearchAccessPresence {
     /** The field of the attributes present. */
-    const val FIELD = "accessPresent"
+    const val FIELD = "access_present"
 
     /** The field of the declared attributes the document's stamp holds as null, by name. */
-    const val NULL_FIELD = "accessNull"
+    const val NULL_FIELD = "access_null"
 
     private const val ACCESS_PREFIX = "access."
 

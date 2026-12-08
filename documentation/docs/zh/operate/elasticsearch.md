@@ -113,9 +113,9 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 状态或事件 body 里的 map（键不固定的对象，如 `Map<String, Item>` 属性）映射为一个 `flattened` 字段，所以它某个键下的值只能做存在性与精确匹配的过滤：没有范围、相对时间、排序和聚合。描述符的 `dynamic` 模式列出的正是这些算子。
 
-快照的文档和事件检索的文档还保存 `accessPresent`：聚合持有的每个访问属性下为 `true`，单值属性有值时，多值属性无论空或不空。Elasticsearch 不为空数组建立任何索引，所以访问策略从这里读出某个属性是否存在，在 Elasticsearch 上授予的聚合与在任何存储上、与状态读取时相同。属性声明之前写下的文档没有它，就像属性在其中缺失一样，直到聚合的下一次提交或访问遍历再次写它。
+快照的文档和事件检索的文档还保存 `access_present`：聚合持有的每个访问属性下为 `true`，单值属性有值时，多值属性无论空或不空。Elasticsearch 不为空数组建立任何索引，所以访问策略从这里读出某个属性是否存在，在 Elasticsearch 上授予的聚合与在任何存储上、与状态读取时相同。属性声明之前写下的文档没有它，就像属性在其中缺失一样，直到聚合的下一次提交或访问遍历再次写它。
 
-它们还保存 `accessNull`：一个按名称排序的 `keyword` 数组，列出文档的盖章持有的每个值为显式 null 的声明属性；内置的 owner 和 space 以及有值的声明属性都不记入其中。Elasticsearch 同样不为 null 建立索引，所以只有它能区分声明了却没有值的属性（策略的 `isNull()` 编译为 `accessNull` 上的单个 term 查询并授予）和此后才声明的属性（正反都不授予）（[归属与访问](../guide/ownership)）。过滤条件对声明属性的 `exists` 和 `not exists` 检查 `accessPresent.<name>` 或 `accessNull` 任一成立，与 MongoDB、PostgreSQL 读键一样：值为 null 的也算存在；对内置属性则读其值，因为那些存储不写值为 null 的内置属性。每个索引创建时的映射都包含这个字段。
+它们还保存 `access_null`：一个按名称排序的 `keyword` 数组，列出文档的盖章持有的每个值为显式 null 的声明属性；内置的 owner 和 space 以及有值的声明属性都不记入其中。Elasticsearch 同样不为 null 建立索引，所以只有它能区分声明了却没有值的属性（策略的 `isNull()` 编译为 `access_null` 上的单个 term 查询并授予）和此后才声明的属性（正反都不授予）（[归属与访问](../guide/ownership)）。过滤条件对声明属性的 `exists` 和 `not exists` 检查 `access_present.<name>` 或 `access_null` 任一成立，与 MongoDB、PostgreSQL 读键一样：值为 null 的也算存在；对内置属性则读其值，因为那些存储不写值为 null 的内置属性。每个索引创建时的映射都包含这个字段。
 
 ## 全文检索 {#full-text-search}
 
@@ -158,7 +158,7 @@ Sink 所用的账号在事件索引上需要：`index`（或 `write`），用于
 
 每个 Sink 都作为名为 `wow.elasticsearch-sink.<aggregate>` 的订阅运行，所以它从检查点续读；它的新一代，即存储的 `sink.generation` 调到 n 之后的 `wow.elasticsearch-sink@<n>.<aggregate>`，从日志开头开始（[重建](#rebuild)）。宿主会自行启动这些 Sink，只有存储的这一项配置：对 `query.events.store` 指向的每个 Elasticsearch 存储，它把正好这些聚合的流写入该存储，不论服务是否发布它们。
 
-**索引只增不减**：每次提交一个文档，Wow 不删除任何文档。它没有保留期限，也不能滚动：事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)），所以不能给它挂 ILM 滚动策略。运维可以按 `commitTime`（提交时间，epoch 毫秒）清理旧提交：对别名执行 `POST /<alias>/_delete_by_query`，用 `commitTime` 上的 `range` 查询。被清理的提交从该索引服务的 `events` 查询中消失；日志仍保留它，访问属性的盖章会跳过索引中不再有的文档。Sink 的新一代会重新写入每次提交，包括被清理的那些（[重建](#rebuild)）。
+**索引只增不减**：每次提交一个文档，Wow 不删除任何文档。它没有保留期限，也不能滚动：事件别名只指向一个索引（[索引及其别名](#indices-and-aliases)），所以不能给它挂 ILM 滚动策略。运维可以按 `commit_time`（提交时间，epoch 毫秒）清理旧提交：对别名执行 `POST /<alias>/_delete_by_query`，用 `commit_time` 上的 `range` 查询。被清理的提交从该索引服务的 `events` 查询中消失；日志仍保留它，访问属性的盖章会跳过索引中不再有的文档。Sink 的新一代会重新写入每次提交，包括被清理的那些（[重建](#rebuild)）。
 
 ## 作聚合唯一的快照存储 {#only-snapshot-store}
 

@@ -391,8 +391,8 @@ class PostgresSnapshotStore(
         save.setLong(offset + 9, snapshot.firstEventTime)
         save.setLong(offset + 10, snapshot.lastEventTime)
         save.setString(offset + 11, AccessValues.text(snapshot.access))
-        save.setNullableString(offset + 12, snapshot.operator?.let(json::writeValueAsString))
-        save.setNullableString(offset + 13, snapshot.firstOperator?.let(json::writeValueAsString))
+        save.setNullableString(offset + 12, snapshot.operator?.let(PostgresOperators::encode))
+        save.setNullableString(offset + 13, snapshot.firstOperator?.let(PostgresOperators::encode))
         save.setNullableString(offset + 14, snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules))
         save.setInt(offset + 15, snapshot.stateRevision)
     }
@@ -411,8 +411,8 @@ class PostgresSnapshotStore(
         save.setArray(9, array("int8", snapshots.map { it.firstEventTime }))
         save.setArray(10, array("int8", snapshots.map { it.lastEventTime }))
         save.setArray(11, array("text", snapshots.map { AccessValues.text(it.access) }))
-        save.setArray(12, array("text", snapshots.map { it.operator?.let(json::writeValueAsString) }))
-        save.setArray(13, array("text", snapshots.map { it.firstOperator?.let(json::writeValueAsString) }))
+        save.setArray(12, array("text", snapshots.map { it.operator?.let(PostgresOperators::encode) }))
+        save.setArray(13, array("text", snapshots.map { it.firstOperator?.let(PostgresOperators::encode) }))
         val schedules = snapshots.map { snapshot ->
             snapshot.schedules.takeIf { it.isNotEmpty() }?.let(::encodeSchedules)
         }
@@ -575,8 +575,8 @@ class PostgresSnapshotStore(
         firstEventTime = row.getLong(prefix + "first_event_time"),
         lastEventTime = row.getLong(prefix + "last_event_time"),
         access = AccessValues.parse(row.getString(prefix + "access")).orEmpty(),
-        operator = row.getString(prefix + "operator")?.let(::decodeOperator),
-        firstOperator = row.getString(prefix + "first_operator")?.let(::decodeOperator),
+        operator = row.getString(prefix + "operator")?.let(PostgresOperators::decode),
+        firstOperator = row.getString(prefix + "first_operator")?.let(PostgresOperators::decode),
         schedules = row.getString(prefix + "schedules")?.let(::decodeSchedules).orEmpty(),
         stateRevision = row.getInt(prefix + "state_revision"),
     )
@@ -601,7 +601,9 @@ class PostgresSnapshotStore(
 
         val json: JsonMapper = WowJson.mapper
 
-        fun decodeOperator(text: String): Operator = json.readValue(text, Operator::class.java)
+        fun encodeOperator(operator: Operator): String = PostgresOperators.encode(operator)
+
+        fun decodeOperator(text: String): Operator = PostgresOperators.decode(text)
 
         /** Each rule by its key, each written as its own value so it carries its `type`. */
         fun encodeSchedules(schedules: Map<String, ScheduleRule>): String {

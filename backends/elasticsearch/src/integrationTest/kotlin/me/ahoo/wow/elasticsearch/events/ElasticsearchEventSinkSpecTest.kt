@@ -38,8 +38,8 @@ class ElasticsearchEventSinkSpecTest : SinkSpec() {
             search.index(index).size(MAX_HITS)
                 .query { query ->
                     query.bool { bool ->
-                        bool.filter { it.term { term -> term.field("tenantId").value(ref.tenantId) } }
-                            .filter { it.term { term -> term.field("aggregateId").value(ref.id) } }
+                        bool.filter { it.term { term -> term.field("tenant_id").value(ref.tenantId) } }
+                            .filter { it.term { term -> term.field("aggregate_id").value(ref.id) } }
                     }
                 }
                 .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
