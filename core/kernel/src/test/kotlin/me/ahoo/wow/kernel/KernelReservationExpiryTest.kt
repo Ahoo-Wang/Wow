@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -109,12 +112,14 @@ class KernelReservationExpiryTest {
      * The log, with one-shot gates: the next append commits ([next]) or not, and is answered unknown either way, and
      * the read that would settle it fails, so the outcome stays unknown, as after a lost reply; [beforeLookup] runs
      * once in the next request lookup of its aggregate (a holder's, not the command's own request check), before it
-     * reads, and [emptyNextRead] makes the next entry read find nothing; [beforeAppend] runs once in the next append,
-     * before it writes, as while the append is in flight.
+     * reads, and [emptyNextRead] makes the next entry read find nothing; [beforeAppend] and [afterAppend] run once
+     * around the next append, as while it is in flight, and [beforeVoid] once in the next void, before it writes.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
         var beforeAppend: (suspend () -> Unit)? = null
+        var afterAppend: (suspend () -> Unit)? = null
+        var beforeVoid: (suspend () -> Unit)? = null
         var beforeLookup: Pair<AggregateRef, suspend () -> Unit>? = null
         var emptyNextRead = false
         private var failNextRead = false
@@ -127,12 +132,18 @@ class KernelReservationExpiryTest {
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             beforeAppend?.also { beforeAppend = null }?.invoke()
             val commits = next ?: return delegate.append(stream, transport)
+                .also { afterAppend?.also { afterAppend = null }?.invoke() }
             next = null
             if (commits) {
                 delegate.append(stream, transport).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             }
             failNextRead = true
             return AppendOutcome.Unknown(IOException("The reply was lost."))
+        }
+
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+            beforeVoid?.also { beforeVoid = null }?.invoke()
+            return delegate.voidRequest(ref, requestId)
         }
 
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
@@ -330,6 +341,27 @@ class KernelReservationExpiryTest {
             }
             log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
         }
+
+    @Test
+    fun `a holder's append that lands between the takeover's lookup and its void keeps the key`() = runTest {
+        crashing.crashing = false
+        val go = CompletableDeferred<Unit>()
+        val landed = CompletableDeferred<Unit>()
+        log.beforeAppend = { go.await() }
+        log.afterAppend = { landed.complete(Unit) }
+        val holder = async { register("u-1", "ahoo", request = "r-late") }
+        runCurrent()
+        expire()
+        // The takeover's lookup finds nothing committed; the holder's append lands before the void, which finds it.
+        log.beforeVoid = {
+            go.complete(Unit)
+            landed.await()
+        }
+
+        refused("u-2", "ahoo")
+        holder.await().assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        find("ahoo")?.owner.assert().isEqualTo(user("u-1"))
+    }
 
     @Test
     fun `a holder's request id committed by another aggregate of the type does not keep the holder's key`() = runTest {
