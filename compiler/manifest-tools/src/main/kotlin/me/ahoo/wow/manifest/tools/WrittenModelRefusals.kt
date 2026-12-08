@@ -26,14 +26,15 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  *
  * - **Unsupported contract shapes (escape hatch `wow { schemaOverrides }`):** `@JsonView`, `@JsonFilter`,
  *   `@JsonManagedReference`/`@JsonBackReference`, `@JsonIdentityInfo`/`@JsonIdentityReference`, bean-level
- *   `@JsonFormat(shape = ARRAY)`, `@JsonInclude(value = CUSTOM)` (exempting Wow's own query-protocol mix-ins), and
- *   any serializer or shape [WrittenModel] marks [Node.Unknown] (outside the free-shape platform types `Any`,
- *   `CharSequence`, `Void`).
- * - **Round-trip mismatches (#7959, on states, events, and commands; regardless of `schemaOverrides`, exempting
+ *   `@JsonFormat(shape = ARRAY)`, `@JsonInclude(value = CUSTOM)`, and any serializer or shape [WrittenModel] marks
+ *   [Node.Unknown] (outside the free-shape platform types `Any`, `CharSequence`, `Void`).
+ * - **Round-trip mismatches (#7959, #7840, on states, events, and commands; regardless of `schemaOverrides`, exempting
  *   write-only service route responses and custom deserializers):**
  *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`);
  *   2. an enum written as a JSON object (`@JsonFormat(shape = OBJECT)`), which `StrictReads` cannot read back;
- *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer).
+ *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer);
+ *   4. a readable map whose key class has no Jackson `KeyDeserializer` (e.g., `@JsonKey` or `keyUsing` without a
+ *      matching `@JsonDeserialize(keyUsing = …)` or single-String creator).
  */
 internal object WrittenModelRefusals {
     private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
@@ -103,8 +104,9 @@ internal object WrittenModelRefusals {
     private fun roundTripProblem(problems: List<String>): String =
         "Payloads whose JSON Wow's state/command mappers write cannot be read back (#7959): " +
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
-            "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, or pair @JsonAnyGetter with " +
-            "@JsonAnySetter)."
+            "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
+            "@JsonAnySetter, or add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
+            "for map keys)."
 
     private class ShapeWalk(
         private val declared: Set<String>,
@@ -141,12 +143,11 @@ internal object WrittenModelRefusals {
             val raw = owner.type.rawClass
             if (raw.name in declared) return
             checkObjectShapes(owner, raw, path)
-            val queryType = StoredQueryTypes.isQueryType(raw)
             for (property in owner.properties) {
                 val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
                 if (propKey != null && propKey in declared) continue
                 val childPath = "$path.${property.name}"
-                checkPropertyShapes(property, raw, queryType, childPath)
+                checkPropertyShapes(property, raw, childPath)
                 if (property.written) {
                     walkNode(model, property.node, childPath)
                 }
@@ -169,14 +170,14 @@ internal object WrittenModelRefusals {
             }
         }
 
-        private fun checkPropertyShapes(property: Node.Property, raw: Class<*>, queryType: Boolean, childPath: String) {
+        private fun checkPropertyShapes(property: Node.Property, raw: Class<*>, childPath: String) {
             if (Shape.VIEW in property.shapes) {
                 found += "$childPath (${raw.name}): uses @JsonView, which is not supported"
             }
             if (Shape.MANAGED_REFERENCE in property.shapes) {
                 found += "$childPath (${raw.name}): uses @JsonManagedReference/@JsonBackReference, which is not supported"
             }
-            if (property.suppressed == Node.Suppressed.CUSTOM && !queryType) {
+            if (property.suppressed == Node.Suppressed.CUSTOM) {
                 found += "$childPath (${raw.name}): uses @JsonInclude(CUSTOM), whose filter is opaque at build time"
             }
         }
@@ -195,22 +196,26 @@ internal object WrittenModelRefusals {
         val found = mutableListOf<String>()
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
 
-        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, checkMapKeys = true)
 
-        private fun walkNode(model: WrittenModel, node: Node, path: String) {
+        private fun walkNode(model: WrittenModel, node: Node, path: String, checkMapKeys: Boolean) {
             when (node) {
                 is Node.Bean -> walkObject(model, model.objectOf(node), path)
                 is Node.Object -> walkObject(model, node, path)
-                is Node.Array -> walkNode(model, node.element, "$path[]")
+                is Node.Array -> walkNode(model, node.element, "$path[]", checkMapKeys)
                 is Node.Map -> {
-                    walkNode(model, node.key, "$path{key}")
-                    walkNode(model, node.value, "$path{}")
+                    if (checkMapKeys && !node.readableKey) {
+                        found += "$path{key} (${node.key.type.rawClass.name}): map key has no KeyDeserializer " +
+                            "and cannot be read back"
+                    }
+                    walkNode(model, node.key, "$path{key}", checkMapKeys)
+                    walkNode(model, node.value, "$path{}", checkMapKeys)
                 }
-                is Node.Reference -> walkNode(model, node.content, path)
+                is Node.Reference -> walkNode(model, node.content, path, checkMapKeys)
                 is Node.Union -> node.branches.forEach { branch ->
                     val leaf = branch.node.type.rawClass
                     val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath)
+                    walkNode(model, branch.node, branchPath, checkMapKeys)
                 }
                 is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
@@ -219,12 +224,13 @@ internal object WrittenModelRefusals {
         private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
             if (!seenObjects.add(owner)) return
             val raw = owner.type.rawClass
-            val unwalked = UNWALKED.any { raw.name.startsWith(it) } || StoredQueryTypes.isQueryType(raw)
+            val unwalked = UNWALKED.any { raw.name.startsWith(it) }
             if (!unwalked) {
                 checkRoundTrip(owner, raw, path)
             }
+            val checkKeys = owner.readerKind != Node.ReaderKind.CUSTOM
             for (property in owner.properties) {
-                walkNode(model, property.node, "$path.${property.name}")
+                walkNode(model, property.node, "$path.${property.name}", checkKeys)
             }
         }
 

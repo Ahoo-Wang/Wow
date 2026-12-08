@@ -103,7 +103,7 @@ internal object WrittenSchemaParity {
             discriminator: String?,
         ) {
             val rawClass = node.type.rawClass
-            if (rawClass.name in declared || StoredQueryTypes.isQueryType(rawClass)) return
+            if (rawClass.name in declared) return
             val schema = unwrapNullable(resolve(rawSchema))
             if (isSensitiveClass(rawClass) && !isSensitiveSchema(rawSchema) && !isSensitiveSchema(schema)) {
                 found += "$path (${rawClass.name}): @Sensitive type is written without $SENSITIVE in its schema"

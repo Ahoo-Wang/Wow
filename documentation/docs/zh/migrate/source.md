@@ -191,7 +191,7 @@ fun onCommand(command: SubmitOrder): OrderSubmitted {
 - **带偏移的日期时间。** Wow 的 JSON 读出的 `OffsetDateTime` 或 `ZonedDateTime`（从日志或快照重建的状态、事件、查询结果）保留写入时的偏移：`"2026-01-02T03:04:05+08:00"` 读作 `+08:00`。9.x 把它读为 UTC，即同一瞬间的 `2026-01-01T19:04:05Z`。用 `==` 把这样的值与另一偏移的值比较的代码，现在会看到两者不等：比较瞬间请用 `isEqual` 或 `toInstant()`。`ZonedDateTime` 写出的是偏移而非时区名，因此读回为固定偏移。
 - **用时钟打时间戳的演化函数。** 9.x 中从时钟取时间（`System.currentTimeMillis()`、`LocalDateTime.now()`）的 `onSourcing`，改为取事件的时间：事件的字段，或其提交的 `commit.commitTime`。读取时钟的演化函数在规格中每次运行都会失败（[测试](../guide/testing#expect)）。
 - **被删除的事件**要退役：删除类和它的溯源函数，在 `retiredEvents` 中列出存储时的名字，并用 `"retire": true` 映射它。
-- **事件与状态中的 Wow 类型。** 存储下来的 `Condition`、`Sort` 或 `Projection`（例如保存的过滤条件）在 V10 中没有对应形式：`Condition` 协议已经没有了，内核的 JSON 没有查询协议的编解码，查询协议的枚举现在也是小写。改存应用自己的类型，用一个 `@Upgrade` 函数把 9.x 的 JSON 升级过去，并写测试覆盖。仍持有查询协议类型（`me.ahoo.wow.api.query`）的事件或状态会被构建拒绝，并给出每一处的路径。
+- **事件与状态中的 Wow 类型。** 存储下来的 `Condition`、`Sort` 或 `Projection`（例如保存的过滤条件）在 V10 中没有对应形式：`Condition` 协议已经没有了，内核的 JSON 没有查询协议的编解码，查询协议的枚举现在也是小写。改存应用自己的类型，用一个 `@Upgrade` 函数把 9.x 的 JSON 升级过去，并写测试覆盖。仍持有查询协议类型（`me.ahoo.wow.api.query`）的命令、事件、状态或服务路由会被构建拒绝，并给出每一处的路径。
 - **事件的信封。** 接收 `DomainEvent<E>` 以读取 `createTime` 或操作人的 9.x 溯源函数，改为接收事件，并以第二个参数接收它所属的提交（`commit: EventStream`）：`createTime` 是 `commit.commitTime`，`header.operator` 是 `commit.operator?.id`，`version` 是 `commit.version`（[读取提交](../guide/aggregates#read-the-commit)）。数据迁移把每条 9.x 流的创建时间和操作人导入为其提交的提交时间和操作人，所以从 9.x 历史重建的状态读到的就是 9.x 记录的值。读取系统时钟、或接收 `Clock` 来读取时间的命令函数，改读 `scope.now`：决策时间，单位为毫秒（`LocalDateTime.ofInstant(Instant.ofEpochMilli(scope.now), zone)`）。参数默认取 `LocalDate.now()` 或 `LocalDateTime.now()` 的共享辅助函数仍会读取系统时钟，要把决策日期传给它。测试用 `aggregateSpec(…, start = instant)` 和 `advanceTime` 设定时间，而不是注入时钟。
 
 ## 处理器 {#processors}

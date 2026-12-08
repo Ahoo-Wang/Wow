@@ -363,8 +363,9 @@ class ContractShapesStep4Test {
             overrides = mapOf(S4ManagedParent::class.java.name to """{"type":"object"}"""),
         )
 
-        // Wow's own query protocol (AggregationQuery uses MatchAllFilterExclusion) on a command is NOT refused.
-        complete(command = S4QueryCommand::class.java)
+        // Commands holding query protocol types (AggregationQuery) are now refused by StoredQueryTypes (#7840).
+        assertThrows<IllegalStateException> { complete(command = S4QueryCommand::class.java) }
+            .message.orEmpty().assert().contains("Contract payloads hold types of Wow's query protocol:")
 
         // Free-shape platform types (Any, CharSequence) are NOT refused by WrittenModelRefusals.
         complete(command = S4FreeShapeCommand::class.java)

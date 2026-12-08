@@ -24,6 +24,8 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -57,11 +59,14 @@ class StoredQueryTypesTest {
         var level: SensitivityLevel = SensitivityLevel.entries.first()
     }
 
-    /** A command that looks something up, which holds query types freely. */
+    /** A command holding query protocol types, which Wow's command JSON does not read back (#7840). */
     data class Lookup(val filter: FilterExpression, val sorts: List<Sort>, val projection: Projection)
 
+    /** A command holding only application types and a query annotation enum (`SensitivityLevel`), which is allowed. */
+    data class PlainCommand(val id: String, val level: SensitivityLevel)
+
     @Test
-    fun `a query type should be found where an event or a state holds it, by its path`() {
+    fun `a query type should be found where an event, state, or command holds it, by its path`() {
         StoredQueryTypes.of(SortSaved::class.java).map { it.toString() }.assert().containsExactly(
             "${SortSaved::class.java.name}.sort (${Sort::class.java.name})",
         )
@@ -76,25 +81,47 @@ class StoredQueryTypesTest {
     }
 
     @Test
-    fun `an event or a state holding a query type should fail the generation, a command not`() {
+    fun `events, states, commands, and service routes holding query types should fail generation (#7840)`() {
         val introspector = SchemaIntrospector(javaClass.classLoader)
         val failure = assertThrows<IllegalStateException> {
             introspector.complete(fragment(SharingState::class.java, events = listOf(SortSaved::class.java)))
         }
         failure.message.assert()
-            .startsWith("Events and states hold types of Wow's query protocol: ")
+            .startsWith("Contract payloads hold types of Wow's query protocol: ")
             .contains("${SortSaved::class.java.name}.sort (${Sort::class.java.name})")
             .contains("${SharingState::class.java.name}.rule<Filtered>.filter (${FilterExpression::class.java.name})")
             .endsWith("(https://wow.ahoo.me/migrate/source#events-and-state).")
-        // A command holds them freely.
-        val completed = introspector.complete(fragment(PlainState::class.java, commands = listOf(Lookup::class.java)))
-        completed.defs.keys.assert().contains(Lookup::class.java.name)
+
+        // A command holding FilterExpression / Sort / Projection is refused at build time (#7840).
+        val commandFailure = assertThrows<IllegalStateException> {
+            introspector.complete(fragment(PlainState::class.java, commands = listOf(Lookup::class.java)))
+        }
+        commandFailure.message.assert()
+            .startsWith("Contract payloads hold types of Wow's query protocol: ")
+            .contains("${Lookup::class.java.name}.filter (${FilterExpression::class.java.name})")
+            .contains("${Lookup::class.java.name}.sorts[] (${Sort::class.java.name})")
+            .contains("${Lookup::class.java.name}.projection (${Projection::class.java.name})")
+
+        // A service route response holding a query protocol type is refused as well.
+        val routeFailure = assertThrows<IllegalStateException> {
+            introspector.complete(fragment(PlainState::class.java, response = Lookup::class.java))
+        }
+        routeFailure.message.assert()
+            .startsWith("Contract payloads hold types of Wow's query protocol: ")
+            .contains("${Lookup::class.java.name}.filter (${FilterExpression::class.java.name})")
+
+        // Plain commands holding query.annotation enums (SensitivityLevel) still pass.
+        val completed = introspector.complete(
+            fragment(PlainState::class.java, commands = listOf(PlainCommand::class.java)),
+        )
+        completed.defs.keys.assert().contains(PlainCommand::class.java.name)
     }
 
     private fun fragment(
         state: Class<*>,
         events: List<Class<*>> = emptyList(),
         commands: List<Class<*>> = emptyList(),
+        response: Class<*>? = null,
     ): Manifest = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -106,6 +133,15 @@ class StoredQueryTypesTest {
                         commands = commands.map { CommandManifest(it.simpleName, schema = schemaRef(it.name)) },
                         events = events.map { EventManifest(it.simpleName, schema = schemaRef(it.name)) },
                     ),
+                ),
+                routes = listOfNotNull(
+                    response?.let {
+                        ServiceRouteManifest(
+                            name = "lookup",
+                            route = RouteManifest("GET", "/lookup"),
+                            response = mapOf("\$ref" to schemaRef(it.name)),
+                        )
+                    },
                 ),
             ),
         ),
