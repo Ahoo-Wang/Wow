@@ -5,8 +5,10 @@ Wow 服务路由的 TypeScript 客户端，构建在 Fetcher 之上：命令及�
 DSL（`filter`、`aggregation`、排序、投影、分页）在单独的入口
 `@ahoo-wang/wow-client/dsl`。
 
-Node `>=22.12.0` 或现代浏览器。TypeScript 6 或更高版本：CI 测试 6.0 到最新的 7.x。
-随 Wow 发布，与 Wow 同一个 tag、同一个版本号。
+Node `>=22.12.0` 或现代浏览器。只发布 ES 模块（Node.js `>=22.12.0` 上的
+CommonJS 代码仍可通过 Node 的 `require(esm)` 执行 `require('@ahoo-wang/wow-client')`）。
+TypeScript 6 或更高版本：CI 测试 6.0 到最新的 7.x。随 Wow 发布，与 Wow 同一个
+tag、同一个版本号。
 
 ## 安装
 
@@ -110,7 +112,7 @@ Manifest（`GET /wow/manifest`）。
 
 `send` 和 `wait` 只以成功的结果 resolve，其余按结果的状态区分，与 Kotlin 的
 `CommandClient` 一致：被拒绝的命令（聚合拒绝或在准入时拒绝）以 `CommandRejectedError`
-reject（它的 `code`、`result`，服务回答了问题时还有 `problem`）；其他情况以
+reject（它的 `code`、`error`、`violations`、`result`，服务回答了问题时还有 `problem`）；其他情况以
 `WowProblemError` reject：原样的 RFC 9457 `problem`、`status`、Wow 的 `code`、
 `violations`，服务发送了结果时还有 `result`。`stream` 发出准入之后的每个结果，不论
 状态；在准入时被拒绝的命令，让 `stream` 调用本身以 `result.status` 为 `rejected` 的

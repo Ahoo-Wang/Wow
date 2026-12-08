@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.node
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -89,6 +90,19 @@ class ServiceNodeConfigurationTest : ServiceNodeFixtures() {
         assertThrows<WowConfigurationException> {
             node("node-2", options = stalls("Plain.typo"), subscriptions = plain)
         }.message.assert().contains("stalled-after", "subscription $BANK.Plain.typo", "plain")
+    }
+
+    @Test
+    fun `a decide-timeout configured for an aggregate type the node does not serve is refused`() {
+        fun bounds(vararg types: AggregateType) = fastNodeOptions().let {
+            it.copyWith(executor = it.executor.copyWith(decideTimeouts = types.associateWith { 30.seconds }))
+        }
+        node("node-1", options = bounds(AggregateType(BANK, "account")))
+        val failure = assertThrows<WowConfigurationException> {
+            node("node-2", options = bounds(AggregateType(BANK, "acount")))
+        }
+        failure.key.assert().isEqualTo("wow.aggregates.[$BANK.acount].decide-timeout")
+        failure.message.assert().contains("decide-timeout", "$BANK.acount", "does not serve")
     }
 
     @Test

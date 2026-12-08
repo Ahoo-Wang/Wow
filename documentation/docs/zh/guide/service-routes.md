@@ -231,9 +231,11 @@ await expect(refused).rejects.toMatchObject({
 
 请求体或应答中的 `BigDecimal` 读成文本，与生成客户端的其他地方一样：`ProductListing.price` 是 `string`。
 
+每个生成的方法（以及 `ServiceRoutes.call`）最后一个参数都是 `ServiceRouteOptions`，包含 `requestId`（`Wow-Request-Id`）。未提供时，客户端生成一个 UUIDv7（`newRequestId`）并在任何失败时记住它，因此 `requestIdOf(error)` 与 `WowProblemError.requestId` 会交回发出的请求 ID；收到 `retry: 'same-request'` 的调用方可以用 `{ requestId: requestIdOf(error) }` 重试该方法。
+
 ## 测试路由 {#test-a-route}
 
-测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, tenantId, scope, queries, commands, requestId)`。除非测试给出别处，它在调用方的租户与作用域中行事，并以调用方的身份发送命令；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询是尚未选定调用方的查询侧，这次调用像节点一样，以它的调用方身份、在它的租户与作用域中向其查询：可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
+测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, target, queries, commands, requestId)`。除非 `target`（`TargetScope`）给出别处，它在调用方的租户与作用域中行事，并以调用方的身份发送命令；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询是尚未选定调用方的查询侧，这次调用像节点一样，以它的调用方身份、在它的租户与作用域中向其查询：可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/test/kotlin/me/ahoo/wow/example/eshop/catalog/domain/product/StorefrontTest.kt#call -->
 

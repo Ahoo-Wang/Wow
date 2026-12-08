@@ -48,7 +48,7 @@ class RouteCallReadsTest {
 
     @Test
     fun `a route call reads as its caller in the tenant the call acts in`(): Unit = runBlocking {
-        val elsewhere = routeCall(caller = admin, tenantId = "other", queries = queries)
+        val elsewhere = routeCall(caller = admin, target = TargetScope.of("other"), queries = queries)
         elsewhere.queries.snapshots<Stock>().list(listQuery { }).toList().map { it.ref.id }.assert()
             .containsExactly("pen")
         val own = routeCall(caller = admin, queries = queries)

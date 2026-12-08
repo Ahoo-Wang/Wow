@@ -77,7 +77,7 @@ import tools.jackson.databind.json.JsonMapper
 class ContractDirectory @InternalWowApi constructor(
     val local: Manifest,
     peers: List<ManifestFragment> = emptyList(),
-) : SubscriptionDirectory {
+) {
     /** The peer contracts given, each without the contexts [local] serves, and without those left with none. */
     @InternalWowApi
     val peers: List<ManifestFragment> = PeerContracts.outside(local.contexts.map { it.name }, peers)
@@ -181,7 +181,7 @@ class ContractDirectory @InternalWowApi constructor(
      * context with an aggregate that keeps snapshots. A subscription is known only when a wait chain can follow it
      * ([SubscriptionManifest.isWaitHop]): an `@OnRejected` handler alone is not.
      */
-    override fun kindOf(context: String, subscription: String): FunctionKind? {
+    fun kindOf(context: String, subscription: String): FunctionKind? {
         val owned = contextOf(context) ?: return null
         if (subscription == SystemSubscriptions.SNAPSHOT || subscription == SystemSubscriptions.QUERYABLE) {
             return FunctionKind.SYSTEM.takeIf { owned.aggregates.any { it.snapshot.enabled } }
@@ -198,7 +198,7 @@ class ContractDirectory @InternalWowApi constructor(
      * Whether [subscription] of [type]'s context handles the commits of [type]: the snapshot subscription when [type]
      * keeps snapshots; another one when it reads its own context and names no aggregates or [type]'s.
      */
-    override fun covers(subscription: String, type: AggregateType): Boolean {
+    fun covers(subscription: String, type: AggregateType): Boolean {
         if (subscription == SystemSubscriptions.SNAPSHOT || subscription == SystemSubscriptions.QUERYABLE) {
             return aggregateOf(type)?.snapshot?.enabled == true
         }
@@ -211,7 +211,7 @@ class ContractDirectory @InternalWowApi constructor(
     }
 
     /** Whether a Manifest, the service's own or a peer's, declares [context]. */
-    override fun hasContext(context: String): Boolean = contextOf(context) != null
+    fun hasContext(context: String): Boolean = contextOf(context) != null
 
     /**
      * The contexts of the commands the saga [subscription] of [context] derives or calls, as its Manifest declares
@@ -220,7 +220,7 @@ class ContractDirectory @InternalWowApi constructor(
      * Null when the subscription declares no `derives`, or when one of them cannot be resolved: a wait chain after
      * its hop is then not checked.
      */
-    override fun derivedContextsOf(context: String, subscription: String): Set<String>? {
+    fun derivedContextsOf(context: String, subscription: String): Set<String>? {
         val declared = subscriptionOf(context, subscription)?.takeIf { it.rejected == null } ?: return null
         val derives = declared.derives ?: return null
         return (derives + declared.calls.orEmpty()).mapTo(LinkedHashSet()) { reference ->
@@ -232,7 +232,7 @@ class ContractDirectory @InternalWowApi constructor(
      * The context of the command [reference] names, resolved as [commandTypeOf] does; null when it cannot be: a
      * schema reference no Manifest decides, or a system command's name, which is no context's.
      */
-    private fun commandContextOf(reference: String): String? =
+    internal fun commandContextOf(reference: String): String? =
         (commandTypeOf(reference) ?: reference.takeUnless { isPlacedByNoName(it) })?.let { type ->
             commands.contextOf(type) ?: type.substringBefore('.')
         }
@@ -281,8 +281,32 @@ class ContractDirectory @InternalWowApi constructor(
         }
     }.toMap()
 
-    /** A Manifest says nothing of a subscription's progress (a hop of another context is not checked). */
-    override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
+    /**
+     * This directory as a [SubscriptionDirectory] on its own, without a live runtime: a Manifest says nothing of a
+     * subscription's progress (`hasHandled` is false).
+     */
+    internal fun asSubscriptionDirectory(): SubscriptionDirectory = object : SubscriptionDirectory, SourcedHops {
+        override fun kindOf(context: String, subscription: String): FunctionKind? =
+            this@ContractDirectory.kindOf(context, subscription)
+
+        override fun covers(subscription: String, type: AggregateType): Boolean =
+            this@ContractDirectory.covers(subscription, type)
+
+        override fun hasContext(context: String): Boolean = this@ContractDirectory.hasContext(context)
+
+        override fun derivedContextsOf(context: String, subscription: String): Set<String>? =
+            this@ContractDirectory.derivedContextsOf(context, subscription)
+
+        override fun isSourcedOnly(context: String, subscription: String): Boolean = false
+
+        override fun sourceContextOf(context: String, subscription: String): String? =
+            this@ContractDirectory.sourceContextOf(context, subscription)
+
+        override fun isReceiptHandler(context: String, subscription: String): Boolean =
+            this@ContractDirectory.isReceiptHandler(context, subscription)
+
+        override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
+    }
 
     /**
      * This directory behind [runtime], the subscription directory of the node's [ownContext]: a hop of it is
@@ -290,6 +314,7 @@ class ContractDirectory @InternalWowApi constructor(
      * one of its sourced subscriptions, which run apart from the log, by its Manifest, as a peer answers it (#7857); a
      * hop of any other context, this service's or a peer's, by the Manifests.
      */
+    @InternalWowApi
     fun over(
         runtime: SubscriptionDirectory,
         ownContext: String

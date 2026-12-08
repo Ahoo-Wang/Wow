@@ -69,16 +69,16 @@ class AccountSpec {
 | --- | --- |
 | `given(vararg events, scope = null, operator = null, commitTime = now)` | 把这些事件作为一条流提交，就像之前的某条命令产生了它们；`scope` 让聚合处于该所有者和空间。`operator` 和 `commitTime` 是演化函数读到的提交事实（[读取提交](./aggregates#read-the-commit)）。 |
 | `givenState(state, version, scope)`、`givenState(version, scope) { … }` | 让聚合从某个版本的某个状态开始，不重放历史；块形式修改初始状态。必须是规格的第一步。 |
-| `givenRecords(vararg records, scope, operator, commitTime)` | 把存储的记录按日志中的样子作为一条流提交：模型的类已经写不出的历史，例如聚合已退役的事件（内核会跳过它的记录），或者旧修订版的记录（经它的升级读取）。 |
+| `givenRecords(vararg records, scope, operator, commitTime)` | 把存储的 `PublishedEvent` 记录按日志中的样子作为一条流提交：模型的类已经写不出的历史，例如聚合已退役的事件（内核会跳过它的记录），或者旧修订版的记录（经它的升级读取）。 |
 | `givenReservation(namespace, key, owner)` | 把一个预留键交给同一类型的另一个聚合，于是预留它的命令会被拒绝。 |
-| `givenCommands(vararg commands)` | 把这些命令作为场景的准备发出；被拒绝或抛出异常的命令会让规格失败，并指出是哪一条。 |
-| `whenCommand(command, requestId, expectedVersion, caller, scope, …) { … }` | 把命令送进内核，并在块中检查它的结果。`caller`（默认为 `aggregateSpec(model, caller = …)` 给出的调用方）像命令网关那样，给出命令的作用域、操作人和应用；`scope` 像 `Wow-Scope` 那样指定调用方去往的作用域。网关会拒绝的调用方让规格直接失败，并给出网关的答复：租户不是规格的租户的调用方（`400 wow.command.malformed`），或没有 `crossScope` 却指定了 `scope` 的调用方（`403 wow.auth.forbidden`）。没有调用方的命令属于匿名调用方，和没有调用方的请求一样，所以指定了 `scope` 的这种命令也同样让规格失败。请求 ID、聚合的 ID，或租户、所有者、空间的 ID 超过网关所接受的长度时，规格按网关自己的检查以 `400 wow.command.malformed` 失败。可以跨作用域的调用方在规格的租户和它指定的 `scope` 中行事。`aggregateSpec(model, fixedTenant = …)` 给出类型的固定租户（[固定的租户](./ownership#a-fixed-tenant)）：聚合在这个租户里，任何租户的调用方的命令都送到那里。`headers` 可以添加请求事实，但不能写 `app_id`，它只由调用方给出：`headers` 里写了它的规格直接失败，有没有调用方都一样，因为网关从不记录请求自己写的 `app_id`。 |
+| `givenCommands(vararg commands, target, headers, operator, caller)` | 把这些命令作为场景的准备发出；被拒绝或抛出异常的命令会让规格失败，并指出是哪一条。 |
+| `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` | 把命令送进内核，并在块中检查它的结果。`caller`（默认为 `aggregateSpec(model, caller = …)` 给出的调用方）像命令网关那样，给出命令的作用域、操作人和应用；`target`（`TargetScope`）像 `Wow-Scope` 那样指定调用方去往的租户、作用域或两者。网关会拒绝的调用方让规格直接失败，并给出网关的答复：租户不是规格的租户的调用方（`400 wow.command.malformed`），或没有 `crossScope` 却指定了 `target` 的调用方（`403 wow.auth.forbidden`）。没有调用方的命令属于匿名调用方，和没有调用方的请求一样，所以指定了 `target` 的这种命令也同样让规格失败。请求 ID、聚合的 ID，或租户、所有者、空间的 ID 超过网关所接受的长度时，规格按网关自己的检查以 `400 wow.command.malformed` 失败。可以跨作用域的调用方在它指定的 `target` 中行事。`aggregateSpec(model, fixedTenant = …)` 给出类型的固定租户（[固定的租户](./ownership#a-fixed-tenant)）：聚合在这个租户里，任何租户的调用方的命令都送到那里。`headers` 可以添加请求事实，但不能写 `app_id`，它只由调用方给出：`headers` 里写了它的规格直接失败，有没有调用方都一样，因为网关从不记录请求自己写的 `app_id`。 |
 | `asCaller(caller) { … }` | 以另一个调用方发出块中的命令，与 `whenCommand` 的调用方一样经过准入：另一个租户的调用方让规格失败。 |
 | `advanceTime(duration) { … }` | 拨动时钟，并把聚合给自己定时、到那时已到期的每条命令发给它；块检查最后一条。 |
 | `expectNothingDue(within)` | 拨动时钟；到那时若有聚合给自己定时的命令到期，就失败。 |
 | `ref(name)`、`fork(name, from) { … }` | 标记一个位置；在聚合的副本上运行一个场景，从现在或从标记的位置开始。 |
 | `holds(namespace, key)` | 聚合是否持有某个预留键。 |
-| `now`、`timer(key)` | 规格当前所处的时间；聚合在某个定时键下保存的定时器，无论处于什么状态，没有时为 null。 |
+| `now`、`timer(key)` | 规格当前所处的时间；聚合在某个定时键下保存的定时器的只读视图（`ScheduledTimer`），无论处于什么状态，没有时为 null。 |
 
 时间停在 `start`（默认 2026-01-01T00:00:00Z），直到 `advanceTime` 推进它：决定把它读作 `scope.now`，它的提交也记录在这个时间。决定函数拿到的 ID 是顺序的：`id-1`、`id-2`，依此类推。
 
@@ -286,6 +286,8 @@ validator.validate(CancelOrder(reason = "")).map { "${it.propertyPath}" }.assert
 
 `ParameterMessageInterpolator` 不需要表达式语言，9.x 的也不需要。服务器用 Spring Boot 的校验器插值消息，所以在文本可能不同的地方，断言违规的路径与约束。命令重复声明的约束（在字段上，以及在它所实现接口的 getter 上）是一个违规：Hibernate Validator 对每个属性的一个约束只报告一次。
 
+聚合规格不给决策设上限：决策的上限（`wow.executor.decide-timeout`）属于节点的执行器，而规格并不运行它。永不返回的决策函数会使它的测试挂起，所以给这样的测试设一个自己的超时（JUnit 的 `@Timeout`）。
+
 ## Saga {#sagas}
 
 处理器通过编译器为它生成的处理函数来测试：对每个 `@Saga`、`@Projection` 或 `@Reactor` 类，在它的包里有一个函数 `<processor>Handlers(services…)`。它只构建这一个处理器，使用测试传入的服务（`orderSummaryProjectionHandlers(summaries = …)`；不需要服务的处理器什么也不传）。
@@ -454,7 +456,7 @@ Saga 的 `@OnSchedule` 处理函数用 `scheduleSpec(handlers, start)` 测试，
 
 ## 服务路由 {#service-routes}
 
-服务路由的处理函数像决策函数一样，直接调用来测试：用测试 DSL 构建的调用 `routeCall(caller, tenantId, scope, queries, commands, requestId)`。这个调用在调用方自己的租户与作用域中行事，除非测试给出 `tenantId` 与 `scope`，就像调用方在 `Wow-Scope` 中指定别处时节点上的调用那样：`call.caller` 仍是在它自己租户与作用域中的调用方，处理函数经 `call.commands` 发送的命令以该调用方的身份发出，请求未指定的租户与作用域取这次调用的，经 `call.queries` 的读取以该调用方身份在这次调用的租户与作用域中进行，与节点上一样。查询是尚未选定调用方的查询侧，例如 `wow-test-query` 的 `memoryQueries { … }`，由这次调用自己向其查询。省略时，调用方是匿名的，请求 ID 为 `request-1`；处理函数若读取或发送，测试就会失败并说明要提供什么。命令用 `answeringCommandClient { call -> … }`：它经 `send`、`wait` 或 `stream`、以 `of` 给出的任一调用方接收的每个请求，都交给这个 lambda，并记入 `calls`。lambda 用 `call.committed(version, results = …)`、`call.rejected(code, violations = …)` 或 `call.failed(code)` 应答，真实的客户端会返回或抛出它们（[按对端的方式答复](./testing-services#answer-as-the-peer-would)）。[测试路由](./service-routes#test-a-route)给出了店面的测试。`RouteCall` 与 `CommandClient` 由 Wow 实现：自己编写它们的测试需要 `@OptIn(InternalWowApi::class)`，并会在 Wow 新增成员时失效。
+服务路由的处理函数像决策函数一样，直接调用来测试：用测试 DSL 构建的调用 `routeCall(caller, target, queries, commands, requestId)`。这个调用在调用方自己的租户与作用域中行事，除非 `target`（`TargetScope`）给出别的租户、作用域或两者，就像调用方在 `Wow-Scope` 中指定别处时节点上的调用那样：`call.caller` 仍是在它自己租户与作用域中的调用方，处理函数经 `call.commands` 发送的命令以该调用方的身份发出，请求未指定的租户与作用域取这次调用的，经 `call.queries` 的读取以该调用方身份在这次调用的租户与作用域中进行，与节点上一样。查询是尚未选定调用方的查询侧，例如 `wow-test-query` 的 `memoryQueries { … }`，由这次调用自己向其查询。省略时，调用方是匿名的，请求 ID 为 `request-1`；处理函数若读取或发送，测试就会失败并说明要提供什么。命令用 `answeringCommandClient { call -> … }`：它经 `send`、`wait` 或 `stream`、以 `of` 给出的任一调用方接收的每个请求，都交给这个 lambda，并记入 `calls`。lambda 用 `call.committed(version, results = …)`、`call.rejected(code, violations = …)` 或 `call.failed(code)` 应答，真实的客户端会返回或抛出它们（[按对端的方式答复](./testing-services#answer-as-the-peer-would)）。[测试路由](./service-routes#test-a-route)给出了店面的测试。`RouteCall` 与 `CommandClient` 由 Wow 实现：自己编写它们的测试需要 `@OptIn(InternalWowApi::class)`，并会在 Wow 新增成员时失效。
 
 ## 访问策略 {#access-policies}
 

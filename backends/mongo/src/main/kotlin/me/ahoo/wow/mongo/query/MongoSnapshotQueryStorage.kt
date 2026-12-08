@@ -147,6 +147,13 @@ class MongoSnapshotQueryStorage @JvmOverloads constructor(
     }
 
     /**
+     * [indexes] as they stand, changing nothing: what [manageIndexes] would report under `validate`. A collection
+     * removed under its record is not marked so here: its indexes are missing.
+     */
+    fun inspectIndexes(indexes: List<MongoQueryIndex>): MongoQueryIndexReport =
+        MongoQueryIndexes.manage(builds, options.indexDdl, indexes, create = false) { }
+
+    /**
      * Runs [MongoAccessNullBackfill.backfill] once for a pre-marker collection before creating `access_null_marker`:
      * skipped whenever `wow_snapshot_table.nulls_marked` is already `true` (so restarts never re-scan snapshots with
      * no declared null). For an existing collection without a table record, backfills only when `access_null_marker`

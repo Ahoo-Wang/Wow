@@ -107,7 +107,6 @@ import kotlin.time.Duration
  * No route of these reads a query parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a
  * parameter named in a violation and a `Wow-Scope` only when it does not parse (#7528).
  */
-@ExperimentalWowApi
 @InternalWowApi
 fun parkedRoutes(
     ops: ParkedOps,

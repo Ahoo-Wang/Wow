@@ -36,6 +36,7 @@ import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.store.Store
@@ -51,6 +52,12 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.context.SmartLifecycle
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The snapshot query backend of the node: the [bindings] of each aggregate type's backend and storage facts (null when
@@ -134,6 +141,13 @@ internal class MemoryQueries(
     override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries? = queries?.let { storage ->
         object : SnapshotStoreQueries {
             override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(key)
+
+            // Memory holds no index: it manages none ([managesIndexes] false).
+            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
     }
 
@@ -145,6 +159,13 @@ internal class MemoryQueries(
                 store.openedLog(key.context)?.let { log ->
                     scanned.computeIfAbsent(key.context) { InMemoryEventQueryStorage.of(log) }.binding(key)
                 }
+
+            // Memory holds no index: it manages none ([managesIndexes] false).
+            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
+
+            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
         }
     }
 }
@@ -291,6 +312,8 @@ class QueryIndexesLifecycle(
     /** The `events` query backend, whose logs' access attributes are indexed for the types in [eventTypes]. */
     private val events: EventQueryBackend = EventQueryBackend.NONE,
     private val eventTypes: List<AggregateType> = emptyList(),
+    /** How long a start waits for a build that runs elsewhere on a table ([untilSettled]). */
+    private val settleWait: Duration = SETTLE_WAIT,
     /** The key of the `ddl` that applies to a store, by the store's name: `wow.ddl` unless the store sets its own. */
     private val ddlKeyOf: (store: String?) -> String = { DDL },
 ) : SmartLifecycle {
@@ -308,13 +331,16 @@ class QueryIndexesLifecycle(
         private set
 
     override fun start() {
+        // One bound for the whole start, whatever the number of types whose tables another session builds on.
+        val deadline = TimeSource.Monotonic.markNow() + settleWait
         if (backend.managesIndexes) {
             reports = types.filter(backend::serves).associateWith { type ->
                 backend.prepare(type)
                 val schema = runBlocking { catalog.schema(type, QueryModel.SNAPSHOT) }
                 val declarations = QueryIndexDeclaration.of(manifest, type.context, type.name) +
                     QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
-                backend.manageIndexes(type, QueryIndexPlan.of(schema, declarations)).also { report ->
+                val plan = QueryIndexPlan.of(schema, declarations)
+                untilSettled(type, deadline) { backend.manageIndexes(type, plan) }.also { report ->
                     if (report.created.isNotEmpty()) {
                         logger.info { "Created the query indexes ${report.created} of $type." }
                     }
@@ -323,7 +349,7 @@ class QueryIndexesLifecycle(
         }
         if (events.managesIndexes) {
             eventReports = eventTypes.filter { events.binding(it) != null && events.managesIndexes(it) }
-                .associateWith(::manageEventIndexes)
+                .associateWith { manageEventIndexes(it, deadline) }
         }
         refuseUnmanaged(reports, backend::storeOf)
         refuseUnmanaged(eventReports, events::storeOf)
@@ -334,33 +360,73 @@ class QueryIndexesLifecycle(
      * Manages the indexes of [type]'s access attributes on its log: each one it declares and the built-in owner and
      * space, planned on its `events` model.
      */
-    private fun manageEventIndexes(type: AggregateType): QueryIndexReport {
+    private fun manageEventIndexes(type: AggregateType, deadline: TimeMark): QueryIndexReport {
         events.prepare(type)
         val schema = runBlocking { catalog.schema(type, QueryModel.EVENTS) }
         val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
             QueryIndexDeclaration.BUILT_IN_ACCESS
-        return events.manageIndexes(type, QueryIndexPlan.of(schema, declarations)).also { report ->
+        val plan = QueryIndexPlan.of(schema, declarations)
+        return untilSettled(type, deadline) { events.manageIndexes(type, plan) }.also { report ->
             if (report.created.isNotEmpty()) {
                 logger.info { "Created the access indexes ${report.created} of the log of $type." }
             }
         }
     }
 
-    /** Refuses the start when an index is still missing or invalid: what `validate` reports and does not create. */
+    /**
+     * Manages [type]'s indexes with [manage], again while a build another session runs on its table or collection
+     * (a store answers it as building rather than waiting for it, and leaves what it could not build beside it
+     * missing), backing off, until [deadline]: [settleWait] from the start's beginning, one bound for all its types,
+     * about what the start waited for before (#8435). It answers what it built over all its calls and what then
+     * stands; a build still running fails the start ([refuseUnmanaged]).
+     */
+    private fun untilSettled(
+        type: AggregateType,
+        deadline: TimeMark,
+        manage: () -> QueryIndexReport
+    ): QueryIndexReport {
+        val created = mutableListOf<String>()
+        var backoff = SETTLE_BACKOFF
+        while (true) {
+            val report = manage()
+            created += report.created
+            if (report.building.isEmpty() || (deadline - backoff).hasPassedNow()) {
+                return QueryIndexReport(created, report.missing, report.invalid, report.building, report.unplanned)
+            }
+            logger.info { "The query indexes ${report.building.map { it.name }} of $type are being built: waiting." }
+            Thread.sleep(backoff.inWholeMilliseconds)
+            backoff = minOf(backoff * 2, SETTLE_BACKOFF_MAX)
+        }
+    }
+
+    /**
+     * Refuses the start when a planned index is still missing or invalid: what `validate` reports and does not create,
+     * or one left beside a build that still runs past [settleWait]. A managed index no plan names refuses nothing.
+     */
     private fun refuseUnmanaged(reports: Map<AggregateType, QueryIndexReport>, storeOf: (AggregateType) -> String?) {
         val unmanaged = reports.mapNotNull { (type, report) ->
-            val left = (report.missing + report.invalid).distinct() - report.created.toSet()
-            left.takeIf { it.isNotEmpty() }?.let { type to it }
+            val left = (report.missing + report.invalid).distinct() - report.created.toSet() -
+                report.building.map { it.name }.toSet()
+            left.takeIf { it.isNotEmpty() || report.building.isNotEmpty() }?.let { type to report }
         }
         if (unmanaged.isEmpty()) {
             return
+        }
+        val building = unmanaged.flatMap { (_, report) -> report.building }
+        if (building.isNotEmpty()) {
+            throw StorageUnavailableException(
+                "The query indexes ${building.map { "${it.name} (${it.builder})" }} are still being built by another " +
+                    "node or session after $settleWait: the start waits for no build it does not run. Start again " +
+                    "once it ends.",
+            )
         }
         val key = ddlKeyOf(storeOf(unmanaged.first().first))
         throw WowConfigurationException(
             key,
             Ddl.VALIDATE.name.lowercase(),
-            "The query indexes ${unmanaged.joinToString { (type, indexes) -> "$indexes of $type" }} are missing " +
-                "or invalid, and $key=validate creates none.",
+            "The query indexes ${unmanaged.joinToString { (type, report) ->
+                "${(report.missing + report.invalid).distinct() - report.created.toSet()} of $type"
+            }} are missing or invalid, and $key=validate creates none.",
             "Create them (a run with $key=auto creates them), or drop their x-wow-index declarations.",
         )
     }
@@ -376,5 +442,10 @@ class QueryIndexesLifecycle(
     private companion object {
         val logger = KotlinLogging.logger {}
         const val DDL = "wow.ddl"
+
+        /** How long a start waits for a build that runs elsewhere: about what the stores' lock attempts waited. */
+        val SETTLE_WAIT = 1.minutes
+        val SETTLE_BACKOFF = 500.milliseconds
+        val SETTLE_BACKOFF_MAX = 8.seconds
     }
 }

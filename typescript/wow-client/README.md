@@ -6,9 +6,10 @@ Manifest, and the RFC 9457 problems the service answers with. The query DSL
 (`filter`, `aggregation`, sort, projection, pagination) is on its own entry,
 `@ahoo-wang/wow-client/dsl`.
 
-Node `>=22.12.0` or a current browser. TypeScript 6 or later: CI tests 6.0
-through the latest 7.x. Released with Wow, from the same tag and with the
-same version.
+Node `>=22.12.0` or a current browser. ES modules only (CommonJS code on
+Node.js `>=22.12.0` can still `require('@ahoo-wang/wow-client')` through
+Node's `require(esm)`). TypeScript 6 or later: CI tests 6.0 through the latest
+7.x. Released with Wow, from the same tag and with the same version.
 
 ## Install
 
@@ -129,7 +130,7 @@ any other 404 still rejects; `fetchManifest` reads the service's Manifest (`GET 
 `send` and `wait` resolve only a result that succeeded, and map the rest by
 the result's status, as Kotlin's `CommandClient`: a rejected command, by its
 aggregate or at admission, rejects with a `CommandRejectedError` (its `code`,
-its `result`, and the `problem` when the service answered one); anything
+its `error`, its `violations`, its `result`, and the `problem` when the service answered one); anything
 else with a `WowProblemError`: the RFC 9457 `problem` as written, its
 `status`, its Wow `code`, its `violations`, and the `result` when the
 service sent one. `stream` emits every result after admission, whatever

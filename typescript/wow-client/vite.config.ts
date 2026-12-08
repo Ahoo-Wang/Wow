@@ -24,12 +24,9 @@ export default defineConfig({
         testing: 'src/testing.ts',
         routes: 'src/routes.ts',
       },
+      formats: ['es'],
       name: 'WowClient',
-      fileName: (format, entryName) => {
-        return format === 'es'
-          ? `${entryName}.es.js`
-          : `${entryName}.${format}`;
-      },
+      fileName: (_format, entryName) => `${entryName}.es.js`,
     },
     rollupOptions: {
       external: ['@ahoo-wang/fetcher', '@ahoo-wang/fetcher-eventstream'],
@@ -48,13 +45,7 @@ export default defineConfig({
   },
   plugins: [
     dts({
-      // `.d.cts` for the `require` condition and `.d.ts` for `import`, so
-      // node16/nodenext consumers see CommonJS and ES module types for the
-      // matching build. A primary out dir with a module format makes the plugin
-      // resolve every relative specifier and write it with its runtime
-      // extension (`./types.js`, `./aggregate/index.cjs`), whatever the source
-      // wrote.
-      outDirs: [{ dir: 'dist', moduleFormat: 'cjs' }, 'dist'],
+      outDirs: 'dist',
       tsconfigPath: './tsconfig.json',
     }),
   ],

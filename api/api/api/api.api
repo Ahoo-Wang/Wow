@@ -1,5 +1,4 @@
 public abstract class me/ahoo/wow/api/access/AccessAttribute {
-	public static final field BUILT_IN Ljava/util/Set;
 	public static final field Companion Lme/ahoo/wow/api/access/AccessAttribute$Companion;
 	public static final field OWNER Lme/ahoo/wow/api/access/AccessAttribute$Single;
 	public static final field SPACE Lme/ahoo/wow/api/access/AccessAttribute$Single;
@@ -9,14 +8,12 @@ public abstract class me/ahoo/wow/api/access/AccessAttribute {
 	public final fun getName ()Ljava/lang/String;
 	public final fun getType ()Ljava/lang/Class;
 	public fun hashCode ()I
-	public static final fun isValueType (Ljava/lang/Class;)Z
 	public static final fun multiple (Ljava/lang/String;Ljava/lang/Class;)Lme/ahoo/wow/api/access/AccessAttribute$Multiple;
 	public static final fun single (Ljava/lang/String;Ljava/lang/Class;)Lme/ahoo/wow/api/access/AccessAttribute$Single;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/access/AccessAttribute$Companion {
-	public final fun isValueType (Ljava/lang/Class;)Z
 	public final fun multiple (Ljava/lang/String;Ljava/lang/Class;)Lme/ahoo/wow/api/access/AccessAttribute$Multiple;
 	public final fun single (Ljava/lang/String;Ljava/lang/Class;)Lme/ahoo/wow/api/access/AccessAttribute$Single;
 }
@@ -144,9 +141,7 @@ public final class me/ahoo/wow/api/access/AccessScope {
 
 public final class me/ahoo/wow/api/access/ScopeAccess {
 	public static final field INSTANCE Lme/ahoo/wow/api/access/ScopeAccess;
-	public static final fun allows (Lme/ahoo/wow/api/access/AccessPredicate;Lme/ahoo/wow/api/aggregate/Scope;)Z
 	public static final fun of (Lme/ahoo/wow/api/aggregate/Scope;)Lme/ahoo/wow/api/access/AccessPredicate;
-	public static final fun valueOf (Lme/ahoo/wow/api/access/AccessAttribute;Lme/ahoo/wow/api/aggregate/Scope;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/aggregate/AggregateIdSource : java/lang/Enum {
@@ -775,9 +770,7 @@ public final class me/ahoo/wow/api/decide/Rejects {
 public final class me/ahoo/wow/api/decide/RequestFacts {
 	public static final field APP_ID Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/api/decide/RequestFacts;
-	public static final field PROPAGATED Ljava/util/Set;
 	public static final field REMOTE_IP Ljava/lang/String;
-	public static final field STANDARD Ljava/util/Set;
 	public static final field USER_AGENT Ljava/lang/String;
 }
 
@@ -837,7 +830,6 @@ public final class me/ahoo/wow/api/ledger/ApplyParkedRetrySpec$Companion {
 
 public final class me/ahoo/wow/api/ledger/Ledger {
 	public static final field APPLY_PARKED_RETRY_SPEC Ljava/lang/String;
-	public static final field COMMANDS Ljava/util/Map;
 	public static final field ENTRY Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/api/ledger/Ledger;
 	public static final field MARK_PARKED_RECOVERABLE Ljava/lang/String;
@@ -851,7 +843,6 @@ public final class me/ahoo/wow/api/ledger/Ledger {
 	public static final field RESOLUTION Ljava/lang/String;
 	public static final field RETRY_PARKED Ljava/lang/String;
 	public static final field SKIP_PARKED Ljava/lang/String;
-	public static final fun nameOf (Ljava/lang/Class;)Ljava/lang/String;
 	public static final fun parkedId (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;)Ljava/lang/String;
 	public static final fun targetOf (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/aggregate/AggregateRef;
 }
@@ -979,9 +970,7 @@ public final class me/ahoo/wow/api/lifecycle/DeleteAggregate {
 public final class me/ahoo/wow/api/lifecycle/Lifecycle {
 	public static final field AGGREGATE_DELETED Ljava/lang/String;
 	public static final field AGGREGATE_RESTORED Ljava/lang/String;
-	public static final field COMMANDS Ljava/util/Map;
 	public static final field DELETE_AGGREGATE Ljava/lang/String;
-	public static final field EVENTS Ljava/util/Map;
 	public static final field INSTANCE Lme/ahoo/wow/api/lifecycle/Lifecycle;
 	public static final field NAMESPACE Ljava/lang/String;
 	public static final field OWNER_TRANSFERRED Ljava/lang/String;
@@ -989,7 +978,6 @@ public final class me/ahoo/wow/api/lifecycle/Lifecycle {
 	public static final field SPACE_TRANSFERRED Ljava/lang/String;
 	public static final field TRANSFER_OWNER Ljava/lang/String;
 	public static final field TRANSFER_SPACE Ljava/lang/String;
-	public static final fun nameOf (Ljava/lang/Class;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/lifecycle/OwnerTransferred {
@@ -1171,7 +1159,7 @@ public abstract interface class me/ahoo/wow/api/read/Queries : me/ahoo/wow/api/r
 
 public abstract interface class me/ahoo/wow/api/read/QueryApi {
 	public abstract fun of (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/api/read/Queries;
-	public fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/api/read/Queries;
+	public abstract fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/api/read/Queries;
 }
 
 public abstract interface class me/ahoo/wow/api/read/QueryModels {
@@ -1329,6 +1317,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field CALL_COMMAND_FORBIDDEN Ljava/lang/String;
 	public static final field COMMAND_BUSY Ljava/lang/String;
 	public static final field COMMAND_CONTENDED Ljava/lang/String;
+	public static final field COMMAND_DECIDE_TIMEOUT Ljava/lang/String;
 	public static final field COMMAND_FAILED Ljava/lang/String;
 	public static final field COMMAND_INVALID Ljava/lang/String;
 	public static final field COMMAND_MALFORMED Ljava/lang/String;
@@ -1722,11 +1711,9 @@ public final class me/ahoo/wow/api/schedule/ScheduleContext$Companion {
 
 public final class me/ahoo/wow/api/schedule/ScheduleJobs {
 	public static final field AGGREGATE Ljava/lang/String;
-	public static final field COMMANDS Ljava/util/Map;
 	public static final field COMPONENT Ljava/lang/String;
 	public static final field DISABLE_JOB Ljava/lang/String;
 	public static final field ENABLE_JOB Ljava/lang/String;
-	public static final field EVENTS Ljava/util/Map;
 	public static final field INSTANCE Lme/ahoo/wow/api/schedule/ScheduleJobs;
 	public static final field JOB_DISABLED Ljava/lang/String;
 	public static final field JOB_ENABLED Ljava/lang/String;
@@ -1735,8 +1722,6 @@ public final class me/ahoo/wow/api/schedule/ScheduleJobs {
 	public static final field RESCHEDULE_JOB Ljava/lang/String;
 	public static final field TICK_JOB Ljava/lang/String;
 	public static final field TICK_KEY Ljava/lang/String;
-	public static final fun isJobName (Ljava/lang/String;)Z
-	public static final fun nameOf (Ljava/lang/Class;)Ljava/lang/String;
 	public static final fun typeOf (Ljava/lang/String;)Lme/ahoo/wow/api/aggregate/AggregateType;
 }
 
@@ -1844,13 +1829,10 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick$Companion {
 
 public final class me/ahoo/wow/api/schedule/Schedules {
 	public static final field CANCEL_SCHEDULE Ljava/lang/String;
-	public static final field COMMANDS Ljava/util/Map;
-	public static final field EVENTS Ljava/util/Map;
 	public static final field INSTANCE Lme/ahoo/wow/api/schedule/Schedules;
 	public static final field SCHEDULE_CANCELLED Ljava/lang/String;
 	public static final field SCHEDULE_SET Ljava/lang/String;
 	public static final field SET_SCHEDULE Ljava/lang/String;
-	public static final fun nameOf (Ljava/lang/Class;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/schedule/SetSchedule {

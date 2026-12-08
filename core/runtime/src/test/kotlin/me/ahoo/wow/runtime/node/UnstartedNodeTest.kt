@@ -267,6 +267,9 @@ class UnstartedNodeTest : ServiceNodeFixtures() {
     /** A store whose checkpoints' schema [schema] creates, as the node's start asks. */
     private class SchemaStore(private val schema: () -> Unit) : Store(StoreConfig.of("held", "memory")) {
         override val location: Any = Any()
+        override val durable: Boolean = false
+
+        override suspend fun probe() = Unit
 
         override fun openCheckpoints(): Opened<CheckpointStore> = Opened.of(InMemoryCheckpointStore(), schema)
 

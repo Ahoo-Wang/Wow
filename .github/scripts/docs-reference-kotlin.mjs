@@ -68,7 +68,8 @@ const DECLARATION =
 
 /**
  * The public declarations of a Kotlin source that carry `@marker`: `[{ name, kind }]`, members by their type. An
- * entry of an enum class is one too, of kind `enum entry`.
+ * entry of an enum class is one too, of kind `enum entry`. A declaration marked `@InternalWowApi` (or nested inside
+ * one) is internal to Wow and left out unless `marker` itself is `InternalWowApi`.
  */
 export function markedDeclarations(source, marker) {
   const pkg = /^package ([\w.]+)/m.exec(source)?.[1] ?? '';
@@ -76,6 +77,7 @@ export function markedDeclarations(source, marker) {
   const types = [];
   const found = [];
   let marked = false;
+  let internalMarked = false;
   for (const line of lines) {
     const declaration = DECLARATION.exec(line);
     // A property marks itself through a use-site target too (`@property:WowSpi` on a constructor's `val`).
@@ -86,10 +88,24 @@ export function markedDeclarations(source, marker) {
       marked = true;
       continue;
     }
+    if (
+      marker !== 'InternalWowApi' &&
+      /^\s*@(?:(?:property|get|field):)?InternalWowApi\b/.test(line) &&
+      !/@OptIn/.test(line)
+    ) {
+      internalMarked = true;
+      continue;
+    }
     if (!declaration) {
       const entry = /^(\s*)([A-Z][A-Z0-9_]*)\s*(?:[(,;{]|$)/.exec(line);
       const enumType = types.at(-1);
-      if (marked && entry && enumType?.enum && !enumType.hidden) {
+      if (
+        marked &&
+        !internalMarked &&
+        entry &&
+        enumType?.enum &&
+        !enumType.hidden
+      ) {
         while (types.length && types.at(-1).indent >= entry[1].length)
           types.pop();
         found.push({
@@ -97,8 +113,14 @@ export function markedDeclarations(source, marker) {
           kind: 'enum entry',
         });
       }
-      if (marked && !/^\s*(?:@|\/\/|\*|\/\*)/.test(line) && line.trim())
+      if (
+        (marked || internalMarked) &&
+        !/^\s*(?:@|\/\/|\*|\/\*)/.test(line) &&
+        line.trim()
+      ) {
         marked = false;
+        internalMarked = false;
+      }
       continue;
     }
     const [, indent, modifiers, written, name] = declaration;
@@ -107,6 +129,7 @@ export function markedDeclarations(source, marker) {
     const owner = types.at(-1);
     const hidden =
       /\b(?:internal|private|protected|override)\b/.test(modifiers) ||
+      internalMarked ||
       owner?.hidden;
     if (marked && !hidden && kind !== 'constructor' && name) {
       found.push({
@@ -124,6 +147,7 @@ export function markedDeclarations(source, marker) {
         enum: /\benum\b/.test(modifiers),
       });
     marked = false;
+    internalMarked = false;
   }
   return found;
 }

@@ -32,16 +32,16 @@ import me.ahoo.wow.client.WowClient
 import java.net.URI
 
 // In user mode, through the gateway, as the end user whose credential it forwards.
-val asUser = WowClient.builder()
-    .endpoints(EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))))
-    .user(credential)
-    .build()
+val asUser = WowClient.user(
+    credential,
+    EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))),
+)
 
 // In service mode, at the internal port, as the service it names.
-val asService = WowClient.builder()
-    .endpoints(EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))))
-    .service("storefront-app")
-    .build()
+val asService = WowClient.service(
+    "storefront-app",
+    EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))),
+)
 ```
 
 `client.commands` is the same `CommandClient` a Wow service has, and `client.queries` the same `QueryApi`. In service mode the name goes in the `Wow-Service` header of each request, and the called service may list what that name may call (`wow.callers.<service>`).
@@ -76,7 +76,7 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
   -d '{"amount": 100}'
 ```
 
-A client that lost an answer sends the command again with the same `Wow-Request-Id`. A new id makes it another command, which runs again. [HTTP API](../reference/http#request-headers) lists every header; `WowClient` sends these itself.
+A client that lost an answer sends the command again with the same `Wow-Request-Id`. A new id makes it another command, which runs again. A request id identifies the request: send a changed command under a new id, since a retry of the same command type under the same id is answered with the first outcome whatever its body (the body is not compared). [HTTP API](../reference/http#request-headers) lists every header; `WowClient` sends these itself.
 
 ## Read the answer
 

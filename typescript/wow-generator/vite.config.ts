@@ -26,7 +26,7 @@ export default defineConfig({
         index: resolve(__dirname, 'src/index.ts'),
         cli: resolve(__dirname, 'src/cli.ts'),
       },
-      formats: ['es', 'cjs'],
+      formats: ['es'],
       name: 'WowGenerator',
     },
     rollupOptions: {
@@ -64,14 +64,18 @@ export default defineConfig({
   plugins: [
     dts({
       entryRoot: 'src',
-      // `.d.cts` for the `require` condition and `.d.ts` for `import`, so
-      // node16/nodenext consumers see CommonJS and ES module types for the
-      // matching build. A primary out dir with a module format makes the plugin
-      // resolve every relative specifier and write it with its runtime
-      // extension (`./types.js`, `./aggregate/index.cjs`), whatever the source
-      // wrote.
-      outDirs: [{ dir: 'dist', moduleFormat: 'cjs' }, 'dist'],
+      outDirs: 'dist',
       tsconfigPath: 'tsconfig.json',
+      // Sources use extensionless relative specifiers, which node16/nodenext
+      // rejects in emitted declarations. Append `.js` to every relative
+      // specifier (verify-package.mjs checks each reachable `.d.ts`).
+      beforeWriteFile: (filePath, content) => ({
+        filePath,
+        content: content.replace(
+          /(\b(?:from|import)\s*\(?\s*['"])(\.{1,2}\/[^'"]+?)(?<!\.js)(['"])/g,
+          '$1$2.js$3',
+        ),
+      }),
     }),
   ],
 });

@@ -135,11 +135,11 @@ class CoSkyDiscoveryTest {
         @Suppress("UNCHECKED_CAST")
         val loadBalancers = bank.bean<ReactiveLoadBalancer.Factory<*>>() as ReactiveLoadBalancer.Factory<ServiceInstance>
         val endpoints = LoadBalancedEndpoints.of(loadBalancers, mapOf(CATALOG to URI.create("lb://$CATALOG_SERVICE")))
-        WowClient.builder().endpoints(endpoints).service("storefront-app").build().use { client ->
+        WowClient.service("storefront-app", endpoints).use { client ->
             val id = create(client.commands)
             catalogs.count { stateAt(it, id) != null }.assert().isEqualTo(1)
         }
-        WowClient.builder().endpoints(endpoints).user(UserCredential.DEVELOPMENT).build().use { client ->
+        WowClient.user(UserCredential.DEVELOPMENT, endpoints).use { client ->
             val id = create(client.commands)
             catalogs.count { stateAt(it, id) != null }.assert().isEqualTo(1)
         }

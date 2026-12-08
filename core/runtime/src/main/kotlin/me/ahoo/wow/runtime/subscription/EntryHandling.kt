@@ -21,6 +21,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.kernel.AttemptSlot
+import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.HandlingRejectedException

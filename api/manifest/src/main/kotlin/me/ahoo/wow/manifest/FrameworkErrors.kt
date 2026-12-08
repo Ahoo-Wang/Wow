@@ -167,6 +167,15 @@ object FrameworkErrors {
             "The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike.",
         ),
         ErrorManifest(
+            FrameworkCodes.COMMAND_DECIDE_TIMEOUT,
+            504,
+            "The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call " +
+                "it bounded), so it committed nothing; retrying with the same request id is safe, though what the " +
+                "decision did outside the log may have been done.",
+            retry = RetryAdvice.SAME_REQUEST,
+            retryAfter = RETRY_AFTER_SECONDS,
+        ),
+        ErrorManifest(
             FrameworkCodes.COMMAND_REFUSED,
             409,
             "The aggregate's current state refuses the command (a check of its decide function); the message says why.",
@@ -334,6 +343,7 @@ object FrameworkErrors {
         FrameworkCodes.COMMAND_BUSY to "Command busy",
         FrameworkCodes.COMMAND_UNKNOWN to "Command outcome unknown",
         FrameworkCodes.COMMAND_FAILED to "Command failed",
+        FrameworkCodes.COMMAND_DECIDE_TIMEOUT to "Decision timed out",
         FrameworkCodes.COMMAND_REFUSED to "Command refused",
         FrameworkCodes.COMMAND_UNDECLARED_EVENT to "Undeclared event",
         FrameworkCodes.NODE_CLOSING to "Node closing",

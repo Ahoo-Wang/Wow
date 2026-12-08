@@ -332,9 +332,9 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 | `inject { register(service) }` | 生成的模型工厂接收的服务（`orderModel(name, inventory)`，第一个参数是带默认值的上下文名，只传服务时按工厂的参数名传：每个参数按其服务的类型命名，`InventoryService` 对应 `inventoryService`，而不是 9.x 注册时的名字或命令函数的参数名；同一类型的两个服务用 `@DependencyName` 区分（[测试领域代码](../guide/testing#arrange-and-act)））；某个分支需要服务给出不同回答时，用 `fork(name, model = …)` |
 | `inject { register(clock) }`，命令函数接收的 `Clock` | `aggregateSpec(model, start = instant)`：`DecideScope.now` 读取 spec 的时钟，它从 `start` 开始，`advanceTime(duration)` 推进它 |
 | `name("…")` | 测试的名字：`@Test` 函数的名字；在 `aggregateSpecTests` 中，是每个步骤和分叉的名字 |
-| `givenOwnerId(…)`、`givenSpaceId(…)` | `given`、`givenState` 或 `whenCommand` 上的 `scope = Scope(owner, space)` |
+| `givenOwnerId(…)`、`givenSpaceId(…)` | `given` 或 `givenState` 上的 `scope = Scope(owner, space)`；`whenCommand` 上的 `target = TargetScope.of(scope = Scope(owner, space))` |
 | `givenEvent(event) { … }`、`givenEvent(arrayOf(…)) { … }` | `given(vararg events)`，一个独立的步骤；`givenState(state, version)` 不变，`givenState(stateAggregate)` 是 `givenState(state, version, scope)` |
-| `whenCommand(command, header, ownerId, spaceId)` | `whenCommand(command, requestId, expectedVersion, scope, headers, operator) { … }` |
+| `whenCommand(command, header, ownerId, spaceId)` | `whenCommand(command, target, requestId, expectedVersion, headers, operator, caller) { … }` |
 | 同一 given 上并列的 `whenCommand` | `fork(…)` 分支（见上文） |
 | 已验证阶段上的 `ref("name")`、`fork("name") { … }` | spec 中的 `ref("name")`、`fork(name, from = "name") { … }`；或者在检查中使用 `fork { … }` |
 | `.verify()`、`.verify(false)` | 不需要调用：检查在它们的块结束时运行，第一个失败的检查会结束这个块。9.x 收集全部失败的做法没有对应形式；在 `aggregateSpecTests` 中，每个步骤让自己的测试失败，其余照常运行 |

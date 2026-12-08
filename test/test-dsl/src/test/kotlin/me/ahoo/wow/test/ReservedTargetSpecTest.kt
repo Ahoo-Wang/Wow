@@ -128,20 +128,16 @@ class ReservedTargetSpecTest {
     }
 
     @Test
-    fun `fixed-tenant specification does not rewrite scope or tenant-less targets into the fixed tenant`() {
+    fun `fixed-tenant specification does not rewrite tenant-less targets into the fixed tenant`() {
         aggregateSpec(account, caller = alice, fixedTenant = "warehouse") {
             reserve(reserved)
-            // Tenant-less reserved target lands in the fixed tenant for a caller without reach (both scope and target).
-            whenCommand(Fill(1), scope = shared) {
-                expectScope(shared)
-                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("alice", "acme", true)) }
-            }
-            whenCommand(Fill(2), target = TargetScope.of(scope = shared)) {
+            // Tenant-less reserved target lands in the fixed tenant for a caller without reach.
+            whenCommand(Fill(1), target = TargetScope.of(scope = shared)) {
                 expectScope(shared)
                 expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("alice", "acme", true)) }
             }
             // Exact tenant-less reserved target that is viewer's own scope does not act elsewhere in the fixed tenant.
-            whenCommand(Fill(3), scope = shared, caller = viewer) {
+            whenCommand(Fill(3), target = TargetScope.of(scope = shared), caller = viewer) {
                 expectScope(shared)
                 expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("viewer", "acme", false)) }
             }
@@ -149,18 +145,14 @@ class ReservedTargetSpecTest {
         // Teamer's own owner (team) alone is caller's own place in the fixed tenant (actedElsewhere = false).
         aggregateSpec(account, caller = teamer, fixedTenant = "warehouse") {
             reserve(reserved)
-            whenCommand(Fill(4), scope = team) {
-                expectScope(team)
-                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("teamer", "acme", false)) }
-            }
-            whenCommand(Fill(5), target = TargetScope.of(scope = team)) {
+            whenCommand(Fill(4), target = TargetScope.of(scope = team)) {
                 expectScope(team)
                 expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("teamer", "acme", false)) }
             }
         }
         // Cross-scope caller naming another owner alone lands in the fixed tenant.
         aggregateSpec(account, caller = admin, fixedTenant = "warehouse") {
-            whenCommand(Fill(6), scope = Scope("bob")) {
+            whenCommand(Fill(6), target = TargetScope.of(scope = Scope("bob"))) {
                 expectScope(Scope("bob"))
                 expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("admin", "acme", true)) }
             }
@@ -169,7 +161,7 @@ class ReservedTargetSpecTest {
         assertThrownBy<IllegalArgumentException> {
             aggregateSpec(account, caller = admin, fixedTenant = "warehouse") {
                 reserve(reserved)
-                whenCommand(Fill(1), scope = team) {}
+                whenCommand(Fill(1), target = TargetScope.of(scope = team)) {}
             }
         }.hasMessageContaining(FrameworkCodes.COMMAND_MALFORMED)
             .hasMessageContaining("The tenant of bank.account is fixed to warehouse; the request names acme.")
@@ -178,7 +170,7 @@ class ReservedTargetSpecTest {
         assertThrownBy<IllegalArgumentException> {
             aggregateSpec(account, caller = alice, fixedTenant = "warehouse") {
                 reserve(reserved)
-                whenCommand(Fill(1), scope = Scope("bob")) {}
+                whenCommand(Fill(1), target = TargetScope.of(scope = Scope("bob"))) {}
             }
         }.hasMessageContaining(FrameworkCodes.AUTH_FORBIDDEN)
             .hasMessageContaining("The caller may not act in another scope.")

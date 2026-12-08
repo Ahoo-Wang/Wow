@@ -18,6 +18,7 @@ import me.ahoo.wow.postgres.query.PostgresQueryIndex
 import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
@@ -111,7 +112,8 @@ class PostgresSchemaLockTest {
                     val store = PostgresSnapshotStore(dataSource, context)
                     aggregates.forEach { aggregate ->
                         store.createTable(aggregate)
-                        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, listOf(indexOf(context, aggregate)))
+                        val index = indexOf(context, aggregate)
+                        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, index.table, listOf(index))
                     }
                 }
             }
@@ -120,10 +122,10 @@ class PostgresSchemaLockTest {
             pool.shutdownNow()
         }
         aggregates.forEach { aggregate ->
-            PostgresQueryIndexes.manage(dataSource, Ddl.VALIDATE, listOf(indexOf(context, aggregate))).apply {
-                missing.assert().isEmpty()
-                invalid.assert().isEmpty()
-            }
+            val index = indexOf(context, aggregate)
+            // Built by one node or the other: the other's start found it building, or built, and left it.
+            PostgresQueryIndexes.manage(dataSource, Ddl.VALIDATE, index.table, listOf(index))
+                .assert().isEqualTo(QueryIndexReport.NONE)
         }
     }
 

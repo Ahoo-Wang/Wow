@@ -258,6 +258,9 @@ class PostgresSnapshotQueryStorageTest {
         val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
         queries.prepare(type)
         queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        // Read from the catalog alone: the removed table holds no index, and nothing is made for it.
+        queries.inspectIndexes(type, plan).missing.assert().hasSize(1)
+        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
         PostgresFixture.dataSource.connection.use { PostgresFormat.tableExists(it, table.base) }.assert().isFalse()
     }
 
@@ -267,26 +270,28 @@ class PostgresSnapshotQueryStorageTest {
         val schema = schema(type)
         val declared = listOf(QueryIndexDeclaration("ix_order_state_status", listOf("state.status", "state.amount")))
         val indexes = PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, declared))
-        storage(type, PostgresQueryOptions(Ddl.NONE)).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport())
+        fun manage(storage: PostgresSnapshotQueryStorage, planned: List<PostgresQueryIndex> = indexes) =
+            storage.manageIndexes(type.name, planned)
+        fun report(
+            created: List<String> = emptyList(),
+            missing: List<String> = emptyList(),
+            invalid: List<String> = emptyList(),
+            unplanned: List<String> = emptyList(),
+        ) = QueryIndexReport(created, missing, invalid, emptyList(), unplanned)
+        manage(storage(type, PostgresQueryOptions(Ddl.NONE))).assert().isEqualTo(QueryIndexReport.NONE)
         val name = indexes.single().name
-        storage(type, PostgresQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport(missing = listOf(name)))
-        storage(type).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport(created = listOf(name), missing = listOf(name)))
-        storage(type).manageIndexes(indexes).assert().isEqualTo(PostgresQueryIndexReport())
-        storage(type, PostgresQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport())
-        storage(type).manageIndexes(emptyList()).assert().isEqualTo(PostgresQueryIndexReport())
+        manage(storage(type, PostgresQueryOptions(Ddl.VALIDATE))).assert().isEqualTo(report(missing = listOf(name)))
+        manage(storage(type)).assert().isEqualTo(report(created = listOf(name), missing = listOf(name)))
+        manage(storage(type)).assert().isEqualTo(QueryIndexReport.NONE)
+        manage(storage(type, PostgresQueryOptions(Ddl.VALIDATE))).assert().isEqualTo(QueryIndexReport.NONE)
+        // A plan that no longer names it: it stands, unplanned, until it is dropped.
+        manage(storage(type), emptyList()).assert().isEqualTo(report(unplanned = listOf(name)))
 
         // An index a failed concurrent build left invalid is reported, and rebuilt by auto.
         invalidate(name)
-        storage(type, PostgresQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport(invalid = listOf(name)))
-        storage(type).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport(created = listOf(name), invalid = listOf(name)))
-        storage(type, PostgresQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(PostgresQueryIndexReport())
+        manage(storage(type, PostgresQueryOptions(Ddl.VALIDATE))).assert().isEqualTo(report(invalid = listOf(name)))
+        manage(storage(type)).assert().isEqualTo(report(created = listOf(name), invalid = listOf(name)))
+        manage(storage(type, PostgresQueryOptions(Ddl.VALIDATE))).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
@@ -302,7 +307,7 @@ class PostgresSnapshotQueryStorageTest {
                 listOf(QueryIndexDeclaration("ix_order_state_status", listOf("state.status", "state.amount"))),
             ),
         )
-        storage.manageIndexes(indexes)
+        storage.manageIndexes(type.name, indexes)
         seed(storage.table(type.name), ROWS)
         val tables = PostgresSnapshotTables(type.context, type.name)
         val compiler = PostgresSnapshotSqlCompiler(storage.table(type.name))
@@ -339,7 +344,7 @@ class PostgresSnapshotQueryStorageTest {
                     ),
                 ),
             )
-            storage.manageIndexes(indexes)
+            storage.manageIndexes(type.name, indexes)
             seed(storage.table(type.name), ROWS)
             val (dept, region) = indexes.map { it.name }
             val compiler = PostgresSnapshotSqlCompiler(storage.table(type.name))

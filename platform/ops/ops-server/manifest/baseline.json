@@ -325,6 +325,12 @@
     "status" : 500,
     "description" : "The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike."
   }, {
+    "code" : "wow.command.decide-timeout",
+    "status" : 504,
+    "description" : "The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done.",
+    "retry" : "same-request",
+    "retryAfter" : 1
+  }, {
     "code" : "wow.command.refused",
     "status" : 409,
     "description" : "The aggregate's current state refuses the command (a check of its decide function); the message says why."

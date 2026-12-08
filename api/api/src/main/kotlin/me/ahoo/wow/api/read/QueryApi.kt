@@ -62,8 +62,7 @@ interface QueryApi {
      * service reserves it. Over HTTP, the client sends [target] as `Wow-Scope` in user mode and in `Wow-Call`'s root
      * in service mode, and the peer's read side admits it by its own rules.
      */
-    fun of(caller: Caller, target: TargetScope): Queries =
-        throw UnsupportedOperationException("${javaClass.name} does not support reading in a target scope.")
+    fun of(caller: Caller, target: TargetScope): Queries
 }
 
 /**

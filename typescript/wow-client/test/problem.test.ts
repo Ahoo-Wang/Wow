@@ -17,9 +17,10 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   type Problem,
+  type RetryAdvice,
   readProblem,
   retryOf,
   toWowProblemError,
@@ -50,6 +51,16 @@ describe('problems', () => {
     expect(retryOf(problem(409, { code: 'wow.aggregate.exists' }))).toBe(
       'none',
     );
+    // A framework code a later release added is read by the problem's retry
+    // member: the set of codes is open (#8484).
+    expect(
+      retryOf(
+        problem(504, { code: 'wow.command.later', retry: 'same-request' }),
+      ),
+    ).toBe('same-request');
+    expect(
+      retryOf(problem(503, { code: 'wow.node.later', retry: 'new-request' })),
+    ).toBe('new-request');
     // A body that is no Wow problem: a proxy's 503 or 429.
     expect(retryOf(problem(503, {}))).toBe('same-request');
     expect(retryOf(problem(429, {}))).toBe('same-request');
@@ -108,23 +119,57 @@ describe('problems', () => {
     expect(busy.retryAfterMs).toBe(1000);
   });
 
-  it('reads a retry value this client does not know as absent, as the Kotlin client does', () => {
-    // Kotlin's Retry may gain a case in a minor release; its client reads one
-    // it does not know as absent: the catalog's, else the bare-status rule.
-    const newer = (status: number, code?: string) => ({
-      type: code === undefined ? 'about:blank' : `urn:wow:error:${code}`,
-      title: 'T',
-      status,
-      ...(code === undefined ? {} : { code }),
-      retry: 'after-restart' as never,
-    });
-    expect(retryOf(newer(503, 'wow.storage.unavailable'))).toBe('same-request');
-    expect(retryOf(newer(409, 'wow.aggregate.exists'))).toBe('none');
-    expect(retryOf(newer(502))).toBe('same-request');
-    expect(
-      new WowProblemError(newer(503, 'wow.storage.unavailable')).retry,
-    ).toBe('same-request');
-  });
+  it.each<[string, Problem, RetryAdvice]>([
+    [
+      'unknown retry with retryable catalog code falls back to catalog',
+      {
+        type: 'urn:wow:error:wow.storage.unavailable',
+        title: 'T',
+        status: 503,
+        code: 'wow.storage.unavailable',
+        retry: 'after-restart',
+      },
+      'same-request',
+    ],
+    [
+      'unknown retry with non-retryable catalog code falls back to none',
+      {
+        type: 'urn:wow:error:wow.aggregate.exists',
+        title: 'T',
+        status: 409,
+        code: 'wow.aggregate.exists',
+        retry: 'after-restart',
+      },
+      'none',
+    ],
+    [
+      'unknown retry on bare gateway status falls back to bare-status rule',
+      {
+        type: 'about:blank',
+        title: 'T',
+        status: 502,
+        retry: 'after-restart',
+      },
+      'same-request',
+    ],
+  ])(
+    'reads a retry value this client does not know as absent (%s)',
+    async (_label, body, expected) => {
+      // Kotlin's RetryAdvice may gain a case in a minor release; Problem.retry
+      // stays open while retryOf and WowProblemError.retry normalise it.
+      expectTypeOf<Problem['retry']>().toEqualTypeOf<
+        RetryAdvice | (string & {}) | undefined
+      >();
+      expectTypeOf<WowProblemError['retry']>().toEqualTypeOf<RetryAdvice>();
+      expect(retryOf(body)).toBe(expected);
+      expect(new WowProblemError(body).retry).toBe(expected);
+      const read = await readProblem(
+        new Response(JSON.stringify(body), { status: body.status }),
+      );
+      expect(read.retry).toBe('after-restart');
+      expect(new WowProblemError(read).retry).toBe(expected);
+    },
+  );
 
   it('reads the code from the type when the body names none', async () => {
     const problem = await readProblem(

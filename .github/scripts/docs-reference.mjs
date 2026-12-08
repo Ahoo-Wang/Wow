@@ -12,6 +12,7 @@ import {
   experimentalOf,
   typescriptPackageDeclarations,
   unmarkedCounterparts,
+  unmarkedExperimentalDependencies,
   withExperimental,
 } from './docs-reference-typescript.mjs';
 
@@ -90,7 +91,7 @@ const WORDS = {
       title: 'Error Codes',
       description:
         "The framework's error codes with their HTTP statuses, and the codes of rejected queries.",
-      intro: `Every code the framework answers a request with, as \`code\` of the \`application/problem+json\` body and in a command's result, generated from [\`FrameworkErrors\`](${SOURCE}${FRAMEWORK_ERRORS}). A domain rejection's code is the domain's own; it is answered with 422 unless the host sets another status for it (\`wow.http.errors.[<code>].status\`). With \`If-Match\`, \`wow.aggregate.version-mismatch\` is answered with 412. Every problem carries what a retry may do as its \`retry\` member: \`none\`, a retry fails alike; \`same-request\`, send it again with the same \`Wow-Request-Id\`; \`new-request\`, send it again as it is; with \`Retry-After\` whenever a retry may get past it. A domain's code is \`none\`.`,
+      intro: `Every code the framework answers a request with, as \`code\` of the \`application/problem+json\` body and in a command's result, generated from [\`FrameworkErrors\`](${SOURCE}${FRAMEWORK_ERRORS}). A domain rejection's code is the domain's own; it is answered with 422 unless the host sets another status for it (\`wow.http.errors.[<code>].status\`). With \`If-Match\`, \`wow.aggregate.version-mismatch\` is answered with 412. Every problem carries what a retry may do as its \`retry\` member: \`none\`, a retry fails alike; \`same-request\`, send it again with the same \`Wow-Request-Id\`; \`new-request\`, send it again as it is; with \`Retry-After\` whenever a retry may get past it. A domain's code is \`none\`. The set of codes is open: a later release may add one, so a client accepts a code it does not know and acts on the problem's \`retry\` member.`,
       framework: 'Framework codes',
       head: '| Code | Status | Retry | Title | Meaning |',
       query: 'Query request codes',
@@ -172,7 +173,7 @@ const WORDS = {
     errors: {
       title: '错误码',
       description: '框架的错误码与 HTTP 状态，以及查询请求被拒时的代码。',
-      intro: `框架应答请求时使用的每个代码，即 \`application/problem+json\` 正文与命令结果中的 \`code\`，由 [\`FrameworkErrors\`](${SOURCE}${FRAMEWORK_ERRORS}) 生成；说明取自源码，为英文。领域拒绝的代码由领域自己定义，以 422 应答，除非宿主为它配置了别的状态（\`wow.http.errors.[<code>].status\`）。请求带 \`If-Match\` 时，\`wow.aggregate.version-mismatch\` 以 412 应答。每个 problem 都以 \`retry\` 成员说明重试能做什么：\`none\`，重试同样失败；\`same-request\`，以同一个 \`Wow-Request-Id\` 再发；\`new-request\`，原样再发；只要重试可能成功，就带 \`Retry-After\`。领域自己的代码为 \`none\`。`,
+      intro: `框架应答请求时使用的每个代码，即 \`application/problem+json\` 正文与命令结果中的 \`code\`，由 [\`FrameworkErrors\`](${SOURCE}${FRAMEWORK_ERRORS}) 生成；说明取自源码，为英文。领域拒绝的代码由领域自己定义，以 422 应答，除非宿主为它配置了别的状态（\`wow.http.errors.[<code>].status\`）。请求带 \`If-Match\` 时，\`wow.aggregate.version-mismatch\` 以 412 应答。每个 problem 都以 \`retry\` 成员说明重试能做什么：\`none\`，重试同样失败；\`same-request\`，以同一个 \`Wow-Request-Id\` 再发；\`new-request\`，原样再发；只要重试可能成功，就带 \`Retry-After\`。领域自己的代码为 \`none\`。代码的集合是开放的：以后的版本可能新增代码，所以客户端要接受它不认识的代码，并按 problem 的 \`retry\` 成员行事。`,
       framework: '框架错误码',
       head: '| 代码 | 状态 | 重试 | 标题 | 含义 |',
       query: '查询请求的代码',
@@ -836,6 +837,18 @@ export function referencePages(root = ROOT) {
         'Add `@experimental` to their TSDoc (D486 ②).',
       ].join('\n'),
     );
+  const unmarkedDeps = unmarkedExperimentalDependencies(root, read, typescript);
+  if (unmarkedDeps.length > 0)
+    throw new Error(
+      [
+        'These TypeScript declarations depend on an @experimental declaration but are not @experimental:',
+        ...unmarkedDeps.map(
+          ({ name, entry, references }) =>
+            `  ${name} (${entry}) -> ${references.join(', ')}`,
+        ),
+        'Add `@experimental` to their TSDoc (or remove the experimental dependency).',
+      ].join('\n'),
+    );
   const typescriptExperimental = experimentalOf(typescript);
   const tree = read(MANIFEST_TREE);
   const manifest = manifestObjects(tree);
@@ -891,7 +904,7 @@ export const SOURCES = {
     "the @ExperimentalWowApi and @WowSpi declarations of the published modules' src/main/kotlin",
   ],
   'compatibility.md': [
-    "the @experimental declarations of typescript/wow-client and typescript/wow-react's src, by the entry their test/api reports export them from",
+    "the @experimental declarations of typescript/wow-client, typescript/wow-react, typescript/wow-view-store and typescript/wow-view-engine's src, by the entry their test/api reports export them from",
   ],
 };
 

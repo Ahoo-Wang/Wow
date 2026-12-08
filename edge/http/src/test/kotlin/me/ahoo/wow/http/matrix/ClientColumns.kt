@@ -57,22 +57,20 @@ fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
     val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership, case.access)
     InternalServer(node.routes).use { public ->
         InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
-            val client = WowClient.builder()
-                .endpoints(
-                    EndpointResolver.of(
-                        mapOf(CONTEXT to URI.create("http://${public.address}")),
-                        mapOf(CONTEXT to URI.create("http://${internal.address}")),
-                    ),
+            val endpoints = EndpointResolver.of(
+                mapOf(CONTEXT to URI.create("http://${public.address}")),
+                mapOf(CONTEXT to URI.create("http://${internal.address}")),
+            )
+            val contracts = listOf(contractOf(node.manifest))
+            val client = if (user) {
+                WowClient.openUser(
+                    UserCredential { mapOf(MatrixCallers.HEADER to case.caller) },
+                    endpoints,
+                    contracts = contracts,
                 )
-                .apply {
-                    if (user) {
-                        user(UserCredential { mapOf(MatrixCallers.HEADER to case.caller) })
-                    } else {
-                        service(serviceOf(case.sender))
-                    }
-                }
-                .contracts(listOf(contractOf(node.manifest)))
-                .build()
+            } else {
+                WowClient.openService(serviceOf(case.sender), endpoints, contracts = contracts)
+            }
             val request = CommandRequest.builder(AddItem("apple")).aggregateId(CART).type(cartModel.type)
                 .let { builder -> case.target?.let { builder.targetScope(it) } ?: builder }.build()
             return try {

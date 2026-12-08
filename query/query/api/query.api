@@ -74,9 +74,6 @@ public final class me/ahoo/wow/query/admission/AdmittedQuery {
 	public final fun withTimeout (Ljava/time/Duration;)Lme/ahoo/wow/query/admission/AdmittedQuery;
 }
 
-public final class me/ahoo/wow/query/admission/QueryAdmission {
-}
-
 public final class me/ahoo/wow/query/admission/QueryBudget {
 	public static final field Companion Lme/ahoo/wow/query/admission/QueryBudget$Companion;
 	public static final field DEFAULT_COUNT_LIMIT I
@@ -86,23 +83,6 @@ public final class me/ahoo/wow/query/admission/QueryBudget {
 	public static final field HTTP_LABEL Ljava/lang/String;
 	public static final field IN_PROCESS_LABEL Ljava/lang/String;
 	public synthetic fun <init> (Ljava/lang/String;IIJIIZIIZJZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;IIJIIZIIZJZLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun check (Lme/ahoo/wow/api/query/AggregationQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public final fun check (Lme/ahoo/wow/api/query/CountQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public final fun check (Lme/ahoo/wow/api/query/CursorQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public final fun check (Lme/ahoo/wow/api/query/ListQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public final fun check (Lme/ahoo/wow/api/query/PagedQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public final fun check (Lme/ahoo/wow/api/query/SingleQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/AggregationQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/CountQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/CursorQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/ListQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/PagedQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public static synthetic fun check$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/SingleQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public final fun checkStream (Lme/ahoo/wow/api/query/CursorQuery;Lme/ahoo/wow/api/query/FilterExpression;)V
-	public static synthetic fun checkStream$default (Lme/ahoo/wow/query/admission/QueryBudget;Lme/ahoo/wow/api/query/CursorQuery;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)V
-	public final fun countLimit (Lme/ahoo/wow/api/query/CountQuery;)Ljava/lang/Integer;
-	public final fun cursorDefault (I)Ljava/lang/Integer;
 	public final fun getAllowExactCount ()Z
 	public final fun getAllowExpensiveOperators ()Z
 	public final fun getCountLimit ()I
@@ -116,7 +96,6 @@ public final class me/ahoo/wow/query/admission/QueryBudget {
 	public final fun getTimeout-UwyO8pc ()J
 	public final fun getTotalLimit ()Ljava/lang/Integer;
 	public final fun getUnindexedSortExpensive ()Z
-	public final fun listDefault (I)Ljava/lang/Integer;
 }
 
 public final class me/ahoo/wow/query/admission/QueryBudget$Companion {
@@ -2146,21 +2125,44 @@ public final class me/ahoo/wow/query/spec/MetricSpec : java/lang/Enum {
 }
 
 public abstract interface class me/ahoo/wow/query/store/EventStoreQueries : me/ahoo/wow/query/backend/QueryBindings {
+	public abstract fun dropUnplannedIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
 	public fun getManagesIndexes ()Z
-	public fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun inspectIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
 	public fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
+}
+
+public final class me/ahoo/wow/query/store/QueryIndexBuild {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/Long;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBuilder ()Ljava/lang/String;
+	public final fun getDone ()Ljava/lang/Long;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPhase ()Ljava/lang/String;
+	public final fun getTotal ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/query/store/QueryIndexNames {
+	public static final field FINGERPRINT_CHARS I
+	public static final field INSTANCE Lme/ahoo/wow/query/store/QueryIndexNames;
+	public static final field MARK Ljava/lang/String;
+	public static final field MAX_STEM I
+	public final fun isManaged (Ljava/lang/String;)Z
+	public final fun managed (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/store/QueryIndexReport {
 	public static final field Companion Lme/ahoo/wow/query/store/QueryIndexReport$Companion;
 	public static final field NONE Lme/ahoo/wow/query/store/QueryIndexReport;
-	public fun <init> ()V
-	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBuilding ()Ljava/util/List;
 	public final fun getCreated ()Ljava/util/List;
 	public final fun getInvalid ()Ljava/util/List;
 	public final fun getMissing ()Ljava/util/List;
+	public final fun getUnplanned ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -2169,8 +2171,10 @@ public final class me/ahoo/wow/query/store/QueryIndexReport$Companion {
 }
 
 public abstract interface class me/ahoo/wow/query/store/SnapshotStoreQueries : me/ahoo/wow/query/backend/QueryBindings {
+	public abstract fun dropUnplannedIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
 	public fun getManagesIndexes ()Z
-	public fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun inspectIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
 	public fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
 }
 

@@ -807,7 +807,7 @@ The TypeScript command client takes Kotlin's name and model (D356). Regenerate t
 | Before | After |
 |---|---|
 | `new CommandGateway(options, manifest)` | `new CommandClient(options, { manifest })`; without a Manifest it fetches the service's once (`GET /wow/manifest`) |
-| `resolveRejected: true`, then reading `result.status` and `result.error` | `try`/`catch`: a rejected command rejects with a `CommandRejectedError` (`code`, `result`, `problem`); anything else with a `WowProblemError` |
+| `resolveRejected: true`, then reading `result.status` and `result.error` | `try`/`catch`: a rejected command rejects with a `CommandRejectedError` (`code`, `error`, `violations`, `result`, `problem`); anything else with a `WowProblemError` |
 | A `WowProblemError` whose `result.status` is `rejected` | A `CommandRejectedError`, its `problem` set when the service answered one |
 | `wait: [wait.committed()]`, `wait: 'committed'` | `wait: WaitPlan.COMMITTED`, `WaitPlan.of(wait.committed())`, `parseWaitPlan('committed')`; `.within(ms)` for its timeout, `timeout` still overriding it |
 | A request's `routes` | The client's Manifest; a generated client carries its context's routes (`manifest.ts`) |
@@ -822,13 +822,13 @@ try {
   await orders.payOrder('order-1', { amount: '39.80', paymentId: 'pay-1' });
 } catch (error) {
   if (!(error instanceof CommandRejectedError)) throw error;
-  console.warn(error.code, error.result.error?.message);
+  console.warn(error.code, error.error.message);
 }
 ```
 
 ## Tests
 
-Rewrite `AggregateSpec<A, S>({ on { ... } })` to the functional DSL on the generated model: `given` events, `whenCommand` with an optional `scope`, request-fact `headers` (9.x `whenCommand(command, header, ownerId)`) and `operator`, then `expectEvents`, `expectRejected(code)`, `expectState`, `expectScope`. Keep every 9.x scenario; add one for each new rejection code, for the kernel's scope guard where an ownership policy was removed, and for each upgrade function. 9.x `givenState(state, version)` stays `givenState`; `expectError` by exception type is `expectError<T>()`, and an error code is `expectRejected(code)`. 9.x `SagaSpec` becomes `sagaSpec(<saga>Handlers(services…))) { whenEvent(stateEvent(…)) { expectCommand… } }`.
+Rewrite `AggregateSpec<A, S>({ on { ... } })` to the functional DSL on the generated model: `given` events, `whenCommand` with an optional `target` (`TargetScope`), request-fact `headers` (9.x `whenCommand(command, header, ownerId)`) and `operator`, then `expectEvents`, `expectRejected(code)`, `expectState`, `expectScope`. Keep every 9.x scenario; add one for each new rejection code, for the kernel's scope guard where an ownership policy was removed, and for each upgrade function. 9.x `givenState(state, version)` stays `givenState`; `expectError` by exception type is `expectError<T>()`, and an error code is `expectRejected(code)`. 9.x `SagaSpec` becomes `sagaSpec(<saga>Handlers(services…))) { whenEvent(stateEvent(…)) { expectCommand… } }`.
 
 9.x's chained verifier, `aggregateVerifier<A, S>()` (from Kotlin as from Java), maps stage by stage onto one `aggregateSpec`:
 
@@ -878,7 +878,9 @@ class CartSpec {
 
     @Test
     fun `a customer should not add to another customer's cart`() = aggregateSpec(model, id = CUSTOMER) {
-        whenCommand(AddCartItem("apple"), scope = Scope("mallory")) { expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND) }
+        whenCommand(AddCartItem("apple"), caller = Caller.of(scope = Scope("mallory"), subject = "mallory")) {
+            expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
     }
 }
 ```
@@ -926,7 +928,7 @@ A 9.x service whose peers stay on 9.x cannot move alone: V10 reads only V10 publ
 
 ## Clients of other services
 
-`wow-apiclient` (CoApi interfaces of a service's routes) is replaced by `wow-client` (`me.ahoo.wow.client`, decisions D257, D259): the same `CommandClient` and `QueryApi` as in process, over HTTP to a peer, named from the contract its `*-api` jar carries (decision D234): depend on the peer's `*-api` and write no path. With the Spring Boot host, list the peer under `wow.peers` and the host's `CommandClient` and `QueryApi` beans reach it over HTTP; without it, build one with `WowClient.builder()`. TypeScript clients are generated from the V10 Manifest (`wow-generator`, rewritten with the `wow-client` Skill). Report each 9.x `@CoApi` interface and what replaces it.
+`wow-apiclient` (CoApi interfaces of a service's routes) is replaced by `wow-client` (`me.ahoo.wow.client`, decisions D257, D259): the same `CommandClient` and `QueryApi` as in process, over HTTP to a peer, named from the contract its `*-api` jar carries (decision D234): depend on the peer's `*-api` and write no path. With the Spring Boot host, list the peer under `wow.peers` and the host's `CommandClient` and `QueryApi` beans reach it over HTTP; without it, open one with `WowClient.service(name, endpoints, options)` or `WowClient.user(credential, endpoints, options)`. TypeScript clients are generated from the V10 Manifest (`wow-generator`, rewritten with the `wow-client` Skill). Report each 9.x `@CoApi` interface and what replaces it.
 
 | 9.x `wow-apiclient` | V10 |
 |---|---|

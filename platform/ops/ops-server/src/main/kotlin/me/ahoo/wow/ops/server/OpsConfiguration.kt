@@ -77,7 +77,6 @@ class OpsConfiguration {
 
     /** The service's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
-    @OptIn(ExperimentalWowApi::class)
     fun opsPlatformRoles(): PlatformRoles = OpsRoles.PLATFORM
 
     companion object {

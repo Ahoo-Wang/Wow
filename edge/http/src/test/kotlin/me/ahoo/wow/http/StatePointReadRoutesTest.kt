@@ -320,6 +320,7 @@ class StatePointReadRoutesTest {
         node.get("/shop/cart/c-1/state?version=1").status.assert().isEqualTo(200)
         node.get("/shop/cart/c-1/state?at=1970-01-01T00:00:02Z").status.assert().isEqualTo(200)
         node.get("/shop/cart/c-1/state/trace?from=2").status.assert().isEqualTo(200)
+        node.get("/shop/cart/c-1/state/trace?from=4").status.assert().isEqualTo(200)
         val refused = node.get("/shop/cart/c-1/state?version=1", user = "bob")
         refused.assertNotFound()
         // The caller learns nothing of why.
@@ -332,6 +333,7 @@ class StatePointReadRoutesTest {
             "complete:STATE",
             "complete:STATE",
             "complete:TRACE",
+            "complete:TRACE",
             "error:STATE",
             "error:STATE",
             "error:STATE",
@@ -341,12 +343,14 @@ class StatePointReadRoutesTest {
             QueryType.STATE,
             QueryType.STATE,
             QueryType.TRACE,
+            QueryType.TRACE,
             QueryType.STATE,
             QueryType.STATE,
             QueryType.STATE,
         )
-        audits.map { it.rows }.assert().containsExactly(1L, 1L, 1L, 2L, 0L, 0L, 0L)
+        audits.map { it.rows }.assert().containsExactly(1L, 1L, 1L, 2L, 0L, 0L, 0L, 0L)
         audits.map { it.errorCode }.assert().containsExactly(
+            null,
             null,
             null,
             null,
@@ -355,11 +359,11 @@ class StatePointReadRoutesTest {
             "wow.aggregate.not-found:MISSING",
             "wow.query.invalid:invalid-value",
         )
-        audits[4].caller.caller!!.subject.assert().isEqualTo("bob")
+        audits[5].caller.caller!!.subject.assert().isEqualTo("bob")
         audits.map { it.model }.toSet().assert().containsExactly(null)
         // The shape of a read, never its id, version or time.
         audits[0].fingerprint.assert().isNotEqualTo(audits[1].fingerprint)
-        audits[1].fingerprint.assert().isEqualTo(audits[4].fingerprint)
+        audits[1].fingerprint.assert().isEqualTo(audits[5].fingerprint)
     }
 
     private fun Answer.assertNotFound() = assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)

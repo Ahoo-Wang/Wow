@@ -191,11 +191,15 @@ class HistoryAtHeadRoutesTest {
         val late = racing().get("/shop/cart/c-1/state?at=1970-01-01T00:00:05Z").body!!
         late["version"].asInt().assert().isEqualTo(3)
         late["ownerId"].asString().assert().isEqualTo("alice")
-        // A version past the head was not committed when alice was checked: not found, and not replayed.
-        listOf("state?version=4", "state/trace?from=4").forEach { path ->
-            racing().get("/shop/cart/c-1/$path").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
-            gate.replays.get().assert().describedAs(path).isEqualTo(1)
-        }
+        // A version past the head was not committed when alice was checked: not found for `?version=`, an empty page
+        // with null `next` for a trace, and neither replays the log.
+        racing().get("/shop/cart/c-1/state?version=4").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        gate.replays.get().assert().isEqualTo(1)
+        val pastHead = racing().get("/shop/cart/c-1/state/trace?from=4")
+        pastHead.status.assert().isEqualTo(200)
+        pastHead.body!!["commits"].isEmpty.assert().isTrue()
+        pastHead.body!!["next"].isNull.assert().isTrue()
+        gate.replays.get().assert().isEqualTo(1)
     }
 
     private fun Answer.assertCode(status: Int, code: String) {

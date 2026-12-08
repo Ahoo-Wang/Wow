@@ -69,10 +69,10 @@ abstract class Store(val config: StoreConfig) : AutoCloseable {
     abstract val location: Any
 
     /**
-     * Whether the store outlives the node and is shared by the nodes of the service: a store in memory is not, so a
-     * node with a log on it serves one node alone and routes its commands locally.
+     * Whether the store outlives the node and is shared by the nodes of the service: `true` for a durable database,
+     * `false` for a store in memory, so a node with a log on it serves one node alone and routes its commands locally.
      */
-    open val durable: Boolean get() = true
+    abstract val durable: Boolean
 
     /** Whether the store holds logs (with their checkpoints, leases, timers and ledger). */
     open val holdsLogs: Boolean get() = true
@@ -126,10 +126,10 @@ abstract class Store(val config: StoreConfig) : AutoCloseable {
 
     /**
      * Checks that the store answers, as the node's health samples it: a cheap round trip to the database (a pooled
-     * connection's validity, a ping), bounded by the caller; it throws when the store does not answer. Nothing by
-     * default, for a store in memory.
+     * connection's validity, a ping), bounded by the caller; it throws when the store does not answer. A store in
+     * memory writes `= Unit`.
      */
-    open suspend fun probe() = Unit
+    abstract suspend fun probe()
 
     /**
      * Closes the store once nothing reads it any more, which the host that opened it calls once the node and its

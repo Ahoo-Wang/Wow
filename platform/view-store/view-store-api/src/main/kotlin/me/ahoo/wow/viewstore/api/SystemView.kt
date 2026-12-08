@@ -14,6 +14,7 @@
 package me.ahoo.wow.viewstore.api
 
 import com.fasterxml.jackson.annotation.JsonValue
+import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * A view every user of a tenant's application reads, as `GET /view-store/system-views` answers it: one the service
@@ -23,8 +24,10 @@ import com.fasterxml.jackson.annotation.JsonValue
  *
  * Its [id] is a configured view's own or a stored view's aggregate id, never `system:…`, which is kept for the views a
  * host declares in code; its [config] is the engine's `ViewConfig`.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-data class SystemView(
+class SystemView @InternalWowApi constructor(
     val id: String,
     val definitionId: String,
     val title: String,
@@ -37,9 +40,35 @@ data class SystemView(
     /** Always [ViewAudience.SYSTEM], `system` on the wire: the engine reads the scope from it. */
     val scope: ViewAudience = ViewAudience.SYSTEM
 
+    override fun equals(other: Any?): Boolean =
+        this === other || other is SystemView && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "SystemView(id=$id, definitionId=$definitionId, title=$title, kind=$kind, revision=$revision, " +
+            "config=$config, source=$source, version=$version)"
+
+    private fun valueFields(): List<Any?> =
+        listOf(id, definitionId, title, kind, revision, config, source, version)
+
     companion object {
         /** The id prefix kept for the system views a host declares in code. */
         const val CODE_SYSTEM_VIEW_PREFIX: String = "system:"
+
+        /** A [SystemView] of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        @JvmOverloads
+        fun of(
+            id: String,
+            definitionId: String,
+            title: String,
+            kind: ViewKind,
+            revision: String,
+            config: Map<String, Any?>,
+            source: SystemViewSource = SystemViewSource.CONFIGURED,
+            version: Int? = null,
+        ): SystemView = SystemView(id, definitionId, title, kind, revision, config, source, version)
     }
 }
 

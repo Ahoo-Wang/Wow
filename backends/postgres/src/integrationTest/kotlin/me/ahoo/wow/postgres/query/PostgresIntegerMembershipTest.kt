@@ -54,7 +54,7 @@ class PostgresIntegerMembershipTest {
                 QueryIndexDeclaration("latest", listOf("lastEventTime")),
             )
             val plan = QueryIndexPlan.of(schema, declared)
-            storage.manageIndexes(PostgresQueryIndexes.plan(type.context, type.name, plan))
+            storage.manageIndexes(type.name, PostgresQueryIndexes.plan(type.context, type.name, plan))
             val table = storage.table(type.name)
             seed(table)
             val compiler = PostgresSnapshotSqlCompiler(table)

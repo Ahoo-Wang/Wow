@@ -140,6 +140,8 @@ internal class PostgresStore(
 
     override val location: Any get() = dataSource
 
+    override val durable: Boolean get() = true
+
     /** Its pools ([PostgresPool]), its queries ([PostgresQueries]) and its covered snapshot writes ([covered]). */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StorePool::class.java -> type.cast(pool)

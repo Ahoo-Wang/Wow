@@ -60,7 +60,11 @@ import {
   isFormula,
 } from './formula.js';
 
-/** A column of the result table; groups come first, then metrics. */
+/**
+ * A column of the result table; groups come first, then metrics.
+ *
+ * @experimental
+ */
 export interface AnalysisColumnView {
   alias: string;
   /**

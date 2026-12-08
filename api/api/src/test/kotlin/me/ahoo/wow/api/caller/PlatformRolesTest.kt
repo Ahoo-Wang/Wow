@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.caller
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -77,5 +78,10 @@ class PlatformRolesTest {
     @Test
     fun `a platform role is named`() {
         assertThrows<IllegalArgumentException> { PlatformRoles.of("catalog.admin", " ") }
+    }
+
+    @Test
+    fun `PlatformRoles is stable public API without ExperimentalWowApi`() {
+        PlatformRoles::class.java.isAnnotationPresent(ExperimentalWowApi::class.java).assert().isFalse()
     }
 }

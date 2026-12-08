@@ -314,4 +314,13 @@ class PostgresEventLog(
 
     /** The heads of [partitions], as [head] gives each, in one statement. */
     override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> = tailReads.heads(partitions)
+
+    /** Exact heads: PostgreSQL assigns each sequence under the partition's counter row lock, with no blocks. */
+    override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
+        heads(cursors.keys).filter { (partition, head) -> head != null && head > cursors.getValue(partition) }.keys
+
+    /** Nothing to finalize: PostgreSQL gives out no sequences ahead of their commits. */
+    override suspend fun handedOff(partition: Int) {
+        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
+    }
 }

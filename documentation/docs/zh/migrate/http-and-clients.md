@@ -67,7 +67,7 @@ V10 改变了路由、请求头、错误和客户端包，并且不保留兼容�
 | `@ahoo-wang/wow-client/legacy`（`Condition`） | 已去掉：使用 `@ahoo-wang/wow-client/dsl` 的 `filter.*` |
 | `urlParams.path.{ tenantId, ownerId }`、`contextAlias` | 不需要，由调用方决定；网关前缀用 `basePath` |
 | `toWowError`、`ErrorCodes`、`errorCode`、`bindingErrors` | `error instanceof WowProblemError`：`code`、`status`、`violations`、`retry`；`FrameworkErrorCodes` 和生成的 `<Context>Contract.<Aggregate>.Errors` |
-| 失败的命令带着它的错误码 resolve | 每条没有成功的命令都会 reject：被拒绝的以 `CommandRejectedError`（带 `code` 和 `result`），其他情况以 `WowProblemError` |
+| 失败的命令带着它的错误码 resolve | 每条没有成功的命令都会 reject：被拒绝的以 `CommandRejectedError`（带 `code`、`error`、`violations` 和 `result`），其他情况以 `WowProblemError` |
 
 [TypeScript](../typescript/) 介绍 V10 的客户端。
 

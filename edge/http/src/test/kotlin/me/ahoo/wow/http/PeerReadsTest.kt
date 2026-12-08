@@ -109,17 +109,16 @@ class PeerReadsTest {
         ),
     )
 
-    private fun client(user: Boolean = false) = WowClient.builder()
-        .endpoints(
-            EndpointResolver.of(
-                mapOf(CONTEXT to URI.create("http://${public.address}")),
-                mapOf(CONTEXT to URI.create("http://${internal.address}")),
-            ),
-        )
-        .apply { if (user) user(UserCredential.FORWARDED) else service(SERVICE) }
-        .contracts(contracts.fragments)
-        .build()
-        .queries
+    private fun client(user: Boolean = false) = EndpointResolver.of(
+        mapOf(CONTEXT to URI.create("http://${public.address}")),
+        mapOf(CONTEXT to URI.create("http://${internal.address}")),
+    ).let { endpoints ->
+        if (user) {
+            WowClient.openUser(UserCredential.FORWARDED, endpoints, contracts = contracts.fragments)
+        } else {
+            WowClient.openService(SERVICE, endpoints, contracts = contracts.fragments)
+        }
+    }.queries
 
     private val alice = Caller.of(tenantId = TENANT, scope = Scope("alice"), subject = "alice")
     private val all = MatchAllFilter
@@ -434,20 +433,19 @@ class PeerReadsTest {
         val permitted =
             InternalServer(peerRoutes(CallPermits(emptyMap(), mapOf(SERVICE to listOf("shop.cart.events")))))
         permitted.use { server ->
-            WowClient.builder()
-                .endpoints(EndpointResolver.of(emptyMap(), mapOf(CONTEXT to URI.create("http://${server.address}"))))
-                .service(SERVICE)
-                .contracts(contracts.fragments)
-                .build()
-                .use { wow ->
-                    val client = wow.queries
-                    val problem = runCatching {
-                        runBlocking { client.of(alice).snapshots<Cart>().list(ListQuery(all)).toList() }
-                    }.exceptionOrNull() as WowProblemException
-                    problem.status.assert().isEqualTo(403)
-                    // Trusted code reads its own node: a client's queries are a caller's alone, with no trusted().
-                    client.assert().isNotInstanceOf(NodeQueryApi::class.java)
-                }
+            WowClient.openService(
+                SERVICE,
+                EndpointResolver.of(emptyMap(), mapOf(CONTEXT to URI.create("http://${server.address}"))),
+                contracts = contracts.fragments,
+            ).use { wow ->
+                val client = wow.queries
+                val problem = runCatching {
+                    runBlocking { client.of(alice).snapshots<Cart>().list(ListQuery(all)).toList() }
+                }.exceptionOrNull() as WowProblemException
+                problem.status.assert().isEqualTo(403)
+                // Trusted code reads its own node: a client's queries are a caller's alone, with no trusted().
+                client.assert().isNotInstanceOf(NodeQueryApi::class.java)
+            }
         }
     }
 

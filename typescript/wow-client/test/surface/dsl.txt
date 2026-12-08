@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client/dsl — 161 names, from src/dsl.ts.
+# @ahoo-wang/wow-client/dsl — 160 names, from src/dsl.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 value AGGREGATION_LIMITS
@@ -140,6 +140,7 @@ value SensitivityLevel
 type  SingleQuery
 type  SortCapable
 value SortDirection
+type  StreamDescriptor
 value StringComparison
 type  StringFilter
 type  TemporalDate
@@ -149,8 +150,6 @@ type  TermsAggregationGroup
 type  TermsAggregationOptions
 value TimeUnit
 type  TotalMode
-type  VariantDescriptor
-type  VariantsDescriptor
 value WindowFunction
 value aggregation
 value asc

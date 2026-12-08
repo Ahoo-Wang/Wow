@@ -32,13 +32,23 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.QueryIndexBuild
 import me.ahoo.wow.query.store.QueryIndexReport
+import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.runtime.store.StoreTypes
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostQueryFixtures.ACCOUNT
+import me.ahoo.wow.spring.boot.store.MemoryStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The query plane's settings and the indexes and schemas it prepares for the stores before the host starts. */
 class HostQueryIndexesTest {
@@ -71,7 +81,7 @@ class HostQueryIndexesTest {
         val every = EventQueryBackend(indexes = { _, _ -> QueryIndexReport.NONE }) { null }
         every.managesIndexes(ACCOUNT).assert().isTrue()
         val prepared = ArrayList<AggregateType>()
-        val created = QueryIndexReport(created = listOf("access_owner"))
+        val created = report(created = listOf("access_owner"))
         val backend = EventQueryBackend(
             prepare = { prepared += it },
             indexes = { _, _ -> created },
@@ -103,7 +113,7 @@ class HostQueryIndexesTest {
             indexes = { _, _ -> report },
             store = { "reads" },
         )
-        val validated = QueryIndexReport(missing = listOf("ix_a"), invalid = listOf("ix_b"))
+        val validated = report(missing = listOf("ix_a"), invalid = listOf("ix_b"))
         val refused = assertThrows<WowConfigurationException> {
             QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(validated), catalog) { "wow.stores.$it.ddl" }
                 .start()
@@ -114,11 +124,86 @@ class HostQueryIndexesTest {
             QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(validated), catalog).start()
         }.key.assert().isEqualTo("wow.ddl")
         // What auto created is not missing any more.
-        val created = QueryIndexReport(created = listOf("ix_a"), missing = listOf("ix_a"))
+        val created = report(created = listOf("ix_a"), missing = listOf("ix_a"))
         QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend(created), catalog).apply {
             start()
             isRunning.assert().isTrue()
             reports.getValue(ACCOUNT).assert().isEqualTo(created)
+        }
+    }
+
+    @Test
+    fun `a start should ask again while a build runs elsewhere, and refuse one that outlasts its wait`() {
+        // #8435: a store answers a build it does not run as building rather than waiting for it.
+        val account = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
+        val manifest = Manifest(contexts = listOf(ContextManifest(BANK, aggregates = listOf(account))))
+        val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
+        val build = QueryIndexBuild("ix_a", "pid 7", "building index", 1, 4)
+        var asked = 0
+        val settling = SnapshotQueryBackend(
+            InMemoryQueryStorage(),
+            indexes = { _, _ ->
+                when (++asked) {
+                    // Another node builds ix_a; ix_b, beside it, is left missing.
+                    1 -> report(missing = listOf("ix_b"), building = listOf(build))
+                    2 -> report(building = listOf(build))
+                    else -> report(created = listOf("ix_b"), missing = listOf("ix_b"))
+                }
+            },
+        )
+        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), settling, catalog, settleWait = 30.seconds).apply {
+            start()
+            isRunning.assert().isTrue()
+            reports.getValue(ACCOUNT).assert().isEqualTo(report(created = listOf("ix_b"), missing = listOf("ix_b")))
+        }
+        asked.assert().isEqualTo(3)
+        val stuck = SnapshotQueryBackend(InMemoryQueryStorage(), indexes = { _, _ -> report(building = listOf(build)) })
+        assertThrows<StorageUnavailableException> {
+            QueryIndexesLifecycle(manifest, listOf(ACCOUNT), stuck, catalog, settleWait = 1.seconds).start()
+        }.message.assert().contains("ix_a (pid 7)", "another node or session")
+    }
+
+    @Test
+    fun `the wait for builds elsewhere should be one bound for the whole start, whatever the number of types`() {
+        val other = AggregateType(BANK, "ledger")
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    BANK,
+                    aggregates = listOf(
+                        AggregateManifest("account", state = StateManifest("#/\$defs/Account")),
+                        AggregateManifest("ledger", state = StateManifest("#/\$defs/Account")),
+                    ),
+                ),
+            ),
+        )
+        val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
+        val build = QueryIndexBuild("ix_a", "pid 7", null, null, null)
+        val stuck = SnapshotQueryBackend(InMemoryQueryStorage(), indexes = { _, _ -> report(building = listOf(build)) })
+        val started = TimeSource.Monotonic.markNow()
+        assertThrows<StorageUnavailableException> {
+            QueryIndexesLifecycle(manifest, listOf(ACCOUNT, other), stuck, catalog, settleWait = 2.seconds).start()
+        }
+        // Two types' tables built on elsewhere: one bound of two seconds, not one each.
+        (started.elapsedNow() < 3.seconds).assert().isTrue()
+    }
+
+    @Test
+    fun `a store in memory should manage no index, so it answers nothing and drops nothing`() {
+        val store = MemoryStore(StoreConfig("memory", StoreTypes.MEMORY), queries = InMemoryQueryStorage())
+        val queries = checkNotNull(store.facet<StoreQueries>())
+        val plan = QueryIndexPlan.of(runBlocking { catalogSchema() }, emptyList())
+        listOfNotNull(queries.snapshots(StoreQueryOptions.DEFAULT)).single().apply {
+            managesIndexes.assert().isFalse()
+            manageIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            inspectIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            dropUnplannedIndexes(ACCOUNT, plan).assert().isEmpty()
+        }
+        listOfNotNull(queries.events(StoreQueryOptions.DEFAULT)).single().apply {
+            managesIndexes.assert().isFalse()
+            manageIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            inspectIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            dropUnplannedIndexes(ACCOUNT, plan).assert().isEmpty()
         }
     }
 
@@ -152,7 +237,7 @@ class HostQueryIndexesTest {
         val plans = mutableListOf<QueryIndexPlan>()
         val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
-            indexes = { _, plan -> QueryIndexReport().also { plans += plan } },
+            indexes = { _, plan -> report().also { plans += plan } },
         )
         QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog).apply {
             start()
@@ -171,7 +256,7 @@ class HostQueryIndexesTest {
         val backend = SnapshotQueryBackend(
             InMemoryQueryStorage(),
             prepare = { steps += "prepare $it" },
-            indexes = { type, _ -> QueryIndexReport().also { steps += "indexes $type" } },
+            indexes = { type, _ -> report().also { steps += "indexes $type" } },
         )
         QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog).start()
         steps.assert().containsExactly("prepare $ACCOUNT", "indexes $ACCOUNT")
@@ -207,4 +292,12 @@ class HostQueryIndexesTest {
 
     private suspend fun catalogSchema() =
         QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage())).schema(ACCOUNT, QueryModel.SNAPSHOT)
+
+    private fun report(
+        created: List<String> = emptyList(),
+        missing: List<String> = emptyList(),
+        invalid: List<String> = emptyList(),
+        building: List<QueryIndexBuild> = emptyList(),
+        unplanned: List<String> = emptyList(),
+    ) = QueryIndexReport(created, missing, invalid, building, unplanned)
 }

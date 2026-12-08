@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.VirtualThreads
 import javax.sql.DataSource
 
@@ -56,9 +57,18 @@ class PostgresSnapshotQueryStorage @JvmOverloads constructor(
     }
 
     /**
-     * Manages [indexes] (planned by [PostgresQueryIndexes.plan] for aggregates of this context) as
-     * [PostgresQueryOptions.indexDdl] says. Blocking: a host calls it once at startup, after the tables exist.
+     * Manages [indexes], planned by [PostgresQueryIndexes.plan] for [aggregate] of this context, as
+     * [PostgresQueryOptions.indexDdl] says: builds what is missing or invalid, blocking, and answers each as it then
+     * stands. A host calls it as it starts, after the table exists.
      */
-    fun manageIndexes(indexes: List<PostgresQueryIndex>): PostgresQueryIndexReport =
-        PostgresQueryIndexes.manage(ddlDataSource, options.indexDdl, indexes)
+    fun manageIndexes(aggregate: String, indexes: List<PostgresQueryIndex>): QueryIndexReport =
+        PostgresQueryIndexes.manage(ddlDataSource, options.indexDdl, table(aggregate), indexes)
+
+    /** [indexes] of [aggregate] as they stand, changing nothing ([manageIndexes]). */
+    fun inspectIndexes(aggregate: String, indexes: List<PostgresQueryIndex>): QueryIndexReport =
+        PostgresQueryIndexes.inspect(ddlDataSource, options.indexDdl, table(aggregate), indexes)
+
+    /** Drops the managed indexes of [aggregate] that [indexes] do not name, once they are all valid; their names. */
+    fun dropUnplannedIndexes(aggregate: String, indexes: List<PostgresQueryIndex>): List<String> =
+        PostgresQueryIndexes.dropUnplanned(ddlDataSource, options.indexDdl, table(aggregate), indexes)
 }

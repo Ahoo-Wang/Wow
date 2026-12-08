@@ -50,7 +50,7 @@ const order = await orderStates.get(placed.ref.id, {
 
 聚合没有及时达到的版本，以 409 `wow.query.min-version-not-reached` reject；problem 的 `version` 是当前的版本。
 
-`read` 以状态的实体标签 `etag` 回答；把它作为 `ifNoneMatch` 传回去，没有变化的状态会回答不带内容的 `{ notModified: true }`。`trace(id, { from, to, limit })` 读取其间的提交，每次提交带着它的事件和之后的状态：默认每页 100 次，最多 1,000 次。
+`read` 以状态的实体标签 `etag` 回答；把它作为 `ifNoneMatch` 传回去，没有变化的状态会回答不带内容的 `{ notModified: true }`。`trace(id, { from, to, limit })` 读取其间的提交，每次提交带着它的事件和之后的状态，以及下一页的 `from` 版本 `next`（到达末尾时为 `null`）：默认每页 100 次，最多 1,000 次。
 
 ## 查询快照 {#query-snapshots}
 

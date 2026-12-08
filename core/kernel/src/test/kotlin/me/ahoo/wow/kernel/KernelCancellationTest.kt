@@ -181,7 +181,7 @@ class KernelCancellationTest {
 
             // The caller was not cancelled: it is told that the command failed, its compensation run, nothing appended.
             failure.assert().describedAs("in an after hook: $inAfterHook")
-                .isInstanceOf(CancelledDecisionException::class.java)
+                .isInstanceOf(DecideTimeoutException::class.java)
             failure!!.cause.assert().isInstanceOf(TimeoutCancellationException::class.java)
             val function = if (inAfterHook) "after hook" else "decide function"
             failure.message.assert().contains(function, "Quote", "withTimeout")

@@ -43,7 +43,10 @@ class RuntimeFactoriesJavaTest {
             new InMemoryEventLog(2, null),
             new InMemoryCheckpointStore(),
             new InMemoryLeaseStore(),
-            new InMemoryFailureLedger()
+            new InMemoryFailureLedger(),
+            null,
+            null,
+            null
         );
         assertThat(backends.getStore()).isEqualTo(ContextBackends.DEFAULT_STORE);
         assertThat(backends.getSnapshots()).isNull();
