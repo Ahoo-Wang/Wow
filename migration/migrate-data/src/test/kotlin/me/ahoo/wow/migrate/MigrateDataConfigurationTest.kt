@@ -203,14 +203,6 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
         }
         assertThrows<IllegalArgumentException> { CompensationConfig(" ", "s") }
         assertThrows<IllegalArgumentException> { CompensationConfig("compensation_db", " ") }
-        // A service no node can be: its ledger would be read by none.
-        listOf("order/service", "order#service", "order service").forEach { service ->
-            assertThrows<IllegalArgumentException> { CompensationConfig("compensation_db", service) }.message.assert()
-                .isEqualTo(
-                    "The V10 service [$service] is no name a node can have: letters, digits, '.', '_' and '-' " +
-                        "alone, starting with a letter or a digit, at most 253 characters."
-                )
-        }
         val bare = object : MigrationConnections {
             override val source: NineXEventSource get() = nineX
 

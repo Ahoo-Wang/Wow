@@ -13,22 +13,16 @@
 
 package me.ahoo.wow.migrate
 
-import me.ahoo.wow.runtime.node.ServiceName
-
 /**
  * The 9.x compensation service's MongoDB [database] (`compensation_db` in its distribution), on the server of [uri],
  * the source's when null; the tool only reads it. Its unresolved executions go to the failure ledger of the V10
  * [service], on the target backend: the ledger the service's host opens, keyed by its name (`wow.service`, else
- * `spring.application.name`).
+ * `spring.application.name`), which a node can have ([me.ahoo.wow.runtime.node.ServiceName], refused on
+ * [MigrationConfig.read] otherwise).
  */
 internal data class CompensationConfig(val database: String, val service: String, val uri: String? = null) {
     init {
         require(database.isNotBlank()) { "The 9.x compensation database needs a name." }
         require(service.isNotBlank()) { "The 9.x compensation import needs the V10 service whose ledger it writes." }
-        // A name no node can have: its entries would be in a ledger no node reads.
-        require(ServiceName.isName(service)) {
-            "The V10 service [$service] is no name a node can have: letters, digits, '.', '_' and '-' alone, " +
-                "starting with a letter or a digit, at most ${ServiceName.MAX_LENGTH} characters."
-        }
     }
 }
