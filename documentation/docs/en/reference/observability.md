@@ -46,6 +46,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.subscription.position` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | The log position a subscription has handled up to |
 | `wow.subscription.backlog` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | The entries of the partition after that position |
 | `wow.subscription.progress` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | That position over the log's head, 0 to 1: a rebuild's progress |
+| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | Seconds the subscription's oldest attempt in the partition has run, once that is its stalled-after ([1 minute by default](./configuration#wow-subscription)) or longer, else 0 (an intake's or another context's topic's only while it is stalled): the partition's checkpoint waits for it |
 | `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.subscription` | The aggregates the subscription has parked now, counted up to `wow.node.max-parked` (10,000) |
 | `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | Entries parked (`wow.kind=parked`), and entries whose automatic retries are spent (`wow.kind=exhausted`) |
 | `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.subscription` | The subscription's partitions on this node paused on a systemic failure, 0 while all run |
@@ -127,7 +128,7 @@ With Actuator's health support on the class path, the host contributes three hea
 | `secondaryStores` | `wow.health.stores.*`: `down-after`, `window` (never part of readiness) |
 | `ownership` | `wow.health.ownership.*`: `handover-grace` |
 | `topics` | `wow.health.topics.*`: `required` |
-| `subscriptions` | `wow.health.subscriptions.*`: `lag-degraded-at`, `parked-degraded-at` |
+| `subscriptions` | `wow.health.subscriptions.*`: `lag-degraded-at`, `parked-degraded-at`; a stalled partition: the subscription's stalled-after ([configuration](./configuration#wow-subscription)) |
 | `executor` | `wow.health.executor.*`: `saturation` |
 | `liveness` | `wow.health.liveness.*`: `stall-timeout` |
 | `queries` | Always `UP`: each store's query bound and its pressure, for reading |

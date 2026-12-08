@@ -168,6 +168,9 @@ class SubscriptionRuntime internal constructor(
     /** How far the subscriptions have come: the running workers', else the saved checkpoints. */
     private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
 
+    /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
+    private val stalls = StalledPartitions(group, options)
+
     /** Whether the first start told of the checkpoints no subscription of the group has. */
     private var orphansTold = false
 
@@ -233,6 +236,7 @@ class SubscriptionRuntime internal constructor(
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
             scanQuietly(run)
+            stalls.report(run.workers.values)
         }
         running = run
     }
@@ -405,6 +409,8 @@ class SubscriptionRuntime internal constructor(
                 run.stopping.values.forEach { it.join() }
             } finally {
                 run.root.cancelAndJoin()
+                // Once the parked scan, which reports the stalls, has stopped: a scan during the stop reports none.
+                stalls.clear()
             }
         }
     }
@@ -527,6 +533,13 @@ class SubscriptionRuntime internal constructor(
      * partition this node runs; empty while the runtime is stopped.
      */
     fun throttled(): List<ThrottledPartition> = running?.workers?.values?.mapNotNull { it.throttled }.orEmpty()
+
+    /**
+     * The partitions where an attempt of this runtime's subscriptions has run its stalled-after or longer
+     * ([SubscriptionOptions.stalledAfterOf]), each a subscription in a partition this node runs; empty while stopped.
+     */
+    fun stalled(now: Long = System.nanoTime()): List<StalledPartition> =
+        running?.workers?.values?.let { stalls.of(it, now) }.orEmpty()
 
     /** [subscription]'s worker where parked [ref]'s later entries are ([EntrySource.partitionOf]), else its key's. */
     private suspend fun workerOf(subscription: String, ref: AggregateRef): SubscriptionWorker? {

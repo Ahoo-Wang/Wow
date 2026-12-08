@@ -257,6 +257,11 @@
     "description" : "How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
+    "name" : "wow.subscriptions.[<context>.<name>].stalled-after",
+    "type" : "java.time.Duration",
+    "description" : "How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionSettingsProperties"
+  }, {
     "name" : "wow.subscriptions.[<context>.<name>].start",
     "type" : "java.lang.String",
     "description" : "Where the subscription starts in a partition it has no checkpoint in: `beginning`, `end` or an instant.",
@@ -317,6 +322,11 @@
     "type" : "java.time.Duration",
     "description" : "How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
+  }, {
+    "name" : "wow.schedules.<name>.stalled-after",
+    "type" : "java.time.Duration",
+    "description" : "How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`: a batch job that legitimately runs longer raises it with its `retry.timeout`.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.ScheduleProperties"
   }, {
     "name" : "wow.schedules.<name>.time-zone",
     "type" : "java.lang.String",

@@ -23,9 +23,11 @@ import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.pauses
+import me.ahoo.wow.runtime.node.stalled
 import me.ahoo.wow.runtime.node.throttled
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.DurationUnit
 
 /**
  * The gauges of a [node] that are read, not heard, set in [meters] from each of the node's samples ([sampler]):
@@ -39,6 +41,9 @@ import java.util.concurrent.atomic.AtomicReference
  *   in each partition it runs on this node ([me.ahoo.wow.runtime.subscription.SubscriptionRuntime.positions]), its
  *   watermark, the entries of the log after it, and the watermark over the log's head: how far a rebuild (a
  *   subscription under a new name, from the beginning) has come.
+ * - [WowMetrics.STALLED]: for each subscription in each partition that has a position here, and each that reports one
+ *   (an intake's, another context's topic's, `ServiceNode.stalled`), how long its oldest attempt has run, once that is
+ *   its stalled-after or longer ([me.ahoo.wow.runtime.subscription.StalledPartition]), else 0.
  * - [WowMetrics.PAUSED_PARTITIONS] and [WowMetrics.THROTTLED_PARTITIONS]: for each subscription of each log group
  *   that runs here, and each intake or other context's topic that has one (`ServiceNode.pauses`,
  *   `ServiceNode.throttled`), how many of its partitions on this node it has paused on a systemic failure,
@@ -108,6 +113,32 @@ class NodeMetrics(
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val subscriptions = HashSet<Tags>(paused.keys + throttled.keys)
+        val stalled = node.stalled.associate {
+            WowMetrics.STALLED.tagsOf(it.group, it.subscription, it.partition.toString()) to
+                it.stalledFor.toDouble(DurationUnit.SECONDS)
+        }
+        subscriptions += positions(sample, stalled, taken)
+        // The intakes and other contexts' topics have no position here: they report while they stall, pause or throttle.
+        stalled.filterKeys { WowMetrics.STALLED.name to it !in taken }.forEach { (tags, seconds) ->
+            taken += gauge(WowMetrics.STALLED, tags, seconds)
+        }
+        subscriptions.forEach { tags ->
+            taken += gauge(WowMetrics.PAUSED_PARTITIONS, tags, (paused[tags] ?: 0).toDouble())
+            taken += gauge(WowMetrics.THROTTLED_PARTITIONS, tags, (throttled[tags] ?: 0).toDouble())
+        }
+        (gauges.keys - taken).forEach { key -> gauges.remove(key)?.let { (_, gauge) -> meters.remove(gauge) } }
+    }
+
+    /**
+     * Sets the gauges of each subscription's position in each partition of the node's log groups from [sample], its
+     * stall from [stalled], into [taken]; returns the subscriptions they are of.
+     */
+    private fun positions(
+        sample: NodeSample,
+        stalled: Map<Tags, Double>,
+        taken: MutableSet<Pair<String, Tags>>,
+    ): Set<Tags> {
+        val subscriptions = HashSet<Tags>()
         node.contexts.values.flatMap { it.logGroups }.forEach { group ->
             val runtime = group.subscriptions
             runtime.positions().forEach { position ->
@@ -117,6 +148,7 @@ class NodeMetrics(
                     position.partition.toString()
                 )
                 taken += gauge(WowMetrics.POSITION, tags, position.watermark.toDouble())
+                taken += gauge(WowMetrics.STALLED, tags, stalled[tags] ?: 0.0)
                 val head = sample.heads[runtime.group to position.partition]
                 if (head != null) {
                     taken += gauge(WowMetrics.BACKLOG, tags, (head - position.watermark).coerceAtLeast(0).toDouble())
@@ -129,12 +161,7 @@ class NodeMetrics(
                 subscriptions += subscriptionTags(runtime.group, position.subscription)
             }
         }
-        // The intakes and other contexts' topics have no position here: they count while they pause or throttle.
-        subscriptions.forEach { tags ->
-            taken += gauge(WowMetrics.PAUSED_PARTITIONS, tags, (paused[tags] ?: 0).toDouble())
-            taken += gauge(WowMetrics.THROTTLED_PARTITIONS, tags, (throttled[tags] ?: 0).toDouble())
-        }
-        (gauges.keys - taken).forEach { key -> gauges.remove(key)?.let { (_, gauge) -> meters.remove(gauge) } }
+        return subscriptions
     }
 
     /** Sets the parked gauges from [sample] into [taken]; a count it could not take keeps its gauge's last value. */

@@ -182,6 +182,9 @@ internal class SubscriptionWorker(
     private val lanesName = "${subscription.name} partition $partition"
     private val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
 
+    /** Its lane whose attempt has run longest at [now] ([System.nanoTime]), with how long; null while none runs. */
+    fun oldestAttempt(now: Long): Pair<AggregateLanes.Lane<LaneItem>, Long>? = queued.oldestAttempt(now)
+
     /** What the worker writes to the ledger: a park, and a retry's repark or resolution. */
     private val writes = ParkWrites(
         subscription.id,
