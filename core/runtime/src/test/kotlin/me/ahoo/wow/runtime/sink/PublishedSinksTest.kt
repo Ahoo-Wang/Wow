@@ -37,7 +37,6 @@ import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.binding.orderModel
 import me.ahoo.wow.runtime.binding.shopManifest
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -53,7 +52,9 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -119,7 +120,12 @@ class PublishedSinksTest {
         val stores = backends.opened.getValue(SHOP)
         (0 until stores.log.partitions).forEach { partition ->
             stores.log.head(partition)?.let {
-                stores.checkpoints.save(ImportCutover.groupOf(SHOP), ImportCutover.SUBSCRIPTION, partition, it)
+                stores.checkpoints.save(
+                    CheckpointGroup.of(ImportCutover.groupOf(SHOP)),
+                    ImportCutover.SUBSCRIPTION,
+                    partition,
+                    it
+                )
             }
         }
     }
@@ -147,7 +153,9 @@ class PublishedSinksTest {
         topics.messages(topic).map { EnvelopeCodec.stateEventOf(it.value) }
 
     private suspend fun checkpoint(subscription: String, partition: Int): Long? =
-        backends.opened.getValue(SHOP).checkpoints.load(LeaseGroup(SHOP_SERVICE, SHOP).name, subscription, partition)
+        backends.opened.getValue(
+            SHOP
+        ).checkpoints.load(CheckpointGroup.of(LeaseGroup(SHOP_SERVICE, SHOP)), subscription, partition)
 
     @Test
     fun `each published stream should reach its topic, with its state as the stream says`(): Unit = runBlocking {

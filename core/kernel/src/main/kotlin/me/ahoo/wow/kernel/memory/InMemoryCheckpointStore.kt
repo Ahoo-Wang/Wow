@@ -15,34 +15,47 @@ package me.ahoo.wow.kernel.memory
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A [CheckpointStore] in memory, for tests and samples: the positions of each (group, subscription) by partition, so
- * a subscription's checkpoints are read by the prefix of the key, as the backends read theirs.
+ * a subscription's checkpoints are read by the prefix of the key, as the backends read theirs; and the incarnations
+ * recorded of each lease group, apart from them.
  */
 @InternalWowApi
 class InMemoryCheckpointStore : CheckpointStore {
     private val checkpoints = ConcurrentHashMap<Key, ConcurrentHashMap<Int, Long>>()
+    private val incarnations = ConcurrentHashMap<LeaseGroup, ConcurrentHashMap<String, Long>>()
 
-    override suspend fun load(group: String, subscription: String, partition: Int): Long? =
+    override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
         checkpoints[Key(group, subscription)]?.get(partition)
 
-    override suspend fun list(group: String): List<Checkpoint> = checkpoints.entries
+    override suspend fun list(group: CheckpointGroup): List<Checkpoint> = checkpoints.entries
         .filter { it.key.group == group }
         .flatMap { (key, positions) -> checkpointsOf(key.subscription, positions) }
 
-    override suspend fun list(group: String, subscription: String): List<Checkpoint> =
+    override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
         checkpoints[Key(group, subscription)]?.let { checkpointsOf(subscription, it) }.orEmpty()
 
-    override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
         val positions = checkpoints.computeIfAbsent(Key(group, subscription)) { ConcurrentHashMap() }
         positions.merge(partition, position, ::maxOf)
     }
 
+    override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) {
+        incarnations.computeIfAbsent(group) { ConcurrentHashMap() }.putIfAbsent(incarnation, at)
+    }
+
+    override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = incarnations[group].orEmpty()
+        .map { (incarnation, at) -> RecordedIncarnation.of(incarnation, at) }
+        .sortedWith(compareBy({ it.recordedAt }, { it.incarnation }))
+
     private fun checkpointsOf(subscription: String, positions: Map<Int, Long>): List<Checkpoint> =
         positions.map { (partition, position) -> Checkpoint.of(subscription, partition, position) }
 
-    private data class Key(val group: String, val subscription: String)
+    private data class Key(val group: CheckpointGroup, val subscription: String)
 }

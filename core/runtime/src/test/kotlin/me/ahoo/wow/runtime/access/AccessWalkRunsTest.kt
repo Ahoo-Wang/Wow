@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,7 +89,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         }
         val dying = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-1",
             listOf(model),
             Kernel(slow),
@@ -107,7 +108,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val taking = Recording(log)
         val next = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-2",
             listOf(model),
             Kernel(taking),
@@ -149,7 +150,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         logger.addAppender(warnings)
         val walking = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-1",
             listOf(model),
             Kernel(log),
@@ -195,7 +196,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             logger.addAppender(logged)
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-1",
                 listOf(model),
                 Kernel(log),

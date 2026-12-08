@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import org.junit.jupiter.api.Test
 
 /**
@@ -51,7 +52,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         log.reads.clear()
 
         val other = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
-        val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 2) }, other)
+        val resumed = runtime(
+            InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 2) },
+            other
+        )
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, fifth) }
         // Evolved from the stored snapshot, never replayed from the first stream. Whether the log is read at all depends
@@ -83,7 +87,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             // The stored snapshot is at 2, the entry at 3: the entry in hand is the whole tail.
             val next = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val counts = next.writeCounts()
-            val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 2) }, next)
+            val resumed = runtime(
+                InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 2) },
+                next
+            )
             resumed.start(setOf(0))
             eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
             resumed.stop()
@@ -97,7 +104,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             log.reads.clear()
             val behind = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val gapCounts = behind.writeCounts()
-            val gapped = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 4) }, behind)
+            val gapped = runtime(
+                InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 4) },
+                behind
+            )
             gapped.start(setOf(0))
             eventually { gapped.hasHandled(SystemSubscriptions.SNAPSHOT, fifth) }
             log.reads.assert().containsExactly(4)
@@ -116,7 +126,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         log.reads.clear()
         val loads = store.loads.get()
 
-        val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 1) })
+        val resumed = runtime(InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 1) })
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, committed.stream) }
         store.loads.get().assert().isEqualTo(loads)
@@ -138,7 +148,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         log.reads.clear()
         val loads = store.loads.get()
 
-        val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 1) })
+        val resumed = runtime(InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 1) })
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, deleted.stream) }
         // Written from the view: neither the store nor the log was read.
@@ -176,7 +186,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         log.reads.clear()
         val loads = store.loads.get()
 
-        val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 2) }, other)
+        val resumed = runtime(
+            InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 2) },
+            other
+        )
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, deleted.stream) }
         // The view carries what the kernel loaded of the first stream (work package B.O-4): neither the stored
@@ -240,7 +253,10 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         val restored = elsewhere.execute(counter, command("a", RestoreAggregate())) as CommandOutcome.Committed
         log.reads.clear()
         val other = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
-        val resumed = runtime(InMemoryCheckpointStore().also { it.save("shop", "wow.snapshot", 0, 3) }, other)
+        val resumed = runtime(
+            InMemoryCheckpointStore().also { it.save(testGroup("shop"), "wow.snapshot", 0, 3) },
+            other
+        )
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, restored.stream) }
         log.reads.assert().isEmpty()

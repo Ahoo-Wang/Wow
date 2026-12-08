@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -103,7 +104,7 @@ abstract class AccessWalkingFixtures {
 
     protected fun walking(log: InMemoryEventLog, leases: InMemoryLeaseStore = InMemoryLeaseStore()) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         "n-1",
         listOf(model),
         Kernel(log),
@@ -121,7 +122,7 @@ abstract class AccessWalkingFixtures {
         time: TimeSource = walkTime,
     ) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         "n-1",
         listOf(model),
         Kernel(log),

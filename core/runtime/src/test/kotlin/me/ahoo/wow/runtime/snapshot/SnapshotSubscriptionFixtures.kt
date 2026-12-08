@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -191,7 +192,7 @@ abstract class SnapshotSubscriptionFixtures {
         checkpoints: CheckpointStore = InMemoryCheckpointStore(),
         subscription: SnapshotSubscription = snapshots,
     ) = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         checkpoints,
         InMemoryFailureLedger(),

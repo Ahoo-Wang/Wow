@@ -24,6 +24,8 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -54,13 +56,13 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
         override suspend fun incarnation(topic: String): String = INCARNATION
     }
 
-    private val base = "$SERVICE/topic:$ORDER_TOPIC"
+    private val base = LeaseGroup.of(SERVICE, "topic:$ORDER_TOPIC")
 
     /**
      * What the pre-release's subscription handled before the upgrade: [HANDLED] aggregates at version 1, with its
      * checkpoint at each partition's end, as it saved them, under [group].
      */
-    private suspend fun handledBeforeUpgrade(group: String): List<Checkpoint> {
+    private suspend fun handledBeforeUpgrade(group: CheckpointGroup): List<Checkpoint> {
         topics.publish(*(0 until HANDLED).map { orderRecord("o-$it", 1) }.toTypedArray())
         val positions = (0 until PARTITIONS).map { Checkpoint.of(BOARD, it, topics.offsets(ORDER_TOPIC, it).end) }
         checkpoints.saveAll(group, positions)
@@ -77,9 +79,9 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
     fun `a checkpoint a pre-release kept, stamped onto the incarnation, is where the saga goes on from, and nothing parks`(): Unit =
         runBlocking {
             val warnings = LoggedEvents.of<TopicSubscriptions>().also { logged += it }
-            // The rows of the pre-release, after the operator's stamp: under the incarnation's group, none left
-            // under the lease group's name.
-            val stamped = handledBeforeUpgrade("$base#$INCARNATION")
+            // The rows of the pre-release, after the operator's stamp: under the incarnation, none left under no
+            // incarnation.
+            val stamped = handledBeforeUpgrade(CheckpointGroup.of(base, INCARNATION))
             publishedAfterUpgrade()
 
             start("node-1", saga, source = named)
@@ -89,14 +91,16 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
             (HANDLED until HANDLED + NEW).forEach { handled.versionsOf("o-$it").assert().containsExactly(1) }
             ledger.list(BOARD_ID).assert().isEmpty()
             eventually {
-                checkpoints.list("$base#$INCARNATION").sumOf { it.position } ==
+                checkpoints.list(CheckpointGroup.of(base, INCARNATION)).sumOf { it.position } ==
                     (0 until PARTITIONS).sumOf { topics.offsets(ORDER_TOPIC, it).end }
             }
             // Each partition went on from its stamped position, which the run only moved forward.
-            val after = checkpoints.list("$base#$INCARNATION").associate { it.partition to it.position }
+            val after = checkpoints.list(
+                CheckpointGroup.of(base, INCARNATION)
+            ).associate { it.partition to it.position }
             stamped.forEach { after.getValue(it.partition).assert().isGreaterThanOrEqualTo(it.position) }
-            checkpoints.list(base).map { it.subscription }.assert()
-                .containsExactly(TopicIncarnations.MARKER + INCARNATION)
+            checkpoints.list(CheckpointGroup.of(base)).assert().isEmpty()
+            checkpoints.incarnations(base).map { it.incarnation }.assert().containsExactly(INCARNATION)
             warnings.messages.none { "earlier incarnations" in it }.assert().isTrue()
         }
 
@@ -105,7 +109,7 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
         runBlocking {
             // The condition adoption holds under: a reader that had not caught up, or whose last checkpoint lagged
             // what it handled, reads a record of the pre-release's spelling (an event's data as `payload`) again.
-            handledBeforeUpgrade("$base#$INCARNATION")
+            handledBeforeUpgrade(CheckpointGroup.of(base, INCARNATION))
             val partition = partitionOf("o-0")
             val envelope = WowJson.mapper.readTree(EnvelopeCodec.message(orderRecord("o-0", 2)).value) as ObjectNode
             val event = envelope.path("payload").path("events").path(0) as ObjectNode
@@ -129,7 +133,7 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
         runBlocking {
             // On main the saga joined with no checkpoint of the incarnation, from the topic's beginning, and handled
             // every record again, telling of the checkpoints once it had joined.
-            handledBeforeUpgrade(base)
+            handledBeforeUpgrade(CheckpointGroup.of(base))
             publishedAfterUpgrade()
             val subscriptions = TopicSubscriptions(
                 service = SERVICE,
@@ -153,7 +157,7 @@ class PreReleaseCheckpointsTest : TopicSubscriptionsFixtures() {
                 .isEqualTo(PARTITIONS)
             subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
             handled.size.assert().isZero()
-            checkpoints.list("$base#$INCARNATION").assert().isEmpty()
+            checkpoints.list(CheckpointGroup.of(base, INCARNATION)).assert().isEmpty()
         }
 
     private companion object {

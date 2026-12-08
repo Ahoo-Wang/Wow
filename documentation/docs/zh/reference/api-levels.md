@@ -209,11 +209,14 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.store.StorePool` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.store.StoreProvider` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.CheckpointStore` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.subscription.CheckpointGroup` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.Checkpoint` | class | `wow-spi` |
+| `me.ahoo.wow.spi.subscription.RecordedIncarnation` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClass` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureClassifier` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureDescriber` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.FailureDescription` | class | `wow-spi` |
+| `me.ahoo.wow.spi.subscription.LeaseGroup` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.Lease` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.Member` | class | `wow-spi` |
 | `me.ahoo.wow.spi.subscription.LeaseStore` | interface | `wow-spi` |

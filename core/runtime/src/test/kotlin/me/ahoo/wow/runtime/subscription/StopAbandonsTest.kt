@@ -55,7 +55,9 @@ class StopAbandonsTest {
     private fun runtime(
         subscription: Subscription,
         options: SubscriptionOptions = testOptions(stopTimeout = 60.seconds),
-    ) = SubscriptionRuntime("group", log, checkpoints, ledger, listOf(subscription), options).also { runtimes += it }
+    ) = SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, listOf(subscription), options).also {
+        runtimes += it
+    }
 
     @Test
     fun `the entries queued behind a running one in its lane are abandoned at once, not handled`(): Unit = runBlocking {
@@ -92,7 +94,7 @@ class StopAbandonsTest {
         eventually { first.positions().single().inFlight == 3 }
         withTimeout(10.seconds) { first.stop() }
         handled.versionsOf("a").assert().containsExactly(1)
-        checkpoints.load("group", NAME, 0).assert().isEqualTo(at)
+        checkpoints.load(testGroup("group"), NAME, 0).assert().isEqualTo(at)
         // The next owner reads from the checkpoint: the two entries abandoned, the latest handled.
         val next = Handled()
         runtime(Subscription.coalescing(NAME, SubscriptionFilter("shop"), FunctionKind.SYSTEM) { next.record(it) })
@@ -120,7 +122,7 @@ class StopAbandonsTest {
         withTimeout(10.seconds) { first.stop() }
         attempts.get().assert().isEqualTo(1)
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load("group", NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test
@@ -140,7 +142,7 @@ class StopAbandonsTest {
         eventually { first.paused().isNotEmpty() }
         withTimeout(10.seconds) { first.stop() }
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load("group", NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test
@@ -172,7 +174,7 @@ class StopAbandonsTest {
         withTimeout(10.seconds) { started.await() }
         withTimeout(10.seconds) { first.stop() }
         ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
-        (checkpoints.load("group", NAME, 0) ?: 0L).assert().isEqualTo(0L)
+        (checkpoints.load(testGroup("group"), NAME, 0) ?: 0L).assert().isEqualTo(0L)
     }
 
     @Test
@@ -247,7 +249,7 @@ class StopAbandonsTest {
                 },
             ) {}
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,

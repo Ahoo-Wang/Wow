@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 
 /**
@@ -79,7 +80,7 @@ internal class SnapshotAssembly(
      * snapshots they cannot rewrite with [skips].
      */
     fun maintenance(
-        group: String,
+        group: LeaseGroup,
         node: String,
         leases: LeaseStore,
         progress: List<LogProgress>,

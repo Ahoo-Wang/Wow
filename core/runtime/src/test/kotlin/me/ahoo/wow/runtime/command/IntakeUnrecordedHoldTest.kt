@@ -35,7 +35,10 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -364,12 +367,12 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         var lost = false
         val asked = CopyOnWriteArrayList<Long>()
 
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? =
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             inner.load(group, subscription, partition)
 
-        override suspend fun list(group: String): List<Checkpoint> = inner.list(group)
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> = inner.list(group)
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
             if (subscription == CommandIntake.NAME) asked += position
             when {
                 lost -> return
@@ -377,6 +380,11 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
                 else -> inner.save(group, subscription, partition, position)
             }
         }
+
+        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) =
+            inner.recordIncarnation(group, incarnation, at)
+
+        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = inner.incarnations(group)
     }
 
     /**

@@ -41,6 +41,8 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
@@ -190,7 +192,7 @@ class NineXCompensationImportTest {
                 }
             }
             val runtime = SubscriptionRuntime(
-                NineXExample.CONTEXT,
+                CheckpointGroup.of(LeaseGroup.of("service", NineXExample.CONTEXT)),
                 MongoEventLog(NineXMongoStore.client, TARGET, NineXExample.CONTEXT, PARTITIONS),
                 InMemoryCheckpointStore(),
                 ledger,

@@ -20,7 +20,10 @@ import me.ahoo.wow.runtime.source.TopicIncarnations
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.transport.PartitionedSource
 
 /**
@@ -32,17 +35,20 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * for its parked entries), so the incarnation is resolved once, at its first read of its [checkpoints] as it starts,
  * and kept until the node stops: a command topic created again while the node runs is refused by name
  * ([source], [TopicIncarnations.guarded]) until the node starts again, and is then read from where the intake starts,
- * its beginning. The incarnation is recorded under [group]'s name ([TopicIncarnations.record]), whose orphan report
- * passes over Wow's own names, and the checkpoints of the incarnations before it are told once, at that start: the
- * intake's own ([READERS]) alone, never those every log subscription of the context keeps under [group]'s name.
+ * its beginning. The incarnation is recorded for [group] ([TopicIncarnations.record]), and the checkpoints of the
+ * incarnations before it are told once, at that start: the intake's own ([READERS]) alone, never those every log
+ * subscription of the context keeps in [group] under no incarnation.
  */
 internal class IntakeIncarnation(
     private val source: PartitionedSource,
     private val topic: String,
-    private val group: String,
+    private val group: LeaseGroup,
     private val store: CheckpointStore,
 ) {
-    private val incarnations = TopicIncarnations(topic, group, store, READERS)
+    private val incarnations = TopicIncarnations(topic, group, store, READERS, intake = true)
+
+    /** [group]'s checkpoints under no incarnation: the log group's, which the intake's runtime is built with. */
+    private val logGroup = CheckpointGroup.of(group)
     private val lock = Mutex()
 
     @Volatile
@@ -89,24 +95,32 @@ internal class IntakeIncarnation(
     fun entries(partitions: Int, observer: Observer): MessageEntries =
         MessageEntries.commands(topic, guarded, partitions, observer) { incarnation }
 
-    /** The intake's checkpoints: those of [group] are kept under the group of the incarnation it reads. */
+    /**
+     * The intake's checkpoints: those of [group] under no incarnation are kept under the checkpoint group of the
+     * incarnation it reads; the incarnations recorded are [store]'s.
+     */
     val checkpoints: CheckpointStore = object : CheckpointStore {
-        private suspend fun of(group: String): String =
-            if (group == this@IntakeIncarnation.group) incarnations.groupOf(resolve()) else group
+        private suspend fun of(group: CheckpointGroup): CheckpointGroup =
+            if (group == logGroup) incarnations.groupOf(resolve()) else group
 
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? =
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             store.load(of(group), subscription, partition)
 
-        override suspend fun list(group: String): List<Checkpoint> = store.list(of(group))
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> = store.list(of(group))
 
-        override suspend fun list(group: String, subscription: String): List<Checkpoint> =
+        override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
             store.list(of(group), subscription)
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) =
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
             store.save(of(group), subscription, partition, position)
 
-        override suspend fun saveAll(group: String, checkpoints: List<Checkpoint>) =
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             store.saveAll(of(group), checkpoints)
+
+        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) =
+            store.recordIncarnation(group, incarnation, at)
+
+        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = store.incarnations(group)
     }
 
     companion object {
@@ -121,10 +135,16 @@ internal class IntakeIncarnation(
         suspend fun unadoptedAtStart(
             source: PartitionedSource,
             topic: String,
-            group: String,
+            group: LeaseGroup,
             store: CheckpointStore,
         ): UnadoptedCheckpointsException? =
-            TopicIncarnations(topic, group, store, READERS).unadoptedAtStart { source.incarnation(topic) }
+            TopicIncarnations(
+                topic,
+                group,
+                store,
+                READERS,
+                intake = true
+            ).unadoptedAtStart { source.incarnation(topic) }
 
         /** When the intake joins a new incarnation of its topic, as its refusals say. */
         private const val JOINS = "when its node starts again"

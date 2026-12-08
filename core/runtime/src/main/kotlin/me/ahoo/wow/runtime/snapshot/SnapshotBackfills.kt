@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
@@ -115,14 +116,14 @@ internal class SnapshotBackfills(
         store: String,
         type: AggregateType,
         table: SnapshotTable,
-        heads: Map<Pair<String, Int>, Long>,
+        heads: Map<Pair<LeaseGroup, Int>, Long>,
         mark: suspend () -> SnapshotTable?,
     ) {
         val subscription = fillerOf(store, type, table)
         val reached = progress.all { group ->
             (0 until group.log.partitions).all { partition ->
                 val head = heads[group.group to partition] ?: return@all true
-                (group.checkpoints.load(group.group, subscription, partition) ?: 0L) >= head
+                (group.checkpoints.load(group.checkpointGroup, subscription, partition) ?: 0L) >= head
             }
         }
         if (reached && table.fill == SnapshotFill.BACKFILL && parkedBy(store, type, subscription)) {
@@ -195,7 +196,7 @@ internal class SnapshotBackfills(
         "${targets.subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
 
     private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
-        (0 until group.log.partitions).any { group.checkpoints.load(group.group, subscription, it) != null }
+        (0 until group.log.partitions).any { group.checkpoints.load(group.checkpointGroup, subscription, it) != null }
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
     private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =

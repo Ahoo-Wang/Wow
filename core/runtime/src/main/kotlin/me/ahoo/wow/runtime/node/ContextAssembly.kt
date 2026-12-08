@@ -30,7 +30,6 @@ import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.ServiceMembership
 import me.ahoo.wow.runtime.cluster.TopicRouter
@@ -65,8 +64,10 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
@@ -124,9 +125,9 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
      */
     private fun intakeOf(context: String, group: LeaseGroup, backends: ContextBackends): SubscriptionRuntime? =
         topics?.takeIf { takesCommands(context) || options.ledger != null }?.let {
-            val incarnation = IntakeIncarnation(it.source, it.commandsOf(context), group.name, backends.checkpoints)
+            val incarnation = IntakeIncarnation(it.source, it.commandsOf(context), group, backends.checkpoints)
             SubscriptionRuntime(
-                group.name,
+                CheckpointGroup.of(group),
                 incarnation.entries(backends.log.partitions, observer),
                 incarnation.checkpoints,
                 backends.ledger,
@@ -187,7 +188,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val snapshots = snaps.subscriptions(views, options.snapshots, options.sharedStates.capacity)
         val reservations = reserved?.let { ReservationSubscription(context, it, observer) }
         val firing = LateFirer()
-        val group = LeaseGroup(service, context)
+        val group = LeaseGroup.of(service, context)
         val progress = progressOf(group, groups)
         val skips = skipsOf(context, parts)
         val maintenance = maintenanceOf(snaps, group, backends, progress, skips(REWRITE))
@@ -254,7 +255,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         progress: List<LogProgress>,
         skips: MaintenanceSkips,
     ): SnapshotMaintenance? =
-        snaps.maintenance(group.name, node, backends.leases, progress, options.snapshots, { address }, skips)
+        snaps.maintenance(group, node, backends.leases, progress, options.snapshots, { address }, skips)
 
     /**
      * Where [context]'s access walks and snapshot rewrites park the aggregates they cannot read, by their work: the
@@ -315,7 +316,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             backends.leases,
             options.cluster,
             logGroups.first().subscriptions,
-            wiring.contextOf(Component.OWNERSHIP, group.name),
+            wiring.contextOf(Component.OWNERSHIP, group.display),
             // Connected ahead of the first forward, so its timeout is not spent opening a connection.
             peers = { peer -> if (options.routing == Routing.PARTITIONED) channel.connect(peer.address) },
             intake = intake,
@@ -330,19 +331,19 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     }
 
     /**
-     * A log group [part] of [context] on this node: the runtime [name]d of its subscriptions, the [builtIns] and its
-     * [timers]' `timers` subscription among them, over its log, checkpoints and ledger, which also hold the cut-over
-     * of a migrated context's imported history ([ImportCutover]).
+     * A log group [part] of [context] on this node: the runtime of its subscriptions in [group], the [builtIns] and
+     * its [timers]' `timers` subscription among them, over its log, checkpoints and ledger, which also hold the
+     * cut-over of a migrated context's imported history ([ImportCutover]).
      */
     private fun logGroupOf(
         context: String,
-        name: String,
+        group: LeaseGroup,
         part: GroupParts,
         builtIns: List<Subscription>,
         timers: ContextTimers?,
     ): LogGroupNode {
         val runtime = SubscriptionRuntime(
-            name,
+            CheckpointGroup.of(group),
             part.log,
             part.checkpoints,
             part.ledger,
@@ -353,7 +354,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
             observer = observer,
             classification = classification,
             clock = clock,
-            cutover = ImportCutover.groupOf(context),
+            cutover = CheckpointGroup.of(ImportCutover.groupOf(context)),
             catchUps = catchUps,
             fatals = fatals,
         )
@@ -410,13 +411,13 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     )
 
     /**
-     * Where the subscriptions of each of [groups] keep their checkpoints, under its name in [group]: the default
-     * group's checkpoints are keyed as before log groups.
+     * Where the subscriptions of each of [groups] keep their checkpoints, each in a lease group of [group]'s service:
+     * the default one in [group] itself, as before log groups, each other one in `<context>#<store>`.
      */
     private fun progressOf(group: LeaseGroup, groups: List<GroupParts>): List<LogProgress> =
         groups.mapIndexed { index, part ->
             LogProgress(
-                if (index == 0) group.name else "${group.name}#${part.store}",
+                if (index == 0) group else LeaseGroup.of(group.service, "${group.name}#${part.store}"),
                 part.log,
                 part.checkpoints,
                 part.ledger,

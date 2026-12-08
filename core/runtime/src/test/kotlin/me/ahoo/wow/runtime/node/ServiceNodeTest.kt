@@ -146,7 +146,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         val backends = InMemoryBackends()
         val node = node("node-1", BANK, LEDGER, backends = backends)
         node.contexts.keys.assert().containsExactlyInAnyOrder(BANK, LEDGER)
-        node.context(LEDGER).group.name.assert().isEqualTo("$NODE_SERVICE/$LEDGER")
+        node.context(LEDGER).group.display.assert().isEqualTo("$NODE_SERVICE/$LEDGER")
         node.start()
 
         val bank = node.gateway.execute(deposit(BANK, id = "a-1"))

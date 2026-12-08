@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -93,8 +94,8 @@ internal class LeaseRenewals(
             loop.join()
             if (owner.isActive && !steppedOut()) {
                 logger.error {
-                    "The lease renewals of $node in $group ended, and nothing restarts them: the node steps out of " +
-                        "$group and acquires none of its partitions again, so the other nodes take them over."
+                    "The lease renewals of $node in ${group.display} ended, and nothing restarts them: the node steps out of " +
+                        "${group.display} and acquires none of its partitions again, so the other nodes take them over."
                 }
                 ended(ENDED)
             }
@@ -121,15 +122,15 @@ internal class LeaseRenewals(
             val renewed = try {
                 val partitions = held.map { it.first }
                 val renew: suspend () -> List<Lease> =
-                    { leases.renew(group.name, partitions, node, options.leaseTtl) }
-                (acquisitions?.recorded("a renewal of ${held.size} leases of $group", call = renew) ?: renew())
+                    { leases.renew(group.leaseKey, partitions, node, options.leaseTtl) }
+                (acquisitions?.recorded("a renewal of ${held.size} leases of ${group.display}", call = renew) ?: renew())
                     .mapTo(HashSet()) { it.partition }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 logger.warn(
                     failure
-                ) { "$node failed to renew ${held.size} leases of $group; retrying on the next round." }
+                ) { "$node failed to renew ${held.size} leases of ${group.display}; retrying on the next round." }
                 null
             }
             held.forEach { (partition, gate) ->
@@ -173,18 +174,18 @@ internal class LeaseRenewals(
         val margin = options.leaseTtl - options.renewInterval
         if (round.duration > margin / 2) {
             logger.warn {
-                "$node took ${round.duration} to renew ${round.leases} leases of $group, more than half the margin " +
+                "$node took ${round.duration} to renew ${round.leases} leases of ${group.display}, more than half the margin " +
                     "$margin before they expire; lost ${round.lost}, failed ${round.failed}."
             }
         } else {
-            logger.debug { "$node renewed ${round.leases} leases of $group in ${round.duration}." }
+            logger.debug { "$node renewed ${round.leases} leases of ${group.display} in ${round.duration}." }
         }
         try {
             renewalRounds(round)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-            logger.warn(failure) { "The renewal round hook of $node in $group failed." }
+            logger.warn(failure) { "The renewal round hook of $node in ${group.display} failed." }
         }
     }
 
@@ -202,7 +203,7 @@ internal class LeaseRenewals(
         }
         // Renewals that stopped succeeding are the store failing; a lease overdue on arrival is a slow answer.
         if (lapsed > 0) {
-            acquisitions?.failed("renewing $lapsed leases of $group for $unrenewedLimit", hold = true)
+            acquisitions?.failed("renewing $lapsed leases of ${group.display} for $unrenewedLimit", hold = true)
         }
         return lost
     }
@@ -213,7 +214,7 @@ internal class LeaseRenewals(
             return false
         }
         logger.error {
-            "$node has not renewed the lease of partition $partition of $group for $unrenewedLimit; it stops the " +
+            "$node has not renewed the lease of partition $partition of ${group.display} for $unrenewedLimit; it stops the " +
                 "partition before the lease may expire."
         }
         gate.lost = true

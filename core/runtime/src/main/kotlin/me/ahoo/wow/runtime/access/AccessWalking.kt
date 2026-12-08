@@ -25,6 +25,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
@@ -42,6 +43,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -96,7 +98,7 @@ import kotlin.time.TimeSource
 @InternalWowApi
 class AccessWalking(
     val context: String,
-    private val group: String,
+    private val group: LeaseGroup,
     private val node: String,
     models: Collection<AggregateModel<*>>,
     private val kernel: Kernel,
@@ -480,7 +482,8 @@ class AccessWalking(
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
 
-    private fun walkGroup(type: AggregateType): String = "$group#access-walk/${type.name}"
+    private fun walkGroup(type: AggregateType): String =
+        LeaseGroup.of(group.service, "${group.name}#access-walk/${type.name}").leaseKey
 
     override fun toString(): String = "AccessWalking($context)"
 

@@ -118,7 +118,7 @@ class NodeSampler(
     private suspend fun heads(made: MutableSet<String>, unread: MutableSet<String>): Map<Pair<String, Int>, Long> {
         val heads = HashMap<Pair<String, Int>, Long>()
         node.contexts.values.flatMap { it.logGroups }.forEach { group ->
-            val name = group.subscriptions.group
+            val name = group.subscriptions.group.display
             val answered = read(made, "read the heads of $name") {
                 val partitions = group.subscriptions.positions().map { it.partition }.distinct()
                 if (partitions.isNotEmpty()) {

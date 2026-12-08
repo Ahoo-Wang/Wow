@@ -24,6 +24,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -212,7 +213,7 @@ class NodeHealth(
         }
         stores.logs.forEach { store -> probe(store.activity) { store.log.head(0) } }
         stores.leases.forEach { store ->
-            val group = node.contexts[store.context]?.group?.name ?: return@forEach
+            val group = node.contexts[store.context]?.group?.leaseKey ?: return@forEach
             probe(store.activity) { store.leases.members(group) }
         }
         stores.placed.forEach { placed -> probe(placed.activity) { placed.activity.recorded { placed.store.probe() } } }
@@ -281,7 +282,7 @@ class NodeHealth(
             stalls += STALLED_DRIVERS
         }
         val reconciling = ownerships().mapNotNull { ownership ->
-            ownership.stalledFor?.takeIf { it >= stall }?.let { ownership.group.name to it }
+            ownership.stalledFor?.takeIf { it >= stall }?.let { ownership.group.display to it }
         }.maxByOrNull { it.second }
         if (reconciling != null) {
             stalls += STALLED_RECONCILE
@@ -379,7 +380,7 @@ class NodeHealth(
     }
 
     private fun ownershipHealth(ownership: PartitionOwnership, leases: StoreActivity?): ComponentHealth {
-        val name = ownership.group.name
+        val name = ownership.group.display
         val target = ownership.target
         val owned = ownership.owned
         val leaseStore = leases?.let { storeHealth(LEASE_STORE, it, emptyMap()) }

@@ -54,6 +54,7 @@ import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.AfterEach
@@ -172,7 +173,7 @@ class SagaCancelDeletedScheduleTest {
     private suspend fun ServiceNode.checkpoint(subscription: String, ref: AggregateRef): Long {
         val context = context(SHOP)
         val partition = Partitioner.partitionOf(ref, context.backends.log.partitions)
-        return context.backends.checkpoints.load(context.group.name, subscription, partition) ?: 0L
+        return context.backends.checkpoints.load(CheckpointGroup.of(context.group), subscription, partition) ?: 0L
     }
 
     @Test
@@ -317,7 +318,7 @@ class SagaCancelDeletedScheduleTest {
 
             val stockPartition = Partitioner.partitionOf(targetItem, STOCK_PARTITIONS)
             eventually {
-                (stockCtx.backends.checkpoints.load(stockCtx.group.name, "wow.commands", stockPartition) ?: 0L) >= 1L
+                (stockCtx.backends.checkpoints.load(CheckpointGroup.of(stockCtx.group), "wow.commands", stockPartition) ?: 0L) >= 1L
             }
 
             topics.messages(SHOP_RECEIPTS).assert().isEmpty()

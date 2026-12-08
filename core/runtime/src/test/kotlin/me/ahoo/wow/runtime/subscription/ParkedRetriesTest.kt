@@ -76,7 +76,7 @@ class ParkedRetriesTest {
     private val scans = AtomicInteger()
 
     private fun runtime(spec: ParkedRetrySpec = this.spec, ledger: FailureLedger = this.ledger) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         checkpoints,
         scanned(ledger),
@@ -409,9 +409,25 @@ class ParkedRetriesTest {
         val options = testOptions(maxAttempts = 1).copyWith(
             parked = ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0), scanInterval = 5.milliseconds),
         )
-        val owner = SubscriptionRuntime("race", log, InMemoryCheckpointStore(), ledger, listOf(subscription), options)
+        val owner =
+            SubscriptionRuntime(
+                testGroup("race"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(subscription),
+                options
+            )
         // Another node: the same ledger, without the partition.
-        val other = SubscriptionRuntime("race", log, InMemoryCheckpointStore(), stored, listOf(subscription), options)
+        val other =
+            SubscriptionRuntime(
+                testGroup("race"),
+                log,
+                InMemoryCheckpointStore(),
+                stored,
+                listOf(subscription),
+                options
+            )
         try {
             Appender(log).append(ref.id)
             owner.start(setOf(0))

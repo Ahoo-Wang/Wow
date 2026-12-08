@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.access.AccessSchema
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.postgresql.ds.PGSimpleDataSource
@@ -65,7 +66,7 @@ class ImportOnStandbyWalkTest {
             val nodeLog = log()
             val walking = AccessWalking(
                 type.context,
-                "service/${type.context}",
+                LeaseGroup.of("service", type.context),
                 "n-1",
                 listOf(NineXExample.orderModel),
                 Kernel(nodeLog),

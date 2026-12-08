@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -58,7 +59,7 @@ class ParkedOpsTest {
         maxAttempts = 1
     ).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours))
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,
@@ -107,7 +108,8 @@ class ParkedOpsTest {
                 return inner.amend(subscription, ref, amendment)
             }
         }
-        val runtime = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
+        val runtime =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
         val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
         val ref = cart("x1")
         inner.park(ParkedAggregate(ID, ref, 0, 1, "broken", FIRST))
@@ -163,7 +165,8 @@ class ParkedOpsTest {
     @Test
     fun `entries are listed in pages by subscription and aggregate`(): Unit = runBlocking {
         val other = Subscription("$NAME.other", SubscriptionFilter("shop")) { }
-        val runtimes = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(subscription, other))
+        val runtimes =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), ledger, listOf(subscription, other))
         val listing = ParkedOps { listOf(ParkedOps.Scope.of(runtimes)) }
         listing.subscriptions.assert().containsExactly(ID, OTHER)
         listOf("c", "a", "b").forEach { park(it) }
@@ -190,14 +193,14 @@ class ParkedOpsTest {
         val stock = InMemoryFailureLedger()
         val stockType = AggregateType("stock", "item")
         val shopRuntime = SubscriptionRuntime(
-            "shop",
+            testGroup("shop"),
             log,
             InMemoryCheckpointStore(),
             shop,
             listOf(Subscription("wow.snapshot", SubscriptionFilter("shop")) { }),
         )
         val stockRuntime = SubscriptionRuntime(
-            "stock",
+            testGroup("stock"),
             log,
             InMemoryCheckpointStore(),
             stock,
@@ -226,7 +229,7 @@ class ParkedOpsTest {
         val shop = InMemoryFailureLedger()
         val stock = InMemoryFailureLedger()
         fun runtime(group: String, ledger: InMemoryFailureLedger) = SubscriptionRuntime(
-            group,
+            testGroup(group),
             log,
             InMemoryCheckpointStore(),
             ledger,

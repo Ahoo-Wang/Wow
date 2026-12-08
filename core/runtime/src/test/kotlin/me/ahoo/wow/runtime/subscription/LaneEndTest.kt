@@ -82,7 +82,7 @@ class LaneEndTest {
     }
 
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,

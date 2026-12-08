@@ -21,20 +21,28 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
 /**
  * The [CheckpointStore] contract (documentation/designs/04-subscriptions.md §1) every backend
- * passes. A backend's test extends it and supplies the store from [createStore]; each test uses its own group, so
+ * passes. A backend's test extends it and supplies the store from [createStore]; each test uses its own service, so
  * the tests may share one store.
  */
 @WowSpi
 abstract class CheckpointStoreSpec {
     protected abstract fun createStore(): CheckpointStore
 
-    private val group = "tck_" + UUID.randomUUID().toString().replace("-", "").take(GROUP_SUFFIX)
+    private val service = "tck_" + UUID.randomUUID().toString().replace("-", "").take(GROUP_SUFFIX)
+    private val base = LeaseGroup.of(service, "shop")
+    private val group = CheckpointGroup.of(base)
+
+    /** A group of the same service apart from [group]. */
+    private fun other(): CheckpointGroup = CheckpointGroup.of(LeaseGroup.of(service, "shop_other"))
 
     @Test
     fun `a subscription without a checkpoint loads null`(): Unit = runBlocking {
@@ -61,7 +69,7 @@ abstract class CheckpointStoreSpec {
             store.save(group, "saga", 0, 3)
             store.save(group, "saga", 1, 5)
             store.save(group, "reactor", 0, 7)
-            store.save(group + "_other", "saga", 0, 9)
+            store.save(other(), "saga", 0, 9)
             store.list(group).assert().containsExactlyInAnyOrder(
                 Checkpoint.of("saga", 0, 3),
                 Checkpoint.of("saga", 1, 5),
@@ -70,21 +78,78 @@ abstract class CheckpointStoreSpec {
         }
 
     @Test
-    fun `a group named for a topic's incarnation keeps its own checkpoints, apart from the topic's other incarnations`():
+    fun `an incarnation's checkpoints are kept apart from the base's and from the topic's other incarnations`():
         Unit = runBlocking {
-        // A topic subscription's group: the lease group's name, `#` and the topic's id (a UUID), and the incarnation
-        // markers of the lease group itself, whose subscription names hold the same id.
         val store = createStore()
-        val topic = "$group/topic:wow.sales.order.state"
-        val first = "$topic#${UUID.randomUUID()}"
-        val second = "$topic#${UUID.randomUUID()}"
+        val topic = LeaseGroup.of(service, "topic:wow.sales.order.state")
+        val first = CheckpointGroup.of(topic, UUID.randomUUID().toString())
+        val second = CheckpointGroup.of(topic, UUID.randomUUID().toString())
         store.save(first, "Board.onOrder", 0, 7)
         store.save(second, "Board.onOrder", 0, 2)
-        val marker = "wow.incarnation#${first.substringAfterLast('#')}"
-        store.save(topic, marker, 0, 0)
+        store.save(CheckpointGroup.of(topic), "Board.onOrder", 0, 1)
         store.load(first, "Board.onOrder", 0).assert().isEqualTo(7L)
         store.list(second).assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 2))
-        store.list(topic).assert().containsExactly(Checkpoint.of(marker, 0, 0))
+        store.list(CheckpointGroup.of(topic)).assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 1))
+        store.list(first, "Board.onOrder").assert().containsExactly(Checkpoint.of("Board.onOrder", 0, 7))
+    }
+
+    @Test
+    fun `the checkpoints of a group are checkpoints only, an incarnation recorded adding none`(): Unit = runBlocking {
+        val store = createStore()
+        store.recordIncarnation(base, "first", 1)
+        store.list(group).assert().isEmpty()
+        store.list(CheckpointGroup.of(base, "first")).assert().isEmpty()
+        store.load(group, "first", 0).assert().isNull()
+        store.save(group, "saga", 0, 3)
+        store.list(group).assert().containsExactly(Checkpoint.of("saga", 0, 3))
+        store.incarnations(base).assert().containsExactly(RecordedIncarnation.of("first", 1))
+    }
+
+    @Test
+    fun `groups that differ only in service, name or incarnation keep their checkpoints apart`(): Unit = runBlocking {
+        // Each pair would be one key if a store joined the parts into one string, with a '/' or a '#' between them.
+        val store = createStore()
+        val groups = listOf(
+            group,
+            CheckpointGroup.of(LeaseGroup.of(service + "_2", "shop")),
+            CheckpointGroup.of(LeaseGroup.of(service, "shop_2")),
+            CheckpointGroup.of(base, "i"),
+            CheckpointGroup.of(LeaseGroup.of(service, "shop#i")),
+            CheckpointGroup.of(LeaseGroup.of(service + "a", "b/c")),
+            CheckpointGroup.of(LeaseGroup.of(service + "a/b", "c")),
+            CheckpointGroup.of(LeaseGroup.of("", "$service/shop")),
+        )
+        groups.forEachIndexed { index, each -> store.save(each, "saga", 0, index + 1L) }
+        groups.forEachIndexed { index, each ->
+            store.load(each, "saga", 0).assert().isEqualTo(index + 1L)
+            store.list(each).assert().containsExactly(Checkpoint.of("saga", 0, index + 1L))
+            store.list(each, "saga").assert().containsExactly(Checkpoint.of("saga", 0, index + 1L))
+        }
+    }
+
+    @Test
+    fun `an incarnation is recorded once, the first time standing, and listed in recording order with its group's only`():
+        Unit = runBlocking {
+        val store = createStore()
+        store.incarnations(base).assert().isEmpty()
+        store.recordIncarnation(base, "z", 1)
+        store.recordIncarnation(base, "m", 3)
+        store.recordIncarnation(base, "a", 2)
+        store.recordIncarnation(base, "z", 9)
+        store.recordIncarnation(base, "y", 5)
+        store.recordIncarnation(base, "x", 5)
+        store.recordIncarnation(LeaseGroup.of(service, "shop_other"), "q", 1)
+        store.recordIncarnation(LeaseGroup.of(service + "_2", "shop"), "r", 1)
+        store.incarnations(base).assert().containsExactly(
+            RecordedIncarnation.of("z", 1),
+            RecordedIncarnation.of("a", 2),
+            RecordedIncarnation.of("m", 3),
+            RecordedIncarnation.of("x", 5),
+            RecordedIncarnation.of("y", 5),
+        )
+        store.incarnations(LeaseGroup.of(service, "shop_other")).assert()
+            .containsExactly(RecordedIncarnation.of("q", 1))
+        store.incarnations(LeaseGroup.of(service + "_3", "shop")).assert().isEmpty()
     }
 
     @Test
@@ -97,7 +162,7 @@ abstract class CheckpointStoreSpec {
         store.save(group, "saga", 1, 4)
         store.save(group, "saga_2", 0, 11)
         store.save(group, "reactor", 0, 7)
-        store.save(group + "_other", "saga", 0, 9)
+        store.save(other(), "saga", 0, 9)
         store.list(group, "saga").assert()
             .containsExactlyInAnyOrder(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5))
         store.list(group, "reactor").assert().containsExactly(Checkpoint.of("reactor", 0, 7))
@@ -120,7 +185,7 @@ abstract class CheckpointStoreSpec {
     @Test
     fun `checkpoints are kept per group, subscription and partition`(): Unit = runBlocking {
         val store = createStore()
-        val other = group + "_other"
+        val other = other()
         store.save(group, "projection", 0, 1)
         store.save(group, "projection", 1, 2)
         store.save(group, "saga", 0, 3)
@@ -147,7 +212,7 @@ abstract class CheckpointStoreSpec {
     @Test
     fun `saving several checkpoints at once saves each as a save would`(): Unit = runBlocking {
         val store = createStore()
-        val other = group + "_other"
+        val other = other()
         store.save(group, "projection", 0, 10)
         store.save(group, "saga", 1, 5)
         store.save(other, "projection", 0, 1)

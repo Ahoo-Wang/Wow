@@ -48,6 +48,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.runtime.timer.TimerRunner
@@ -87,10 +88,12 @@ class ParkedRoutesTest {
     private val failing = Subscription(NAME, SubscriptionFilter("shop")) { error("${it.ref.id} is broken") }
 
     /** The node that runs every partition. */
-    private val owner = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
+    private val owner =
+        SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
 
     /** A node that runs none: its actions are requests to the owner. */
-    private val other = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
+    private val other =
+        SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
     private val actions = CopyOnWriteArrayList<Pair<String, CommandAction>>()
     private val authorizer = CommandAuthorizer.operational { caller, action ->
         actions += caller.subject.orEmpty() to action
@@ -620,7 +623,8 @@ class ParkedRoutesTest {
                     "The Elasticsearch index [wow_orders_v1] has no active primary shard.",
                 )
         }
-        val broken = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), down, listOf(failing), options)
+        val broken =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), down, listOf(failing), options)
         val answer = WebTestClient
             .bindToRouterFunction(parkedRoutes(ParkedOps.of(listOf(broken)), cartManifest(), authorizer, headerCallers))
             .build()
@@ -637,7 +641,8 @@ class ParkedRoutesTest {
     @Test
     fun `malformed parked request bodies never echo raw tokens in problem detail (#8115)`() {
         val secret = "secret12a4"
-        val runtime = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
+        val runtime =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
         val routes = parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers)
         val client = WebTestClient.bindToRouterFunction(routes).build()
         val badJson = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")

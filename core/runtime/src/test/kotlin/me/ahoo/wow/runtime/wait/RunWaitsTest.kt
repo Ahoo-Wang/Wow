@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -101,7 +102,7 @@ class RunWaitsTest {
     private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
     private val signals = LocalSignalSender(origin.node, registry)
     private val runtime = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         watched,
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

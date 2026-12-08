@@ -38,6 +38,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
@@ -226,7 +228,7 @@ class SnapshotRemovedTableTest {
         // The store's subscription has caught up: the round after the next checks the backfill and marks it.
         val primary = SnapshotTargets.single(store).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
         (0 until log.partitions).forEach { partition ->
-            log.head(partition)?.let { checkpoints.save(GROUP, primary, partition, it) }
+            log.head(partition)?.let { checkpoints.save(CheckpointGroup.of(GROUP), primary, partition, it) }
         }
         // Round 1 rewrites two of the five; an operator drops the table after round 2's first rewrite.
         raised.maintain()
@@ -291,6 +293,6 @@ class SnapshotRemovedTableTest {
 
     private companion object {
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
     }
 }

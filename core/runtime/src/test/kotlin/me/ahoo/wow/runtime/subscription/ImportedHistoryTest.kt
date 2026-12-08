@@ -28,7 +28,6 @@ import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.binding.orderModel
 import me.ahoo.wow.runtime.binding.shopManifest
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -37,7 +36,9 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -149,7 +150,12 @@ class ImportedHistoryTest {
         val stores = backends.opened.getValue(SHOP)
         (0 until stores.log.partitions).forEach { partition ->
             stores.log.head(partition)?.let {
-                stores.checkpoints.save(ImportCutover.groupOf(SHOP), ImportCutover.SUBSCRIPTION, partition, it)
+                stores.checkpoints.save(
+                    CheckpointGroup.of(ImportCutover.groupOf(SHOP)),
+                    ImportCutover.SUBSCRIPTION,
+                    partition,
+                    it
+                )
             }
         }
     }
@@ -159,7 +165,11 @@ class ImportedHistoryTest {
         val stores = backends.opened.getValue(SHOP)
         return (0 until stores.log.partitions).all { partition ->
             val head = stores.log.head(partition) ?: return@all true
-            val read = stores.checkpoints.load(LeaseGroup(SHOP_SERVICE, SHOP).name, subscription, partition)
+            val read = stores.checkpoints.load(
+                CheckpointGroup.of(LeaseGroup(SHOP_SERVICE, SHOP)),
+                subscription,
+                partition
+            )
             read != null && read >= head
         }
     }

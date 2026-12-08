@@ -42,6 +42,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
@@ -95,7 +96,7 @@ class WaitAnswerTest {
         snapshotGate?.await()
     }
     private val runtime = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

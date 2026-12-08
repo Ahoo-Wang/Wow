@@ -46,7 +46,14 @@ class SubscriptionDecodingTest {
     private val checkpoints = RecordingCheckpoints()
 
     private fun runtime(subscription: Subscription) =
-        SubscriptionRuntime("group", log, checkpoints, InMemoryFailureLedger(), listOf(subscription), testOptions())
+        SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(subscription),
+            testOptions()
+        )
 
     @Test
     fun `a model decoder hands the handler typed events`(): Unit = runBlocking {
@@ -95,7 +102,7 @@ class SubscriptionDecodingTest {
         val byFormer = Handled()
         val withoutModels = Handled()
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             checkpoints,
             InMemoryFailureLedger(),
@@ -116,8 +123,10 @@ class SubscriptionDecodingTest {
         appender.append("a", events = listOf(EventRecord("shop.cart.Increased", 1, "{}"))) // under the former one
         appender.append("a", events = listOf(EventRecord("shop.cart.Removed", 1, "{}")))
         runtime.start(setOf(0))
-        eventually { checkpoints.load("group", "current", 0) == 3L && checkpoints.load("group", "former", 0) == 3L }
-        eventually { checkpoints.load("group", "plain", 0) == 3L }
+        eventually {
+            checkpoints.load(testGroup("group"), "current", 0) == 3L && checkpoints.load(testGroup("group"), "former", 0) == 3L
+        }
+        eventually { checkpoints.load(testGroup("group"), "plain", 0) == 3L }
         runtime.stop()
         byCurrent.versionsOf("a").assert().isEqualTo(listOf(1, 2))
         byFormer.versionsOf("a").assert().isEqualTo(listOf(1, 2))
@@ -150,7 +159,7 @@ class SubscriptionDecodingTest {
         appender.append("a", events = listOf(EventRecord("shop.cart.Removed", 1, "{}"))) // another event
         appender.append("a") // handled
         runtime.start(setOf(0))
-        eventually { checkpoints.load("group", "filtered", 0) == 5L }
+        eventually { checkpoints.load(testGroup("group"), "filtered", 0) == 5L }
         runtime.stop()
         handled.entries.map { it.first to it.second }.assert().isEqualTo(listOf("a" to 1, "a" to 3))
     }

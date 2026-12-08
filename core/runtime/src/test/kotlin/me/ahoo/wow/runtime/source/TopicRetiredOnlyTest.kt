@@ -15,8 +15,9 @@ package me.ahoo.wow.runtime.source
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.runtime.cluster.LeaseGroup
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import org.junit.jupiter.api.Test
 
 /**
@@ -33,7 +34,7 @@ class TopicRetiredOnlyTest : TopicSubscriptionsFixtures() {
             val retired = orderRecord("o-1", 2).copyWith(events = emptyList())
             topics.publish(orderRecord("o-1", 1), retired, orderRecord("o-1", 3))
             eventually { handled.versionsOf("o-1") == listOf(1, 3) }
-            eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partition) == 3L }
+            eventually { checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) == 3L }
             ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
             undecodable.assert().isEmpty()
         }

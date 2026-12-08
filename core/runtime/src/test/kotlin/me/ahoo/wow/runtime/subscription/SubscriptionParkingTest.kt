@@ -70,7 +70,7 @@ class SubscriptionParkingTest {
     }
 
     private fun runtime(ledger: FailureLedger = this.ledger, log: EventLog = this.log) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         checkpoints,
         ledger,
@@ -93,7 +93,7 @@ class SubscriptionParkingTest {
 
     private suspend fun checkpointsReachEnd(subscription: String = "parking"): Boolean = all.all { partition ->
         val end = appender.ends[partition] ?: 0L
-        end == 0L || checkpoints.load("group", subscription, partition) == end
+        end == 0L || checkpoints.load(testGroup("group"), subscription, partition) == end
     }
 
     @Test
@@ -105,7 +105,8 @@ class SubscriptionParkingTest {
                 throw HandlingRejectedException(ErrorInfo("cart.forbidden", "No."), "x is refused.")
             }
         }
-        val runtime = SubscriptionRuntime("group", log, checkpoints, ledger, listOf(rejecting), testOptions(), clock)
+        val runtime =
+            SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, listOf(rejecting), testOptions(), clock)
         appender.append("x")
         runtime.start(all)
         eventually { ledger.isParked(SubscriptionId("shop", "rejecting"), cart("x")) }
@@ -330,7 +331,7 @@ class SubscriptionParkingTest {
                 handled.record(entry)
             }
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 gated,
@@ -434,7 +435,7 @@ class SubscriptionParkingTest {
             handled.record(entry)
         }
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             checkpoints,
             ledger,
