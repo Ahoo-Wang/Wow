@@ -245,8 +245,7 @@ export interface FieldDescriptor {
    * Other paths a query may name this field by, sorted; empty when none.
    * The server replaces an alias with `path` before it checks and runs a
    * query, so results, projections and errors use `path`, and an alias is
-   * never listed as a field of its own. A variant's field lists them
-   * relative to the element, like its `path`.
+   * never listed as a field of its own.
    */
   aliases: string[];
 }

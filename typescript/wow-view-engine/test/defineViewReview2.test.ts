@@ -12,10 +12,7 @@
  */
 
 import {
-  QueryValueKind,
   SensitivityLevel,
-  type QueryModelDescriptor,
-  QueryValueTypes,
   ComparisonOperator,
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
@@ -36,7 +33,6 @@ import { removeFilter } from '../src/dashboard/filterEdit.js';
 import { replacePanelView } from '../src/dashboard/edit.js';
 import { stringFieldKind } from '../src/filter/kinds/string.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
-import { describedField as described } from '../src/capabilities/match.js';
 import {
   storedTimeWires,
   withTimeBindings,
@@ -116,30 +112,6 @@ describe('the second review', () => {
       builtinFieldKindRegistry,
     );
     expect(byHand.analysis?.fields.map(entry => entry.field)).toEqual(['id']);
-  });
-
-  it('1: a path masked in any variant is masked', () => {
-    const variants: QueryModelDescriptor = ordersDescriptor({
-      fields: [
-        describedField('lines', {
-          types: [QueryValueTypes.OBJECT],
-          kind: QueryValueKind.ARRAY,
-        }),
-      ],
-      elements: [{ path: 'lines', filter: true, aggregate: true }],
-      variants: {
-        element: 'lines',
-        discriminator: 'type',
-        values: [
-          { value: 'A', fields: [describedField('note')] },
-          {
-            value: 'B',
-            fields: [describedField('note', { sensitivity: masked })],
-          },
-        ],
-      },
-    });
-    expect(described(variants, 'lines.note', 'lines')?.sensitive).toBe(true);
   });
 
   it('2: a date filter auto-connect wired keeps its field once the board is down to it', () => {

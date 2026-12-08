@@ -11,7 +11,7 @@ Guides: [Writing a Definition](../../../typescript/view-engine/definitions.md) (
 
 ## defineView {#api-defineView}
 
-`descriptor` is the snapshot of the query descriptor committed beside the definition (what `GET /<aggregate>/snapshot/schema` answers): the definition is built when the module loads, and a test builds the same one. The descriptor the source answers at run time narrows it again, as it does any definition.
+`descriptor` is the snapshot of the query descriptor committed beside the definition (what `GET /{context}/{aggregate}/snapshot/query` answers): the definition is built when the module loads, and a test builds the same one. The descriptor the source answers at run time narrows it again, as it does any definition.
 
 - **Facts are the descriptor's**: paths, kinds, values, sensitivity, an array's entries. A field not listed does not appear. A path or a value the descriptor lacks is an error admission reports (`DataViewDefinition.described`), never a throw: a definition wrong in one place still loads, and says where.
 - **Capabilities are not baked in**: where the host narrows nothing, the definition takes whatever its source grants; where it narrows, its subset of that. A capability asked beyond the snapshot is a warning (`definition.field.sort-wider` and its kin) — what a path sorts and aggregates by is the store's, and another store may grant it.
