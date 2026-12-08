@@ -66,3 +66,14 @@ wow:
     tenant-level:
       roles: employee
 # endregion
+---
+# On this machine (`dev` profile): resolve wait origins back to upstream services' local internal ports (#7856).
+spring:
+  config:
+    activate:
+      on-profile: dev
+wow:
+  peer:
+    services:
+      eshop-basket-service: http://127.0.0.1:9092
+      eshop-ordering-service: http://127.0.0.1:9093

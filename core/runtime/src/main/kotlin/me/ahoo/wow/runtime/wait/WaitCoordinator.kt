@@ -134,13 +134,8 @@ class WaitCoordinator(
     /** Where the commands of [stream] execute, apart from their waits. */
     private val executions = CoroutineScope(SupervisorJob() + executionContext)
 
-    /**
-     * This node, as signals address it. A [me.ahoo.wow.runtime.node.ServiceNode] that learns its
-     * internal address only once its internal port is bound sets the origin's address then, before it starts.
-     */
-    @Volatile
-    var origin: Origin = origin
-        internal set
+    /** This node, as wait contexts name it: its service and node id, never its internal address (#7856). */
+    val origin: Origin = origin
 
     /** What this node answers for a command it runs itself. */
     private val local = LocalExecution(executor, directory, observer, clock) { origin }

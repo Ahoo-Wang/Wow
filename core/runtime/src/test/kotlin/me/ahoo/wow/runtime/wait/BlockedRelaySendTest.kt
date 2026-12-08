@@ -117,7 +117,7 @@ class BlockedRelaySendTest {
         waits,
         SubscriptionDirectory.NONE,
         { _, _, _ -> },
-        Origin("shop-service", "node-1", "127.0.0.1:9090"),
+        Origin("shop-service", "node-1"),
         options,
         topicRouter = TopicRouter(setOf(order.type), TOPIC, 1, blocked),
     )

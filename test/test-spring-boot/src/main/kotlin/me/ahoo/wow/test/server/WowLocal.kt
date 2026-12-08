@@ -14,10 +14,15 @@
 package me.ahoo.wow.test.server
 
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.json.WowJson
+import org.springframework.context.ApplicationContextInitializer
+import org.springframework.context.ConfigurableApplicationContext
 import java.io.InputStream
 import java.io.PrintStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
 
 /**
@@ -189,8 +194,16 @@ class WowLocal private constructor(
             }
             val topics = InMemoryTopics(partitions)
             val started = LinkedHashMap<LocalService, WowServer>()
+            val registry = ConcurrentHashMap<String, WowServer>()
+            val origins = OriginResolver { origin ->
+                registry[origin.service]?.bean<ServiceNode>()?.takeIf { it.node == origin.node && it.hasAddress }?.address
+            }
             try {
-                services.forEach { service -> started[service] = service.start(ports, partitions, topics, started) }
+                services.forEach { service ->
+                    val server = service.start(ports, partitions, topics, started, origins)
+                    started[service] = server
+                    registry[service.name] = server
+                }
             } catch (failed: RuntimeException) {
                 closeAll(started.values.toList())
                 throw failed
@@ -214,6 +227,7 @@ class WowLocal private constructor(
             partitions: Int,
             topics: InMemoryTopics,
             before: Map<LocalService, WowServer>,
+            origins: OriginResolver,
         ): WowServer {
             val fixed = ports == LocalPorts.FIXED
             val own = mapOf(
@@ -223,11 +237,18 @@ class WowLocal private constructor(
                 "server.port" to if (fixed) publicPort else 0,
                 "wow.internal.port" to if (fixed) internalPort else 0,
             )
-            return wowServer(
+            val originInitializer = ApplicationContextInitializer<ConfigurableApplicationContext> { context ->
+                context.beanFactory.registerSingleton(LOCAL_ORIGINS, origins)
+            }
+            return startWowServer(
                 application,
                 profiles = listOf(PROFILE),
                 properties = peersOf(before, contexts) + own + properties,
+                sources = emptyList(),
+                clock = null,
                 topics = topics,
+                peers = emptyList(),
+                initializers = listOf(originInitializer),
             )
         }
     }
@@ -258,5 +279,6 @@ class WowLocal private constructor(
         }
 
         private const val LOOPBACK = "127.0.0.1"
+        private const val LOCAL_ORIGINS = "wowLocalOriginResolver"
     }
 }

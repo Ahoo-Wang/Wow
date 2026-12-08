@@ -99,7 +99,7 @@ class RunWaitsTest {
         check(entry.version != failAt) { "o-1@$failAt fails alone" }
     }
     private val registry = WaitRegistry()
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
     private val signals = LocalSignalSender(origin.node, registry)
     private val runtime = SubscriptionRuntime(
         testGroup("shop"),

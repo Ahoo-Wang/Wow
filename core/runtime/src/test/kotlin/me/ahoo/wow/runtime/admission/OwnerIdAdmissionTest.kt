@@ -87,7 +87,7 @@ class OwnerIdAdmissionTest {
     }
 
     private val waits = WaitRegistry()
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
     private val coordinator = WaitCoordinator(
         Executor(Kernel(InMemoryEventLog(partitions = 2))),
         waits,

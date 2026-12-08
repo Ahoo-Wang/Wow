@@ -54,31 +54,31 @@ class ElasticsearchMappingShapeTest {
         val declared = mapping(
             """
             { "dynamic": false, "date_detection": false,
-              "properties": { "tenantId": { "type": "keyword" },
+              "properties": { "tenant_id": { "type": "keyword" },
                               "events": { "type": "nested", "properties": { "name": { "type": "keyword" } } } } }
             """.trimIndent(),
         )
         val answered = mapping(
             """
             { "dynamic": true, "date_detection": false,
-              "properties": { "tenantId": { "type": "text" }, "events": { "type": "nested", "properties": { } } } }
+              "properties": { "tenant_id": { "type": "text" }, "events": { "type": "nested", "properties": { } } } }
             """.trimIndent(),
         )
         ElasticsearchMappingShape.differences(declared, answered).assert().containsExactlyInAnyOrder(
             "dynamic is true, where this version maps false",
-            "properties.tenantId.type is \"text\", where this version maps \"keyword\"",
+            "properties.tenant_id.type is \"text\", where this version maps \"keyword\"",
             "properties.events.properties.name is not mapped, where this version maps {\"type\":\"keyword\"}",
         )
     }
 
     @Test
     fun `the refusal should name the index, each difference and the remedy`() {
-        val definition = """{ "mappings": { "properties": { "tenantId": { "type": "keyword" } } } }"""
-        val answered = mapping("""{ "properties": { "tenantId": { "type": "text" } } }""")
+        val definition = """{ "mappings": { "properties": { "tenant_id": { "type": "keyword" } } } }"""
+        val answered = mapping("""{ "properties": { "tenant_id": { "type": "text" } } }""")
         assertThrownBy<IllegalStateException> {
             ElasticsearchIndices.checkShape("wow.s", definition, answered)
         }.hasMessageContaining("[wow.s] maps otherwise")
-            .hasMessageContaining("properties.tenantId.type is \"text\"")
+            .hasMessageContaining("properties.tenant_id.type is \"text\"")
             .hasMessageContaining("delete [wow.s--1]")
         ElasticsearchIndices.checkShape("wow.s", """{ "settings": { } }""", answered)
     }

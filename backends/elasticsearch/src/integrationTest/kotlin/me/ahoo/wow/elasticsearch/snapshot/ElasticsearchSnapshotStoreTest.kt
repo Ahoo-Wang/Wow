@@ -133,10 +133,10 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         runBlocking {
             val context = ElasticsearchFixture.newContext()
             val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
-            val keyword = "\"tenantId\": { \"type\": \"keyword\" }"
+            val keyword = "\"tenant_id\": { \"type\": \"keyword\" }"
             ElasticsearchSnapshotIndex.DEFINITION.indexOf(keyword).assert().isNotNegative()
             val definition =
-                ElasticsearchSnapshotIndex.DEFINITION.replaceFirst(keyword, "\"tenantId\": { \"type\": \"text\" }")
+                ElasticsearchSnapshotIndex.DEFINITION.replaceFirst(keyword, "\"tenant_id\": { \"type\": \"text\" }")
             ElasticsearchFixture.client.indices().create {
                 it.index(ElasticsearchIndices.concreteOf(index)).withJson(definition.reader())
                     .aliases(index) { alias -> alias.isWriteIndex(true) }
@@ -145,7 +145,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
                 val store = ElasticsearchFixture.store(ddl).snapshots(context)
                 assertThrownBy<IllegalStateException> {
                     runBlocking { store.load(AggregateType(context, "aggregate").ref("tenant", "a")) }
-                }.hasMessageContaining("properties.tenantId.type is \"text\", where this version maps \"keyword\"")
+                }.hasMessageContaining("properties.tenant_id.type is \"text\", where this version maps \"keyword\"")
                     .hasMessageContaining("delete [${ElasticsearchIndices.concreteOf(index)}]")
             }
         }

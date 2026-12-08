@@ -41,7 +41,7 @@ class WowRegistrationMetadataTest {
         every { address } returns "10.0.0.5:9090"
     }
 
-    private val expected = WowInstanceMetadata.of("bank-service", "10.0.0.5:9090")
+    private val expected = WowInstanceMetadata.of("bank-service", "10.0.0.5:9090", "bank-1")
 
     @Test
     fun `a registration should carry the node's service and internal address`() {

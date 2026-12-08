@@ -174,7 +174,7 @@ class CallWaitBoundTest {
     private companion object {
         const val CONTEXT = "shop"
         const val TENANT = "t1"
-        val ORIGIN = Origin("shop", "node-1", "127.0.0.1:9090")
+        val ORIGIN = Origin("shop", "node-1")
         val DEFAULT = 10.seconds
         val MAX = 30.seconds
     }

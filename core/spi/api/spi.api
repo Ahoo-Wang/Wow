@@ -1221,6 +1221,7 @@ public final class me/ahoo/wow/spi/peer/PeerDiscoveryConfig$Companion {
 
 public abstract interface class me/ahoo/wow/spi/peer/PeerTargets : java/lang/AutoCloseable {
 	public fun close ()V
+	public fun targetOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun targetsOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun unreachable (Ljava/lang/String;Ljava/lang/String;)V
 }
@@ -2316,16 +2317,15 @@ public final class me/ahoo/wow/spi/transport/TransportUnavailableException : jav
 public final class me/ahoo/wow/spi/wait/Origin {
 	public static final field Companion Lme/ahoo/wow/spi/wait/Origin$Companion;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAddress ()Ljava/lang/String;
 	public final fun getNode ()Ljava/lang/String;
 	public final fun getService ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/wait/Origin;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/wait/Origin;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/wait/Origin$Companion {
-	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/wait/Origin;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/wait/Origin;
 }
 
 public final class me/ahoo/wow/spi/wait/WaitContext {

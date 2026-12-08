@@ -377,6 +377,28 @@ object Refusal {
 }
 
 /**
+ * The live nodes of [service], as one of its nodes knows them (`GET /wow/internal/members`): each node's id and
+ * internal address (`host:port`), so a node of another service resolves a wait's [me.ahoo.wow.spi.wait.Origin] by
+ * node id without carrying internal addresses on stored rows or published records (#7856).
+ */
+@InternalWowApi
+data class ClusterMembers(
+    val format: Int = FORMAT,
+    val service: String,
+    val members: List<NodeEndpoint>,
+) {
+    /** One live node of [service]: its [node] id and internal [address] (`host:port`). */
+    @InternalWowApi
+    data class NodeEndpoint(val node: String, val address: String)
+
+    @InternalWowApi
+    companion object {
+        /** The format of this structure. */
+        const val FORMAT: Int = 1
+    }
+}
+
+/**
  * A message between the nodes of a service of a format this node does not read ([ClusterCodec]): its reader refuses it
  * rather than guess at it.
  */
@@ -424,6 +446,14 @@ object ClusterCodec {
         reply.result?.let { readable(it) }
         reply.reached.forEach { readable(it) }
     }
+
+    fun encode(members: ClusterMembers): ByteArray = mapper.writeValueAsBytes(members)
+
+    /** The cluster members [bytes] hold; an [UnknownFormatException] when it is of another format. */
+    fun decodeMembers(bytes: ByteArray): ClusterMembers =
+        mapper.readValue(bytes, ClusterMembers::class.java).also {
+            readable("A cluster member list", it.format, ClusterMembers.FORMAT)
+        }
 
     fun encode(signal: WaitSignal): ByteArray = mapper.writeValueAsBytes(signal)
 

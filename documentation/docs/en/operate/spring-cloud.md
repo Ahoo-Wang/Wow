@@ -72,6 +72,7 @@ The discovery has no `wow.peer.spring-cloud.*` setting. It needs Spring Cloud's 
 | Metadata key | Value |
 | --- | --- |
 | `wow-service` | The node's service: `wow.service`, else `spring.application.name` |
+| `wow-node` | The node's id (`wow.node.id`, or its generated id), used to resolve wait origins directly without querying `/wow/internal/members` |
 | `wow-internal-host` | The host of the node's internal address |
 | `wow-internal-port` | The port of the node's internal address |
 
@@ -98,7 +99,7 @@ The internal port takes no token: each caller names its service, and the port ta
 
    In a cloud, allow the port in the node's security group from the platform's own security group alone, and from no address range wider than it.
 2. **Bind it to the private interface** with `wow.internal.host`, never to every interface of a machine with a public address. Unset, the port binds the address the machine's name resolves to, and the node refuses to start when that is a public address.
-3. **Restrict who reads the registry**, with the registry's own authentication (CoSky's tokens, Consul's ACLs, Nacos's authentication), so its list of internal addresses stays inside the platform. A published stream's record that carries a wait names the node the wait started on, with its internal address, too ([Published topics](./security#published-topics) says which records carry one): a system outside the platform reads only topics whose records carry none, or the topics' ACLs keep the addresses from it.
+3. **Restrict who reads the registry**, with the registry's own authentication (CoSky's tokens, Consul's ACLs, Nacos's authentication), so its list of internal addresses stays inside the platform. Published stream records carry only a wait origin's service and node id — never an internal address ([Published topics](./security#published-topics)) — so restricting the registry keeps internal addresses inside the platform.
 4. **Keep the public port behind the gateway**, as on Kubernetes ([Put the gateway in front](./security#put-the-gateway-in-front)).
 
 ## Resolve `lb://` in an application that is no Wow service {#load-balancer}

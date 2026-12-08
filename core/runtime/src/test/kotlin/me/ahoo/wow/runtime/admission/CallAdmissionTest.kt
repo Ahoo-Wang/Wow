@@ -85,7 +85,7 @@ class CallAdmissionTest {
         }
         evolve<ItemAdded> { }
     }
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
     private val registry = WaitRegistry()
     private val log = InMemoryEventLog(partitions = 2)
 
@@ -427,7 +427,7 @@ class CallAdmissionTest {
     fun `a call should signal the hops of the wait it carries to the wait's origin`(): Unit = runBlocking {
         val wait = WaitContext(
             "wait-1",
-            Origin("basket", "basket-1", "127.0.0.1:9191"),
+            Origin("basket", "basket-1"),
             listOf(Hop.committed(CONTEXT)),
             System.currentTimeMillis() + 60_000,
         )

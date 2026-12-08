@@ -97,14 +97,14 @@ data class RequiredPinItems(
  */
 class NewerSenderTopicTest {
     private val log = InMemoryEventLog()
-    private val origin = Origin("sales-service", "sales-1", "sales-1:9090")
+    private val origin = Origin("sales-service", "sales-1")
     private val signalled = CopyOnWriteArrayList<WaitSignal>()
     private val coordinator = WaitCoordinator(
         Executor(Kernel(log)),
         WaitRegistry(),
         SubscriptionDirectory.NONE,
         SignalSender { _, signal, _ -> signalled += signal },
-        Origin(SHOP_SERVICE, "shop-1", "shop-1:9090"),
+        Origin(SHOP_SERVICE, "shop-1"),
         WaitOptions(),
     )
     private val topics = InMemoryTopics(1).also { it.create(COMMANDS, 1) }

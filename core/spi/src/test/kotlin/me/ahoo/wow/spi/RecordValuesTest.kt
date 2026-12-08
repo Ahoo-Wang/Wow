@@ -78,7 +78,7 @@ class RecordValuesTest {
     private val operator = Operator.of("alice", "tenant")
     private val causation = Causation("c-0", "c-0")
     private val json = JsonNodeFactory.instance
-    private val origin = Origin.of("sales-service", "node-1", "10.0.0.1:8081")
+    private val origin = Origin.of("sales-service", "node-1")
     private val wait = WaitContext.of("w-1", origin, listOf(Hop.handled("OrderSaga.onPlaced")), 9L)
     private val key = ReservationKey.of("email", "a@b.c")
 
@@ -223,8 +223,8 @@ class RecordValuesTest {
         snapshot().copyWith(state = card.toString(), access = mapOf("region" to "north-7")).toString().assert()
             .doesNotContain("4111", "north-7").contains("version=1", "stateRevision=1", "access=[region]")
         valueSemantics(
-            { Origin.of("sales-service", "node-1", "10.0.0.1:8081") },
-            Origin.of("sales-service", "node-2", "")
+            { Origin.of("sales-service", "node-1") },
+            Origin.of("sales-service", "node-2")
         )
         valueSemantics(
             { WaitContext.of("w-1", origin, emptyList(), 9L) },

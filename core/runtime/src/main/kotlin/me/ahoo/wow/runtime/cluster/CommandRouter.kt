@@ -24,7 +24,6 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -439,7 +438,7 @@ class ForwardEndpoint(
             WireCommand.UnknownType -> return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
             is WireCommand.Malformed -> return malformed(request.command, model, read.error)
         }
-        val wait = OriginAddresses.addressed(request.transport) { "the forward of ${command.id}" }?.wait
+        val wait = request.transport?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
         val ownership = groups[command.ref.type.context]
         val settlement = if (ownership == null) {

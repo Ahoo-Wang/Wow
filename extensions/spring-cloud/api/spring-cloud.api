@@ -26,9 +26,13 @@ public final class me/ahoo/wow/spring/cloud/WowInstanceMetadata {
 	public static final field INSTANCE Lme/ahoo/wow/spring/cloud/WowInstanceMetadata;
 	public static final field INTERNAL_HOST Ljava/lang/String;
 	public static final field INTERNAL_PORT Ljava/lang/String;
+	public static final field NODE Ljava/lang/String;
 	public static final field SERVICE Ljava/lang/String;
 	public static final fun internalUrlOf (Lorg/springframework/cloud/client/ServiceInstance;)Ljava/net/URI;
+	public static final fun nodeOf (Lorg/springframework/cloud/client/ServiceInstance;)Ljava/lang/String;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
+	public static synthetic fun of$default (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/Map;
 }
 
 public final class me/ahoo/wow/spring/cloud/WowRegistrationMetadata : org/springframework/context/ApplicationListener {

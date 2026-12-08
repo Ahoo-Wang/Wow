@@ -44,7 +44,7 @@ class TimerBodyAcrossContextsTest : CommandIntakeFixtures() {
         WaitRegistry(),
         SubscriptionDirectory.NONE,
         SignalSender.NONE,
-        Origin(SALES_SERVICE, "sales-1", "sales-1:9090"),
+        Origin(SALES_SERVICE, "sales-1"),
         WaitOptions(),
     )
     private val firer = ContextTimerFirer(listOf(orderModel()), sales, admissionOf(), sender)

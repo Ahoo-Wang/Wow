@@ -63,6 +63,13 @@ interface PeerTargets : AutoCloseable {
      */
     suspend fun targetsOf(service: String, context: String): List<URI>
 
+    /**
+     * The internal port of the node named [node] of [service], when this discovery tracks instances by node id (such
+     * as a service registry carrying node metadata); null otherwise, in which case the caller queries a seed's
+     * internal membership directory instead (#7856).
+     */
+    suspend fun targetOf(service: String, node: String): URI? = null
+
     /** Hears that every target of [service] failed to connect, so the discovery may look again before it would. */
     fun unreachable(service: String, context: String) = Unit
 

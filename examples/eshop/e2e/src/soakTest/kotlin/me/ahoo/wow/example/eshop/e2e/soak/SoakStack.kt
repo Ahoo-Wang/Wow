@@ -58,8 +58,9 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
     /** The internal ports of each context's killed nodes, which their replacements take. */
     private val freedInternalPorts = ConcurrentHashMap<String, ConcurrentLinkedQueue<Int>>()
 
-    /** The internal port the basket calls the ordering at: the first ordering node's, kept by its replacements. */
+    /** Reserved internal ports of the first ordering and basket nodes, kept across replacements (#7856). */
     private var orderingPort: Int = 0
+    private var basketPort: Int = 0
 
     fun start() {
         startBound(postgres, POSTGRES_PORT)
@@ -91,6 +92,12 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
                 ),
             ).all().get()
         }
+        // Reserve the first ordering and basket internal ports before starting services so every service knows
+        // their seed URLs for cross-service wait origin resolution (#7856); replacements reclaim them via freedInternalPorts.
+        orderingPort = freePort()
+        basketPort = freePort()
+        freedInternalPorts.computeIfAbsent("ordering") { ConcurrentLinkedQueue() }.add(orderingPort)
+        freedInternalPorts.computeIfAbsent("basket") { ConcurrentLinkedQueue() }.add(basketPort)
         // In the order EshopStack starts them: a saga's target context is up before the saga's.
         listOf("inventory", "ordering", "basket", "payment").forEach { context ->
             repeat(config.nodes.getValue(context)) { start(context) }
@@ -127,11 +134,19 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
         // A first node binds ports the system chooses; a replacement takes the ports of a killed node.
         val port = freedPorts[context]?.poll() ?: 0
         val internalPort = freedInternalPorts[context]?.poll() ?: 0
-        val calls = if (context == "basket") listOf(EshopStack.callOrdering(orderingPort)) else emptyList()
+        val peerArgs = when (context) {
+            "basket" -> listOf(EshopStack.callOrdering(orderingPort))
+            "ordering" -> listOf(EshopStack.signalBasket(basketPort))
+            "inventory", "payment" -> listOf(
+                EshopStack.signalBasket(basketPort),
+                EshopStack.signalOrdering(orderingPort),
+            )
+            else -> emptyList()
+        }
         // The replay check reads every stock's whole log through its trace, past Wow's default bound (maxReplay).
         val arguments = backendArguments(postgres, kafka, DATABASES.getValue(context), config.partitions) +
             "--wow.node.id=$id" + "--bench.signals.enabled=true" +
-            "--wow.query.state.max-replay=${config.maxReplay}" + calls
+            "--wow.query.state.max-replay=${config.maxReplay}" + peerArgs
         val service = EshopService.start(
             context,
             MAINS.getValue(context),
@@ -140,9 +155,6 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
             publicPort = port,
             internalPort = internalPort,
         )
-        if (context == "ordering" && orderingPort == 0) {
-            orderingPort = service.internalPort
-        }
         return SoakNode(context, id, service).also { node ->
             nodes.computeIfAbsent(context) { CopyOnWriteArrayList() }.add(node)
             log("node $id started on port ${service.publicPort}")

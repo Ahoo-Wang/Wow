@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.command.CommandIntake
@@ -53,7 +54,6 @@ import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
-import me.ahoo.wow.spi.wait.Origin
 import java.time.Clock
 
 /**
@@ -220,6 +220,21 @@ class ServiceNode @InternalWowApi constructor(
     val hasAddress: Boolean get() = assembly.hasAddress
 
     /**
+     * The live nodes of this service known to this node, as `node -> address`: this node itself (once bound) plus the
+     * live members read by every membership of this node (#7856).
+     */
+    @InternalWowApi
+    fun knownMembers(): Map<String, String> = assembly.knownMembers()
+
+    /**
+     * The internal address (`host:port`) of [nodeId] in this service, from the node's live memberships; refreshes from
+     * the lease stores (with a short cooldown) on miss or when [refresh] is true (#7856).
+     */
+    @InternalWowApi
+    suspend fun memberAddress(nodeId: String, refresh: Boolean = false): String? =
+        assembly.memberAddress(nodeId, refresh)
+
+    /**
      * The append latency of the store [store] (`wow.stores.<name>`), as this node's logs on it measure
      * it; null when none of them is on it.
      */
@@ -351,11 +366,11 @@ class ServiceNode @InternalWowApi constructor(
     /**
      * Gives the node built without an internal address the [address] its host's internal port was bound at, such as
      * one whose port the system chose: before [start], once. An address is a host and a port and nothing else
-     * ([Origin.isAddress]): the node's waits name it as their origin, and a peer refuses any other (#7788).
+     * ([NodeAddress.isAddress]): its members read it and its peers dial it (#7788).
      */
     @InternalWowApi
     fun bind(address: String) {
-        require(Origin.isAddress(address)) {
+        require(NodeAddress.isAddress(address)) {
             "A node's internal address is a host and a port, nothing else: [$address] is not."
         }
         check(state == State.NEW) { "Node $node is $state; its address is bound before it starts." }

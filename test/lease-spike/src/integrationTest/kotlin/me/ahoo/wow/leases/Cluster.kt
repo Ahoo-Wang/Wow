@@ -183,7 +183,7 @@ class SpikeNode(val name: String, private val cluster: SpikeCluster, private val
         registry,
         subscriptions,
         signals,
-        Origin(SERVICE, name, address),
+        Origin(SERVICE, name),
         WaitOptions(),
         router = router,
     )

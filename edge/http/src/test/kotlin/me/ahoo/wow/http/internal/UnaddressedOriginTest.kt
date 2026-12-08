@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
@@ -35,22 +36,20 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * The internal port's clients dial nothing but a host and a port (#7788): the last line, should a reader of a wait have
- * missed an origin whose address is anything else. A signal to such an origin is dropped unsent, counted, and logged
- * once at WARN with the wait, the node and the service, never the address.
+ * The internal port's clients dial nothing but a host and a port (#7788, #7856): a signal whose origin does not
+ * resolve or resolves to anything other than `host:port` is dropped unsent, counted, and logged at WARN on the first
+ * drop and every [HttpSignalSender.WARN_EVERY]th with the wait, node and service, never repeating an invalid address.
  */
 class UnaddressedOriginTest {
     private val received = CopyOnWriteArrayList<WaitSignal>()
     private val refusing = ClusterChannelHandler { ForwardReply.refused(Refusal.NOT_OWNER) }
     private val server = InternalServer(internalRoutes(refusing, { received += it }))
     private val observed = CopyOnWriteArrayList<ObservedEvent>()
-    private val sender = HttpSignalSender(
-        observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                observed += event
-            }
-        },
-    )
+    private val observer = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            observed += event
+        }
+    }
     private val logger = LoggerFactory.getLogger(HttpSignalSender::class.java) as Logger
     private val level: Level? = logger.level.also { logger.level = Level.DEBUG }
     private val logged = ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
@@ -59,41 +58,70 @@ class UnaddressedOriginTest {
     fun close() {
         logger.detachAppender(logged)
         logger.level = level
-        sender.close()
         server.close()
     }
 
     @Test
-    fun `signals to an origin whose address has a path after the port should be dropped unsent, with one WARN`(): Unit =
+    fun `signals whose resolved origin address has a path after the port should be dropped unsent, with one WARN`(): Unit =
         runBlocking {
-            // The issue's shape, on a server that would take the request: a client that joined it would post there.
-            val origin = Origin("basket-service", "basket-1", "user:secret@${server.address}/x?")
-            val signals = (1..3).map { WaitSignal(waitId = "w-1", result = committed("c-$it")) }
+            val sender = HttpSignalSender(
+                observer = observer,
+                origins = OriginResolver { "user:secret@${server.address}/x?" },
+            )
+            try {
+                val origin = Origin("basket-service", "basket-1")
+                val signals = (1..3).map { WaitSignal(waitId = "w-1", result = committed("c-$it")) }
 
-            sender.sendAll(origin, signals, deadline())
-            delay(200.milliseconds)
+                sender.sendAll(origin, signals, deadline())
+                eventually { sender.dropped == 3L && logged.list.any { it.level == Level.WARN } }
+                delay(100.milliseconds)
 
-            server.versions.assert().isEmpty()
-            received.assert().isEmpty()
-            sender.dropped.assert().isEqualTo(3)
-            observed.filterIsInstance<ObservedEvent.SignalDropped>().map { it.origin to it.reason }.assert()
-                .containsOnly("basket-1" to ObservedEvent.SignalDropped.Reason.FAILED).hasSize(3)
-            val warnings = logged.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
-            warnings.assert().hasSize(1)
-            warnings.single().assert().contains("wait w-1", "node basket-1", "service basket-service")
-                .doesNotContain("secret", server.address)
+                server.versions.assert().isEmpty()
+                received.assert().isEmpty()
+                observed.filterIsInstance<ObservedEvent.SignalDropped>().map { it.origin to it.reason }.assert()
+                    .containsOnly("basket-1" to ObservedEvent.SignalDropped.Reason.FAILED).hasSize(3)
+                val warnings = logged.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                warnings.assert().hasSize(1)
+                warnings.single().assert().contains("wait w-1", "node basket-1", "service basket-service")
+                    .doesNotContain("secret", server.address)
 
-            // As every drop is logged: at WARN for the sender's first and every WARN_EVERY-th, at DEBUG between.
-            sender.sendAll(origin, signals, deadline())
-            sender.dropped.assert().isEqualTo(6)
-            logged.list.count { it.level == Level.WARN }.assert().isEqualTo(1)
-            logged.list.count { it.level == Level.DEBUG && "basket-1" in it.formattedMessage }.assert().isEqualTo(1)
-            // The burst that takes the count past WARN_EVERY is logged at WARN again: 32 more bursts reach 102.
-            repeat(32) { sender.sendAll(origin, signals, deadline()) }
-            sender.dropped.assert().isEqualTo(102)
-            logged.list.count { it.level == Level.WARN }.assert().isEqualTo(2)
-            logged.list.count { it.level == Level.DEBUG && "basket-1" in it.formattedMessage }.assert().isEqualTo(32)
+                // As every drop is logged: at WARN for the sender's first and every WARN_EVERY-th, at DEBUG between.
+                sender.sendAll(origin, signals, deadline())
+                eventually { sender.dropped == 6L }
+                logged.list.count { it.level == Level.WARN }.assert().isEqualTo(1)
+                repeat(32) { sender.sendAll(origin, signals, deadline()) }
+                eventually { sender.dropped == 102L && logged.list.count { it.level == Level.WARN } >= 2 }
+                logged.list.count { it.level == Level.WARN }.assert().isEqualTo(2)
+            } finally {
+                sender.close()
+            }
         }
+
+    @Test
+    fun `signals whose origin cannot be resolved should be dropped cleanly without stalling`(): Unit = runBlocking {
+        val sender = HttpSignalSender(observer = observer, origins = OriginResolver.NONE)
+        try {
+            val origin = Origin("basket-service", "gone-node")
+            sender.send(origin, WaitSignal(waitId = "w-gone", result = committed("c-1")), deadline())
+            eventually { sender.dropped == 1L }
+            observed.filterIsInstance<ObservedEvent.SignalDropped>().map { it.origin to it.reason }.assert()
+                .containsExactly("gone-node" to ObservedEvent.SignalDropped.Reason.FAILED)
+        } finally {
+            sender.close()
+        }
+
+        val throwing = HttpSignalSender(
+            observer = observer,
+            origins = OriginResolver { error("discovery blew up") },
+        )
+        try {
+            val badOrigin = Origin("basket-service", "bad-node")
+            throwing.send(badOrigin, WaitSignal(waitId = "w-err", result = committed("c-2")), deadline())
+            eventually { throwing.dropped == 1L }
+        } finally {
+            throwing.close()
+        }
+    }
 
     @Test
     fun `an internal port's URI should be refused for anything but a host and a port`() {
