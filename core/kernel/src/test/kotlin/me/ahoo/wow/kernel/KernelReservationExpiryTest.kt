@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -347,7 +348,8 @@ class KernelReservationExpiryTest {
         crashing.crashing = false
         val go = CompletableDeferred<Unit>()
         val landed = CompletableDeferred<Unit>()
-        log.beforeAppend = { go.await() }
+        // Bounded in virtual time: a takeover that voids nothing never opens the gate, and the row then fails, not hangs.
+        log.beforeAppend = { withTimeoutOrNull(TTL) { go.await() } }
         log.afterAppend = { landed.complete(Unit) }
         val holder = async { register("u-1", "ahoo", request = "r-late") }
         runCurrent()
