@@ -25,6 +25,7 @@ import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
+import me.ahoo.wow.postgres.runCleanup
 import me.ahoo.wow.postgres.suppressCleanup
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
@@ -213,8 +214,10 @@ class PostgresLeaseStore(
      */
     private val expired = ExpiredMembers(clock)
 
+    private class Pinned(val connection: Connection, val restoreAutoCommit: Boolean)
+
     @Volatile
-    private var pinned: Connection? = null
+    private var pinned: Pinned? = null
     private val pinning = Mutex()
 
     /** Whether it was closed ([close]): written under [pinning], or by a [close] that stopped waiting for it. */
@@ -254,20 +257,20 @@ class PostgresLeaseStore(
                 "A lease operation was still running {} into the store's close: it is ended, and fails.",
                 closeTimeout,
             )
-            pinned?.let { connection ->
+            pinned?.let { held ->
                 pinned = null
-                runCatching { connection.abort(Runnable::run) }
+                runCatching { held.connection.abort(Runnable::run) }
                     .onFailure { log.warn("Aborting the lease store's connection failed; giving it back.", it) }
-                runCatching { connection.close() }
+                runCatching { held.connection.close() }
                     .onFailure { log.warn("Giving the lease store's aborted connection back failed.", it) }
             }
             return
         }
         try {
             closed = true
-            pinned?.let { connection ->
+            pinned?.let { held ->
                 pinned = null
-                connection.close()
+                release(held)
             }
         } finally {
             pinning.unlock()
@@ -282,13 +285,13 @@ class PostgresLeaseStore(
     ): T = dispatcher.jdbc {
         pinning.withLock {
             check(!closed) { CLOSED }
-            val connection = pinned ?: borrow()
+            val held = pinned ?: borrow()
             try {
-                bounded(connection, within) { connection.prepareStatement(sql).use { it.block() } }
+                bounded(held.connection, within) { held.connection.prepareStatement(sql).use { it.block() } }
             } catch (failure: SQLException) {
-                if (PostgresFailures.isTransient(failure) || connection.isClosed) {
+                if (PostgresFailures.isTransient(failure) || held.connection.isClosed) {
                     pinned = null
-                    runCatching { connection.close() }
+                    runCatching { release(held) }
                 }
                 throw failure
             }
@@ -320,23 +323,45 @@ class PostgresLeaseStore(
     /**
      * A connection of the pool, pinned. It is pinned before [closed] is read again, so a close that stopped waiting
      * while the pool lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to
-     * the pool unused, and the operation fails as closed, its statement never prepared.
+     * the pool unused, with its original autocommit flag restored, and the operation fails as closed, its statement
+     * never prepared.
      */
-    private fun borrow(): Connection {
+    private fun borrow(): Pinned {
         val connection = dataSource.connection
+        var restoreAutoCommit = false
         try {
             if (!connection.autoCommit) {
                 connection.autoCommit = true
+                restoreAutoCommit = true
             }
-            pinned = connection
+            val held = Pinned(connection, restoreAutoCommit)
+            pinned = held
             if (closed) {
                 pinned = null
                 throw IllegalStateException(CLOSED)
             }
-            return connection
+            return held
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            if (restoreAutoCommit && !connection.isClosed) {
+                suppressCleanup(failure) { connection.autoCommit = false }
+            }
             suppressCleanup(failure) { connection.close() }
             throw failure
+        }
+    }
+
+    /** Restores the borrowed connection's original autocommit flag (when still open) before returning it to the pool. */
+    private fun release(held: Pinned) {
+        var primary: Throwable? = null
+        try {
+            if (held.restoreAutoCommit && !held.connection.isClosed) {
+                held.connection.autoCommit = false
+            }
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            runCleanup(primary) { held.connection.close() }
         }
     }
 

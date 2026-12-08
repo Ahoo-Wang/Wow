@@ -195,14 +195,166 @@ class PostgresLeaseLifecycleTest {
         }
 
     @Test
-    fun `borrow enables autoCommit on a connection from an auto-commit-false pool`(): Unit = runBlocking {
-        val manual = connection().also { every { it.autoCommit } returns false }
+    fun `borrow enables autoCommit on a connection from an auto-commit-false pool and restores it on close`(): Unit =
+        runBlocking {
+            val manual = connection().also { every { it.autoCommit } returns false }
+            val source = mockk<DataSource> { every { connection } returns manual }
+            val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+
+            leases.owners("service").assert().isEmpty()
+            leases.close()
+            verifyOrder {
+                manual.autoCommit = true
+                manual.autoCommit = false
+                manual.close()
+            }
+        }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `borrow after close restores autoCommit before returning connection to an auto-commit-false pool`(): Unit =
+        runBlocking {
+            val borrowing = CountDownLatch(1)
+            val lent = CountDownLatch(1)
+            val late = connection().also { every { it.autoCommit } returns false }
+            val source = mockk<DataSource> {
+                every { connection } answers {
+                    borrowing.countDown()
+                    lent.await()
+                    late
+                }
+            }
+            val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO, closeTimeout = 50.milliseconds)
+            val claim = async(Dispatchers.Default) {
+                runCatching { leases.acquire("service", 0, "node-a", 30.seconds) }
+            }
+            borrowing.await()
+            leases.close()
+            lent.countDown()
+            claim.await().exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+            verifyOrder {
+                late.autoCommit = true
+                late.autoCommit = false
+                late.close()
+            }
+        }
+
+    @Test
+    fun `transient failure restores autoCommit before closing an open connection from an auto-commit-false pool`(): Unit =
+        runBlocking {
+            val failing = connection {
+                throw SQLException("Connection reset.", "08006")
+            }.also {
+                every { it.autoCommit } returns false
+                every { it.isClosed } returns false
+            }
+            val source = mockk<DataSource> { every { connection } returns failing }
+            val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+
+            assertThrows<StorageUnavailableException> { leases.owners("service") }
+            verifyOrder {
+                failing.autoCommit = true
+                failing.autoCommit = false
+                failing.close()
+            }
+            leases.close()
+        }
+
+    @Test
+    fun `close still closes connection when restoring autoCommit fails`(): Unit = runBlocking {
+        val restoreError = SQLException("cannot restore autoCommit", "08006")
+        val manual = connection().also {
+            every { it.autoCommit } returns false
+            every { it.isClosed } returns false
+            every { it.autoCommit = false } throws restoreError
+        }
         val source = mockk<DataSource> { every { connection } returns manual }
         val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
 
         leases.owners("service").assert().isEmpty()
-        verify(exactly = 1) { manual.autoCommit = true }
-        leases.close()
+        val thrown: Throwable = assertThrows<SQLException> { leases.close() }
+        thrown.assert().isSameAs(restoreError)
         verify(exactly = 1) { manual.close() }
+    }
+
+    @Test
+    fun `close skips restoring autoCommit when connection came from an auto-commit-true pool or is already closed`(): Unit =
+        runBlocking {
+            val autoTrue = connection()
+            val closedAlready = connection().also {
+                every { it.autoCommit } returns false
+                every { it.isClosed } returns true
+            }
+            val storeTrue = PostgresLeaseStore(
+                mockk { every { connection } returns autoTrue },
+                dispatcher = Dispatchers.IO,
+            )
+            storeTrue.owners("service").assert().isEmpty()
+            storeTrue.close()
+            verify(exactly = 0) { autoTrue.autoCommit = false }
+            verify(exactly = 1) { autoTrue.close() }
+
+            val storeClosed = PostgresLeaseStore(
+                mockk { every { connection } returns closedAlready },
+                dispatcher = Dispatchers.IO,
+            )
+            storeClosed.owners("service").assert().isEmpty()
+            storeClosed.close()
+            verify(exactly = 0) { closedAlready.autoCommit = false }
+            verify(exactly = 1) { closedAlready.close() }
+        }
+
+    @Test
+    fun `borrow skips restoring autoCommit when connection is already closed on failure`(): Unit = runBlocking {
+        val late = connection().also {
+            every { it.autoCommit } returns false
+            every { it.isClosed } returns true
+        }
+        lateinit var leases: PostgresLeaseStore
+        val source = mockk<DataSource> {
+            every { connection } answers {
+                runBlocking { leases.closeWithin() }
+                late
+            }
+        }
+        leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+
+        assertThrows<IllegalStateException> { leases.owners("service") }
+        verify(exactly = 1) { late.autoCommit = true }
+        verify(exactly = 0) { late.autoCommit = false }
+        verify(exactly = 1) { late.close() }
+    }
+
+    @Test
+    fun `non-transient failure keeps an open connection and drops a closed one`(): Unit = runBlocking {
+        val openFailing = connection { throw SQLException("syntax error", "42601") }.also {
+            every { it.autoCommit } returns false
+            every { it.isClosed } returns false
+        }
+        val openStore = PostgresLeaseStore(
+            mockk { every { connection } returns openFailing },
+            dispatcher = Dispatchers.IO,
+        )
+        assertThrows<SQLException> { openStore.owners("service") }
+        verify(exactly = 0) { openFailing.close() }
+        openStore.close()
+        verifyOrder {
+            openFailing.autoCommit = true
+            openFailing.autoCommit = false
+            openFailing.close()
+        }
+
+        val closedFailing = connection { throw SQLException("syntax error", "42601") }.also {
+            every { it.autoCommit } returns false
+            every { it.isClosed } returns true
+        }
+        val closedStore = PostgresLeaseStore(
+            mockk { every { connection } returns closedFailing },
+            dispatcher = Dispatchers.IO,
+        )
+        assertThrows<SQLException> { closedStore.owners("service") }
+        verify(exactly = 0) { closedFailing.autoCommit = false }
+        verify(exactly = 1) { closedFailing.close() }
+        closedStore.close()
     }
 }
