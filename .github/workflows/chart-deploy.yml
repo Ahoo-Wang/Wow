@@ -17,26 +17,27 @@
 # OCI chart to GHCR (oci://ghcr.io/ahoo-wang) and Docker Hub
 # (oci://registry-1.docker.io/ahoowang), with the images' credentials; Aliyun's
 # registry, which takes the images, refuses an OCI chart. package-deploy.yml
-# calls it beside image-deploy.yml once npm is published; it can also be
-# dispatched on a release tag to push the chart again. An OCI chart has no
+# calls it beside image-deploy.yml once npm is published, and only it: a
+# workflow_call is its one trigger, so the chart is admitted once, by
+# package-deploy.yml's admission (#8453). A failed push is finished with
+# "Re-run failed jobs" on the release run. An OCI chart has no
 # moving tags: pre-releases and stable releases alike are pushed under their
 # version alone. A version, once pushed, is never replaced: every run first
-# reads what the registries hold (registry-push.mjs), packages only when
-# neither holds the version, and otherwise pushes GHCR's very file to Docker
-# Hub, which gives the same manifest digest. Each push has a step timeout;
-# chart-check then reads the chart back from both registries
-# (release-published.mjs --only chart), one digest on both, dispatched runs
-# included.
+# reads what the registries hold (registry-push.mjs) and packages and pushes
+# to GHCR only when neither holds the version; Docker Hub always gets a carbon
+# copy of GHCR's manifest (docker buildx imagetools create --prefer-index=false),
+# the same digest. Each push has a step timeout; chart-check then reads the
+# chart back from both registries (release-published.mjs --only chart), one
+# digest on both.
 name: Helm Chart Deploy
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions: {}
 
-# One push of a tag's chart at a time, called or dispatched: the group is
-# named here, not after github.workflow, which a called workflow takes from
-# its caller.
+# One push of a tag's chart at a time: the group is named here, not after
+# github.workflow, which a called workflow takes from its caller (and would
+# share with image-deploy.yml's).
 concurrency:
   group: chart-deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -81,9 +82,9 @@ jobs:
 
       # A version, once pushed, is never replaced by other bytes (#8453). What
       # each registry holds at the version, read anonymously as `helm pull`
-      # reads it: absent on both, package; on GHCR, push GHCR's file where it
-      # is missing; on Docker Hub at another digest, or on Docker Hub but not
-      # on GHCR, refused.
+      # reads it: absent on both, package and push; on GHCR, copy GHCR's
+      # manifest where it is missing; on Docker Hub at another digest, or on
+      # Docker Hub but not on GHCR, refused.
       - name: Read what the registries hold
         id: registries
         env:
@@ -107,26 +108,6 @@ jobs:
           test -f "$chart"
           echo "chart=$chart" >> "$GITHUB_OUTPUT"
 
-      # The file GHCR holds, checked against the digest read above.
-      - name: Pull the chart from GHCR
-        id: pull
-        if: steps.registries.outputs.build == 'false'
-        timeout-minutes: 5
-        env:
-          TAG: ${{ github.ref_name }}
-          SOURCE: ${{ steps.registries.outputs.source }}
-        run: |
-          out=$(helm pull oci://ghcr.io/ahoo-wang/wow-service --version "${TAG#v}" --destination "$RUNNER_TEMP/chart" 2>&1) || { echo "$out"; exit 1; }
-          echo "$out"
-          digest=$(sed -n 's/^Digest: //p' <<<"$out")
-          if [ "$digest" != "$SOURCE" ]; then
-            echo "::error::GHCR served wow-service ${TAG#v} as ${digest:-no digest}, not $SOURCE"
-            exit 1
-          fi
-          chart="$RUNNER_TEMP/chart/wow-service-${TAG#v}.tgz"
-          test -f "$chart"
-          echo "chart=$chart" >> "$GITHUB_OUTPUT"
-
       - name: Push to GHCR
         id: ghcr
         if: steps.registries.outputs.ghcr == 'true'
@@ -143,24 +124,31 @@ jobs:
           test -n "$digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      # The same file, so the same manifest digest as GHCR's.
-      - name: Push to DockerHub
+      # A carbon copy of GHCR's manifest, its blobs read from GHCR: the same
+      # digest by construction. Pushing the chart file again with Helm would
+      # not do: helm push dates the manifest by the file's mtime
+      # (org.opencontainers.image.created), so a file pulled back from GHCR
+      # gives another digest. Each attempt is bounded, as the images' copies.
+      - name: Copy to DockerHub
         if: steps.registries.outputs.dockerhub == 'true'
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
-          CHART: ${{ steps.package.outputs.chart || steps.pull.outputs.chart }}
-          EXPECTED: ${{ steps.ghcr.outputs.digest || steps.registries.outputs.source }}
+          TAG: ${{ github.ref_name }}
+          SOURCE: ghcr.io/ahoo-wang/wow-service@${{ steps.ghcr.outputs.digest || steps.registries.outputs.source }}
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          helm registry login registry-1.docker.io --username "$USERNAME" --password-stdin <<<"$PASSWORD"
-          out=$(helm push "$CHART" oci://registry-1.docker.io/ahoowang 2>&1) || { echo "$out"; exit 1; }
-          echo "$out"
-          digest=$(sed -n 's/^Digest: //p' <<<"$out")
-          if [ "$digest" != "$EXPECTED" ]; then
-            echo "::error::Docker Hub took wow-service as ${digest:-no digest}, not GHCR's $EXPECTED"
-            exit 1
-          fi
+          docker login --username "$USERNAME" --password-stdin <<<"$PASSWORD"
+          target="docker.io/ahoowang/wow-service:${TAG#v}"
+          for attempt in 1 2 3; do
+            if timeout --kill-after=5s 3m docker buildx imagetools create --prefer-index=false --tag "$target" "$SOURCE"; then
+              exit 0
+            fi
+            echo "::warning::Copying $SOURCE to Docker Hub failed (attempt $attempt of 3)"
+            [ "$attempt" = 3 ] || sleep 10
+          done
+          echo "::error::Docker Hub did not take $SOURCE in 3 attempts"
+          exit 1
 
   # Reads back the chart chart-deploy pushed, anonymously, as `helm pull` gets
   # it (release-published.mjs --only chart): wow-service on GHCR and Docker

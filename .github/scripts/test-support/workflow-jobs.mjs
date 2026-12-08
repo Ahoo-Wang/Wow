@@ -79,18 +79,25 @@ export const writersOf = workflow =>
   Object.keys(workflow).filter(name => canWrite(workflow[name].body));
 
 /**
- * A workflow's triggers, the keys of its `on:` (`on: x`, `on: [a, b]`, or a
- * block whose keys sit two spaces in).
+ * A workflow's triggers, the keys of its `on:`: `on: x`, `on: [a, b]`, or a
+ * block whose keys sit two spaces in, comment lines at any indentation
+ * included. A form it does not read (`"on":`, a flow mapping) throws, so a
+ * row built on it fails rather than passes.
  */
 export function triggersOf(file) {
   const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
-  const on = /^on:[ \t]*(.*)\n((?:(?: {2}.*)?\n)*)/m.exec(text);
-  if (!on) return [];
-  if (on[1].trim())
-    return on[1]
-      .replace(/[[\]]/g, '')
-      .split(',')
-      .map(trigger => trigger.trim())
-      .filter(Boolean);
-  return [...on[2].matchAll(/^ {2}([\w-]+):/gm)].map(([, trigger]) => trigger);
+  if (/^["']on["']:/m.test(text))
+    throw new Error(`${file}: a quoted "on:" is not read`);
+  const on = /^on:[ \t]*(.*)\n((?:(?: {2}.*| *#.*)?\n)*)/m.exec(text);
+  if (!on) throw new Error(`${file}: no on:`);
+  const inline = on[1].replace(/\s+#.*$/, '').trim();
+  if (inline.startsWith('#') || inline === '')
+    return [...on[2].matchAll(/^ {2}([\w-]+):/gm)].map(([, key]) => key);
+  if (inline.startsWith('{'))
+    throw new Error(`${file}: a flow-mapping on: is not read`);
+  return inline
+    .replace(/[[\]]/g, '')
+    .split(',')
+    .map(trigger => trigger.trim())
+    .filter(Boolean);
 }

@@ -16,8 +16,10 @@
 # analytics catalog service with its data-owner console
 # (wow-analytics-catalog-server) and the data migration tool
 # (wow-migrate-data). package-deploy.yml calls it once its
-# gates passed; it can also be dispatched on a release tag to push the images
-# again. release-plan.mjs gives the tags: a pre-release gets exactly its
+# gates passed, and only it: a workflow_call is its one trigger, so the images
+# are admitted once, by package-deploy.yml's admission (#8453). A failed push
+# is finished with "Re-run failed jobs" on the release run. release-plan.mjs
+# gives the tags: a pre-release gets exactly its
 # version, never `latest` and no `X.Y`; a stable release gets its version,
 # `X.Y` when it is the highest stable version of that line, and `latest` when
 # it is the latest line, so a re-run of an older patch moves no floating tag.
@@ -28,18 +30,17 @@
 # (registry-push.mjs) and builds only when none holds the version; a later run
 # finishes the copies of GHCR's digest, and refuses a registry that holds the
 # version at another digest. image-check then reads all of them back
-# (release-published.mjs --only images), dispatched runs included.
+# (release-published.mjs --only images).
 name: Docker Images Deploy
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions: {}
 
-# One push of a tag's images at a time, called or dispatched: the group is
-# named here, not after github.workflow, which a called workflow takes from
-# its caller. A second run waits, then reads the first one's digests from the
-# registries and builds nothing.
+# One push of a tag's images at a time: the group is named here, not after
+# github.workflow, which a called workflow takes from its caller (and would
+# share with chart-deploy.yml's). A second run waits, then reads the first
+# one's digests from the registries and builds nothing.
 concurrency:
   group: image-deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -317,7 +318,15 @@ jobs:
         run: |
           args=()
           while read -r tag; do args+=(--tag "$tag"); done <<<"$TAGS"
-          timeout --kill-after=5s 3m docker buildx imagetools create "${args[@]}" "$SOURCE"
+          for attempt in 1 2 3; do
+            if timeout --kill-after=5s 3m docker buildx imagetools create "${args[@]}" "$SOURCE"; then
+              exit 0
+            fi
+            echo "::warning::Tagging $SOURCE on GHCR failed (attempt $attempt of 3)"
+            [ "$attempt" = 3 ] || sleep 10
+          done
+          echo "::error::GHCR did not take the tags of $SOURCE in 3 attempts"
+          exit 1
 
       # A copy of GHCR's index, its blobs read from GHCR. Each attempt is
       # bounded so that three fit in the step (10.0.0-beta.7's push to Aliyun

@@ -4,11 +4,11 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
-import { workflowJobs } from './test-support/workflow-jobs.mjs';
+import { triggersOf, workflowJobs } from './test-support/workflow-jobs.mjs';
 
 // package-deploy.yml's wiring (#8452): the signing job runs no npm tooling,
 // the tarballs keep the SHA-256 they were packed with, every artifact is
@@ -304,16 +304,23 @@ test('the image push reads the registries first, and builds only when none holds
   const tag = steps.find(([name]) => name === 'Tag on GHCR')?.[1] ?? '';
   assert.match(tag, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
   assert.match(tag, /@\$\{\{ steps\.registries\.outputs\.source \}\}$/m);
-  // The copies are of the digest built, or of the one GHCR already holds.
-  for (const name of ['Copy to Docker Hub', 'Copy to Aliyun'])
+  // The copies are of the digest built, or of the one GHCR already holds,
+  // and run on every run: they finish what a failed one left.
+  for (const name of ['Copy to Docker Hub', 'Copy to Aliyun']) {
+    assert.doesNotMatch(
+      steps.find(([step]) => step === name)?.[1] ?? '',
+      /^ {8}if:/m,
+      name,
+    );
     assert.match(
       steps.find(([step]) => step === name)?.[1] ?? '',
       /SOURCE: ghcr\.io\/ahoo-wang\/\$\{\{ matrix\.image \}\}@\$\{\{ steps\.build\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
       name,
     );
+  }
 });
 
-test("the chart push reads the registries first, and pushes GHCR's file where it is missing", () => {
+test("the chart push reads the registries first, and copies GHCR's manifest where it is missing", () => {
   const chart = workflowJobs('chart-deploy.yml')['chart-deploy'];
   const steps = namedSteps(chart.steps);
   const names = steps.map(([name]) => name);
@@ -329,31 +336,38 @@ test("the chart push reads the registries first, and pushes GHCR's file where it
     step('Package the chart'),
     /^ {8}if: steps\.registries\.outputs\.build == 'true'$/m,
   );
-  // A chart GHCR holds is pulled from there and checked against its digest.
-  const pull = step('Pull the chart from GHCR');
-  assert.match(pull, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
-  assert.match(pull, /if \[ "\$digest" != "\$SOURCE" \]/);
-  // Each registry is pushed only when it lacks the version.
+  // Each registry is written only when it lacks the version.
   assert.match(
     step('Push to GHCR'),
     /^ {8}if: steps\.registries\.outputs\.ghcr == 'true'$/m,
   );
-  const dockerHub = step('Push to DockerHub');
+  const dockerHub = step('Copy to DockerHub');
   assert.match(
     dockerHub,
     /^ {8}if: steps\.registries\.outputs\.dockerhub == 'true'$/m,
   );
-  // The same file on both registries: Docker Hub must take GHCR's digest.
+  // Docker Hub gets a carbon copy of GHCR's manifest, never a second helm
+  // push: helm dates a manifest by its file's mtime, so a file pulled back
+  // from GHCR would push another digest.
   assert.match(
     dockerHub,
-    /EXPECTED: \$\{\{ steps\.ghcr\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}/,
+    /SOURCE: ghcr\.io\/ahoo-wang\/wow-service@\$\{\{ steps\.ghcr\.outputs\.digest \|\| steps\.registries\.outputs\.source \}\}$/m,
   );
-  assert.match(dockerHub, /if \[ "\$digest" != "\$EXPECTED" \]/);
+  assert.match(
+    dockerHub,
+    /docker buildx imagetools create --prefer-index=false --tag "\$target" "\$SOURCE"/,
+  );
+  assert.equal(
+    (chart.body.match(/helm push /g) ?? []).length,
+    1,
+    'helm pushes to GHCR alone',
+  );
+  assert.doesNotMatch(chart.body, /helm pull /);
 });
 
-test('one push of a tag at a time, whether the workflow is called or dispatched', () => {
+test("one push of a tag's images, and of its chart, at a time, each in a group of its own", () => {
   // github.workflow is the caller's in a called workflow, so a group named
-  // after it would let a dispatched run and a called one overlap.
+  // after it would put the images and the chart in one group.
   for (const [file, group] of [
     ['image-deploy.yml', 'image-deploy'],
     ['chart-deploy.yml', 'chart-deploy'],
@@ -368,4 +382,58 @@ test('one push of a tag at a time, whether the workflow is called or dispatched'
       file,
     );
   }
+});
+
+/** Every workflow of the repository. */
+const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
+  .filter(file => /\.ya?ml$/.test(file))
+  .sort();
+
+/**
+ * What a release publishes with: the deploy secrets, a token that can write
+ * packages, the inherited secrets, and npm's environment.
+ */
+const PUBLISHING =
+  /secrets\.(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)|packages: write|secrets: inherit|environment: npm-publish/;
+
+test('what a release publishes is admitted once: only package-deploy.yml starts it, after admission', () => {
+  const publishing = WORKFLOWS.filter(file =>
+    Object.values(workflowJobs(file)).some(({ body }) => PUBLISHING.test(body)),
+  );
+  assert.deepEqual(publishing, [
+    'chart-deploy.yml',
+    'image-deploy.yml',
+    'package-deploy.yml',
+  ]);
+  const called = publishing.filter(file => file !== 'package-deploy.yml');
+  for (const file of called) {
+    // No trigger of its own: no dispatch, no tag, no schedule.
+    assert.deepEqual(triggersOf(file), ['workflow_call'], file);
+    // package-deploy.yml calls it, and no other workflow does.
+    for (const caller of WORKFLOWS) {
+      const text = readFileSync(
+        join(ROOT, '.github/workflows', caller),
+        'utf8',
+      );
+      assert.equal(
+        new RegExp(
+          `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
+          'm',
+        ).test(text),
+        caller === 'package-deploy.yml',
+        `${caller} calls ${file}`,
+      );
+    }
+  }
+  // In package-deploy.yml, every job that publishes, or calls a workflow
+  // that does, waits for admission.
+  for (const [name, { body }] of Object.entries(jobs))
+    if (
+      PUBLISHING.test(body) ||
+      /^ {4}uses: \.\/\.github\/workflows\//m.test(body)
+    )
+      assert.ok(
+        upstream(name).has('admission'),
+        `${name} does not wait for admission`,
+      );
 });

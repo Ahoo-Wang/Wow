@@ -37,6 +37,10 @@ import {
 // (GHCR's digest, empty when building) and, for each registry, `<key>` (true
 // when it still needs the version).
 
+/** Why a refused anonymous read may be a repository never pushed. */
+export const NEW_REPOSITORY =
+  'An anonymous read cannot tell a repository never pushed, or private, from one it may not read: a new image or chart is pushed once by hand and made public first (typescript/RELEASING.md)';
+
 /** The registries' output keys, by name. */
 export const KEYS = {
   GHCR: 'ghcr',
@@ -53,7 +57,7 @@ export function pushPlan(what, reads) {
   for (const { registry, status, digest } of reads)
     if (!(status === 404 || (status === 200 && digest)))
       throw new Error(
-        `${registry}: ${what} answered ${status}${status === 200 ? ' with no digest' : ''}; neither present with a digest nor absent, so nothing is pushed`,
+        `${registry}: ${what} answered ${status}${status === 200 ? ' with no digest' : ''}; neither present with a digest nor absent, so nothing is pushed${status === 401 || status === 403 ? `. ${NEW_REPOSITORY}` : ''}`,
       );
   const [source, ...copies] = reads;
   const present = copies.filter(({ status }) => status === 200);
@@ -86,12 +90,23 @@ export function pushPlan(what, reads) {
 export async function readTags(registries, name, version, reader) {
   const reads = [];
   for (const registry of registries) {
-    const { status, digest } = await reader.manifest(
-      registry.host,
-      `${registry.namespace}/${name}`,
-      version,
-      { head: true },
-    );
+    let read;
+    try {
+      read = await reader.manifest(
+        registry.host,
+        `${registry.namespace}/${name}`,
+        version,
+        { head: true },
+      );
+    } catch (error) {
+      // A refused token (GHCR answers 403 for a repository it does not
+      // know) or a read that failed after the reader's retries: no answer.
+      throw new Error(
+        `${registry.name}: ${name}:${version} could not be read (${error.message}), so nothing is pushed${/refused an anonymous token/.test(error.message) ? `. ${NEW_REPOSITORY}` : ''}`,
+        { cause: error },
+      );
+    }
+    const { status, digest } = read;
     reads.push({
       registry: registry.name,
       status,
@@ -143,7 +158,7 @@ if (
   const reads = await readTags(registries, name, version, registryReader());
   for (const { registry, status, digest } of reads)
     console.log(
-      `${registry}: ${name}:${version} ${status === 200 ? digest : 'absent (404)'}`,
+      `${registry}: ${name}:${version} ${status === 200 ? (digest ?? 'with no digest') : status === 404 ? 'absent (404)' : `answered ${status}`}`,
     );
   const plan = pushPlan(`${kind} ${name}:${version}`, reads);
   const lines = outputLines(plan, registries);

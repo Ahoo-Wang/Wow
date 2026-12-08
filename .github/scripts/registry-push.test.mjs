@@ -91,6 +91,48 @@ test('an answer that is neither a digest nor a clean 404 refuses the push', () =
     );
 });
 
+test('a refused anonymous read says how a new repository is first pushed', () => {
+  for (const status of [401, 403])
+    assert.throws(
+      () =>
+        pushPlan(WHAT, [{ registry: 'GHCR', status }, absent('Docker Hub')]),
+      /pushed once by hand and made public first/,
+    );
+  assert.throws(
+    () =>
+      pushPlan(WHAT, [{ registry: 'GHCR', status: 500 }, absent('Docker Hub')]),
+    error => !/made public/.test(error.message),
+  );
+});
+
+test('a read that throws refuses the push, a refused token with the same advice', async () => {
+  const reader = message => ({
+    async manifest() {
+      throw new Error(message);
+    },
+  });
+  await assert.rejects(
+    readTags(
+      IMAGE_REGISTRIES,
+      'wow-new',
+      '10.0.0',
+      reader(
+        'https://ghcr.io refused an anonymous token for repository:ahoo-wang/wow-new:pull: 403',
+      ),
+    ),
+    /^Error: GHCR: wow-new:10\.0\.0 could not be read \(.*403\), so nothing is pushed\. An anonymous read cannot tell/,
+  );
+  await assert.rejects(
+    readTags(
+      IMAGE_REGISTRIES,
+      'wow-ops-server',
+      '10.0.0',
+      reader('https://ghcr.io/v2/… answered 503 (3 attempts)'),
+    ),
+    error => /could not be read .*503.*nothing is pushed$/.test(error.message),
+  );
+});
+
 test('the chart takes the same plan over GHCR and Docker Hub', () => {
   const what = 'chart wow-service:10.0.0';
   assert.deepEqual(pushPlan(what, [at('GHCR', D), absent('Docker Hub')]), {
