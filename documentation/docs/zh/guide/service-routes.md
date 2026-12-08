@@ -233,7 +233,7 @@ await expect(refused).rejects.toMatchObject({
 
 ## 测试路由 {#test-a-route}
 
-测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, tenantId, scope, queries, commands, requestId)`。除非测试给出别处，它在调用方的租户与作用域中行事，并以调用方的身份发送命令；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询是尚未选定调用方的查询侧，这次调用像节点一样，以它的调用方身份、在它的租户与作用域中向其查询：可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
+测试处理函数，就用测试 DSL 构建的调用去调用它：`wow-test` 的 `routeCall(caller, target, queries, commands, requestId)`。除非 `target`（`TargetScope`）给出别处，它在调用方的租户与作用域中行事，并以调用方的身份发送命令；处理函数若读取或发送了测试未提供的东西，就会失败并说明要提供什么。查询是尚未选定调用方的查询侧，这次调用像节点一样，以它的调用方身份、在它的租户与作用域中向其查询：可以是一个真实的查询侧，背后是内存中的快照（`wow-test-query` 的 `memoryQueries`），命令可以是 `answeringCommandClient { call -> … }`，它应答每个请求并把请求记入 `calls`（[测试](./testing#service-routes)）：
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/test/kotlin/me/ahoo/wow/example/eshop/catalog/domain/product/StorefrontTest.kt#call -->
 

@@ -19,8 +19,8 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.schedule.ScheduleRule
-import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.test.DEFAULT_START
+import me.ahoo.wow.test.ScheduledTimer
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -75,12 +75,12 @@ class ScheduleSpecTest {
                 expectScheduled("pay-timeout", CancelOrder("unpaid"))
             }
             advanceTime(29.minutes)
-            timer("pay-timeout")?.status.assert().isEqualTo(TimerStatus.PENDING)
+            timer("pay-timeout")?.status.assert().isEqualTo(ScheduledTimer.Status.PENDING)
             advanceTime(1.minutes) {
                 expectEvents(OrderCancelled("unpaid"))
                 expectState { status.assert().isEqualTo("CANCELLED") }
             }
-            timer("pay-timeout")?.status.assert().isEqualTo(TimerStatus.FIRED)
+            timer("pay-timeout")?.status.assert().isEqualTo(ScheduledTimer.Status.FIRED)
             now.assert().isEqualTo(DEFAULT_START.plusSeconds(1800))
         }
     }
@@ -93,7 +93,7 @@ class ScheduleSpecTest {
                 expectScheduleCancelled("pay-timeout")
                 assertThrownBy<AssertionError> { expectScheduleCancelled("other") }
             }
-            timer("pay-timeout")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            timer("pay-timeout")?.status.assert().isEqualTo(ScheduledTimer.Status.CANCELLED)
             assertThrownBy<AssertionError> { advanceTime(1.minutes.times(60)) { expectEvents() } }
         }
     }
@@ -112,7 +112,7 @@ class ScheduleSpecTest {
         aggregateSpec(model) {
             whenCommand(PlaceOrder(10)) {}
             whenCommand(DeleteAggregate()) {}
-            timer("pay-timeout")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            timer("pay-timeout")?.status.assert().isEqualTo(ScheduledTimer.Status.CANCELLED)
             advanceTime(1.seconds)
         }
     }

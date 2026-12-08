@@ -32,12 +32,10 @@ public final class me/ahoo/wow/test/AggregateSpec {
 	public final fun getRef ()Lme/ahoo/wow/api/aggregate/AggregateRef;
 	public final fun given ([Ljava/lang/Object;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;)V
 	public static synthetic fun given$default (Lme/ahoo/wow/test/AggregateSpec;[Ljava/lang/Object;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;ILjava/lang/Object;)V
-	public final fun givenCommands ([Ljava/lang/Object;Lme/ahoo/wow/api/aggregate/Scope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;)V
 	public final fun givenCommands ([Ljava/lang/Object;Lme/ahoo/wow/api/caller/TargetScope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;)V
-	public static synthetic fun givenCommands$default (Lme/ahoo/wow/test/AggregateSpec;[Ljava/lang/Object;Lme/ahoo/wow/api/aggregate/Scope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;ILjava/lang/Object;)V
 	public static synthetic fun givenCommands$default (Lme/ahoo/wow/test/AggregateSpec;[Ljava/lang/Object;Lme/ahoo/wow/api/caller/TargetScope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;ILjava/lang/Object;)V
-	public final fun givenRecords ([Lme/ahoo/wow/spi/log/EventRecord;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;)V
-	public static synthetic fun givenRecords$default (Lme/ahoo/wow/test/AggregateSpec;[Lme/ahoo/wow/spi/log/EventRecord;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;ILjava/lang/Object;)V
+	public final fun givenRecords ([Lme/ahoo/wow/api/subscribe/PublishedEvent;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;)V
+	public static synthetic fun givenRecords$default (Lme/ahoo/wow/test/AggregateSpec;[Lme/ahoo/wow/api/subscribe/PublishedEvent;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/time/Instant;ILjava/lang/Object;)V
 	public final fun givenReservation (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/decide/ReservationTenancy;)V
 	public static synthetic fun givenReservation$default (Lme/ahoo/wow/test/AggregateSpec;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/decide/ReservationTenancy;ILjava/lang/Object;)V
 	public final fun givenState (ILme/ahoo/wow/api/aggregate/Scope;Lkotlin/jvm/functions/Function1;)V
@@ -48,10 +46,8 @@ public final class me/ahoo/wow/test/AggregateSpec {
 	public static synthetic fun holds$default (Lme/ahoo/wow/test/AggregateSpec;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/decide/ReservationTenancy;ILjava/lang/Object;)Z
 	public final fun ref (Ljava/lang/String;)V
 	public final fun reserve (Lme/ahoo/wow/api/caller/ReservedTargets;)V
-	public final fun timer (Ljava/lang/String;)Lme/ahoo/wow/spi/timer/Timer;
-	public final fun whenCommand (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Integer;Lme/ahoo/wow/api/aggregate/Scope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;Lkotlin/jvm/functions/Function1;)V
+	public final fun timer (Ljava/lang/String;)Lme/ahoo/wow/test/ScheduledTimer;
 	public final fun whenCommand (Ljava/lang/Object;Lme/ahoo/wow/api/caller/TargetScope;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;Lkotlin/jvm/functions/Function1;)V
-	public static synthetic fun whenCommand$default (Lme/ahoo/wow/test/AggregateSpec;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Integer;Lme/ahoo/wow/api/aggregate/Scope;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public static synthetic fun whenCommand$default (Lme/ahoo/wow/test/AggregateSpec;Ljava/lang/Object;Lme/ahoo/wow/api/caller/TargetScope;Ljava/lang/String;Ljava/lang/Integer;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Lme/ahoo/wow/api/caller/Caller;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 }
 
@@ -265,10 +261,10 @@ public final class me/ahoo/wow/test/ProcessorSpecsKt {
 
 public final class me/ahoo/wow/test/RouteCallsKt {
 	public static final fun answeringCommandClient (Lkotlin/jvm/functions/Function2;)Lme/ahoo/wow/test/AnsweringCommandClient;
-	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;)Lme/ahoo/wow/api/route/RouteCall;
 	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;)Lme/ahoo/wow/api/route/RouteCall;
-	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
+	public static final fun routeCall (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;)Lme/ahoo/wow/api/route/RouteCall;
 	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/caller/ReservedTargets;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
+	public static synthetic fun routeCall$default (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;Lme/ahoo/wow/api/read/QueryApi;Lme/ahoo/wow/api/client/CommandClient;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/route/RouteCall;
 }
 
 public final class me/ahoo/wow/test/ScheduleSpec {
@@ -296,6 +292,38 @@ public final class me/ahoo/wow/test/ScheduleSpecKt {
 	public static synthetic fun scheduleSpec$default (Ljava/util/List;Ljava/time/Instant;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public static final fun scheduleSpecTests (Ljava/util/List;Ljava/time/Instant;ILkotlin/jvm/functions/Function1;)Ljava/util/stream/Stream;
 	public static synthetic fun scheduleSpecTests$default (Ljava/util/List;Ljava/time/Instant;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/stream/Stream;
+}
+
+public final class me/ahoo/wow/test/ScheduledTimer {
+	public final fun getAttempts ()I
+	public final fun getCommandType ()Ljava/lang/String;
+	public final fun getDueAt ()J
+	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getKey ()Ljava/lang/String;
+	public final fun getOperator ()Lme/ahoo/wow/api/caller/Operator;
+	public final fun getOutcome ()Ljava/lang/String;
+	public final fun getRequestId ()Ljava/lang/String;
+	public final fun getRule ()Lme/ahoo/wow/api/schedule/ScheduleRule;
+	public final fun getScope ()Lme/ahoo/wow/api/aggregate/Scope;
+	public final fun getSkipped ()J
+	public final fun getSlot ()J
+	public final fun getSlotDueAt ()J
+	public final fun getStatus ()Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public final fun getTarget ()Lme/ahoo/wow/api/aggregate/AggregateRef;
+	public final fun getVersion ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/test/ScheduledTimer$Status : java/lang/Enum {
+	public static final field CANCELLED Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static final field FIRED Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static final field FIRING Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static final field PARKED Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static final field PENDING Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/test/ScheduledTimer$Status;
+	public static fun values ()[Lme/ahoo/wow/test/ScheduledTimer$Status;
 }
 
 public final class me/ahoo/wow/test/SequentialIds : me/ahoo/wow/api/id/Ids {

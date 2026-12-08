@@ -266,9 +266,9 @@ class ScenarioDslTest {
                     whenCommand(Reserve("cap", 1)) { expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND) }
                 }
             }
-            // A scope it names is one it crosses into, its operator acting elsewhere.
+            // A target it names is one it crosses into, its operator acting elsewhere.
             val admin = Caller.of(tenantId = "acme", subject = "admin", crossScope = true)
-            whenCommand(Reserve("hat", 1), scope = Scope("alice"), caller = admin) {
+            whenCommand(Reserve("hat", 1), target = TargetScope.of("acme", Scope("alice")), caller = admin) {
                 expectEventEnvelope<Reserved> { operator.assert().isEqualTo(Operator("admin", "acme", true)) }
             }
             whenCommand(Reserve("pen", 1), operator = Operator.system("importer")) {
@@ -295,16 +295,18 @@ class ScenarioDslTest {
         }.hasMessage(otherTenant)
         // Another scope, without crossScope.
         assertThrownBy<IllegalArgumentException> {
-            aggregateSpec(plenty, caller = alice) { whenCommand(Reserve("cap", 1), scope = Scope("bob")) { } }
+            aggregateSpec(plenty, caller = alice) {
+                whenCommand(Reserve("cap", 1), target = TargetScope.of("acme", Scope("bob"))) { }
+            }
         }.hasMessage(
             "The gateway refuses Reserve from this caller, ${FrameworkCodes.AUTH_FORBIDDEN}: The caller may not act " +
                 "in another scope." + advice,
         )
-        // A cross-scope caller of another tenant acts in the specification's, in the scope it names.
+        // A cross-scope caller of another tenant acts in the specification's, in the target it names.
         val admin = Caller.of(tenantId = "ops", subject = "admin", crossScope = true)
         aggregateSpec(plenty, caller = alice) {
             givenCommands(Open("alice"))
-            whenCommand(Reserve("hat", 1), scope = Scope("alice"), caller = admin) {
+            whenCommand(Reserve("hat", 1), target = TargetScope.of("acme", Scope("alice")), caller = admin) {
                 expectScope(Scope("alice"))
                 expectEventEnvelope<Reserved> { operator.assert().isEqualTo(Operator("admin", "ops", true)) }
             }
@@ -317,7 +319,9 @@ class ScenarioDslTest {
         aggregateSpec(plenty, caller = alice) {
             givenCommands(Open("alice"))
             reserve(ReservedTargets.of(TargetScope.of("acme", Scope("alice"))))
-            whenCommand(Reserve("hat", 1), scope = Scope("alice")) { expectScope(Scope("alice")) }
+            whenCommand(Reserve("hat", 1), target = TargetScope.of("acme", Scope("alice"))) {
+                expectScope(Scope("alice"))
+            }
         }
     }
 
@@ -350,7 +354,7 @@ class ScenarioDslTest {
         // scope it names, as it refuses any caller that does not act across scopes. Moved from review/r1-testkit
         // (DslReviewR1Test).
         assertThrownBy<IllegalArgumentException> {
-            aggregateSpec(plenty) { whenCommand(Reserve("cap", 1), scope = Scope("bob")) { } }
+            aggregateSpec(plenty) { whenCommand(Reserve("cap", 1), target = TargetScope.of(scope = Scope("bob"))) { } }
         }.hasMessage(
             "The gateway refuses Reserve from an anonymous caller, as a request without one is, " +
                 "${FrameworkCodes.AUTH_FORBIDDEN}: The caller may not act in another scope. A specification sends only " +
@@ -358,7 +362,7 @@ class ScenarioDslTest {
                 "(crossScope) for another tenant or scope.",
         )
         assertThrownBy<IllegalArgumentException> {
-            aggregateSpec(plenty) { givenCommands(Open("bob"), scope = Scope("bob")) }
+            aggregateSpec(plenty) { givenCommands(Open("bob"), target = TargetScope.of(scope = Scope("bob"))) }
         }.hasMessageContaining(FrameworkCodes.AUTH_FORBIDDEN)
     }
 
