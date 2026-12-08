@@ -23,37 +23,41 @@ data class Violation(val invariant: String, val message: String, val evidence: L
  * each is recorded at the step its entry became visible. What a node could know of the log is what its reads saw: a
  * read ([Read]) is recorded at the step the store served it, and the answer reaches the node later.
  *
- * - **I1** A request id is committed at most once.
+ * - **I1** The log's keys hold: a request id is committed at most once, and an aggregate's version at most once.
  * - **I2** A decide that does I/O does not begin for a request committed before what its execution last saw: the last
  *   read of the aggregate on its node's lane before the decide, or the execution's start when it read nothing since.
  *   Two decides of one request that both saw the log before its commit are allowed: two nodes may decide it at once,
  *   and its key lets one commit; so is one whose lookup was served before the commit and answered after it.
+ * - **I3** Every raw tail delivers every entry committed after its start once, in order, each aggregate's versions in
+ *   order, and never starts past a sequence that commits after it opened ([TailChecks]).
  * - **I4** A node's state cache never gives a state behind what that run of the node ([Writer]: the node and its
  *   incarnation) had been told before the take ([CacheChecks]).
  * - **I5** The answer a caller got matches the log:
  *   - a commit names the stream the log holds; a duplicate names the request's commit;
- *   - busy, a refusal, an unchanged or a contended answer means nothing of that command committed;
+ *   - busy, not due, a refusal, an unchanged or a contended answer means nothing of that command committed;
  *   - a refusal, an unchanged or a contended answer is not given for a request whose commit came before the caller
  *     sent it;
  *   - a refusal is not decided on a state the log had moved past by what its execution had seen when it decided (its
  *     last read of the aggregate, or its start): a refusal decided again after a check is judged by its last decision;
  *   - unknown, lost and injected failures say nothing, and are allowed.
  *
- * I0 (a failure nothing injected) is [SimRun]'s. I3 and I6 (tails and checkpoints) and I7 (reserved keys) come with the
- * simulation's tails, subscriptions and reservations.
+ * I0 (a failure nothing injected) is [SimRun]'s. I6 (checkpoints) and I7 (reserved keys) come with the simulation's
+ * subscriptions and reservations.
  */
 object Checker {
     fun check(history: History): List<Violation> {
         val events = history.all
         val commits = events.filterIsInstance<Commit>()
         val runs = Runs(events)
-        return onceEach(commits) + noIoDecideAfterCommit(events, commits, runs) + CacheChecks.check(events) +
-            answersMatchLog(events, commits, runs)
+        return onceEach(commits) + noIoDecideAfterCommit(events, commits, runs) + TailChecks.check(events) +
+            CacheChecks.check(events) + answersMatchLog(events, commits, runs)
     }
 
     private fun onceEach(commits: List<Commit>): List<Violation> =
         commits.groupBy { it.requestId }.filterValues { it.size > 1 }.map { (requestId, twice) ->
             Violation("I1", "request $requestId committed ${twice.size} times", twice)
+        } + commits.groupBy { it.aggregate to it.version }.filterValues { it.size > 1 }.map { (version, twice) ->
+            Violation("I1", "${version.first} at version ${version.second} committed ${twice.size} times", twice)
         }
 
     private fun noIoDecideAfterCommit(events: List<Event>, commits: List<Commit>, runs: Runs): List<Violation> {
@@ -96,7 +100,9 @@ object Checker {
                     "answered a duplicate at ${outcome.version}, the log holds ${request?.version ?: "nothing"} " +
                         "of the request",
                 )
-                Outcome.Busy -> (own != null).then("answered busy, and it committed at ${own?.version}")
+                Outcome.Busy, Outcome.NotDue -> (own != null).then(
+                    "answered ${outcome::class.simpleName}, and it committed at ${own?.version}",
+                )
                 Outcome.Rejected, Outcome.Unchanged, Outcome.Contended -> notCommitted(answer, outcome, own, request)
                 else -> null
             } ?: return null

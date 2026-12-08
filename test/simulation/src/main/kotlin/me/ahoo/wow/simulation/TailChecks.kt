@@ -1,0 +1,59 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.simulation
+
+/**
+ * I3: every raw tail ([TailOpen]), started from the beginning, the end or a checkpoint, delivers every entry committed
+ * after its start once, in sequence order, each aggregate's versions in order; and it never starts past a sequence that
+ * commits after it opened. The log's commits ([Commit], with their partition and sequence) are the truth, and a run
+ * ends quiesced, so every commit a tail should deliver had the time to reach it.
+ */
+internal object TailChecks {
+    fun check(events: List<Event>): List<Violation> {
+        // What commits after the run closed its tails, no tail reads.
+        val end = events.filterIsInstance<RunEnd>().firstOrNull()?.step ?: Long.MAX_VALUE
+        val commits = events.filterIsInstance<Commit>().filter { it.step < end }.groupBy { it.partition }
+        val deliveries = events.filterIsInstance<TailDelivered>().groupBy { it.tail }
+        return events.filterIsInstance<TailOpen>().flatMap { open ->
+            checked(open, commits[open.partition].orEmpty(), deliveries[open.tail].orEmpty())
+        }
+    }
+
+    private fun checked(open: TailOpen, commits: List<Commit>, delivered: List<TailDelivered>): List<Violation> {
+        fun violation(message: String, vararg evidence: Event) =
+            Violation("I3", "tail ${open.tail} (${open.start}, after ${open.after}) $message", listOf(open, *evidence))
+        val violations = ArrayList<Violation>()
+        commits.firstOrNull { it.sequence <= open.after && it.step > open.step }?.let {
+            violations += violation("started past ${it.sequence}, which committed after it opened", it)
+        }
+        delivered.zipWithNext().firstOrNull { (before, next) -> next.sequence <= before.sequence }?.let { (before, next) ->
+            violations += violation("delivered ${next.sequence} after ${before.sequence}", before, next)
+        }
+        delivered.groupBy { it.aggregate }.values.forEach { ofAggregate ->
+            ofAggregate.zipWithNext().firstOrNull { (before, next) -> next.version <= before.version }
+                ?.let { (before, next) ->
+                    violations += violation(
+                        "delivered ${next.aggregate} at version ${next.version} after version ${before.version}",
+                        before,
+                        next,
+                    )
+                }
+        }
+        val seen = delivered.mapTo(HashSet()) { it.sequence }
+        commits.firstOrNull { it.sequence > open.after && it.sequence !in seen }?.let {
+            violations += violation("never delivered ${it.sequence}, committed at step ${it.step}", it)
+        }
+        return violations
+    }
+}

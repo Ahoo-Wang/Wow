@@ -54,6 +54,9 @@ sealed interface Outcome {
     /** Not executed: a full lane, or a peer with too many forwards. */
     data object Busy : Outcome
 
+    /** Not executed: a scheduled command due later than the kernel waits for, which its firing sends again later. */
+    data object NotDue : Outcome
+
     /** Whether it committed is not known. */
     data class Unknown(val cause: String) : Outcome
 
@@ -174,4 +177,33 @@ data class Decided(
     val stateVersion: Int,
     /** Which run of [node] between restarts: 0 for the first. */
     val incarnation: Int,
+) : Event
+
+/** The run stopped its nodes and closed its raw tails: what commits after this, no tail is still reading. */
+data class RunEnd(override val step: Long, override val at: Long, override val node: Int) : Event
+
+/**
+ * Raw tail [tail] opened on [partition] after [after], as [start] says ([TailStart]): a reader of the log apart from the
+ * nodes (its [node] is -1), whose deliveries [Checker]'s I3 reads.
+ */
+data class TailOpen(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val tail: Int,
+    val partition: Int,
+    val start: TailStart,
+    val after: Long,
+) : Event
+
+/** Raw tail [tail] delivered the entry at [sequence] of [partition]: [aggregate] at [version]. */
+data class TailDelivered(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val tail: Int,
+    val partition: Int,
+    val sequence: Long,
+    val aggregate: String,
+    val version: Int,
 ) : Event

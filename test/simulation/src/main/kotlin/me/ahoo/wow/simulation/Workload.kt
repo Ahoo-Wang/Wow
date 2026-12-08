@@ -27,6 +27,8 @@ data class Topology(
     val maxBatch: Int,
     /** Whether each node's log reports a taken version before a committed request, as some stores do ([SimLog]). */
     val versionFirst: Boolean = false,
+    /** How the store gives its sequences out. */
+    val mode: LogMode = LogMode.COUNTER,
 )
 
 /** One thing a run does at virtual time [at]. */
@@ -48,7 +50,25 @@ data class Send(
     val body: Any,
     val giveUpAfter: Long?,
     val cancels: Boolean = false,
+    /** For a scheduled command, the run's time its slot is due at, and the slot it was sent for; null otherwise. */
+    val due: Long? = null,
+    val slot: Int? = null,
 ) : Action
+
+/** Where a raw tail starts: from the beginning, from the log's end ([SubscriptionStart.End]), or from a checkpoint. */
+enum class TailStart {
+    /** From the first entry. */
+    BEGINNING,
+
+    /** After the frontier, as a subscription that starts from the end does: `SubscriptionStart.End`. */
+    END,
+
+    /** After the last entry an earlier raw tail of the partition delivered, as a subscription resumes from its checkpoint. */
+    CHECKPOINT,
+}
+
+/** A raw tail of [partition] opens, starting as [start] says, and reads to the end of the run. */
+data class Watch(override val at: Long, val partition: Int, val start: TailStart) : Action
 
 /** [partition] moves to node [to]; the old holder lets it go [window] milliseconds later. */
 data class Move(override val at: Long, val partition: Int, val to: Int, val window: Long) : Action
@@ -68,11 +88,11 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
     val horizon: Long = actions.maxOf { it.at + duration(it) } + SETTLE
 
     private fun duration(action: Action): Long = when (action) {
-        is Send -> action.giveUpAfter ?: 0L
+        is Send -> maxOf(action.giveUpAfter ?: 0L, (action.due ?: action.at) - action.at)
         is Move -> action.window
         is Crash -> action.downFor
         is Freeze -> action.duration
-        is StepClock -> 0L
+        is StepClock, is Watch -> 0L
     }
 
     /** The workload as a scenario reads it: the topology, the first holders, then each action. */
@@ -93,6 +113,7 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
                 laneCapacity = if (tape.chance(SMALL_LANE_PERCENT)) SMALL_LANE else Executor.DEFAULT_LANE_CAPACITY,
                 maxBatch = if (tape.chance(SINGLE_BATCH_PERCENT)) 1 else Executor.DEFAULT_MAX_BATCH,
                 versionFirst = tape.chance(VERSION_FIRST_PERCENT),
+                mode = if (tape.chance(BLOCKS_PERCENT)) LogMode.BLOCKS else LogMode.COUNTER,
             )
             val owners = IntArray(topology.partitions) { tape.draw(topology.nodes) }
             return Workload(topology, owners, Actions(tape, topology).draw())
@@ -114,6 +135,7 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
         private const val NO_RECENT_PERCENT = 0
 
         private const val VERSION_FIRST_PERCENT = 30
+        private const val BLOCKS_PERCENT = 50
         private const val SMALL_LANE_PERCENT = 10
         private const val SMALL_LANE = 2
         private const val SINGLE_BATCH_PERCENT = 30
@@ -136,7 +158,7 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
             val kind = tape.draw(KINDS)
             val retried = if (kind >= RETRY && sends.isNotEmpty()) sends[tape.draw(sends.size)] else null
             if (retried != null) {
-                send(at, retried.aggregate, retried.body, retried.requestId)
+                send(at, retried.aggregate, retried.body, retried.requestId, retried)
             } else {
                 val tank = tape.draw(topology.aggregates)
                 val amount = tape.between(1..2)
@@ -149,11 +171,21 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
             }
         }
         repeat(tape.draw(MAX_FAULTS + 1)) { actions += fault(tape.between(0..at.toInt()).toLong()) }
+        repeat(tape.draw(MAX_WATCHES + 1)) {
+            actions += Watch(
+                tape.between(0..at.toInt()).toLong(),
+                tape.draw(topology.partitions),
+                // Half from the end: the start a block store makes hardest to get right.
+                if (tape.chance(END_PERCENT)) TailStart.END else TailStart.entries[tape.draw(TailStart.entries.size)],
+            )
+        }
         return actions.sortedBy { it.at }
     }
 
-    private fun send(at: Long, aggregate: Int, body: Any, requestId: String?) {
+    private fun send(at: Long, aggregate: Int, body: Any, requestId: String?, retried: Send? = null) {
         commands++
+        // A check may be a scheduled command, held for its slot; a retry is sent for the same slot.
+        val scheduled = retried == null && body is Check && tape.chance(SCHEDULED_PERCENT)
         val send = Send(
             at = at,
             arrival = tape.draw(topology.nodes),
@@ -162,6 +194,8 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
             aggregate = aggregate,
             body = body,
             giveUpAfter = if (tape.chance(GIVE_UP_PERCENT)) tape.between(1..MAX_GIVE_UP).toLong() else null,
+            due = retried?.due ?: if (scheduled) at + tape.between(0..MAX_DUE) else null,
+            slot = retried?.slot ?: if (scheduled) commands else null,
         ).let { if (it.giveUpAfter != null && tape.chance(CANCELS_PERCENT)) it.copy(cancels = true) else it }
         sends += send
         actions += send
@@ -199,6 +233,12 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
         const val GIVE_UP_PERCENT = 10
         const val MAX_GIVE_UP = 2_000
         const val CANCELS_PERCENT = 50
+        const val SCHEDULED_PERCENT = 20
+
+        /** The latest a scheduled command is due after it is sent: within the kernel's early wait (5 s). */
+        const val MAX_DUE = 3_000
+        const val MAX_WATCHES = 8
+        const val END_PERCENT = 50
         const val GAPS = 10
         const val SHORT_GAP = 6
         const val SHORT_GAP_MAX = 20

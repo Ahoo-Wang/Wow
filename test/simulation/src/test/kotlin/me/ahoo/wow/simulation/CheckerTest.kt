@@ -158,6 +158,7 @@ class CheckerTest {
             commit("c1", "r1", 3, node = 2)
             invoke("c2", "r1")
             exec("c2", "r1", node = 1)
+            take(2, node = 1)
             // Forwarded: the caller reached node 0, and node 1 ran it.
             answer = answer("c2", "r1", Outcome.Duplicate(3))
             take(2)
@@ -166,6 +167,18 @@ class CheckerTest {
         val violation = history.violations().single()
         violation.message.assert().isEqualTo("node 1 took tank-0 at version 2 after it was told of version 3")
         violation.evidence.assert().containsExactly(answer, take)
+    }
+
+    @Test
+    fun `a duplicate found before the state was taken tells the cache nothing`() {
+        built {
+            commit("c1", "r1", 3, node = 2)
+            invoke("c2", "r1")
+            // A scheduled command looks its request up before it loads: it takes nothing.
+            exec("c2", "r1", node = 1)
+            answer("c2", "r1", Outcome.Duplicate(3))
+            take(2, node = 1)
+        }.violations().assert().isEmpty()
     }
 
     @Test
@@ -227,7 +240,7 @@ class CheckerTest {
             "I5" to "c1 (r1) answered committed at 2, the log holds 1 of it",
             "I5" to "c2 (r2) answered committed at 1, the log holds nothing of it",
             "I5" to "c3 (r1) answered a duplicate at 3, the log holds 1 of the request",
-            "I5" to "c4 (r4) answered busy, and it committed at 2",
+            "I5" to "c4 (r4) answered Busy, and it committed at 2",
             "I5" to "c5 (r1) answered Rejected for a request committed at 1 before it was sent",
             "I5" to "c6 (r6) answered a duplicate at 1, the log holds nothing of the request",
             "I5" to "c7 (r1) answered Contended for a request committed at 1 before it was sent",

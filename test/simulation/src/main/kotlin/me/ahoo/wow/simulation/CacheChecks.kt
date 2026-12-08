@@ -18,7 +18,7 @@ package me.ahoo.wow.simulation
  * is a new process, with an empty cache) had been told before the take. It is told:
  * - by a commit its tail read ([Notice]);
  * - by a commit it made itself;
- * - by a duplicate a lookup found past the state it ran on (the [Answer] of a command it executed, [Exec]);
+ * - by a duplicate a lookup found past the state it took (the [Answer] of a command it executed, [Exec]);
  * - by its partition's invalidation, after which only a state taken since may be put back.
  *
  * A take before it was told is allowed: that is the window until the owner's tail reads the commit. A node runs an
@@ -34,7 +34,7 @@ internal object CacheChecks {
     /** What each run of each node knows of each aggregate, followed event by event, and the takes that went behind it. */
     private class Caches(private val partitionOf: Map<String, Int>) {
         private val known = HashMap<Pair<Writer, String>, Knowledge>()
-        private val ranOn = HashMap<String, Writer>()
+        private val ranOn = HashMap<String, Exec>()
         private val aggregateOf = HashMap<String, String>()
         val violations = ArrayList<Violation>()
 
@@ -43,7 +43,7 @@ internal object CacheChecks {
         fun see(event: Event) {
             when (event) {
                 is Invoke -> aggregateOf[event.commandId] = event.aggregate
-                is Exec -> ranOn[event.commandId] = Writer(event.node, event.incarnation)
+                is Exec -> ranOn[event.commandId] = event
                 is Notice -> of(Writer(event.node, event.incarnation), event.aggregate).told(event.version, event)
                 is Commit -> of(Writer(event.node, event.incarnation), event.aggregate).told(event.version, event)
                 is Answer -> answered(event)
@@ -56,11 +56,16 @@ internal object CacheChecks {
             }
         }
 
-        /** A duplicate found past the state taught the run of the node that executed it where the aggregate is. */
+        /**
+         * A duplicate found past the state it took taught the run of the node that executed it where the aggregate is.
+         * One found before anything was taken (a scheduled command's lookup comes first) leaves the cache as it was,
+         * neither taken nor put: what the cache holds then is behind, and its next command meets the log.
+         */
         private fun answered(answer: Answer) {
             val duplicate = answer.outcome as? Outcome.Duplicate ?: return
-            val run = ranOn[answer.commandId] ?: return
-            of(run, aggregateOf.getValue(answer.commandId)).told(duplicate.version, answer)
+            val exec = ranOn[answer.commandId] ?: return
+            val knowledge = of(Writer(exec.node, exec.incarnation), aggregateOf.getValue(answer.commandId))
+            if (knowledge.takenAfter(exec.step)) knowledge.told(duplicate.version, answer)
         }
     }
 
@@ -73,6 +78,12 @@ internal object CacheChecks {
         private var invalidation: Invalidate? = null
         private var takenSince = false
 
+        /** The step of the last take. */
+        private var lastTake = -1L
+
+        /** Whether the state was taken after [step]: on its lane, by the execution that began then. */
+        fun takenAfter(step: Long): Boolean = lastTake > step
+
         fun told(version: Int, by: Event) {
             if (version > (told?.first ?: 0)) told = version to by
         }
@@ -83,6 +94,7 @@ internal object CacheChecks {
         }
 
         fun take(take: Take): Violation? {
+            lastTake = take.step
             val stale = take.version?.let { version -> behind(take, version) }
             if (invalidation != null) takenSince = true
             return stale

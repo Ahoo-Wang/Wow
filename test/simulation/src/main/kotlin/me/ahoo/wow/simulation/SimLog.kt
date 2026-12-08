@@ -15,6 +15,7 @@ package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -27,27 +28,96 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.requireChains
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /** One run of a node between restarts: [node] and its [incarnation]. */
 data class Writer(val node: Int, val incarnation: Int)
 
+/** How a store gives its sequences out: as each of the two shapes of durable log the framework ships does. */
+enum class LogMode {
+    /**
+     * One counter held to the commit, as PostgreSQL's counter row is: an append takes its sequence under the lock that
+     * commits it ([InMemoryEventLog]), so no sequence is ever open below a commit, and the frontier is the head.
+     */
+    COUNTER,
+
+    /**
+     * Blocks given out ahead of the writes, as MongoDB's log does ([BlockStore]): each node numbers its streams from
+     * its own block before it writes them, so a sequence may stay open below other nodes' later commits, sequences go
+     * unused, and a sequence left open past its grace is sealed by another node's tail.
+     */
+    BLOCKS,
+}
+
 /**
- * The store every node's [SimLog] writes: one [InMemoryEventLog], whose appends take their sequence under the lock that
- * commits them, as PostgreSQL's counter row is held to the commit, so no sequence is ever open below a commit. It also
+ * The store every node's [SimLog] writes, in [mode]'s shape. [log] is its view for reads, which every node shares;
+ * each run of a node writes through its own log ([writerFor]), which in [LogMode.BLOCKS] holds that run's blocks. It also
  * keeps which run of a node appended each entry, which the owner's tail ([SimTail]) needs to tell its own commits from
- * others'. With a [context] it holds that context's streams alone, as a node's log does.
+ * others'. With a [context] a counter store holds that context's streams alone, as a node's log does; [now] is the time
+ * a block store reads its seals' grace against, and [rules] how it keeps the contract: only [BlockStore.Rules.CORRECT]
+ * does, and a wrong rule shows what the simulation catches of a store that breaks it.
  */
-class SimStore(val partitions: Int, context: String? = null) {
-    val log = InMemoryEventLog(partitions, context)
+class SimStore(
+    val partitions: Int,
+    val context: String? = null,
+    val mode: LogMode = LogMode.COUNTER,
+    now: () -> Long = { 0L },
+    rules: BlockStore.Rules = BlockStore.Rules.CORRECT,
+) {
+    init {
+        Partitioner.requirePartitions(partitions)
+    }
+
+    private val blocks: BlockStore? = if (mode == LogMode.BLOCKS) BlockStore(rules, now) else null
+
+    val log: EventLog =
+        blocks?.let { BlockLog(it, READER, partitions, poll = POLL) } ?: InMemoryEventLog(partitions, context)
     private val writers = ConcurrentHashMap<LogPosition, Writer>()
+
+    /**
+     * The log [writer] appends through: the shared one of a counter store; a block store's own for that run of a node,
+     * which takes its sequences from its own blocks, calls [hold] and then [between] while a taken sequence is open, and
+     * hands each commit to [committed] as it lands.
+     */
+    internal fun writerFor(
+        writer: Writer,
+        hold: (() -> Unit)?,
+        between: (suspend () -> Unit)?,
+        committed: (EventStreamRecord, LogPosition) -> Unit,
+    ): EventLog = blocks?.let {
+        BlockLog(it, writer.node * RUNS + writer.incarnation + 1, partitions, hold, between, committed, POLL)
+    } ?: log
+
+    /** The sequences of [partition] a tail seals, open since before [before]: none in a counter store. */
+    internal fun sealStalled(partition: Int, before: Long): List<Long> =
+        blocks?.sealStalled(partition, before).orEmpty()
+
+    /** The entries of [partition] after [cursor] a tail may deliver now, in sequence order, without waiting. */
+    internal suspend fun deliverableAfter(partition: Int, cursor: Long): List<LogEntry> {
+        blocks?.let { return it.deliverable(partition, cursor) }
+        val head = log.head(partition) ?: 0L
+        return if (head <= cursor) emptyList() else log.tail(partition, cursor).take((head - cursor).toInt()).toList()
+    }
 
     /** The run of a node that appended the entry at [position]; null for none. */
     fun writerOf(position: LogPosition): Writer? = writers[position]
 
     internal fun wrote(position: LogPosition, writer: Writer) {
         writers[position] = writer
+    }
+
+    private companion object {
+        /** The id of the view every node reads through, which never writes. */
+        const val READER = 0
+
+        /** Room for each node's runs in a block store's node ids. */
+        const val RUNS = 1_000
+
+        /** How often a block store's tail looks again, in milliseconds of the run's time. */
+        const val POLL = 50L
     }
 }
 
@@ -66,8 +136,11 @@ class SimStore(val partitions: Int, context: String? = null) {
  *   some stores report it; otherwise the request key comes first, as the in-memory log checks. Only a single append
  *   is checked so: a group goes to the store as it is.
  *
+ * - In [LogMode.BLOCKS], a seam lies between the sequence taken from the run's block and the write (`append.open`),
+ *   where the sequence is open below whatever the other nodes commit meanwhile.
+ *
  * Without a [sim] it is the store with no seam, as the event log's contract suite runs it; [hold], when given, is
- * called before each write, as the suite's writer held in flight is.
+ * called before each write, as the suite's writer held in flight is (after the sequence is taken, in a block store).
  */
 class SimLog(
     private val store: SimStore,
@@ -77,20 +150,39 @@ class SimLog(
     private val versionFirst: Boolean = false,
     private val hold: (() -> Unit)? = null,
 ) : EventLog by store.log {
+    /** Whether the store's own log hands each commit over as it lands ([LogMode.BLOCKS]); else it is recorded here. */
+    private val handsOver = store.mode == LogMode.BLOCKS
+
+    private val writer: EventLog = store.writerFor(
+        Writer(node, incarnation),
+        hold,
+        sim?.let { sim -> { sim.seam(node, "append.open") } },
+        ::committed,
+    )
+
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        // A block store refuses what the in-memory log refuses, before anything is written.
+        if (handsOver) store.context?.let { require(stream.ref.type.context == it) { "${stream.ref} is not in $it." } }
         failedBeforeWrite("append.before")?.let { return it }
-        hold?.invoke()
-        val outcome = conflictFirst(stream) ?: store.log.append(stream, transport)
-        if (outcome is AppendOutcome.Committed) committed(stream, outcome.position)
+        if (!handsOver) hold?.invoke()
+        val outcome = conflictFirst(stream) ?: writer.append(stream, transport)
+        if (!handsOver && outcome is AppendOutcome.Committed) committed(stream, outcome.position)
         return failedAt("append.after")?.let { AppendOutcome.Unknown.of(it) } ?: outcome
     }
 
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+        if (handsOver && streams.size > 1) {
+            val of = store.context ?: streams.first().stream.ref.type.context
+            require(streams.all { it.stream.ref.type.context == of }) { "A group commit appends streams of $of." }
+            requireChains(streams)
+        }
         failedBeforeWrite("appendAll.before")?.let { failed -> return streams.map { failed } }
-        hold?.invoke()
-        val outcomes = store.log.appendAll(streams)
-        streams.zip(outcomes).forEach { (append, outcome) ->
-            if (outcome is AppendOutcome.Committed) committed(append.stream, outcome.position)
+        if (!handsOver) hold?.invoke()
+        val outcomes = writer.appendAll(streams)
+        if (!handsOver) {
+            streams.zip(outcomes).forEach { (append, outcome) ->
+                if (outcome is AppendOutcome.Committed) committed(append.stream, outcome.position)
+            }
         }
         // A call of parts never throws once a part may be written: each part is told it is unknown.
         return failedAt("appendAll.after")?.let { failure -> streams.map { AppendOutcome.Unknown.of(failure) } }

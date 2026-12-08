@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LruStateCache
@@ -121,6 +122,8 @@ class SimNode(
             throw cancelled
         } catch (full: ExecutorBusyException) {
             Outcome.Busy
+        } catch (later: ScheduleNotDueException) {
+            Outcome.NotDue
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
             if (SimLog.injected(failure)) Outcome.Failed(failure.toString()) else Outcome.Unexpected(failure.toString())
         }
