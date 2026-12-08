@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch
 
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.tck.StoreTck
@@ -27,4 +28,7 @@ class ElasticsearchStoreTck : StoreTck() {
 
     /** It serves queries and says its pool. */
     override val facets: List<Class<*>> = listOf(StoreQueries::class.java, StorePool::class.java)
+
+    /** It holds no log, so no stream to refuse. */
+    override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 }

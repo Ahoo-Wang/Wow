@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -55,6 +56,21 @@ internal class BlockStore(private val rules: Rules) {
 
         /** As [CORRECT], but its frontier is the head, which a stream in flight below it later commits under. */
         PASSED_FRONTIER,
+
+        /** As [CORRECT], but its frontier lies one past its head. */
+        FRONTIER_PAST_HEAD,
+
+        /** As [CORRECT], but a commit's outcome names the sequence after the one it took. */
+        MISREPORTED_POSITION,
+
+        /**
+         * As [CORRECT], but a group takes its sequences in reverse: an aggregate's later version lies below its
+         * earlier one, and a tail gives them in that order.
+         */
+        REVERSED_GROUP,
+
+        /** As [CORRECT], but a tail from the start (no position) starts at the frontier, as one from the end would. */
+        START_AT_END,
 
         /**
          * As [CORRECT], but a stream's version and request are checked against the store and then written, two steps
@@ -100,6 +116,12 @@ internal class BlockStore(private val rules: Rules) {
     /** Whether the store's keys hold a write: else a node checks them apart from its write ([Rules.NODE_KEYS]). */
     val keyed: Boolean get() = rules != Rules.NODE_KEYS
 
+    /** Whether a group takes its sequences in reverse ([Rules.REVERSED_GROUP]). */
+    val reversesGroups: Boolean get() = rules == Rules.REVERSED_GROUP
+
+    /** Whether a tail from the start starts at the frontier ([Rules.START_AT_END]). */
+    val startsAtEnd: Boolean get() = rules == Rules.START_AT_END
+
     /**
      * Settles [sequence]: commits [stream] at it, or leaves it unused when the store's keys refuse the stream, or when
      * [refusal], a node's own check, did.
@@ -118,7 +140,8 @@ internal class BlockStore(private val rules: Rules) {
         if (outcome != null) return outcome
         val position = LogPosition(index, sequence)
         partition.committed[sequence] = LogEntry.of(position, stream, transport)
-        return AppendOutcome.Committed.of(position)
+        val reported = if (rules == Rules.MISREPORTED_POSITION) LogPosition(index, sequence + 1) else position
+        return AppendOutcome.Committed.of(reported)
     }
 
     /** What the store's keys answer [stream]: a duplicate of its request, a conflict of its version, or null. */
@@ -150,8 +173,9 @@ internal class BlockStore(private val rules: Rules) {
         val head = partition.committed.lastEntry()?.key ?: 0L
         return when (rules) {
             Rules.PASSED_FRONTIER -> head
-            Rules.CORRECT, Rules.NODE_KEYS -> minOf(head, lowestOpen(partition, blocks = false) - 1)
+            Rules.FRONTIER_PAST_HEAD -> head + 1
             Rules.SKIPPING_TAIL -> minOf(head, lowestOpen(partition, blocks = true) - 1)
+            else -> minOf(head, lowestOpen(partition, blocks = false) - 1)
         }
     }
 
@@ -193,6 +217,15 @@ internal class BlockLog(
         }
     }
 
+    override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+        if (!store.reversesGroups) return super.appendAll(streams)
+        val partition = Partitioner.partitionOf(streams.first().stream.ref, partitions)
+        val taken = streams.map { store.take(node, partition) }.reversed()
+        return streams.zip(taken).map { (append, sequence) ->
+            store.commit(partition, sequence, append.stream, append.transport)
+        }
+    }
+
     /** What makes a node's check and write one where the store's keys do not ([BlockStore.Rules.NODE_KEYS]). */
     private val own = Mutex()
 
@@ -222,7 +255,7 @@ internal class BlockLog(
     ): CreationClaim = claim
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
-        var cursor = after ?: 0L
+        var cursor = after ?: if (store.startsAtEnd) store.frontier(partition) else 0L
         while (true) {
             val next = store.deliverable(partition, cursor)
             next.forEach {

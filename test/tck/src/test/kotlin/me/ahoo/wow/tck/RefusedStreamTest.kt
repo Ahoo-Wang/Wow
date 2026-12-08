@@ -51,6 +51,8 @@ class RefusedStreamTest {
     private val storeKit = object : StoreTck() {
         override fun config(): StoreConfig = StoreConfig.of("nothing", "nothing")
 
+        override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
         fun replaced(stream: EventStreamRecord) = stream.withEvents(refusedEvents)
     }
 

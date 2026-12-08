@@ -16,6 +16,7 @@ package me.ahoo.wow.tck
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Opened
@@ -65,6 +66,9 @@ class StoreTckSelfTest : StoreTck() {
     }
 
     override fun config(): StoreConfig = StoreConfig.of("nothing", TYPE)
+
+    /** It holds no log, so no stream to refuse. */
+    override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 
     override fun provider(type: String): StoreProvider = empty
 

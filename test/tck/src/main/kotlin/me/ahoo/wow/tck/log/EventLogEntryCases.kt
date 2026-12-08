@@ -12,22 +12,16 @@
  */
 
 package me.ahoo.wow.tck.log
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -36,9 +30,6 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.LogEntry
-import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
@@ -50,10 +41,6 @@ import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The entry cases of the [EventLog] contract: where a stream lands as an entry of a partition, with its position and
@@ -289,99 +276,6 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
             entries.map { it.position.sequence }.assertIncreasingAfter(frontier)
             entries.map { it.position.sequence }.assert().containsExactlyInAnyOrderElementsOf(committed)
         }
-
-    /**
-     * #8430: across nodes a tail never skips a committed entry and never delivers one ahead of a lower sequence that may
-     * still commit; an aggregate's streams come in version order; a frontier is never passed by a later commit. Three
-     * nodes append to one partition at once while the first is held with a stream in flight ([holdingLog]): where a
-     * log gives its sequences out ahead of its writes, the held stream's sequence lies below the others' commits, and a
-     * tail that delivered what committed up to the highest sequence would have passed it for good.
-     */
-    @Test
-    fun `a tail across nodes delivers every commit once and in order, past a writer held in flight`(): Unit =
-        runBlocking {
-            Assumptions.assumeTrue(
-                opensOneStorePerContext,
-                "opensOneStorePerContext is false: this backend's logs are stores of their own."
-            )
-            val entered = CountDownLatch(1)
-            val release = CountDownLatch(1)
-            val armed = AtomicBoolean(true)
-            val probe = holdingLog(context, 1) {
-                if (armed.compareAndSet(true, false)) {
-                    entered.countDown()
-                    release.await(tailTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                }
-            }
-            Assumptions.assumeTrue(probe != null, "holdingLog is null: this backend cannot hold a write of its own.")
-            val held = checkNotNull(probe)
-            val (reader, third) = createLog(context, 1) to createLog(context, 1)
-            val delivered = ConcurrentLinkedQueue<LogEntry>()
-            val tailing = launch { reader.tail(0).collect { delivered += it } }
-            val tried = mutableListOf<EventStreamRecord>()
-            try {
-                val heldStream = stream("held", 1).also { tried += it }
-                val holding = async(Dispatchers.IO) { held.append(heldStream) }
-                withContext(Dispatchers.IO) { entered.await(tailTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
-                    .assert().describedAs("the held node's write reached its hold").isTrue()
-                // While it is held, the two other nodes commit, one of them a second aggregate type.
-                val writers = listOf(reader to stream("b", 1).ref, third to stream("c", 1, aggregate = other).ref)
-                val early =
-                    appendConcurrently(writers.map { (log, ref) -> log to (1..HELD_RUN).map { stream(ref, it) } })
-                tried += early.keys
-                val frontier = reader.frontier(0)
-                (frontier <= (reader.head(0) ?: 0L)).assert().describedAs("the frontier $frontier is at most the head")
-                    .isTrue()
-                release.countDown()
-                val late = appendConcurrently(
-                    listOf(held to (1..HELD_RUN).map { stream("a", it) }) +
-                        writers.map { (log, ref) -> log to (HELD_RUN + 1..2 * HELD_RUN).map { stream(ref, it) } },
-                ) + mapOf(heldStream to holding.await())
-                tried += late.keys - heldStream
-                (early + late).forEach { (stream, outcome) ->
-                    if (outcome is AppendOutcome.Committed) {
-                        reader.positionOf(stream.ref, stream.version).assert().isEqualTo(outcome.position)
-                    }
-                }
-                val committed = tried.mapNotNull { reader.positionOf(it.ref, it.version) }.sortedBy { it.sequence }
-                late.keys.mapNotNull { reader.positionOf(it.ref, it.version) }.forEach { position ->
-                    (position.sequence > frontier).assert()
-                        .describedAs(
-                            "${position.sequence}, committed after the frontier $frontier was read, lies past it"
-                        )
-                        .isTrue()
-                }
-                assertTailGave(delivered, committed, again = third)
-            } finally {
-                release.countDown()
-                tailing.cancel()
-            }
-        }
-
-    /**
-     * Asserts that a tail gave [delivered], once it had as many as [committed]: every commit once, in sequence order,
-     * each aggregate's in version order, and what a tail of [again] from the start gives.
-     */
-    private suspend fun assertTailGave(delivered: Collection<LogEntry>, committed: List<LogPosition>, again: EventLog) {
-        withTimeoutOrNull(tailTimeout) { while (delivered.size < committed.size) delay(TAIL_POLL) }
-        val entries = delivered.toList()
-        entries.map { it.position }.assert().describedAs("the tail gives every commit once, in sequence order")
-            .isEqualTo(committed)
-        entries.map { it.position.sequence }.assertIncreasingAfter(0L)
-        entries.groupBy { it.stream.ref }.values.forEach { ofOne ->
-            ofOne.map { it.stream.version }.assert().isEqualTo(ofOne.map { it.stream.version }.sorted())
-        }
-        withTimeout(tailTimeout) { again.tail(0).take(entries.size).toList() }.assert().isEqualTo(entries)
-    }
-
-    /** Appends each log's streams in order, the logs at once, and gives each stream's outcome. */
-    private suspend fun appendConcurrently(
-        streams: List<Pair<EventLog, List<EventStreamRecord>>>,
-    ): Map<EventStreamRecord, AppendOutcome> = coroutineScope {
-        streams.map { (log, ofLog) -> async { ofLog.map { it to log.append(it) } } }.awaitAll().flatten().toMap()
-    }
-
-    private fun stream(ref: AggregateRef, version: Int) = stream(ref.id, version, aggregate = ref.type)
 
     @Test
     fun `appendedElsewhere names a partition another node appended to past its cursor, and none at its heads`(): Unit =

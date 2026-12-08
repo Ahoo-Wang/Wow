@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot
 
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.runtime.store.StoreTypes
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spring.boot.store.MemoryStoreProvider
@@ -28,4 +29,7 @@ class MemoryStoreTck : StoreTck() {
     override fun provider(type: String): StoreProvider = MemoryStoreProvider(memoryQueries = true)
 
     override val facets: List<Class<*>> = listOf(StoreQueries::class.java)
+
+    /** Its logs keep the records as they are: every stream is stored. */
+    override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 }

@@ -47,8 +47,8 @@ import kotlin.time.Duration.Companion.seconds
  * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
- * [EventLogEntryCases], [EventLogReadCases] and [EventLogBatchCases], then [EventLogSpec] with the uniqueness and
- * concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
+ * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases] and [EventLogWriterCases], then [EventLogSpec] with
+ * the uniqueness and concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
  * superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
  * class's fixtures, hooks and constants, never a member of the family it extends, so any order would run the same
  * cases.
@@ -110,12 +110,21 @@ abstract class EventLogFixtures internal constructor() {
 
     /**
      * Another node's log of [context] with [partitions] partitions, over the store [createLog] opens, each of whose
-     * writes of a stream calls [hold] on the thread that writes, and waits until it returns: how a case holds one
-     * writer in flight while the others commit. Where the log takes a stream's sequence apart from its write (MongoDB
-     * gives a node its block, from which it numbers a stream before it inserts it), [hold] runs once the sequence is
-     * taken and before the write; where the write takes it (PostgreSQL's one statement bumps the counter and
-     * inserts), just before that write. Null where [opensOneStorePerContext] is false, or for a backend that cannot
-     * reach its writes, which skips the case of a held writer.
+     * writes of a stream calls [hold] on the thread that writes and waits until it returns: how the case of a writer
+     * held in flight ([EventLogWriterCases]) keeps one stream uncommitted while other nodes commit theirs.
+     *
+     * [hold] is called after the log has taken the sequence the write will use, and before a tail can see the write.
+     * A log takes it in one of two places:
+     * - in the write itself, as PostgreSQL's one statement bumps the partition's counter and inserts: [hold] runs just
+     *   before that write. Holding then only slows the writer and leaves no sequence open, and the case proves that
+     *   the tail gives every commit once and in order;
+     * - ahead of the write, as MongoDB numbers a stream from the node's block before it inserts it: [hold] runs between
+     *   the two. Holding then leaves a sequence open below the other nodes' later commits, which is what the case is
+     *   for: a tail must not pass it, and a frontier read meanwhile must stay below it.
+     *
+     * A log that takes its sequence ahead but calls [hold] before it has taken it holds nothing open: the case then
+     * passes and proves nothing of that log. Null where [opensOneStorePerContext] is false (a store per log, or one
+     * per test), or for a backend that cannot reach its writes, which skips the case.
      */
     protected abstract fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog?
 

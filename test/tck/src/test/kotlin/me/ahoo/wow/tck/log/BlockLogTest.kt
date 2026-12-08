@@ -29,7 +29,7 @@ import kotlin.time.Duration.Companion.seconds
  * writer at the assertion that holds it (#8430). A contract spec that no wrong log fails would prove nothing.
  */
 class BlockLogTest {
-    private fun spec(rules: Rules): EventLogSpec = object : HooklessLogSpec() {
+    private fun spec(rules: Rules, holds: Boolean = true): EventLogSpec = object : HooklessLogSpec() {
         private val stores = ConcurrentHashMap<String, BlockStore>()
         private val nodes = AtomicInteger()
 
@@ -41,7 +41,7 @@ class BlockLogTest {
         override val opensOneStorePerContext: Boolean = true
 
         override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
-            BlockLog(store(context), nodes.incrementAndGet(), partitions, hold)
+            BlockLog(store(context), nodes.incrementAndGet(), partitions, if (holds) hold else ({}))
 
         /** A wrong log's tail never gives what it skipped: the case need not wait long to see it. */
         override val tailTimeout: Duration = 3.seconds
@@ -54,21 +54,40 @@ class BlockLogTest {
         ).`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
     }
 
-    @Test
-    fun `a tail that delivers up to the highest commit, with no rule for an open block, fails the case`() {
+    /** Each wrong log fails the case at the one assertion that holds the rule it breaks, and at no other first. */
+    private fun assertFailsAt(spec: EventLogSpec, assertion: String) {
         assertThrows<AssertionError> {
-            spec(Rules.SKIPPING_TAIL)
-                .`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
-        }.message.assert().contains("the tail gives every commit once, in sequence order")
+            spec.`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
+        }.message.assert().contains(assertion)
     }
 
     @Test
-    fun `a frontier at the head, passed by a write held below it, fails the case`() {
-        assertThrows<AssertionError> {
-            spec(Rules.PASSED_FRONTIER)
-                .`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
-        }.message.assert().contains("committed after the frontier")
-    }
+    fun `a holding log whose writes never reach the hold fails the case`() =
+        assertFailsAt(spec(Rules.CORRECT, holds = false), "the held node's write reached its hold")
+
+    @Test
+    fun `a frontier past the head fails the case`() =
+        assertFailsAt(spec(Rules.FRONTIER_PAST_HEAD), "is at most the head")
+
+    @Test
+    fun `an outcome that names another position than the commit's fails the case`() =
+        assertFailsAt(spec(Rules.MISREPORTED_POSITION), "the position the outcome of")
+
+    @Test
+    fun `a frontier at the head, passed by a write held below it, fails the case`() =
+        assertFailsAt(spec(Rules.PASSED_FRONTIER), "committed after the frontier")
+
+    @Test
+    fun `a tail that delivers up to the highest commit, with no rule for an open block, fails the case`() =
+        assertFailsAt(spec(Rules.SKIPPING_TAIL), "the tail gives every commit once, in sequence order")
+
+    @Test
+    fun `a group whose later versions lie below its earlier ones fails the case`() =
+        assertFailsAt(spec(Rules.REVERSED_GROUP), "'s versions come in version order")
+
+    @Test
+    fun `a tail from the start that starts at the end fails the case`() =
+        assertFailsAt(spec(Rules.START_AT_END), "a second tail from the start gives the same")
 
     @Test
     fun `a log whose keys are each node's own fails the concurrent appends of one version and of one request`() {

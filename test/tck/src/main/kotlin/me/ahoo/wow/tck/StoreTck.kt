@@ -89,8 +89,11 @@ abstract class StoreTck {
         ServiceLoader.load(StoreProvider::class.java, javaClass.classLoader).firstOrNull { it.type == type }
             ?: error("No StoreProvider of type $type is on the class path (META-INF/services).")
 
-    /** A stream [EventLogSpec.refused] changes so that the store refuses it, or null when it stores every stream. */
-    protected open fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+    /**
+     * A stream [EventLogSpec.refused] changes so that the store refuses it; null when it stores every stream, or holds
+     * no log, which skips the case of a refused stream.
+     */
+    protected abstract fun refused(stream: EventStreamRecord): EventStreamRecord?
 
     /**
      * This stream with [events] in place of its own, every other fact kept: what [refused] returns for a value the

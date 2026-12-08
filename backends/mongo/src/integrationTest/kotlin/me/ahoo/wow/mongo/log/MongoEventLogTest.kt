@@ -51,11 +51,11 @@ class MongoEventLogTest : EventLogSpec() {
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog {
         val client = faulty(
             insert = { document, write ->
-                if (document.containsKey(VERSION)) hold()
+                if (document.containsKey(MongoEventLog.VERSION)) hold()
                 write()
             },
             many = { documents, insert ->
-                if (documents.any { it.containsKey(VERSION) }) hold()
+                if (documents.any { it.containsKey(MongoEventLog.VERSION) }) hold()
                 insert(documents)
             },
         )
@@ -185,8 +185,5 @@ class MongoEventLogTest : EventLogSpec() {
         const val COMMITS = 5
         const val SETTLE_MS = 100L
         const val QUOTA_EXCEEDED = 12_501
-
-        /** The field of a stream's document that a placeholder has not. */
-        const val VERSION = "version"
     }
 }
