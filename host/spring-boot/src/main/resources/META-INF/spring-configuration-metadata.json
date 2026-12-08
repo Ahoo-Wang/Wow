@@ -1529,6 +1529,12 @@
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : "PT30S"
   }, {
+    "name" : "wow.subscription.systemic.max-inferred-pause",
+    "type" : "java.time.Duration",
+    "description" : "How long a pause `failing-aggregates` took lasts at most with no handling succeeding: past it, each failure is charged to its aggregate, which parks once its budget is spent, until a handling succeeds. A failure classified systemic pauses without a bound.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
+    "defaultValue" : "PT1M"
+  }, {
     "name" : "wow.subscription.systemic.window",
     "type" : "java.time.Duration",
     "description" : "The window in which `failing-aggregates` failures pause the partition.",

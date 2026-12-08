@@ -289,6 +289,7 @@ class WowPropertiesTest {
             "wow.subscription.systemic.window" to "30s",
             "wow.subscription.systemic.initial-backoff" to "2s",
             "wow.subscription.systemic.max-backoff" to "1m",
+            "wow.subscription.systemic.max-inferred-pause" to "5m",
             "wow.http.errors.[shop.cart.full].status" to "409",
             "wow.http.request-facts[0]" to "X-App",
             "wow.aggregates.[shop.cart].tenant" to "t0",
@@ -311,6 +312,7 @@ class WowPropertiesTest {
                 window = 30.seconds,
                 initialBackoff = 2.seconds,
                 maxBackoff = 60.seconds,
+                maxInferredPause = 300.seconds,
             ),
         )
         bind().subscription.options().systemic.assert().isEqualTo(SystemicFailureOptions())

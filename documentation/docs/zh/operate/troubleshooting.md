@@ -70,7 +70,7 @@ outline: deep
 
 ## 订阅对每个聚合都停下了 {#a-subscription-stops-for-every-aggregate}
 
-`wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。
+`wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。日志说明因 3 个聚合失败而暂停、且没有失败被分类为系统性时，暂停在没有处理成功的情况下 1 分钟后结束（`wow.subscription.systemic.max-inferred-pause`）：这些聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
 
 ## 订阅落后 {#a-subscription-falls-behind}
 

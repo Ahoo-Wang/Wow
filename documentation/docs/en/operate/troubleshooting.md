@@ -70,7 +70,7 @@ A saga or a reactor skips events, or a projection rebuilds from the beginning, r
 
 ## A subscription stops for every aggregate
 
-`wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself.
+`wow.subscription.paused.partitions` is above zero: the subscription took a failure for an outage of something every aggregate needs, a store or a downstream service, and pauses the partition until it is back. Nothing is parked meanwhile. Find what is down from the subscription's log; the partition resumes by itself. A pause the log says 3 aggregates failed for, with no failure classified systemic, ends after 1 minute with no handling succeeding (`wow.subscription.systemic.max-inferred-pause`): those aggregates are then charged and parked, so a handler bug shows up in the ledger.
 
 ## A subscription falls behind
 

@@ -171,7 +171,8 @@ class BackpressureProperties {
 /**
  * When a subscription pauses its partition on a systemic failure: at once on a failure classified systemic, or
  * when enough different aggregates failed within a window with no handling succeeding since. While paused, one
- * attempt at a time probes until a handling succeeds. A handler's failures are classified by its
+ * attempt at a time probes until a handling succeeds; a pause taken on the count alone lasts `max-inferred-pause` at
+ * most. A handler's failures are classified by its
  * `@Retry(recoverable, unrecoverable)`, then the `FailureClassifier` beans, then the modules' on the classpath,
  * then the runtime's own.
  */
@@ -189,11 +190,19 @@ class SystemicProperties {
     /** The longest wait between two probes of a paused partition. */
     var maxBackoff: Duration = DEFAULT_SYSTEMIC.maxBackoff.toJavaDuration()
 
+    /**
+     * How long a pause `failing-aggregates` took lasts at most with no handling succeeding: past it, each failure is
+     * charged to its aggregate, which parks once its budget is spent, until a handling succeeds. A failure classified
+     * systemic pauses without a bound.
+     */
+    var maxInferredPause: Duration = DEFAULT_SYSTEMIC.maxInferredPause.toJavaDuration()
+
     fun options(): SystemicFailureOptions = SystemicFailureOptions(
         failingAggregates = failingAggregates,
         window = window.toKotlinDuration(),
         initialBackoff = initialBackoff.toKotlinDuration(),
         maxBackoff = maxBackoff.toKotlinDuration(),
+        maxInferredPause = maxInferredPause.toKotlinDuration(),
     )
 }
 

@@ -20,12 +20,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -91,6 +94,74 @@ class PartitionPauseTest {
             pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
         }
         pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+    }
+
+    @Test
+    fun `a pause on failing aggregates alone runs out with no success, charging each failure until one succeeds`():
+        Unit = runBlocking {
+            val events = CopyOnWriteArrayList<ObservedEvent>()
+            val pause = PartitionPause(
+                "group",
+                "projection",
+                0,
+                SystemicFailureOptions(initialBackoff = 1.minutes, maxBackoff = 1.minutes),
+                clock,
+                object : Observer {
+                    override fun observed(event: ObservedEvent) {
+                        events += event
+                    }
+                },
+            )
+            listOf("x", "y").forEach {
+                pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
+            }
+            pause.failed(cart("z"), FailureClass.RECOVERABLE, failure, probing = false).assert().isTrue()
+            val writer = async { pause.awaitRunning() }
+            val waiting = async { pause.admit(never) }
+            clock.advance(SystemicFailureOptions().maxInferredPause.inWholeMilliseconds - 1)
+            pause.failed(cart("x"), FailureClass.RECOVERABLE, failure, probing = true).assert().isTrue()
+            repeat(WAITS) { yield() }
+            writer.isCompleted.assert().isFalse()
+            clock.advance(1)
+            // The bound passed: this failure is x's own, and the partition runs.
+            pause.failed(cart("x"), FailureClass.RECOVERABLE, failure, probing = true).assert().isFalse()
+            pause.isPaused.assert().isFalse()
+            withTimeout(10.seconds) { writer.await() }
+            withTimeout(10.seconds) { waiting.await() }.assert().isFalse()
+            events.map { it.javaClass.simpleName }.assert().containsExactly("PartitionPaused", "PartitionResumed")
+            // No count pauses it until a success: each failure is its aggregate's, an unrecoverable one parks.
+            listOf("x", "y", "z", "w").forEach {
+                pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
+            }
+            pause.failed(cart("u"), FailureClass.UNRECOVERABLE, failure, probing = false).assert().isFalse()
+            pause.isPaused.assert().isFalse()
+            // A success counts them again.
+            pause.succeeded(cart("v"))
+            listOf("x", "y").forEach {
+                pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
+            }
+            pause.failed(cart("z"), FailureClass.RECOVERABLE, failure, probing = false).assert().isTrue()
+        }
+
+    @Test
+    fun `a systemic failure pauses without a bound, met before the pause or during one on failing aggregates`() {
+        val bound = SystemicFailureOptions().maxInferredPause.inWholeMilliseconds
+        val outage = pause()
+        outage.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+        clock.advance(10 * bound)
+        outage.failed(cart("y"), FailureClass.RECOVERABLE, failure, probing = true).assert().isTrue()
+        outage.state!!.reason.assert().startsWith("a systemic failure")
+
+        val inferred = pause()
+        listOf("x", "y", "z").forEach { inferred.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false) }
+        inferred.isPaused.assert().isTrue()
+        // A probe that fails systemic makes it an outage's.
+        inferred.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = true).assert().isTrue()
+        clock.advance(10 * bound)
+        inferred.failed(cart("y"), FailureClass.RECOVERABLE, failure, probing = true).assert().isTrue()
+        inferred.isPaused.assert().isTrue()
+        inferred.succeeded(cart("y"))
+        inferred.isPaused.assert().isFalse()
     }
 
     @Test
@@ -181,11 +252,14 @@ class PartitionPauseTest {
         assertThrows<IllegalArgumentException> {
             SystemicFailureOptions(initialBackoff = 2.seconds, maxBackoff = 1.seconds)
         }
+        assertThrows<IllegalArgumentException> { SystemicFailureOptions(maxInferredPause = 0.seconds) }
         val options = SystemicFailureOptions()
         options.assert().isEqualTo(SystemicFailureOptions()).isNotEqualTo(SystemicFailureOptions(failingAggregates = 4))
+            .isNotEqualTo(SystemicFailureOptions(maxInferredPause = 2.minutes))
         options.hashCode().assert().isEqualTo(SystemicFailureOptions().hashCode())
         options.toString().assert().isEqualTo(
-            "SystemicFailureOptions(failingAggregates=3, window=10s, initialBackoff=1s, maxBackoff=30s)"
+            "SystemicFailureOptions(failingAggregates=3, window=10s, initialBackoff=1s, maxBackoff=30s, " +
+                "maxInferredPause=1m)"
         )
         options.backoff(1).assert().isEqualTo(1.seconds)
         options.backoff(10).assert().isEqualTo(30.seconds)
