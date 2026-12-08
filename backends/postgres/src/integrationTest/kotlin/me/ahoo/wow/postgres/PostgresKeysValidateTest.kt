@@ -171,6 +171,119 @@ class PostgresKeysValidateTest {
             .assert().isEmpty()
     }
 
+    /** A log of [context] with its table for `order`, as `auto` made it, and that table. */
+    private fun madeLog(context: String): AggregateLogTable {
+        log(context).also {
+            it.createSchema()
+            it.createTable("order")
+        }
+        return PostgresEventLogTables(context).aggregate("order")
+    }
+
+    /** The refusal of [context]'s log table for `order` by a log that checks under [ddl]. */
+    private fun refusal(context: String, ddl: Ddl): String? =
+        assertThrows<IllegalStateException> { log(context, ddl).createTable("order") }.message
+
+    @Test
+    fun `a log table whose key column was given another collation should be refused, by validate and by auto`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        execute("ALTER TABLE ${table.log} ALTER COLUMN tenant_id TYPE text COLLATE \"default\"")
+
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            refusal(context, ddl).assert().contains(
+                "${table.base}.tenant_id is text COLLATE \"default\" NOT NULL",
+                "where Wow's schema makes text COLLATE \"C\" NOT NULL",
+                "Restore them as Wow's schema creates them",
+            )
+        }
+    }
+
+    @Test
+    fun `a log table whose column dropped its not null, or changed its type, should be refused naming each`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        execute("ALTER TABLE ${table.log} ALTER COLUMN request_id DROP NOT NULL")
+        execute("ALTER TABLE ${table.log} ALTER COLUMN commit_time TYPE numeric")
+
+        refusal(context, Ddl.VALIDATE).assert().contains(
+            "${table.base}.request_id is text COLLATE \"C\", where Wow's schema makes text COLLATE \"C\" NOT NULL",
+            "${table.base}.commit_time is numeric, where Wow's schema makes bigint",
+        )
+    }
+
+    @Test
+    fun `a log table without a column its statement declares should be refused naming the column`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        execute("ALTER TABLE ${table.log} DROP COLUMN transport")
+
+        refusal(context, Ddl.VALIDATE).assert().contains("${table.base} lacks the column transport (bytea)")
+    }
+
+    @Test
+    fun `a log table without its check of a void's shape should be refused, and one under another name passes`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        val definition = dataSource.connection.use { connection ->
+            connection.prepareStatement(
+                "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = to_regclass(?) " +
+                    "AND contype = 'c'",
+            ).use { query ->
+                query.setString(1, table.log)
+                query.executeQuery().use { rows ->
+                    check(rows.next())
+                    rows.getString(1) to rows.getString(2)
+                }
+            }
+        }
+        execute("ALTER TABLE ${table.log} DROP CONSTRAINT \"${definition.first}\"")
+
+        refusal(context, Ddl.VALIDATE).assert().contains("${table.base} lacks ${definition.second}")
+        execute("ALTER TABLE ${table.log} ADD CONSTRAINT \"restored_shape\" ${definition.second}")
+        log(context, Ddl.VALIDATE).createTable("order")
+    }
+
+    @Test
+    fun `a snapshot table whose owner index has another predicate should be refused naming both definitions`() {
+        val context = PostgresFixture.newContext("shape")
+        PostgresSnapshotStore(dataSource, context).createTable("order")
+        val tables = PostgresSnapshotTables(context, "order")
+        val columns = PostgresSnapshotTables.OWNER_KEYS.joinToString()
+        execute("DROP INDEX \"${tables.ownerIndex}\"")
+        execute("CREATE INDEX \"${tables.ownerIndex}\" ON ${tables.snapshot} ($columns)")
+
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                PostgresSnapshotStore(dataSource, context, ddl = ddl).createTable("order")
+            }.message.assert().contains(
+                "${tables.ownerIndex} is CREATE INDEX ${tables.ownerIndex} ON ",
+                "where Wow's schema makes CREATE INDEX ${tables.ownerIndex} ON ",
+                "WHERE (NOT deleted)",
+            )
+        }
+    }
+
+    @Test
+    fun `a store's check leaves no temporary table behind, and keeps the caller's transaction open`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        val statements = listOf(PostgresEventLogTables(context).aggregate("order").ddl())
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.createStatement().use { it.execute("CREATE TEMP TABLE caller_mark (id integer)") }
+            PostgresShape.differences(connection, statements).assert().isEmpty()
+            PostgresSchema.exists(connection, "caller_mark").assert().isTrue()
+            PostgresSchema.exists(connection, "pg_temp.${table.log}").assert().isFalse()
+            connection.rollback()
+        }
+        dataSource.connection.use { connection ->
+            PostgresShape.differences(connection, statements).assert().isEmpty()
+            connection.autoCommit.assert().isTrue()
+            PostgresSchema.exists(connection, "pg_temp.${table.log}").assert().isFalse()
+        }
+    }
+
     /** The name of [table]'s primary key, as PostgreSQL named it. */
     private fun primaryKeyOf(table: String): String = dataSource.connection.use { connection ->
         val sql = "SELECT conname FROM pg_constraint WHERE conrelid = to_regclass(?) AND contype = 'p'"

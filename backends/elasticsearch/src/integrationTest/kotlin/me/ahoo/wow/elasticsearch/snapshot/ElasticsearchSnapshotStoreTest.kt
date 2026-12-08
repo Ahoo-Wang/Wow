@@ -129,6 +129,28 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     @Test
+    fun `an index of the layout that maps a property otherwise is refused by validate and by auto, naming it`(): Unit =
+        runBlocking {
+            val context = ElasticsearchFixture.newContext()
+            val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
+            val keyword = "\"tenantId\": { \"type\": \"keyword\" }"
+            ElasticsearchSnapshotIndex.DEFINITION.indexOf(keyword).assert().isNotNegative()
+            val definition =
+                ElasticsearchSnapshotIndex.DEFINITION.replaceFirst(keyword, "\"tenantId\": { \"type\": \"text\" }")
+            ElasticsearchFixture.client.indices().create {
+                it.index(ElasticsearchIndices.concreteOf(index)).withJson(definition.reader())
+                    .aliases(index) { alias -> alias.isWriteIndex(true) }
+            }.get()
+            for (ddl in listOf(Ddl.VALIDATE, Ddl.AUTO)) {
+                val store = ElasticsearchFixture.store(ddl).snapshots(context)
+                assertThrownBy<IllegalStateException> {
+                    runBlocking { store.load(AggregateType(context, "aggregate").ref("tenant", "a")) }
+                }.hasMessageContaining("properties.tenantId.type is \"text\", where this version maps \"keyword\"")
+                    .hasMessageContaining("delete [${ElasticsearchIndices.concreteOf(index)}]")
+            }
+        }
+
+    @Test
     fun `an index of the alias's own name, as a pre-release created it, is refused, naming what to do`(): Unit =
         runBlocking {
             val context = ElasticsearchFixture.newContext()

@@ -117,6 +117,11 @@ internal class RecordingStatements : ClickHouseStatements {
     /** The comments of the views, by `database.name`, as the flat view statements executed set them. */
     val comments = mutableMapOf<String, String>()
 
+    /** The engines [engine] answers, by table name; none for a table it has no entry for. */
+    val engines = mutableMapOf<String, ClickHouseEngine>()
+
+    override suspend fun engine(database: String, name: String): ClickHouseEngine? = engines[name]
+
     override suspend fun execute(sql: String) {
         executed += sql
         VIEW.find(sql)?.let { comments["${it.groupValues[1]}.${it.groupValues[2]}"] = it.groupValues[3] }

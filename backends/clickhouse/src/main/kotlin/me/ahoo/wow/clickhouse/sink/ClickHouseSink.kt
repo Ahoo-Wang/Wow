@@ -213,6 +213,7 @@ class ClickHouseSink internal constructor(
         schema.ddl.forEach { statements.execute(it) }
         addStored()
         addComputed()
+        changeTtl()
         val lineage = lineage()
         val fingerprint = schema.flatFingerprint
         if (lineage.current == fingerprint || lineage.supersedes(fingerprint)) {
@@ -254,6 +255,34 @@ class ClickHouseSink internal constructor(
         }
     }
 
+    /**
+     * Gives each history table the TTL `history.ttl` says, when it keeps its rows for another time
+     * ([ClickHouseSinkSchema.ttlStatement]); only to a table that is the Sink's, of its format, its columns and its
+     * engine. Any other is left as it is, and [validate] refuses it.
+     */
+    private suspend fun changeTtl() {
+        schema.expected.filter { it.engine != null }.forEach { expected ->
+            val ttl = ttlStatementOf(expected) ?: return@forEach
+            if (foreignProblemOf(expected) == null) {
+                statements.execute(ttl)
+            }
+        }
+    }
+
+    /** The statement that gives the table [expected] its TTL, or null when it has it or does not exist. */
+    private suspend fun ttlStatementOf(expected: ClickHouseObject): String? {
+        val engine = expected.engine ?: return null
+        val actual = statements.engine(schema.database, expected.name) ?: return null
+        return schema.ttlStatement(expected.name, engine, actual).takeIf { engine.ttlDiffers(actual) }
+    }
+
+    /** Why the table [expected] keeps its rows otherwise than the Sink's ([ClickHouseEngine.mismatch]), its TTL aside. */
+    private suspend fun engineProblemOf(expected: ClickHouseObject): String? {
+        val engine = expected.engine ?: return null
+        val actual = statements.engine(schema.database, expected.name) ?: return null
+        return engine.mismatch(actual)?.let { "${expected.name} $it" }
+    }
+
     private suspend fun validate(lineage: FlatLineage) {
         val newer = lineage.supersedes(schema.flatFingerprint)
         if (newer != superseded) {
@@ -281,19 +310,23 @@ class ClickHouseSink internal constructor(
 
     /**
      * Why the table or view [expected], which exists, is of another format or layout ([ClickHouseObject.mismatch]),
-     * or null when it does not exist or is the Sink's, what it lacks of the format being `auto`'s to add.
+     * or keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]), or null when it does not
+     * exist or is the Sink's, what it lacks of the format and its TTL being `auto`'s to add and change.
      */
     private suspend fun foreignProblemOf(expected: ClickHouseObject): String? {
         val comment = statements.comment(schema.database, expected.name) ?: return null
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "${expected.name} is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
-        return expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }
+        expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }?.let { return it }
+        return engineProblemOf(expected)
     }
 
     /**
      * Why the table or view [expected] is not the Sink's, or null when it is: it does not exist, its comment does not
-     * say the Sink's format, its columns are not the Sink's ([ClickHouseObject.mismatch]), or it lacks a stored column
+     * say the Sink's format, it keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]) or
+     * for another time than `history.ttl` says, which `auto` changes and `validate` names with the statement that
+     * changes it, its columns are not the Sink's ([ClickHouseObject.mismatch]), or it lacks a stored column
      * Wow added within the format or a computed column, which `auto` adds and `validate` names with the statement that
      * adds it. A materialized view, and a flat view a [newer]
      * writer replaced, are checked by their comment alone.
@@ -303,6 +336,11 @@ class ClickHouseSink internal constructor(
         val comment = statements.comment(schema.database, name) ?: return "$name does not exist"
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "$name is not of format ${ClickHouseSinkSchema.FORMAT}"
+        }
+        engineProblemOf(expected)?.let { return it }
+        ttlStatementOf(expected)?.let { statement ->
+            return "$name keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
+                "changes: $statement"
         }
         if (expected.columns == null || newer && name == schema.stateFlat) {
             return null

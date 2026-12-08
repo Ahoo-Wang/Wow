@@ -35,13 +35,15 @@ data class ClickHouseColumn(
 
 /**
  * A table or view of the Sink: its [name], the stored [columns] it has, or null when only its existence is checked,
- * and the columns it [computes][computed], which it has at least, each of its definition ([ComputedColumn.comment]).
+ * the columns it [computes][computed], which it has at least, each of its definition ([ComputedColumn.comment]), and,
+ * for a table, how it keeps its rows ([engine]).
  */
 @InternalWowApi
 data class ClickHouseObject(
     val name: String,
     val columns: List<ClickHouseColumn>?,
     val computed: List<ComputedColumn> = emptyList(),
+    val engine: ClickHouseEngine? = null,
 ) {
     /** Every column it has, as `system.columns` lists them: the stored ones, then the computed ones. */
     val all: List<ClickHouseColumn> get() = columns.orEmpty() + computed.map { ClickHouseColumn(it.name, it.type) }
@@ -166,7 +168,7 @@ class ClickHouseSinkSchema(
                 createTable(
                     state,
                     STATE_COLUMNS,
-                    "ReplacingMergeTree(version)\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
+                    "$REPLACING(version)\nORDER BY (tenant_id, aggregate_id)\n" + settings(),
                     computed,
                 )
             )
@@ -245,11 +247,11 @@ class ClickHouseSinkSchema(
     val expected: List<ClickHouseObject>
         get() = buildList {
             if (aggregate.history) {
-                add(ClickHouseObject(stateEvents, BASE_COLUMNS))
+                add(ClickHouseObject(stateEvents, BASE_COLUMNS, engine = historyEngine(BASE_ORDER)))
             }
-            add(ClickHouseObject(state, STATE_COLUMNS, computed))
+            add(ClickHouseObject(state, STATE_COLUMNS, computed, STATE_ENGINE))
             if (aggregate.history) {
-                add(ClickHouseObject(events, EVENT_COLUMNS))
+                add(ClickHouseObject(events, EVENT_COLUMNS, engine = historyEngine(EVENT_ORDER)))
                 add(ClickHouseObject(stateView, null))
                 add(ClickHouseObject(eventsView, null))
             }
@@ -278,11 +280,27 @@ class ClickHouseSinkSchema(
      * commit or event (the same facts), replaces the one before it.
      */
     private fun mergeTree(order: String): String = buildString {
-        append("ReplacingMergeTree\nPARTITION BY toYYYYMM(commit_time)\nORDER BY ($order)\n")
-        aggregate.historyTtl?.let {
-            append("TTL toDateTime(commit_time) + toIntervalSecond(${it.inWholeSeconds})\n")
-        }
+        append("ReplacingMergeTree\nPARTITION BY $HISTORY_PARTITION\nORDER BY ($order)\n")
+        historyTtl?.let { append("TTL ").append(it).append('\n') }
         append(settings())
+    }
+
+    /** The TTL of the history tables as ClickHouse writes it back: by commit time, for [AggregateSinkOptions.historyTtl]. */
+    private val historyTtl: String? =
+        aggregate.historyTtl?.let { "toDateTime(commit_time) + toIntervalSecond(${it.inWholeSeconds})" }
+
+    /** How a history table ordered by [order] keeps its rows. */
+    private fun historyEngine(order: String): ClickHouseEngine =
+        ClickHouseEngine(REPLACING, null, order, HISTORY_PARTITION, historyTtl)
+
+    /**
+     * The statement that gives the table [name], whose engine is [actual], the TTL [expected] says, a history table's
+     * ([AggregateSinkOptions.historyTtl]): `MODIFY TTL`, which ClickHouse then applies to the rows already stored as a
+     * mutation, or `REMOVE TTL`; of the local table, on its cluster, when [name] is a `Distributed` one in front of it.
+     */
+    fun ttlStatement(name: String, expected: ClickHouseEngine, actual: ClickHouseEngine): String {
+        val table = (actual.table ?: qualified(name)) + (actual.cluster?.let { " ON CLUSTER $it" } ?: "")
+        return expected.ttl?.let { "ALTER TABLE $table MODIFY TTL $it" } ?: "ALTER TABLE $table REMOVE TTL"
     }
 
     private fun settings(): String = "SETTINGS non_replicated_deduplication_window = $deduplicationWindow"
@@ -381,6 +399,12 @@ class ClickHouseSinkSchema(
         val FLAT_SYSTEM_COLUMNS: List<ClickHouseColumn> =
             listOf("id", "tenant_id", "aggregate_id", "version", "commit_time", "owner_id", "space_id", "deleted", "access")
                 .map { name -> STATE_COLUMNS.first { it.name == name } }
+
+        private const val REPLACING = "ReplacingMergeTree"
+        private const val HISTORY_PARTITION = "toYYYYMM(commit_time)"
+
+        /** How `_state` keeps its rows: the latest version of each aggregate. */
+        private val STATE_ENGINE = ClickHouseEngine(REPLACING, "version", "tenant_id, aggregate_id", "", null)
 
         private const val BASE_ORDER = "tenant_id, aggregate_id, version"
         private const val EVENT_ORDER = "tenant_id, aggregate_id, version, event_index"
