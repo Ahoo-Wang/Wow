@@ -148,17 +148,20 @@ class CatalogDeclaredPathsTest {
     )
 
     @Test
-    fun `ddl auto should add declared_paths to a pre-existing wow_catalog that lacks it`(): Unit = runTest {
-        val statements = RecordingStatements()
-        val legacyColumns = ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
-        val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST).sinkOf("crm", "member")
-        statements.create(sink.schema)
-        statements.tables["default.${ClickHouseCatalog.TABLE}"] = legacyColumns
-        sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-        statements.executed.assert().contains(
-            "ALTER TABLE `default`.`wow_catalog` ADD COLUMN IF NOT EXISTS `declared_paths` Array(String)",
-        )
-        // Once present, no ALTER is emitted.
-        ClickHouseCatalog.addedColumns("default", ClickHouseCatalog.COLUMNS.map { it.name }.toSet()).assert().isEmpty()
-    }
+    fun `a sink should create wow_catalog whole, declared_paths in its CREATE, and alter none it finds`(): Unit =
+        runTest {
+            val statements = RecordingStatements()
+            val sink = ClickHouseSinks(statements, CatalogFixtures.MANIFEST).sinkOf("crm", "member")
+            statements.create(sink.schema)
+            sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            statements.executed.assert().contains(ClickHouseCatalog.ddl("default"))
+            ClickHouseCatalog.ddl("default").assert().contains("`declared_paths` Array(String)")
+            // A wow_catalog that lacks a column of the format, which only a pre-release made, is left as it is.
+            statements.executed.clear()
+            statements.tables["default.${ClickHouseCatalog.TABLE}"] =
+                ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
+            ClickHouseSinks(statements, CatalogFixtures.MANIFEST).sinkOf("crm", "member")
+                .write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            statements.executed.filter { it.startsWith("ALTER TABLE `default`.`wow_catalog`") }.assert().isEmpty()
+        }
 }

@@ -39,7 +39,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 
 - **租户和主体标识**来自主体；CoSec 的默认租户 `(0)` 即 `wow.tenant.default`。没有安全上下文的请求，或者其主体未经任何凭据证明的请求，返回 401。标识为空白（空或纯空白）的主体证明不了任何身份：CoSec 在任何路由运行之前就拒绝指明它的凭据；应用自己的代码构造的这种主体的安全上下文返回 401，不论它有哪些角色。标识按原样使用，从不去除首尾空白。
 - **所有者。** 主体是所有者级调用方，作用于它自己的聚合；除非它在请求的作用域中具有 `wow.cosec.tenant-level` 中的某个角色，这时它是租户级调用方，作用于它租户的每个聚合，例如为每个买家发货的员工。
-- **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。CoSec 宿主不从 `Wow-Space` 取空间：`Wow-Space` 指明的空间与 CoSec 的不同时，请求返回 403 `wow.auth.forbidden`。
+- **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。在 CoSec 宿主上，`CoSec-Space-Id` 是宿主自己的空间请求头：OpenAPI 文档以 `CoSec-Space-Id` 替代 `Wow-Space`，携带 `Wow-Space` 的请求会得到 400 `wow.request.malformed`，并指出应发送 `CoSec-Space-Id`。
 - **应用。** 调用方的应用（`Caller.app`），也就是提交记录的请求事实 `app_id`，是 CoSec 作用域的应用：宿主自己的应用（`cosec.authorization.scope.app-id`）；没有时，是请求的凭据声明的应用（令牌的 `aud`、API Key 的 `app`）；再没有时，在 CoSec 网关之后，是网关转发的应用。客户端不能自己声明应用：CoSec 不读取 `CoSec-App-Id`。作用域没有应用时，调用方也没有应用。
 - **角色和属性。** 调用方的 `roles` 属性列出主体在作用域空间中的角色，其余每个主体属性都以自己的名字成为一项声明，供访问策略读取（`caller.claims("departments")`）。CoSec 不告诉应用主体的策略，所以 `wow.cosec.tenant-level` 和 `wow.cosec.cross-scope` 只按角色指明调用方。在 CoSec 网关之后，声明就是网关转发的那些（`cosec.gateway.identity.claims`）。
 - **在别处行事。** 只有平台租户 `(platform)` 中、具有 `wow.cosec.cross-scope` 中某个角色的主体，才能在 `Wow-Scope` 里指明另一个租户或作用域。在别的租户中持有同一角色什么也不授予，边缘会拒绝持有者（[平台角色](#platform-roles)）。
@@ -157,7 +157,7 @@ CoSec 的 `type` 与 `code` 放在成员 `cosec` 里，`requestId` 和 `traceId`
 查询、状态读取和 trace 分层授权，每一层收窄前一层允许的范围：
 
 - **按路由。** 在 CoSec 决定请求的地方，路由路径上 `http:<METHOD>` 动作的策略放行或拒绝它（[动作名称](#action-names)）。在 CoSec 网关之后，由网关的策略决定。
-- **按读取者。** 服务自己的 `ReadAuthorizer` Bean 决定调用方是否可以读取某个模型：给定调用方和它读取的东西（聚合类型或数据集、模型、操作、入口，以及调用服务是否为这个调用方担保），它在读取任何东西之前允许或拒绝这次读取，所以被拒绝的调用方得不到任何信息，连某个状态是否存在都不知道。模型的描述（查询路由的 `GET`，它的字段、操作符与预算）同样要问，操作是 `DESCRIBE`：被拒绝的调用方看不到这个模型的任何东西。拒绝答 `403 wow.auth.forbidden`，或授权器指明的[错误码表](../reference/error-codes)里的另一个码，例如没有应用的请求。它按谁在读拒绝（角色、应用），从不按读的是什么拒绝。每个入口的每个调用方都会被询问，包括进程内的 `QueryApi.of(caller)`；不带调用方读取的受信任进程内代码不被询问。对等服务为调用方请求所做的读取，即内部端口上的服务模式读取，以调用服务为之担保的调用方被询问，授权器也被告知这一点（`ReadAction.vouched`，就像 `CommandAction.vouched` 告知命令的授权器）：本节点没有证明过这个调用方的任何凭据，它带着调用方的租户、作用域、主体、跨作用域能力和应用，不带角色或其他属性。按凭据所证明的东西决定的授权器拒绝这样的调用方。调用服务以自己身份所做的读取，不是被担保的。按路由的那一层不适用于这样的读取：内部端口不运行 CoSec 管道，前面也没有网关，所以除了调用服务可以读取的模型（`wow.callers.<service>.reads`，[关上内部端口](#close-the-internal-port)）之外，只由读取授权器决定这个调用方。
+- **按读取者。** 服务自己的 `ReadAuthorizer` Bean 决定调用方是否可以读取某个模型：给定调用方和它读取的东西（聚合类型或数据集、模型、操作、入口，以及调用服务是否为这个调用方担保），它在读取任何东西之前允许或拒绝这次读取，所以被拒绝的调用方得不到任何信息，连某个状态是否存在都不知道。模型的描述（查询路由的 `GET`，它的字段、操作符与预算）同样要问，操作是 `DESCRIBE`：被拒绝的调用方看不到这个模型的任何东西。拒绝答 `403 wow.auth.forbidden`，或授权器指明的其他码——[错误码表](../reference/error-codes)里的框架码（例如没有应用的请求答 `wow.query.malformed`），或通过宿主错误状态表解析的应用码。它按谁在读拒绝（角色、应用），从不按读的是什么拒绝。每个入口的每个调用方都会被询问，包括进程内的 `QueryApi.of(caller)`；不带调用方读取的受信任进程内代码不被询问。对等服务为调用方请求所做的读取，即内部端口上的服务模式读取，以调用服务为之担保的调用方被询问，授权器也被告知这一点（`ReadAction.vouched`，就像 `CommandAction.vouched` 告知命令的授权器）：本节点没有证明过这个调用方的任何凭据，它带着调用方的租户、作用域、主体、跨作用域能力和应用，不带角色或其他属性。按凭据所证明的东西决定的授权器拒绝这样的调用方。调用服务以自己身份所做的读取，不是被担保的。按路由的那一层不适用于这样的读取：内部端口不运行 CoSec 管道，前面也没有网关，所以除了调用服务可以读取的模型（`wow.callers.<service>.reads`，[关上内部端口](#close-the-internal-port)）之外，只由读取授权器决定这个调用方。
 - **按作用域。** 查询准入把调用方的作用域加进每个查询，状态读取也检查它：租户总是加上；所有者只对 `Ownership.OWNER` 的聚合加上；调用方在某个空间里行事时，加上空间。调用方没有值的那一项不加，所以租户级调用方读取整个租户。查询里的过滤条件不能放宽它。在事件上，所有者和空间是聚合当前的所有者和空间，每条流都记着它们（[谁能看到什么](../guide/event-queries#who-sees-what)）。
 - **按访问策略。** 有服务自己的访问策略的聚合，按策略的 `read` 授予调用方的读取，用每个聚合的访问属性比较，取代作用域的所有者与空间：下推到每个查询，在状态读取时求值，也作用于该聚合的数据集（[策略在哪里生效](../guide/ownership#where-a-policy-applies)）。
 
@@ -167,11 +167,11 @@ CoSec 的 `type` 与 `code` 放在成员 `cosec` 里，`requestId` 和 `traceId`
 
 ```kotlin
 class ReaderRole : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization =
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
         if (OpsRoles.rolesOf(caller).any { it in OpsRoles.READERS }) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of(
+            Authorization.Denied.of(
                 "${caller.subject ?: "An anonymous caller"} reads no parked entry: it needs ${OpsRoles.VIEWER} or " +
                     "${OpsRoles.OPERATOR}.",
             )
@@ -181,7 +181,7 @@ class ReaderRole : ReadAuthorizer {
 
 把它注册为 `ReadAuthorizer` 类型的 Bean；宿主按 Bean 顺序询问每一个，在读取任何东西之前。有两点要做对：
 
-- **它按谁在读拒绝，从不按读的是什么拒绝。** 拒绝是 `403 wow.auth.forbidden`，或 `Denied` 指明的错误码表里的另一个码，例如视图存储对没有应用的请求回答的 `wow.query.malformed`。调用方看到哪些行由访问策略决定：被它隐藏的聚合读起来就像不存在，状态读取返回 404 `wow.aggregate.not-found`。
+- **它按谁在读拒绝，从不按读的是什么拒绝。** 拒绝是 `403 wow.auth.forbidden`，或 `Denied` 指明的其他码（框架码如视图存储对没有应用的请求回答的 `wow.query.malformed`，或应用码）。调用方看到哪些行由访问策略决定：被它隐藏的聚合读起来就像不存在，状态读取返回 404 `wow.aggregate.not-found`。
 - **受信代码不被询问。** 受信代码（`NodeQueryApi.trusted()`）和订阅的处理函数不带调用方地读取，读的是整个租户，作为节点自己的代码：不会为它们询问任何读取授权器。
 
 读取授权器只授权读取。谁能修改属于租户的聚合由命令授权器决定（[授权命令](#authorize-commands)）：没有授权器时，路由放行的任何调用方都能发送它的命令。

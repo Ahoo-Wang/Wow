@@ -493,10 +493,17 @@ internal class SchemaIntrospector(
                 )
     }
 
-    private companion object {
-        const val DEFS = "\$defs"
+    internal companion object {
+        /**
+         * The revision of the rules this generator writes schemas by. Committed baselines record it beside `line`
+         * ([Baseline.GENERATOR_REVISION]), so a later Wow release that changes how schemas are generated bumps this
+         * number and the gate reports the generator-revision change instead of false breaking changes (#8551).
+         */
+        const val REVISION: Int = 1
+
+        private const val DEFS = "\$defs"
 
         /** The body classes of the system commands a fragment may list, by their full names. */
-        val SYSTEM_BODIES: Map<String, Class<*>> = SystemCommandGroups.LISTED_BY_A_CONTRACT.commands
+        private val SYSTEM_BODIES: Map<String, Class<*>> = SystemCommandGroups.LISTED_BY_A_CONTRACT.commands
     }
 }

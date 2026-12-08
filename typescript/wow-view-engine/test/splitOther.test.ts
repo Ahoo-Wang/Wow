@@ -270,12 +270,12 @@ describe('the runtime asks for the whole only when a split needs it', () => {
   function run(
     config: AnalysisViewConfig,
     answer: RecordData[],
-    whole: () => Promise<RecordData[]> = () =>
-      Promise.resolve([{ warehouse: 'CN', amount: 100 }]),
+    whole: () => Promise<{ rows: RecordData[] }> = () =>
+      Promise.resolve({ rows: [{ warehouse: 'CN', amount: 100 }] }),
   ) {
     const aggregate = vi
       .fn()
-      .mockResolvedValueOnce(answer)
+      .mockResolvedValueOnce({ rows: answer })
       .mockImplementationOnce(whole);
     const failures: unknown[] = [];
     const runtime = dataViewRuntime({

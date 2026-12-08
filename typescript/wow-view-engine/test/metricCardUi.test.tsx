@@ -272,11 +272,12 @@ describe('the trend card’s options', () => {
   async function open(config: AnalysisViewConfig) {
     const source: ViewSource = testSource({
       aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-        Promise.resolve(
-          (query.groupBy?.length ?? 0) > 0
-            ? ROWS.map(row => ({ ...row }))
-            : [{ orders: 30 }],
-        ),
+        Promise.resolve({
+          rows:
+            (query.groupBy?.length ?? 0) > 0
+              ? ROWS.map(row => ({ ...row }))
+              : [{ orders: 30 }],
+        }),
       ) as ViewSource['aggregate'],
     });
     const instance: ViewInstance = {

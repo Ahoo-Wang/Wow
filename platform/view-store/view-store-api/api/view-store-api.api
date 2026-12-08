@@ -25,6 +25,19 @@ public final class me/ahoo/wow/viewstore/api/SystemView$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/viewstore/api/SystemView$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/viewstore/api/ViewKind;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/viewstore/api/SystemViewSource;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/viewstore/api/SystemView;
 }
 
+public final class me/ahoo/wow/viewstore/api/SystemViewList {
+	public static final field Companion Lme/ahoo/wow/viewstore/api/SystemViewList$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getViews ()Ljava/util/List;
+	public fun hashCode ()I
+	public static final fun of (Ljava/util/List;)Lme/ahoo/wow/viewstore/api/SystemViewList;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/viewstore/api/SystemViewList$Companion {
+	public final fun of (Ljava/util/List;)Lme/ahoo/wow/viewstore/api/SystemViewList;
+}
+
 public final class me/ahoo/wow/viewstore/api/SystemViewSource : java/lang/Enum {
 	public static final field CONFIGURED Lme/ahoo/wow/viewstore/api/SystemViewSource;
 	public static final field STORED Lme/ahoo/wow/viewstore/api/SystemViewSource;

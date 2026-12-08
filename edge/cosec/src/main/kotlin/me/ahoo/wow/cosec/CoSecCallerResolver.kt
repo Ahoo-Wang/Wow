@@ -77,7 +77,8 @@ class CoSecCallerOptions @InternalWowApi constructor(
  *   caller, and none for a tenant-level one ([CoSecCallerOptions.tenantRoles]),
  *   such as an employee who ships every buyer's orders: the parts absent from a caller's scope are not checked.
  * - **Space**: the space of CoSec's scope, which CoSec validated (`CoSec-Space-Id`, a space the principal has a role
- *   in); its default space is none. `Wow-Space` is not read: on a CoSec host the client names its space to CoSec.
+ *   in); its default space is none. On a CoSec host `CoSec-Space-Id` is the host's space header ([CoSecSpaceHeader]),
+ *   which the OpenAPI document lists in place of `Wow-Space`, and the public port refuses `Wow-Space` naming it.
  * - **Application** ([Caller.app]): the app of CoSec's scope, the one CoSec evaluated the request in: the host's
  *   (`cosec.authorization.scope.app-id`), else the one the request's credential declares (a token's `aud`, an API
  *   key's `app`), or, behind a gateway, the one the gateway forwarded. None when the scope names no app.

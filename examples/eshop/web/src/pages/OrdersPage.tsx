@@ -63,14 +63,16 @@ export function OrdersPage() {
   const { user, clients } = useSession();
   const [orders, reload] = useLoad(
     (signal) =>
-      clients.ordering.order.snapshots.list(
-        {
-          filter: filter.matchAll(),
-          sort: [desc("firstEventTime")],
-          limit: 50,
-        },
-        { signal },
-      ),
+      clients.ordering.order.snapshots
+        .list(
+          {
+            filter: filter.matchAll(),
+            sort: [desc("firstEventTime")],
+            limit: 50,
+          },
+          { signal },
+        )
+        .then((result) => [...result.list]),
     `orders:${user.id}`,
   );
   const [problem, setProblem] = useState<unknown>();

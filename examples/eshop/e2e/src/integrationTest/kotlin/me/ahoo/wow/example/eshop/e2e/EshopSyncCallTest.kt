@@ -30,10 +30,10 @@ import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 import me.ahoo.wow.example.eshop.ordering.server.OrderingServer
 import me.ahoo.wow.kernel.ExecutionSagaContext
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.test.server.Answer
 import me.ahoo.wow.test.server.WowServer
 import me.ahoo.wow.test.server.eventually
@@ -227,7 +227,7 @@ class EshopSyncCallTest {
                 EshopStack.EMPLOYEE,
             )
             check(found.status == OK) { "The orders of $owner answered $found" }
-            return found.body!!.values().map { it["aggregateId"].asString() }
+            return found.body!!["list"].values().map { it["aggregateId"].asString() }
         }
 
         /** The commits of the order [id] that submitted it. */

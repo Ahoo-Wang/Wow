@@ -45,6 +45,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.subscription.parked', 'Subscription parked'],
   ['wow.wait.timeout', 'Wait timed out'],
   ['wow.route.malformed', 'Malformed route request'],
+  ['wow.route.not-found', 'Route not found'],
   ['wow.query.malformed', 'Malformed query'],
   ['wow.query.invalid', 'Invalid query'],
   ['wow.query.failed', 'Query failed'],

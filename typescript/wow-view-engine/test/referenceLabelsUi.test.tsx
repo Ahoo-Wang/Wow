@@ -126,10 +126,12 @@ function engineOver(config: ViewConfig, source: OptionSource): ViewEngine {
           Promise.resolve({ total: 3, exact: true, list: [...ROWS] }),
         ),
         aggregate: vi.fn(() =>
-          Promise.resolve([
-            { customer: 'c1', orders: 2 },
-            { customer: 'c2', orders: 1 },
-          ]),
+          Promise.resolve({
+            rows: [
+              { customer: 'c1', orders: 2 },
+              { customer: 'c2', orders: 1 },
+            ],
+          }),
         ),
       }),
     ),

@@ -14,6 +14,7 @@
 package me.ahoo.wow.viewstore.domain
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.kernel.AggregateModel
@@ -30,7 +31,9 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
 import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
 import me.ahoo.wow.viewstore.domain.ViewFixtures.nobody
+import me.ahoo.wow.viewstore.domain.ViewFixtures.preferencesAccess
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
+import me.ahoo.wow.viewstore.domain.ViewFixtures.wordingAccess
 import me.ahoo.wow.viewstore.domain.preferences.viewPreferencesModel
 import me.ahoo.wow.viewstore.domain.wording.datasetWordingModel
 import org.junit.jupiter.params.ParameterizedTest
@@ -49,9 +52,10 @@ class DerivedIdsTest {
      * [ViewStoreRejections.INVALID] naming [id] and [derived], the id the command is for, when [committed] is null, else
      * committing [committed].
      */
-    class Row(
+    class Row<S : Any>(
         private val name: String,
-        val model: AggregateModel<*>,
+        val model: AggregateModel<S>,
+        val policy: AccessPolicy<S>,
         val id: String,
         val given: List<Any>,
         val command: Any,
@@ -65,8 +69,12 @@ class DerivedIdsTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
-    fun `a command lands only on the id the view store derives`(row: Row) {
-        aggregateSpec(row.model, id = row.id, caller = row.caller) {
+    fun `a command lands only on the id the view store derives`(row: Row<*>) {
+        verify(row)
+    }
+
+    private fun <S : Any> verify(row: Row<S>) {
+        aggregateSpec(row.model, id = row.id, caller = row.caller, policy = row.policy) {
             if (row.given.isNotEmpty()) given(*row.given.toTypedArray(), scope = row.scope)
             whenCommand(row.command) {
                 val committed = row.committed
@@ -99,7 +107,18 @@ class DerivedIdsTest {
             caller: Caller = user(ALICE),
             command: Any = SetViewPreferences("orders"),
             given: List<Any> = emptyList(),
-        ) = Row(name, viewPreferencesModel(), id, given, command, caller, committed, ALICES, Scope(ownerId = ALICE))
+        ) = Row(
+            name,
+            viewPreferencesModel(),
+            preferencesAccess,
+            id,
+            given,
+            command,
+            caller,
+            committed,
+            ALICES,
+            Scope(ownerId = ALICE),
+        )
 
         /** A row of the tenant's wording, the one over `orders` in [APP] unless [command] says otherwise. */
         private fun wording(
@@ -109,10 +128,10 @@ class DerivedIdsTest {
             given: List<Any> = emptyList(),
             committed: KClass<*>? = null,
             derived: String = ORDERS,
-        ) = Row(name, datasetWordingModel(), id, given, command, nobody(), committed, derived)
+        ) = Row(name, datasetWordingModel(), wordingAccess, id, given, command, nobody(), committed, derived)
 
         @JvmStatic
-        fun rows(): List<Row> {
+        fun rows(): List<Row<*>> {
             val set = SetDatasetWording("orders", title = "Orders")
             val written = listOf(ORDERS_SET)
             return listOf(

@@ -144,7 +144,7 @@ class StateMaskingRoutesTest {
             "alice",
             QueryRoutes.EVENTS,
             tenantLevel,
-        ).body!!
+        ).body!!["list"]
         streams.size().assert().isEqualTo(2)
         streams[0]["events"][0]["body"]["note"].asString().assert().isEqualTo(CONFIDENTIAL)
         streams[1]["events"][0]["body"]["sku"].asString().assert().isEqualTo("apple")

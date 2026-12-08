@@ -24,6 +24,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.SystemCommandSet
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * What a caller asks to do, as action-level authorization sees it before the body is decoded: a
@@ -107,37 +108,6 @@ class CommandAction @InternalWowApi constructor(
 
 /** Whether [this] action's command is a [C], or a subtype of it ([CommandAction.commandIs]). */
 inline fun <reified C : Any> CommandAction.commandIs(): Boolean = commandIs(C::class.java)
-
-/**
- * An authorizer's answer: [Allowed], or [Denied] with a [Denied.code] and a [Denied.message].
- *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
- */
-sealed interface Authorization {
-    data object Allowed : Authorization
-
-    class Denied @InternalWowApi constructor(val message: String, val code: String = FrameworkCodes.AUTH_FORBIDDEN) : Authorization {
-        init {
-            require(code.isNotBlank()) { "A denial has a code." }
-        }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Denied && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Denied(message=$message, code=$code)"
-
-        private fun valueFields(): List<Any?> = listOf(message, code)
-
-        companion object {
-            /** A Denied of the given fields; parameters added later come last, with a default. */
-            @JvmStatic
-            @JvmOverloads
-            fun of(message: String, code: String = FrameworkCodes.AUTH_FORBIDDEN): Denied = Denied(message, code)
-        }
-    }
-}
 
 /**
  * Decides whether a caller may send a command, before its body is decoded (step 3). The instance-level

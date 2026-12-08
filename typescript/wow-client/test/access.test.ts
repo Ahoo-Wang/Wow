@@ -86,10 +86,12 @@ describe('access attributes in the clients (D390)', () => {
         ]),
         projection: { include: ['aggregateId', 'access.region'] },
       });
-    expectTypeOf(declared).returns.resolves.items.toEqualTypeOf<{
-      readonly aggregateId: string;
-      readonly access: { readonly region?: string | null };
-    }>();
+    expectTypeOf(declared)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly access: { readonly region?: string | null };
+      }>();
     const queries = () => [
       // @ts-expect-error the document declares no such attribute
       documents.list({ filter: filter.eq('access.owner', 'o') }),

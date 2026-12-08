@@ -26,7 +26,7 @@ The catalog reads a product's timeline, counts its commits that hold a given eve
 
 ```kotlin
 val events = catalog.post(PRODUCT_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$product"}}""", BUYER)
-    .assertOk().json
+    .assertOk().json["list"]
 events.values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
 events.values().map { it["events"][0]["name"].asString() }.assert()
     .containsExactly("eshop-catalog.product.ProductCreated", "eshop-catalog.product.ProductPublished")
@@ -43,7 +43,7 @@ val perEvent = catalog.post(
     """{"kind":"aggregate","filter":{"op":"id","value":"$product"},"elements":[{"path":"events"}],""" +
         """"groupBy":[{"type":"terms","field":"name","alias":"event"}],"metrics":[{"type":"count","alias":"n"}]}""",
     BUYER,
-).assertOk().json
+).assertOk().json["rows"]
 perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().containsExactly(
     "eshop-catalog.product.ProductCreated" to 1L,
     "eshop-catalog.product.ProductPublished" to 1L,

@@ -19,8 +19,10 @@ import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.media.StringSchema
 import io.swagger.v3.oas.models.parameters.Parameter
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecFilterCodes
 import me.ahoo.wow.cosec.CoSecRequestIds
+import me.ahoo.wow.cosec.CoSecSpaceHeader
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.openapi.OpenApiSecurityScheme
 import me.ahoo.wow.spring.boot.AnonymousCallers
@@ -78,13 +80,17 @@ class HostSpringdocTest {
         }
     }
 
-    /** What CoSec adds to the edge's options while it is on: its request id header, and its filters' codes. */
+    /** What CoSec adds to the edge's options while it is on: its request id header, space header, and filters' codes. */
     @Configuration(proxyBeanMethods = false)
     class CoSecAdditions {
         @Bean
         fun coSecAdditions(): BeanPostProcessor = object : BeanPostProcessor {
             override fun postProcessAfterInitialization(bean: Any, beanName: String): Any =
-                if (bean is WowHttpOptions) CoSecFilterCodes.addTo(CoSecRequestIds.addTo(bean)) else bean
+                if (bean is WowHttpOptions) {
+                    CoSecSpaceHeader.applyTo(CoSecFilterCodes.addTo(CoSecRequestIds.addTo(bean)))
+                } else {
+                    bean
+                }
         }
     }
 
@@ -92,7 +98,7 @@ class HostSpringdocTest {
     fun `springdoc's documents should list what the host adds, as GET wow openapi does`() {
         val host = springdocHost("wow.http.request-facts" to "X-Region", sources = listOf(CoSecAdditions::class.java))
         host.use {
-            listOf(API_DOCS, "$API_DOCS/${SpringdocAutoConfiguration.DEFAULT_GROUP}").forEach { path ->
+            listOf(API_DOCS, "$API_DOCS/${SpringdocAutoConfiguration.DEFAULT_GROUP}", "/wow/openapi").forEach { path ->
                 val document = host.get(path).body!!
                 val deposit = document["paths"]["/bank/account/{id}/deposit"]["post"]
                 // A parameter by reference, or inline as springdoc may write it: by its name either way.
@@ -101,7 +107,10 @@ class HostSpringdocTest {
                     val ref = parameter.get("\$ref")
                     if (ref == null) parameter else components.get(ref.asString().substringAfterLast('/'))
                 }.filter { it.get("in").asString() == "header" }.map { it.get("name").asString() }
-                headers.assert().describedAs(path).contains(CoSecRequestIds.HEADER, "X-Region")
+                headers.assert().describedAs(path).contains(CoSecRequestIds.HEADER, CoSecSpaceHeader.HEADER, "X-Region")
+                    .doesNotContain(WowHeaders.SPACE)
+                components.has(CoSecSpaceHeader.HEADER).assert().describedAs(path).isTrue()
+                components.has(WowHeaders.SPACE).assert().describedAs(path).isFalse()
                 deposit["responses"].propertyNames().toList().assert().describedAs(path).contains("429", "503")
             }
         }

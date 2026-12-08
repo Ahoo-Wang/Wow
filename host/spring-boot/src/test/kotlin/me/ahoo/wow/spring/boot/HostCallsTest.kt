@@ -30,10 +30,10 @@ import me.ahoo.wow.client.HttpCommandCaller
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.peer.PeerTargets

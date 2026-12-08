@@ -31,6 +31,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim

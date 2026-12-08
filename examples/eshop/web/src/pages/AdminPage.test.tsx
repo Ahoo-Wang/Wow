@@ -34,33 +34,41 @@ function catalog(
     [
       "POST",
       /^\/eshop-catalog\/brand\/snapshot\/query$/,
-      () => ({ json: [snapshot("wow", { name: "Wow" })] }),
+      () => ({ json: { list: [snapshot("wow", { name: "Wow" })], limited: false } }),
     ],
     [
       "POST",
       /^\/eshop-catalog\/category\/snapshot\/query$/,
-      () => ({ json: [snapshot("mugs", { name: "Mugs" })] }),
+      () => ({ json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } }),
     ],
     [
       "POST",
       /^\/eshop-catalog\/product\/snapshot\/query$/,
       () => ({
-        json: [
-          snapshot("mug", {
-            name: "Wow mug",
-            description: "",
-            price: 8.5,
-            status: "DRAFT",
-            brandId: "wow",
-            categoryId: "mugs",
-          }),
-        ],
+        json: {
+          list: [
+            snapshot("mug", {
+              name: "Wow mug",
+              description: "",
+              price: 8.5,
+              status: "DRAFT",
+              brandId: "wow",
+              categoryId: "mugs",
+            }),
+          ],
+          limited: false,
+        },
       }),
     ],
     [
       "POST",
       /^\/eshop-inventory\/stock\/snapshot\/query$/,
-      () => ({ json: [snapshot("mug", { available: 7, onHand: 10, reservations: {} })] }),
+      () => ({
+        json: {
+          list: [snapshot("mug", { available: 7, onHand: 10, reservations: {} })],
+          limited: false,
+        },
+      }),
     ],
     ["POST", /create-product$/, createAnswer],
     ["POST", /publish-product$/, publishAnswer],

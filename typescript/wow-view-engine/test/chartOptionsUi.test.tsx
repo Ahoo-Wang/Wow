@@ -155,11 +155,12 @@ async function open(
     // The totals row is a query of its own — the same one without the
     // grouping — so the spy answers it with the one row it asks for.
     aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-      Promise.resolve(
-        (query.groupBy?.length ?? 0) > 0
-          ? rows.map(row => ({ ...row }))
-          : [{ orders: 3, total: 40, average: 13 }],
-      ),
+      Promise.resolve({
+        rows:
+          (query.groupBy?.length ?? 0) > 0
+            ? rows.map(row => ({ ...row }))
+            : [{ orders: 3, total: 40, average: 13 }],
+      }),
     ) as ViewSource['aggregate'],
   });
   const instance: ViewInstance = {

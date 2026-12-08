@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
@@ -29,7 +30,13 @@ class PostgresReservationStoreTest : ReservationStoreSpec() {
         PostgresReservationStore(PostgresFixture.dataSource, clock = clock).also { it.createSchema() }
 
     private suspend fun touch(store: ReservationStore, type: AggregateType) =
-        store.reserve(ReservationScope.of(type, "t", "ns"), "k", type.ref("t", "o"), "h", 10.seconds)
+        store.reserve(
+            ReservationScope.of(type, "t", "ns"),
+            "k",
+            type.ref("t", "o"),
+            ReservationAttempt.of("h", "r-h", 1),
+            10.seconds
+        )
 
     @Test
     fun `an aggregate type's table is created on its first use, and again harmlessly`(): Unit = runBlocking {

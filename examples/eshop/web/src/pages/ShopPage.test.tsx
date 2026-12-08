@@ -44,14 +44,18 @@ function catalog(products: object[] = [MUG], stock: object[] = []) {
     [
       "POST",
       /^\/eshop-catalog\/category\/snapshot\/query$/,
-      () => ({ json: [snapshot("mugs", { name: "Mugs" })] }),
+      () => ({ json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } }),
     ],
     [
       "POST",
       /^\/eshop-catalog\/product\/snapshot\/query$/,
       () => ({ json: { total: products.length, exact: true, list: products } }),
     ],
-    ["POST", /^\/eshop-inventory\/stock\/snapshot\/query$/, () => ({ json: stock })],
+    [
+      "POST",
+      /^\/eshop-inventory\/stock\/snapshot\/query$/,
+      () => ({ json: { list: stock, limited: false } }),
+    ],
     ["POST", /add-basket-item$/, () => ({ json: result() })],
   ]);
 }

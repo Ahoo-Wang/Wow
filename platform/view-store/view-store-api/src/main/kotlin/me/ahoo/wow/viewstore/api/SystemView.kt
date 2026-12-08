@@ -84,3 +84,25 @@ enum class SystemViewSource(@get:JsonValue val value: String) {
     /** A view stored under the tenant `(platform)` and the owner `(system)`, written through the view routes. */
     STORED("stored"),
 }
+
+/**
+ * What `GET /view-store/system-views` answers: the system views of the caller's tenant and application.
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+class SystemViewList @InternalWowApi constructor(
+    val views: List<SystemView>,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is SystemViewList && views == other.views
+
+    override fun hashCode(): Int = views.hashCode()
+
+    override fun toString(): String = "SystemViewList(views=$views)"
+
+    companion object {
+        /** A [SystemViewList] of [views]. */
+        @JvmStatic
+        fun of(views: List<SystemView>): SystemViewList = SystemViewList(views.toList())
+    }
+}

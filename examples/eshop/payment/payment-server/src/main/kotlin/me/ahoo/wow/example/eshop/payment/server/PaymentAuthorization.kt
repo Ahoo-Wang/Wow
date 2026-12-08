@@ -16,9 +16,9 @@ package me.ahoo.wow.example.eshop.payment.server
 import me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 import me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.commandIs
+import me.ahoo.wow.spi.auth.Authorization
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 

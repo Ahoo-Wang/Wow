@@ -82,7 +82,7 @@ class AccountSpec {
 
 时间停在 `start`（默认 2026-01-01T00:00:00Z），直到 `advanceTime` 推进它：决定把它读作 `scope.now`，它的提交也记录在这个时间。决定函数拿到的 ID 是顺序的：`id-1`、`id-2`，依此类推。
 
-只要服务为聚合注册了访问策略，规格就需要它：`aggregateSpec(model, caller = …, policy = documentAccess)`。这时内核像节点那样，按命令调用方的声明在策略下决定每条命令：没有调用方的命令属于匿名调用方，它不持有任何声明；服务调用方（`Caller.ofService(…)`）是受信的。声明了访问属性的模型总有策略，因为没有策略的节点不会启动（[所有权](./ownership#test-a-policy)）。没有 `policy` 时，由默认的作用域规则决定，和未注册策略的服务的节点一样。
+只要服务为聚合注册了访问策略，规格就需要它：`aggregateSpec(model, caller = …, policy = documentAccess)`。这时内核像节点那样，按命令调用方的声明在策略下决定每条命令：没有调用方的命令属于匿名调用方，它不持有任何声明；服务调用方（`Caller.ofService(…)`）是受信的。声明了访问属性的模型总有策略，因为没有策略的节点不会启动（[所有权](./ownership#test-a-policy)）；对这样的模型省略 `policy` 时，规格会以节点自己的拒绝信息失败，不因省略而授予任何权限。对未声明访问属性的模型不传 `policy` 时，由默认的作用域规则决定，和未注册策略的服务的节点一样。
 
 ### 断言 {#expect}
 
@@ -446,7 +446,7 @@ Saga 的 `@OnSchedule` 处理函数用 `scheduleSpec(handlers, start)` 测试，
 
 | 步骤 | 作用 |
 | --- | --- |
-| `enable(job, tenantId, rule)`、`reschedule(job, tenantId, rule)`、`disable(job, tenantId)` | 按默认规则或另一条规则启用任务的一个实例，就像 `wow.schedule.EnableJob` 那样；覆盖它的规则；停用它。`SHARDED` 任务的实例还要给出它的 `partition`。 |
+| `enable(job, tenantId, rule)`、`reschedule(job, tenantId, rule)`、`disable(job, tenantId)` | 按默认规则或另一条规则启用任务，就像 `wow.schedule.EnableJob` 那样；覆盖它的规则；停用它。对 `SHARDED` 任务默认作用于全部分区，也可传可选的 `partition` 指定单个分区。 |
 | `advanceTime(duration) { … }` | 推进时间：每个实例运行那时到期的时间槽，它的任务的处理函数收到每次触发。块用 Saga 的断言，一起检查处理函数对所有触发做了什么；没有到期的时间槽时块会失败；没有块时，只有处理函数或任务命令抛出异常才会失败。 |
 | `whenTick(tick) { … }` | 不经任务聚合，直接把一次触发交给它的任务的处理函数。 |
 | `ticks`、`now`、`instanceOf(job, tenantId)` | 至今交出的触发、当前时间，以及一个实例的状态。 |

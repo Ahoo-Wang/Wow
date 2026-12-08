@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.CommandRelay
 import me.ahoo.wow.runtime.wait.admissionRejected
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.time.Clock
@@ -98,6 +99,8 @@ internal sealed interface Admission {
         val transformedFrom: TransformedFrom?,
         /** The synchronous call the command came with, from a service identity. */
         val call: CallContext? = null,
+        /** Per-partition commands when [command] addresses a sharded job by its name; empty otherwise. */
+        val shards: List<Command<*>> = emptyList(),
     ) : Admission
 
     class Refused(val result: CommandResult) : Admission, Transformed

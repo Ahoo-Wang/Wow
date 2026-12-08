@@ -19,9 +19,9 @@ import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
 import me.ahoo.wow.ops.api.parked.MarkRecoverable
 import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.ops.api.parked.Skip
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * The commands no caller of the ops context's gateway may send, whoever it is: the records,

@@ -62,6 +62,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | --- | --- | --- |
 | `DatasetClient` | class | `@ahoo-wang/wow-client` |
 | `DatasetEntry` | interface | `@ahoo-wang/wow-client` |
+| `DatasetList` | interface | `@ahoo-wang/wow-client` |
 | `QueryModelClient.aggregate` | method | `@ahoo-wang/wow-client` |
 | `aggregation` | const | `@ahoo-wang/wow-client/dsl` |
 | `AGGREGATION_LIMITS` | const | `@ahoo-wang/wow-client/dsl` |
@@ -81,6 +82,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `AggregationMetricOptions` | interface | `@ahoo-wang/wow-client/dsl` |
 | `AggregationMetricType` | const | `@ahoo-wang/wow-client/dsl` |
 | `AggregationQuery` | interface | `@ahoo-wang/wow-client/dsl` |
+| `AggregationResult` | interface | `@ahoo-wang/wow-client/dsl` |
 | `AnyAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `BinaryAggregationExpression` | interface | `@ahoo-wang/wow-client/dsl` |
 | `ComparisonOperator` | const | `@ahoo-wang/wow-client/dsl` |

@@ -251,6 +251,13 @@ object FrameworkErrors {
             "A service route's parameter or body cannot be read as its type, or the request gives a query parameter " +
                 "the route does not declare, or one twice; the violation names the parameter.",
         ),
+        ErrorManifest(
+            FrameworkCodes.ROUTE_NOT_FOUND,
+            404,
+            "This node does not serve this reserved route on its internal port; retry on another node.",
+            retry = RetryAdvice.SAME_REQUEST,
+            retryAfter = RETRY_AFTER_SECONDS,
+        ),
         ErrorManifest(FrameworkCodes.QUERY_MALFORMED, 400, "The query body cannot be read as a query."),
         ErrorManifest(
             FrameworkCodes.QUERY_INVALID,
@@ -356,6 +363,7 @@ object FrameworkErrors {
         FrameworkCodes.SUBSCRIPTION_PARKED to "Subscription parked",
         FrameworkCodes.WAIT_TIMEOUT to "Wait timed out",
         FrameworkCodes.ROUTE_MALFORMED to "Malformed route request",
+        FrameworkCodes.ROUTE_NOT_FOUND to "Route not found",
         FrameworkCodes.QUERY_MALFORMED to "Malformed query",
         FrameworkCodes.QUERY_INVALID to "Invalid query",
         FrameworkCodes.QUERY_FAILED to "Query failed",
@@ -375,9 +383,10 @@ object FrameworkErrors {
     val BY_CODE: Map<String, ErrorManifest> = ALL.associateBy { it.code }
 
     /**
-     * The exception of a request a boundary did not carry out for the framework [code], said as [message]: its status,
-     * retry and `Retry-After` as [ALL] declares them, a code it does not list a 500 no retry gets past. Each boundary
-     * (the in-process clients and queries, a client's transport) maps its own failures with it, once.
+     * The exception of a request a boundary did not carry out for [code], said as [message]: its status, retry and
+     * `Retry-After` as [ALL] declares them; an unknown framework code (`wow.*`) is a 500 and an application code
+     * outside [ALL] is 422 ([DOMAIN_REJECTION_STATUS]), neither retried. Each boundary (the in-process clients and
+     * queries, a client's transport) maps its own failures with it, once.
      */
     @JvmStatic
     @JvmOverloads
@@ -388,9 +397,11 @@ object FrameworkErrors {
         cause: Throwable? = null,
     ): WowProblemException {
         val error = BY_CODE[code]
+        val status = error?.status
+            ?: if (code.startsWith(FrameworkCodes.PREFIX)) INTERNAL_ERROR_STATUS else DOMAIN_REJECTION_STATUS
         return WowProblemException(
             code,
-            error?.status ?: INTERNAL_ERROR_STATUS,
+            status,
             error?.retry ?: RetryAdvice.NONE,
             error?.retryAfter?.seconds,
             message,

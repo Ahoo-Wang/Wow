@@ -75,11 +75,13 @@ class PeerProblem(
 
     /**
      * Whether the node refused the request before handling it, so another node of the peer may take it:
-     * a 503 carrying Wow's own code of a node that is shutting down, starting, or on standby. A bare 503, or
-     * a gateway's, is no proof that nothing ran.
+     * a 503 carrying Wow's own code of a node that is shutting down, starting, or on standby, or a 404
+     * `wow.route.not-found` from a node that does not serve a reserved internal route yet during a rolling update.
+     * A bare 503, or a gateway's, is no proof that nothing ran.
      */
     val refusedBeforeHandling: Boolean
-        get() = status == UNAVAILABLE && code in REFUSED_BEFORE_HANDLING
+        get() = (status == UNAVAILABLE && code in REFUSED_BEFORE_HANDLING) ||
+            (status == NOT_FOUND && code == FrameworkCodes.ROUTE_NOT_FOUND)
 
     /**
      * Whether this answer says only that its request was not taken, and nothing of what an earlier attempt of it did: a
@@ -122,6 +124,7 @@ class PeerProblem(
 
     @InternalWowApi
     companion object {
+        internal const val NOT_FOUND: Int = 404
         const val TOO_MANY_REQUESTS: Int = 429
         internal const val BAD_GATEWAY: Int = 502
         const val UNAVAILABLE: Int = 503

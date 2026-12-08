@@ -170,7 +170,7 @@ class HostEventStoresTest {
                 """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
             )
             found.status.assert().isEqualTo(200)
-            found.body!!.size().assert().isZero()
+            found.body!!["list"].size().assert().isZero()
         }
     }
 

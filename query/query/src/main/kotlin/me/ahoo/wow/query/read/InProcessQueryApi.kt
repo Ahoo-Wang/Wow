@@ -108,6 +108,7 @@ class InProcessQueryApi @InternalWowApi constructor(
     private val latest: CommittedStates = CommittedStates.NONE,
     private val defaultListSize: Int = DEFAULT_LIST_SIZE,
     private val chunkSize: Int = QueryGateway.DEFAULT_STREAM_CHUNK_SIZE,
+    private val statusOverrides: Map<String, Int> = emptyMap(),
 ) : TenantQueryApi {
     init {
         require(defaultListSize >= 0) { "defaultListSize must be greater than or equal to 0." }
@@ -156,7 +157,7 @@ class InProcessQueryApi @InternalWowApi constructor(
         @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
             // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
-            mapped { QueryTargets.checkSubject(caller) }
+            mapped(name.context) { QueryTargets.checkSubject(caller) }
             val gateway = engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
                 engine.datasetVisibility.visible(it.dataset, caller)
             } ?: throw Misuse.Argument("No dataset $name is served.")
@@ -189,7 +190,7 @@ class InProcessQueryApi @InternalWowApi constructor(
             return Rows(gateway, { admitted }) { decode(it, rowType) }
         }
 
-        private fun admit(type: AggregateType): QueryCaller = mapped {
+        private fun admit(type: AggregateType): QueryCaller = mapped(type.context) {
             QueryTargets.checkSubject(QueryCaller.of(caller))
             engine.targets.of(type, caller, target, entry = QueryEntry.IN_PROCESS)
         }
@@ -234,51 +235,54 @@ class InProcessQueryApi @InternalWowApi constructor(
         private val check: (Any) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
+        private val context: String = gateway.aggregateType.context
+
         override suspend fun single(query: SingleQuery): R? {
             check(query)
-            return mapped { gateway.single(query, callerOf()) }?.let(row)
+            return mapped(context) { gateway.single(query, callerOf()) }?.let(row)
         }
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
             val caller = callerOf()
             val default = gateway.entryPolicy.budget(caller.entry)?.listDefault(defaultListSize)
-            emitAll(gateway.list(query.withDefaultLimit(default), caller).mapped().map(row))
+            emitAll(gateway.list(query.withDefaultLimit(default), caller).mapped(context).map(row))
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
             val caller = callerOf()
-            if (mapped { gateway.resumes(query, caller) }) {
+            if (mapped(context) { gateway.resumes(query, caller) }) {
                 emitAll(
-                    gateway.stream(query, caller, after, chunkSize).mapped()
+                    gateway.stream(query, caller, after, chunkSize).mapped(context)
                         .map { Positioned.of(row(it.record), it.position) },
                 )
             } else {
-                if (after != null) throw problemOf(QueryViolation.InvalidCursor.rejection())
+                if (after != null) throw problemOf(QueryViolation.InvalidCursor.rejection(), context)
                 // Without positions it cannot be resumed: it reads the limit it names, or is refused.
-                if (query.limit == null) throw problemOf(QueryViolation.StreamNotResumable.rejection())
-                emitAll(gateway.list(query, caller).mapped().map { Positioned.of(row(it), null) })
+                if (query.limit == null) throw problemOf(QueryViolation.StreamNotResumable.rejection(), context)
+                emitAll(gateway.list(query, caller).mapped(context).map { Positioned.of(row(it), null) })
             }
         }
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = mapped { gateway.paged(query, callerOf()) }
+            val page = mapped(context) { gateway.paged(query, callerOf()) }
             return PagedList(page.total, page.list.map(row), page.exact)
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
             val caller = callerOf()
-            val page = mapped { gateway.cursor(query.withCursorDefault(caller), caller) }
+            val page = mapped(context) { gateway.cursor(query.withCursorDefault(caller), caller) }
             return CursorPage(page.list.map(row), page.nextCursor)
         }
 
-        override suspend fun count(query: CountQuery): CountResult = mapped { gateway.count(query, callerOf()) }
+        override suspend fun count(query: CountQuery): CountResult =
+            mapped(context) { gateway.count(query, callerOf()) }
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
-            emitAll(gateway.aggregate(query, callerOf()).mapped().map { decode(it, groupType) })
+            emitAll(gateway.aggregate(query, callerOf()).mapped(context).map { decode(it, groupType) })
         }
 
         /**
@@ -363,7 +367,7 @@ class InProcessQueryApi @InternalWowApi constructor(
             engine.access.requireReadable(type)
             val reads = engine.reads
             return try {
-                mapped {
+                mapped(type.context) {
                     reads.observed(type, StateRead.LATEST, caller) {
                         // A ref outside the caller's tenant needs no state: fail before loading, catching up or
                         // waiting (#7647), after observed has checked the caller's target and ReadAuthorizer.
@@ -428,16 +432,18 @@ class InProcessQueryApi @InternalWowApi constructor(
 
     /**
      * The failure the public port would answer [failure] with: a [QueryError] of the query engine is the
-     * [WowProblemException] of its code, status, retry and `Retry-After` in the error catalog
-     * ([FrameworkErrors.problemOf]), so a caller handles one exception in process and over HTTP; any other is itself.
+     * [WowProblemException] of its code, status (from [statusOverrides], the context's error table in [engine], else
+     * [FrameworkErrors.problemOf]), retry and `Retry-After`, so a caller handles one exception in process and over
+     * HTTP; any other is itself.
      */
-    private fun problemOf(failure: Throwable): Throwable {
+    private fun problemOf(failure: Throwable, context: String? = null): Throwable {
         val error = failure as? QueryError ?: return failure
         val problem = FrameworkErrors.problemOf(error.errorCode, error.message, cause = failure)
-        if (error.violations.isEmpty()) return problem
+        val status = statusOverrides[error.errorCode] ?: engine.errorStatus(error.errorCode, context) ?: problem.status
+        if (status == problem.status && error.violations.isEmpty()) return problem
         return WowProblemException(
             problem.code,
-            problem.status,
+            status,
             problem.retry,
             problem.retryAfter,
             error.message,
@@ -449,14 +455,14 @@ class InProcessQueryApi @InternalWowApi constructor(
 
     /** [read], its failures as [problemOf] maps them. */
     @Suppress("TooGenericExceptionCaught") // Each failure is mapped once here, a QueryError to its problem.
-    private inline fun <T> mapped(read: () -> T): T = try {
+    private inline fun <T> mapped(context: String? = null, read: () -> T): T = try {
         read()
     } catch (failure: RuntimeException) {
-        throw problemOf(failure)
+        throw problemOf(failure, context)
     }
 
     /** This flow, its failures as [problemOf] maps them. */
-    private fun <T> Flow<T>.mapped(): Flow<T> = catch { throw problemOf(it) }
+    private fun <T> Flow<T>.mapped(context: String? = null): Flow<T> = catch { throw problemOf(it, context) }
 
     private fun snapshotGateway(type: AggregateType): QueryGateway =
         engine.snapshots(type) ?: throw QueryNotServedException(type, QueryModel.SNAPSHOT)

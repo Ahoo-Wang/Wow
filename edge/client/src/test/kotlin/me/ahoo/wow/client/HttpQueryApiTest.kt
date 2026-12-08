@@ -233,7 +233,7 @@ class HttpQueryApiTest {
     fun `a query should be run again whenever a retry may get past its problem, and only then`(): Unit = runBlocking {
         peer.reply(
             Reply.problem(429, mapOf("code" to "wow.query.busy"), retryAfter = "0"),
-            Reply.json(emptyList<Any>())
+            Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false))
         )
         boxes.list(ListQuery(MatchAllFilter)).toList().assert().isEmpty()
         peer.taken.assert().hasSize(2)
@@ -301,11 +301,11 @@ class HttpQueryApiTest {
         )
         val queries = (client.queries as HttpQueryApi).revealing(Caller.ofService("reader-service", "t1"))
         peer.reply(
-            Reply.json(listOf(WowJson.mapper.readTree(record("b-1")))),
+            Reply.json(mapOf("list" to listOf(WowJson.mapper.readTree(record("b-1"))), "limited" to false)),
             Reply.json(WowJson.mapper.readTree(record("b-1"))),
-            Reply.json(emptyList<Any>()),
-            Reply.json(emptyList<Any>()),
-            Reply.json(emptyList<Any>()),
+            Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)),
+            Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)),
+            Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)),
         )
         queries.snapshots(BOX).list(ListQuery(MatchAllFilter)).toList().assert().hasSize(1)
         queries.snapshots(BOX).state("b-1").assert().isNotNull()
@@ -314,7 +314,7 @@ class HttpQueryApiTest {
         queries.events(BOX).dynamic(Map::class.java).list(ListQuery(MatchAllFilter)).toList().assert().isEmpty()
         peer.taken.map { it.headers[WowHeaders.REVEAL] }.assert().containsOnly(WowHeaders.REVEAL_DISPLAY)
         // A caller's reads do not ask.
-        peer.reply(Reply.json(emptyList<Any>()))
+        peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
         boxes.list(ListQuery(MatchAllFilter)).toList()
         peer.taken.last().headers[WowHeaders.REVEAL].assert().isNull()
         // An end caller's reads are never revealed, nor a user-mode client's, which reads for an end user.
@@ -339,7 +339,7 @@ class HttpQueryApiTest {
         // A projection that only leaves fields out is refused too.
         val excluded = ListQuery(MatchAllFilter, projection = Projection(exclude = listOf(QueryField("state"))))
         caught<IllegalArgumentException> { runBlocking { boxes.list(excluded).toList() } }
-        peer.reply(Reply.json(listOf(mapOf("state" to mapOf("items" to 1)))))
+        peer.reply(Reply.json(mapOf("list" to listOf(mapOf("state" to mapOf("items" to 1))), "limited" to false)))
         boxes.dynamic<Map<String, Any>>().list(projected).toList().single().keys.assert().containsExactly("state")
         caught<IllegalArgumentException> { runBlocking { boxes.state(AggregateType("mail", "other").ref("t1", "x")) } }
     }
@@ -410,27 +410,30 @@ class HttpQueryApiTest {
             val body = { name: String, value: Any -> mapOf("name" to name, "revision" to 1, "body" to value) }
             peer.reply(
                 Reply.json(
-                    listOf(
-                        mapOf(
-                            "tenantId" to "t1",
-                            "aggregateId" to "b-1",
-                            "version" to 1,
-                            "commitTime" to 1,
-                            "commandId" to "c-1",
-                            "requestId" to "r-1",
-                            "commandType" to "mail.deliver",
-                            // As a node names an event in its log and answers it: `context.aggregate.<name>`.
-                            "events" to listOf(
-                                body("mail.box.delivered", mapOf("items" to 2)),
-                                body("mail.box.labelled", mapOf("label" to "a")),
-                                body("mail.box.tagged", mapOf("label" to "b")),
-                                body("mail.box.marked", mapOf("label" to "c")),
-                                body("mail.box.lost", mapOf("why" to "x")),
-                                body("mail.box.unknown", mapOf("n" to 1)),
-                                // An event at another revision than the contract's: not the class's shape.
-                                mapOf("name" to "mail.box.delivered", "revision" to 2, "body" to mapOf("count" to 3)),
+                    mapOf(
+                        "list" to listOf(
+                            mapOf(
+                                "tenantId" to "t1",
+                                "aggregateId" to "b-1",
+                                "version" to 1,
+                                "commitTime" to 1,
+                                "commandId" to "c-1",
+                                "requestId" to "r-1",
+                                "commandType" to "mail.deliver",
+                                // As a node names an event in its log and answers it: `context.aggregate.<name>`.
+                                "events" to listOf(
+                                    body("mail.box.delivered", mapOf("items" to 2)),
+                                    body("mail.box.labelled", mapOf("label" to "a")),
+                                    body("mail.box.tagged", mapOf("label" to "b")),
+                                    body("mail.box.marked", mapOf("label" to "c")),
+                                    body("mail.box.lost", mapOf("why" to "x")),
+                                    body("mail.box.unknown", mapOf("n" to 1)),
+                                    // An event at another revision than the contract's: not the class's shape.
+                                    mapOf("name" to "mail.box.delivered", "revision" to 2, "body" to mapOf("count" to 3)),
+                                ),
                             ),
                         ),
+                        "limited" to false,
                     ),
                 ),
             )
@@ -475,7 +478,14 @@ class HttpQueryApiTest {
         runBlocking {
             val views = queries.snapshots<BoxStateView>()
             views.type.assert().isEqualTo(BOX)
-            peer.reply(Reply.json(listOf(WowJson.mapper.readValue(record("b-1"), Map::class.java) + ("extra" to 1))))
+            peer.reply(
+                Reply.json(
+                    mapOf(
+                        "list" to listOf(WowJson.mapper.readValue(record("b-1"), Map::class.java) + ("extra" to 1)),
+                        "limited" to true,
+                    ),
+                ),
+            )
             val snapshot = views.list(ListQuery(MatchAllFilter)).toList().single()
             snapshot.state.assert().isEqualTo(BoxStateView(items = 1))
             snapshot.ref.assert().isEqualTo(BOX.ref("t1", "b-1"))
@@ -486,4 +496,16 @@ class HttpQueryApiTest {
             caught<IllegalArgumentException> { queries.snapshots<UnnamedStateView>() }
                 .message.assert().contains("not an aggregate's qualified name")
         }
+
+    @Test
+    fun `an aggregation should read its rows from the object envelope`(): Unit = runBlocking {
+        peer.reply(Reply.json(mapOf("rows" to listOf(mapOf("status" to "OPEN", "n" to 3)))))
+        val query = me.ahoo.wow.api.query.AggregationQuery.of(
+            metrics = listOf(me.ahoo.wow.api.query.AggregationMetric.Count("n")),
+        )
+        val rows = boxes.aggregate(query, Map::class.java).toList()
+        rows.assert().hasSize(1)
+        rows.single()["status"].assert().isEqualTo("OPEN")
+        rows.single()["n"].assert().isEqualTo(3)
+    }
 }

@@ -142,7 +142,7 @@ class MixedStoresTest {
                 """{"kind":"list","filter":{"op":"id","value":"$id"}}""",
             )
             listed.status.assert().isEqualTo(200)
-            listed.body!!.values().map { it["aggregateId"].asString() }.assert().containsExactly(id)
+            listed.body!!["list"].values().map { it["aggregateId"].asString() }.assert().containsExactly(id)
         }
     }
 

@@ -142,7 +142,9 @@ describe('a null the projection wrote, through the runtime and the hook', () => 
     };
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () =>
-        testSource({ aggregate: vi.fn(() => Promise.resolve([...ANSWER])) }),
+        testSource({
+          aggregate: vi.fn(() => Promise.resolve({ rows: [...ANSWER] })),
+        }),
       ),
       store: new MemoryViewStore({ instances: [view] }),
       environment: defaultRuntimeEnvironment({

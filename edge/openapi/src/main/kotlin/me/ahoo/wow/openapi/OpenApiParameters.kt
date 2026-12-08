@@ -34,37 +34,53 @@ internal object OpenApiParameters {
     const val DATASET: String = "dataset"
 
     /** The headers every command route reads, in order, whether its path names the aggregate's id or not. */
-    val COMMAND_HEADERS: List<String> = listOf(
-        Http.REQUEST_ID_HEADER,
-        Http.WAIT_HEADER,
-        Http.WAIT_TIMEOUT_HEADER,
-        Http.SCOPE_HEADER,
-        Http.SPACE_HEADER,
-        Http.TRACEPARENT_HEADER,
-        Http.TRACESTATE_HEADER,
-        Http.BAGGAGE_HEADER,
-        Http.IF_MATCH_HEADER,
+    fun commandHeaders(options: OpenApiOptions): List<Map<String, Any?>> = listOf(
+        ref(Http.REQUEST_ID_HEADER),
+        ref(Http.WAIT_HEADER),
+        ref(Http.WAIT_TIMEOUT_HEADER),
+        ref(Http.SCOPE_HEADER),
+        space(options).asParameter(),
+        ref(Http.TRACEPARENT_HEADER),
+        ref(Http.TRACESTATE_HEADER),
+        ref(Http.BAGGAGE_HEADER),
+        ref(Http.IF_MATCH_HEADER),
     )
 
     fun ref(name: String): Map<String, Any?> = Json.ref(Json.PARAMETERS, name)
 
     /**
-     * A header parameter the host adds to every command: [key] is its name in `components.parameters`, or null when
-     * the header's name is no component key (one of the token characters a key does not take, `~` or `!`, say), and
-     * the parameter is written inline on each command instead.
+     * A header parameter the host configures: [key] is its name in `components.parameters`, or null when the header's
+     * name is no component key (one of the token characters a key does not take, `~` or `!`, say), and the parameter
+     * is written inline on each operation instead.
      */
-    class HostParameter(val key: String?, val parameter: Map<String, Any?>)
+    class HostParameter(val key: String?, val parameter: Map<String, Any?>) {
+        /** Reference to `components.parameters/[key]`, or [parameter] inline when [key] is null. */
+        fun asParameter(): Map<String, Any?> = key?.let(::ref) ?: parameter
+    }
+
+    /**
+     * The host's own-space header parameter ([OpenApiOptions.spaceHeader]): `Wow-Space` by default, or an integration's
+     * own space header such as `CoSec-Space-Id` in place of `Wow-Space`.
+     */
+    fun space(options: OpenApiOptions): HostParameter {
+        val name = options.spaceHeader
+        return HostParameter(
+            key = name.takeIf { COMPONENT_KEY.matches(it) && it !in FIXED_KEYS },
+            parameter = header(name, SPACE_DESCRIPTION),
+        )
+    }
 
     /**
      * The command headers the host adds, each a parameter of every command: the request id headers beside
      * `Wow-Request-Id` ([OpenApiOptions.requestIdHeaders]), then the request facts ([OpenApiOptions.requestFacts]).
-     * Header names compare ignoring case, as HTTP compares them: a name a framework parameter already has, or one an
-     * earlier header of the host has, is left to it, so no operation lists a header twice.
+     * Header names compare ignoring case, as HTTP compares them: a name a framework parameter or the host's space header
+     * already has, or one an earlier header of the host has, is left to it, so no operation lists a header twice.
      */
     fun host(options: OpenApiOptions): List<HostParameter> {
-        val framework = all()
+        val framework = all(options)
         val taken = framework.values.mapNotNull { it as? Map<*, *> }.filter { it["in"] == "header" }
             .mapTo(mutableSetOf()) { it["name"].toString().lowercase(Locale.ROOT) }
+        taken += options.spaceHeader.lowercase(Locale.ROOT)
         val named = options.requestIdHeaders.map { it to REQUEST_ID_DESCRIPTION } +
             options.requestFacts.map { it to FACT_DESCRIPTION }
         return named.filter { (name, _) -> taken.add(name.lowercase(Locale.ROOT)) }.map { (name, description) ->
@@ -74,6 +90,31 @@ internal object OpenApiParameters {
 
     /** What a key of `components` may be (OpenAPI 3.1, Components Object). */
     private val COMPONENT_KEY = Regex("^[a-zA-Z0-9._-]+$")
+
+    private val FIXED_KEYS: Set<String> = setOf(
+        ID,
+        READ_ID,
+        DATASET_CONTEXT,
+        DATASET,
+        Http.REQUEST_ID_HEADER,
+        Http.WAIT_HEADER,
+        Http.WAIT_TIMEOUT_HEADER,
+        Http.SCOPE_HEADER,
+        Http.TRACEPARENT_HEADER,
+        Http.TRACESTATE_HEADER,
+        Http.BAGGAGE_HEADER,
+        Http.IF_MATCH_HEADER,
+        Http.IF_NONE_MATCH_HEADER,
+        Http.LAST_EVENT_ID_HEADER,
+        Http.VERSION_PARAMETER,
+        Http.AT_PARAMETER,
+        Http.MIN_VERSION_PARAMETER,
+        Http.FROM_PARAMETER,
+        Http.TO_PARAMETER,
+        Http.LIMIT_PARAMETER,
+    )
+
+    private const val SPACE_DESCRIPTION: String = "The space, among the caller's own, to act in."
 
     private const val REQUEST_ID_DESCRIPTION: String = "The command's request id when `${Http.REQUEST_ID_HEADER}` " +
         "is absent, as an integration of the service reads it: a command sent again under the same one is the same " +
@@ -89,8 +130,20 @@ internal object OpenApiParameters {
         obj("type" to "string", "minLength" to 1, "maxLength" to AggregateIdLimits.MAX_LENGTH),
     )
 
+    fun all(options: OpenApiOptions): Map<String, Any?> {
+        val space = space(options)
+        val parameters = LinkedHashMap<String, Any?>()
+        for ((key, value) in fixedAll()) {
+            parameters[key] = value
+            if (key == Http.SCOPE_HEADER) {
+                space.key?.let { parameters[it] = space.parameter }
+            }
+        }
+        return parameters
+    }
+
     @Suppress("LongMethod") // One table of every parameter, one entry each.
-    fun all(): Map<String, Any?> = linkedMapOf(
+    private fun fixedAll(): Map<String, Any?> = linkedMapOf(
         // The bounds each route's own check enforces (#7317): admission refuses a longer id, a read only a blank one.
         ID to commandId(ID),
         READ_ID to path(ID, "The aggregate's id; a blank one is refused.", obj("type" to "string", "minLength" to 1)),
@@ -121,7 +174,6 @@ internal object OpenApiParameters {
                 "On a query route, `tenant=*` or an inner list of tenants reads across tenants when " +
                 "`wow.query.allow-cross-tenant` is on.",
         ),
-        Http.SPACE_HEADER to header(Http.SPACE_HEADER, "The space, among the caller's own, to act in."),
         Http.TRACEPARENT_HEADER to header(
             Http.TRACEPARENT_HEADER,
             "The W3C trace context of the caller's span: the command's admission continues the trace.",

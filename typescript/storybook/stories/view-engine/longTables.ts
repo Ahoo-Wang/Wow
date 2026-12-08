@@ -203,7 +203,7 @@ export function salesSource(rows: LongTableRows): ViewSource {
       if (groups.length === 0) {
         const orders = all.reduce((sum, row) => sum + Number(row.orders), 0);
         const amount = all.reduce((sum, row) => sum + Number(row.amount), 0);
-        return [{ orders, amount, average: amount / orders }];
+        return { rows: [{ orders, amount, average: amount / orders }] };
       }
       if (groups.join() !== 'customer,region') return refuse();
       const sorted = [...all];
@@ -219,7 +219,7 @@ export function salesSource(rows: LongTableRows): ViewSource {
           }
           return 0;
         });
-      return sorted.slice(0, query.limit ?? sorted.length);
+      return { rows: sorted.slice(0, query.limit ?? sorted.length) };
     },
   };
 }

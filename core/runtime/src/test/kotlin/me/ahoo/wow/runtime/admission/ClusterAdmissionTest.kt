@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.cluster.TestCluster
 import me.ahoo.wow.runtime.cluster.TestNode
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Clock

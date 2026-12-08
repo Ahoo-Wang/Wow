@@ -118,7 +118,7 @@ describe('FakeDatasetServer & DatasetClient wire contract', () => {
         { type: AggregationMetricType.COUNT, alias: 'count' },
       ],
     });
-    expect(grouped).toHaveLength(4);
+    expect(grouped.rows).toHaveLength(4);
 
     // Unknown dataset returns 404 wow.query.dataset-not-found.
     await expect(

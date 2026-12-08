@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.timer.Timer
@@ -66,17 +67,19 @@ class ForkableStoresTest {
     @Test
     fun `a copy of the reservations holds what they held, expiring when they did`(): Unit = runBlocking {
         val reservations = ForkableReservationStore()
+        val h1 = ReservationAttempt.of("h1", "r-1", 1)
+        val h2 = ReservationAttempt.of("h2", "r-2", 1)
         val scope = ReservationScope.of(owner.type, "tenant", "handle")
-        reservations.reserve(scope, "held", owner, "h1", 1.hours).assert().isNotNull()
-        val brief = (reservations.reserve(scope, "brief", owner, "h1", 1.milliseconds) as ReserveOutcome.Reserved)
-        reservations.reserve(scope, "abandoned", owner, "h1", 1.hours).assert().isNotNull()
-        reservations.abandon(scope, "abandoned", owner, "h1").assert().isTrue()
+        reservations.reserve(scope, "held", owner, h1, 1.hours).assert().isNotNull()
+        val brief = (reservations.reserve(scope, "brief", owner, h1, 1.milliseconds) as ReserveOutcome.Reserved)
+        reservations.reserve(scope, "abandoned", owner, h1, 1.hours).assert().isNotNull()
+        reservations.abandon(scope, "abandoned", owner, h1).assert().isTrue()
         reservations.confirm(scope, "confirmed", owner, 1)
         reservations.confirm(scope, "released", owner, 1)
         reservations.release(scope, "released", owner, 2).assert().isTrue()
         val held = reservations.find(scope, "held")!!
         Thread.sleep(2)
-        reservations.takeOver(scope, "brief", other, "h2", 1.hours, brief.reservation)!!.owner.assert().isEqualTo(other)
+        reservations.takeOver(scope, "brief", other, h2, 1.hours, brief.reservation)!!.owner.assert().isEqualTo(other)
         val copy = ForkableReservationStore(reservations.writes)
         copy.find(scope, "held").assert().isEqualTo(held)
         copy.find(scope, "brief")!!.owner.assert().isEqualTo(other)
@@ -85,7 +88,7 @@ class ForkableStoresTest {
         copy.find(scope, "released").assert().isNull()
         // The copy goes on alone.
         copy.release(scope, "confirmed", owner, 2).assert().isTrue()
-        copy.reserve(scope, "confirmed", other, "h2", 1.hours).assert().isNotNull()
+        copy.reserve(scope, "confirmed", other, h2, 1.hours).assert().isNotNull()
         reservations.find(scope, "confirmed")!!.owner.assert().isEqualTo(owner)
     }
 }

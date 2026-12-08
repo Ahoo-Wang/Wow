@@ -79,6 +79,12 @@ object FrameworkCodes {
     const val LEDGER_STALE: String = "wow.ledger.stale"
     const val WAIT_TIMEOUT: String = "wow.wait.timeout"
     const val ROUTE_MALFORMED: String = "wow.route.malformed"
+
+    /**
+     * This node serves no route at the reserved path on its internal port (a query model, state read or system command
+     * this node does not have yet, e.g. during a rolling update): retry against another node.
+     */
+    const val ROUTE_NOT_FOUND: String = "wow.route.not-found"
     const val QUERY_MALFORMED: String = "wow.query.malformed"
     const val QUERY_INVALID: String = "wow.query.invalid"
     const val QUERY_FAILED: String = "wow.query.failed"
@@ -137,6 +143,7 @@ object FrameworkCodes {
         LEDGER_STALE,
         WAIT_TIMEOUT,
         ROUTE_MALFORMED,
+        ROUTE_NOT_FOUND,
         QUERY_MALFORMED,
         QUERY_INVALID,
         QUERY_FAILED,

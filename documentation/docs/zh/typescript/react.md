@@ -72,10 +72,10 @@ export function PaidOrders({
 | Hook | 运行 | `result` |
 | --- | --- | --- |
 | `useSingleQuery` | `singleQuery(…)` | 一条记录 |
-| `useListQuery` | `listQuery(…)` | 记录列表 |
+| `useListQuery` | `listQuery(…)` | `{ list, limited }` |
 | `usePagedQuery` | `pagedQuery(…)` | `{ total, exact, list }` |
 | `useCountQuery` | `{ filter, limit? }` | `{ count, exact }` |
-| `useAggregateQuery` | `{ groupBy?, metrics, … }` | 行，每组一行 |
+| `useAggregateQuery` | `{ groupBy?, metrics, … }` | `{ rows }`，每组一行 |
 | `useCursorQuery` | `{ filter, sort?, size? }`，逐页读取 | 已读各页的 `items`、`hasMore` 和 `fetchNext()` |
 | `useStreamQuery` | `listQuery(…)`，以服务端推送事件 | 陆续到达的 `items`、`position`，然后是 `done` |
 

@@ -16,9 +16,9 @@ package me.ahoo.wow.cosec
 import me.ahoo.cosec.runtime.AuthorizationChecker
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * Authorizes a call of a service route with CoSec's documents, as [CoSecCommandAuthorizer] authorizes a command: the

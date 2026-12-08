@@ -111,6 +111,7 @@ class UnansweredRequestsTest {
         val notTaken = listOf(
             Reply.problem(503, mapOf("code" to FrameworkCodes.NODE_CLOSING), retryAfter = "0"),
             Reply.problem(503, mapOf("code" to FrameworkCodes.AUTH_UNAVAILABLE), retryAfter = "0"),
+            Reply.problem(404, mapOf("code" to FrameworkCodes.ROUTE_NOT_FOUND), retryAfter = "0"),
         )
         notTaken.forEach { reply ->
             peer.taken.clear()
@@ -150,7 +151,7 @@ class UnansweredRequestsTest {
             "lastEventTime" to 2,
             "state" to mapOf("items" to 1),
         )
-        peer.reply(cut, Reply.json(listOf(record)))
+        peer.reply(cut, Reply.json(mapOf("list" to listOf(record), "limited" to false)))
         client(attempts = 2).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX).list(ListQuery(MatchAllFilter))
             .toList().map { it.ref.id }.assert().containsExactly("box-1")
         peer.taken.assert().hasSize(2)
@@ -177,4 +178,40 @@ class UnansweredRequestsTest {
             .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         peer.taken.assert().hasSize(1)
     }
+
+    @Test
+    fun `a 404 route-not-found on an older node should fail over to a newer node without spending a retry (#8558)`(): Unit =
+        runBlocking {
+            val newer = FakePeer()
+            try {
+                val record = mapOf(
+                    "tenantId" to "t1",
+                    "aggregateId" to "box-1",
+                    "version" to 1,
+                    "deleted" to false,
+                    "firstEventTime" to 1,
+                    "lastEventTime" to 2,
+                    "state" to mapOf("items" to 1),
+                )
+                peer.reply(Reply.problem(404, mapOf("code" to FrameworkCodes.ROUTE_NOT_FOUND), retryAfter = "1"))
+                newer.reply(Reply.json(mapOf("list" to listOf(record), "limited" to false)))
+                val resolver = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = peer.base
+                    override suspend fun resolveAll(context: String, port: Port): List<URI> =
+                        listOf(peer.base, newer.base)
+                }
+                client(attempts = 1, endpoints = resolver).queries
+                    .of(Caller.of(tenantId = "t1"))
+                    .snapshots(BOX)
+                    .list(ListQuery(MatchAllFilter))
+                    .toList()
+                    .map { it.ref.id }
+                    .assert()
+                    .containsExactly("box-1")
+                peer.taken.assert().hasSize(1)
+                newer.taken.assert().hasSize(1)
+            } finally {
+                newer.close()
+            }
+        }
 }

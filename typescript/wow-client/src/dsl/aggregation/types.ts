@@ -262,6 +262,15 @@ export interface AggregationQuery<
 }
 
 /**
+ * What an `aggregate` query answers: its groups and metrics, one row per group.
+ *
+ * @experimental
+ */
+export interface AggregationResult<ROW = Record<string, unknown>> {
+  readonly rows: readonly ROW[];
+}
+
+/**
  * The sizes Wow's own `AggregationQuery` enforces by throwing.
  *
  * A query that breaks one of them is refused by the server, which says what
