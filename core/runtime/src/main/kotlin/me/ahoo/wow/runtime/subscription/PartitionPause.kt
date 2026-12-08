@@ -35,13 +35,17 @@ import kotlin.time.Duration
  * The partition pauses when an attempt fails with a [FailureClass.SYSTEMIC] failure, or when
  * [SystemicFailureOptions.failingAggregates] different aggregates failed with a [FailureClass.RECOVERABLE] one within
  * [SystemicFailureOptions.window] and no handling succeeded since: every aggregate would fail the same way, so none is
- * charged for it. A recoverable failure that Wow has established is its aggregate's own ([AggregateOwnFailure]), a
- * handler's attempt past its timeout among them, counts toward no pause: it is retried within its budget and parked,
- * however many aggregates fail so. While paused, the lanes take turns, first come first served, to run one attempt at a
- * time (the probe), each after the probe backoff ([SystemicFailureOptions.backoff], growing with each failed probe);
- * the others wait. Any failure meanwhile is the partition's: it spends no attempt of the aggregate's budget and parks
- * nothing, an unrecoverable one included, which parks once the partition runs again if it fails again. The first
- * handling that succeeds, or meets a rejection (the handler reached a decision), resumes the partition.
+ * charged for it. While paused, the lanes take turns, first come first served, to run one attempt at a time (the
+ * probe), each after the probe backoff ([SystemicFailureOptions.backoff], growing with each failed probe); the others
+ * wait. Any failure meanwhile is the partition's: it spends no attempt of the aggregate's budget and parks nothing, an
+ * unrecoverable one included, which parks once the partition runs again if it fails again. The first handling that
+ * succeeds, or meets a rejection (the handler reached a decision), resumes the partition.
+ *
+ * A recoverable failure that Wow has established is its aggregate's own ([AggregateOwnFailure]), a handler's attempt
+ * past its timeout among them, is its aggregate's whether the partition runs or is paused (#8467): it is retried within
+ * its budget and parked, however many aggregates fail so; it counts toward no pause, is no failed probe, and neither
+ * ends a pause nor holds it. A hung aggregate that gets the probe still holds it for its timeout, so it can keep a
+ * paused partition's probe for its attempts times its timeout before it parks.
  *
  * No pause rests on inference alone for long: the same handler defect on several aggregates looks like an outage, and
  * once only their lanes are left (the in-flight window full behind them, or a quiet partition) no success can come to
@@ -188,9 +192,14 @@ internal class PartitionPause(
      * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a
      * systemic one, or the recoverable one of the last of [SystemicFailureOptions.failingAggregates] different
      * aggregates within the window. Otherwise it is the aggregate's own: retried within its budget, or, unrecoverable,
-     * parked.
+     * parked. A recoverable [AggregateOwnFailure] is always its aggregate's own, and leaves the pause and the count as
+     * they were.
      */
     fun failed(ref: AggregateRef, kind: FailureClass, failure: Throwable, probing: Boolean): Boolean {
+        if (kind == FailureClass.RECOVERABLE && failure is AggregateOwnFailure) {
+            logger.debug(failure) { "Subscription $subscription charges $ref its own failure in partition $partition." }
+            return false
+        }
         val ended = synchronized(this) {
             val current = pause ?: return@synchronized null
             current.failed(kind, probing, clock.millis())
@@ -239,7 +248,7 @@ internal class PartitionPause(
         // Backpressure is the downstream's load, never a reason to pause.
         FailureClass.UNRECOVERABLE, FailureClass.BACKPRESSURE -> null
         FailureClass.SYSTEMIC -> "a systemic failure: ${describe(failure)}"
-        FailureClass.RECOVERABLE -> if (failure is AggregateOwnFailure || !countFailing(ref)) {
+        FailureClass.RECOVERABLE -> if (!countFailing(ref)) {
             null
         } else {
             "${failing.size} aggregates failed within ${options.window}, the last ($ref) with ${describe(failure)}"
