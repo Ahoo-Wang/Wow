@@ -91,16 +91,7 @@ class KafkaFailureClassifierTest {
             error.cause.assert().isSameAs(authFailure)
         }
 
-        // 3. readAt path
-        val readAtConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
-            every { beginningOffsets(listOf(target)) } throws disconnect
-        }
-        KafkaPartitionedSource({ readAtConsumer }, 50.milliseconds, Dispatchers.Unconfined).use { source ->
-            val error = assertThrows<TransportUnavailableException> { source.readAt("orders", 0, listOf(1L)) }
-            error.cause.assert().isSameAs(disconnect)
-        }
-
-        // 4. SharedTopicConsumer path (unbounded read)
+        // 3. SharedTopicConsumer path (unbounded read)
         val sharedConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
             every { beginningOffsets(any()) } throws authFailure
             every { poll(any<Duration>()) } throws authFailure

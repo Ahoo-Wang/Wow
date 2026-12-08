@@ -112,14 +112,17 @@ internal interface EntrySource {
      */
     suspend fun headOf(partition: Int): Long
 
-    /** The partition [ref]'s entries are in. */
-    suspend fun partitionOf(ref: AggregateRef): Int
+    /**
+     * The partition [ref]'s entries are in; null where the source cannot place an aggregate without its record: a state
+     * topic, whose records name their partition (`wow-partitions`).
+     */
+    suspend fun partitionOf(ref: AggregateRef): Int?
 
     /**
-     * The partition the entries of [parked]'s aggregate after it are in: its key's ([partitionOf]) unless the source
-     * knows better, as a topic does of a record that names its partition.
+     * The partition the entries of [parked]'s aggregate after it are in: its ref's ([partitionOf]), or the one it was
+     * read from where the source places by records, which no growth moves.
      */
-    suspend fun partitionOf(parked: ParkedAggregate): Int = partitionOf(parked.ref)
+    suspend fun partitionOf(parked: ParkedAggregate): Int = partitionOf(parked.ref) ?: parked.partition
 
     /**
      * [partitionOf] of each of [entries], in their order: what a pass over a ledger's page asks at once, so a source
