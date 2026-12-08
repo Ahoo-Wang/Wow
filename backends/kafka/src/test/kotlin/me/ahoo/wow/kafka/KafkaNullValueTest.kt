@@ -90,7 +90,7 @@ class KafkaNullValueTest {
         }
 
     @Test
-    fun `a bounded read and a read at offsets should read a record of no value as no bytes`(): Unit = runBlocking {
+    fun `a bounded read should read a record of no value as no bytes`(): Unit = runBlocking {
         val reading = consumer().apply {
             updateEndOffsets(mapOf(zero to 1L))
             schedulePollTask { addRecord(record(0, null, partition = 0)) }
@@ -98,13 +98,5 @@ class KafkaNullValueTest {
         val reader = KafkaPartitionedSource({ reading }, pollTimeout = 1.milliseconds)
         withTimeout(10.seconds) { reader.read(topic, 0, 0, 1).toList() }.single().value.assert().isEmpty()
         reader.close()
-
-        val seeking = consumer().apply {
-            updateEndOffsets(mapOf(zero to 1L))
-            schedulePollTask { addRecord(record(0, null, partition = 0)) }
-        }
-        val readAt = KafkaPartitionedSource({ seeking }, pollTimeout = 1.milliseconds)
-        withTimeout(10.seconds) { readAt.readAt(topic, 0, listOf(0L)) }.getValue(0L).value.assert().isEmpty()
-        readAt.close()
     }
 }

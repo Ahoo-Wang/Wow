@@ -247,15 +247,6 @@ internal class TopicIncarnations(
         override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
             guarded(topic) { source.read(topic, partition, from, until) }
 
-        override suspend fun readAt(
-            topic: String,
-            partition: Int,
-            offsets: Collection<Long>,
-        ): Map<Long, SourceMessage> {
-            check(topic)
-            return source.readAt(topic, partition, offsets).also { if (it.isNotEmpty()) check(topic) }
-        }
-
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
             check(topic)
             return source.offsets(topic, partition)

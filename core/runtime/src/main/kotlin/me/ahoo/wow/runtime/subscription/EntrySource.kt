@@ -112,8 +112,14 @@ internal interface EntrySource {
      */
     suspend fun headOf(partition: Int): Long
 
-    /** The partition [ref]'s entries are in. */
+    /** The partition [ref]'s entries are in; asked only of a source that [placesByRef]. */
     suspend fun partitionOf(ref: AggregateRef): Int
+
+    /**
+     * Whether an aggregate's ref gives its partition ([partitionOf]): a log's, a command topic's or a receipts topic's.
+     * A state topic's records name their partition instead, so only a parked aggregate's is known there.
+     */
+    val placesByRef: Boolean get() = true
 
     /**
      * The partition the entries of [parked]'s aggregate after it are in: its key's ([partitionOf]) unless the source

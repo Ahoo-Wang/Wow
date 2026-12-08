@@ -47,9 +47,9 @@ import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.source.ORDER_TOPIC
 import me.ahoo.wow.runtime.source.TopicEntries
 import me.ahoo.wow.runtime.source.orderRecord
+import me.ahoo.wow.runtime.source.placed
 import me.ahoo.wow.runtime.subscription.SourcedEntry
 import me.ahoo.wow.spi.log.Transport
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
@@ -147,7 +147,7 @@ class UnaddressedWaitsTest {
             topics.create(ORDER_TOPIC, 1)
             val wait = waitOf(address, Hop.handled("stock.board", STOCK))
             val record = orderRecord("o-1", 1).copyWith(transport = Transport(wait = wait, trace = trace))
-            topics.send(ORDER_TOPIC, EnvelopeCodec.message(record))
+            topics.send(ORDER_TOPIC, placed(record, 1))
 
             val entry = TopicEntries(ORDER_TOPIC, topics, 1).tail(0, null).take(1).toList().single()
 

@@ -541,11 +541,17 @@ class SubscriptionRuntime internal constructor(
     fun stalled(now: Long = System.nanoTime()): List<StalledPartition> =
         running?.workers?.values?.let { stalls.of(it, now) }.orEmpty()
 
-    /** [subscription]'s worker where parked [ref]'s later entries are ([EntrySource.partitionOf]), else its key's. */
+    /**
+     * [subscription]'s worker where parked [ref]'s later entries are ([EntrySource.partitionOf]), else its ref's; none
+     * for an aggregate not parked of a source whose refs give no partition ([EntrySource.placesByRef]), whose retry and
+     * skip have nothing to act on.
+     */
     private suspend fun workerOf(subscription: String, ref: AggregateRef): SubscriptionWorker? {
         val workers = running?.workers ?: return null
         val parked = directory[subscription]?.let { ledger.parked(it.id, ref) }
-        return workers[subscription to (parked?.let { source.partitionOf(it) } ?: source.partitionOf(ref))]
+        val partition = parked?.let { source.partitionOf(it) }
+            ?: if (source.placesByRef) source.partitionOf(ref) else return null
+        return workers[subscription to partition]
     }
 
     /** [start]'s subscription's worker in [part], at its checkpoint: its first one saved already. */

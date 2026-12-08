@@ -82,7 +82,6 @@ class TopicIncarnationsTest {
             // Bounded, so that a read placed in the new incarnation ends with what it read instead of waiting for more.
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10).take(1).toList() } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.read(TOPIC, 0, 10, 12).toList() } }
-            assertThrownBy<TopicIncarnationException> { runBlocking { guarded.readAt(TOPIC, 0, listOf(11L)) } }
             assertThrownBy<TopicIncarnationException> { runBlocking { guarded.offsets(TOPIC, 0) } }
         }
 
@@ -118,23 +117,20 @@ class TopicIncarnationsTest {
                 told,
                 A
             ).read(TOPIC, 0, 1, 3).toList().map { it.offset }.assert().containsExactly(1L, 2L)
-            incarnations.guarded(told, A).readAt(TOPIC, 0, listOf(0L)).keys.assert().containsExactly(0L)
             incarnations.guarded(topics, null).assert().isSameAs(topics)
         }
 
     @Test
-    fun `a guarded source reads another topic, and its own incarnation's offsets and empty reads, as the source does`():
+    fun `a guarded source reads another topic, and its own incarnation's offsets, as the source does`():
         Unit = runBlocking {
         topics.create(OTHER, 1)
         topics.send(OTHER, listOf(TopicMessage.of("k", byteArrayOf(1), emptyMap(), 0)))
         val guarded = incarnations.guarded(told, A)
         guarded.offsets(TOPIC, 0).end.assert().isEqualTo(0L)
-        guarded.readAt(TOPIC, 0, listOf(0L)).assert().isEmpty()
         // The topic is another incarnation now: a read of another topic of the source is not its concern.
         told.incarnation = B
         guarded.offsets(OTHER, 0).end.assert().isEqualTo(1L)
         guarded.read(OTHER, 0, 0, 1).toList().map { it.offset }.assert().containsExactly(0L)
-        guarded.readAt(OTHER, 0, listOf(0L)).keys.assert().containsExactly(0L)
     }
 
     @Test

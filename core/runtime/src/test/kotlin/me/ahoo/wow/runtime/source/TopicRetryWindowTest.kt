@@ -244,10 +244,10 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             // Publish v6, undecodable BAD, then late v5 and v7..v200 in one atomic send so the retry sees all of them.
             val partition = partitionOf("o-1")
             val messages = buildList {
-                add(EnvelopeCodec.message(orderRecord("o-1", 6)))
+                add(placed(orderRecord("o-1", 6), PARTITIONS))
                 add(TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partition))
-                add(EnvelopeCodec.message(orderRecord("o-1", 5)))
-                for (v in 7..200) add(EnvelopeCodec.message(orderRecord("o-1", v)))
+                add(placed(orderRecord("o-1", 5), PARTITIONS))
+                for (v in 7..200) add(placed(orderRecord("o-1", v), PARTITIONS))
             }
             topics.send(ORDER_TOPIC, messages)
             val endOffset = topics.offsets(ORDER_TOPIC, partition).end
@@ -409,8 +409,8 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             topics.send(
                 ORDER_TOPIC,
                 listOf(
-                    EnvelopeCodec.message(orderRecord("o-1", 7)),
-                    EnvelopeCodec.message(orderRecord("o-1", 6)),
+                    placed(orderRecord("o-1", 7), PARTITIONS),
+                    placed(orderRecord("o-1", 6), PARTITIONS),
                     TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partition),
                 ),
             )

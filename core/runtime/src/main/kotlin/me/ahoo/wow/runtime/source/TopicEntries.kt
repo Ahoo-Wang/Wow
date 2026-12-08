@@ -14,15 +14,10 @@
 package me.ahoo.wow.runtime.source
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.EntrySource
 import me.ahoo.wow.runtime.subscription.RetiredOnly
@@ -32,7 +27,6 @@ import me.ahoo.wow.runtime.subscription.TimedEntry
 import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
-import me.ahoo.wow.runtime.subscription.requireUnmoved
 import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
@@ -66,16 +60,15 @@ import java.util.concurrent.ConcurrentHashMap
  * - A start from the end is the partition's end offset; from an instant, the offset of the first record retained, in
  *   offset order, committed at or after it, found by reading the partition forward ([SubscriptionStart.At.firstAt]).
  * - A Wow publisher puts an aggregate's records in the partition its context's log gives it, and says so on each
- *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS], the log's count): those never move when the topic gains
- *   partitions. A record without the header, an earlier publisher's or another producer's, is in the partition its key
- *   (the ref) maps to ([PartitionedSource.partitionOf]), which another may become when the topic gains partitions
- *   ([partitionsGrow]). A partition holding a record of either kind not where its rule puts it is warned of once.
+ *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS], the log's count): they never move when the topic gains
+ *   partitions. A state event without the header, or with one that names no partition count, holds no placement this
+ *   version reads: it is undecodable, parked as any other is. A partition holding a record not in the partition its
+ *   header gives is warned of once.
  * - A park records the partition and the offset of the record it failed at; a retry re-scans that partition from it
  *   up to the end the partition has when the retry runs, keeping the records keyed by the ref, of its version or later,
- *   and every undecodable message of the ref: its entry has no version of its own, and it is after the parked one. A
- *   parked record placed by its log's partition stays where it was read ([partitionOf]); one placed by its key's hash
- *   is looked for where its key maps to now. When the partition no longer retains that offset, or the key maps to
- *   another partition now, the retry fails with an [UnrecoverableException].
+ *   and every undecodable message of the ref: its entry has no version of its own, and it is after the parked one. The
+ *   aggregate's later records are in that partition ([partitionOf]). When the partition no longer retains that offset,
+ *   the retry fails with an [UnrecoverableException].
  * - At least once: a record may be published twice, so the subscriptions drop the copies of a version
  *   they handled ([repeats]).
  */
@@ -113,7 +106,14 @@ internal class TopicEntries(
 
     override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
 
-    override suspend fun partitionOf(ref: AggregateRef): Int = source.partitionOf(topic, ref.toString())
+    /**
+     * Never asked: a topic's records name their partition ([placesByRef]), which no ref alone gives, since the topic's
+     * partitions need not be its publisher's log's.
+     */
+    override suspend fun partitionOf(ref: AggregateRef): Int =
+        throw UnsupportedOperationException("Topic $topic places $ref by its records' header, not by its ref.")
+
+    override val placesByRef: Boolean get() = false
 
     override fun sourcePosition(entry: SourcedEntry): Long = entry.position.sequence - 1
 
@@ -121,43 +121,8 @@ internal class TopicEntries(
     override fun ordinalOf(entry: SourcedEntry): Long =
         if (UndecodableMessage.isUndecodable(entry)) Long.MAX_VALUE else entry.stream.version.toLong()
 
-    override val partitionsGrow: Boolean get() = true
-
-    /**
-     * Where [parked]'s later records are: the partition it was read from when its record names its log's partition
-     * (`wow-partitions`) and is there, which no growth of the topic moves; else the one its key maps to now. Only an
-     * entry whose key maps to another partition than its own needs its record, read again at its offset
-     * ([PartitionedSource.readAt]): one the partition no longer retains, or does not hold (a topic created again),
-     * counts as placed by its key.
-     */
-    override suspend fun partitionOf(parked: ParkedAggregate): Int = partitionsOf(listOf(parked)).single()
-
-    /**
-     * [partitionOf] of each of [entries]: the records of those that need theirs are read with one
-     * [PartitionedSource.readAt] per partition, at most [READS_AT_ONCE] partitions at a time.
-     */
-    override suspend fun partitionsOf(entries: List<ParkedAggregate>): List<Int> {
-        // One parked in another incarnation stays where it is parked: its position names other records.
-        val byKey = entries.map { if (ofAnotherIncarnation(it)) it.partition else partitionOf(it.ref) }
-        val reread = entries.indices.filter { entries[it].fromPosition != null && byKey[it] != entries[it].partition }
-        if (reread.isEmpty()) {
-            return byKey
-        }
-        val permits = Semaphore(READS_AT_ONCE)
-        val records = coroutineScope {
-            reread.groupBy { entries[it].partition }.map { (partition, indices) ->
-                async {
-                    val offsets = indices.map { checkNotNull(entries[it].fromPosition) }
-                    partition to permits.withPermit { source.readAt(topic, partition, offsets) }
-                }
-            }.awaitAll().toMap()
-        }
-        return entries.mapIndexed { index, parked ->
-            val record = parked.fromPosition?.let { records[parked.partition]?.get(it) }
-            val placed = record?.let { logPartitionsOf(it) }?.let { Partitioner.partitionOf(parked.ref, it) }
-            if (placed == parked.partition) parked.partition else byKey[index]
-        }
-    }
+    /** Where [parked]'s later records are: the partition it was read from, which no growth of the topic moves. */
+    override suspend fun partitionOf(parked: ParkedAggregate): Int = parked.partition
 
     /** The log's partition count [message] names (`wow-partitions`), or null when it names none this version reads. */
     private fun logPartitionsOf(message: SourceMessage): Int? =
@@ -167,8 +132,7 @@ internal class TopicEntries(
         requireIncarnationOf(parked)
         val ref = parked.ref
         val fromVersion = parked.fromVersion
-        val partition = partitionOf(parked)
-        requireUnmoved(topic, parked, partition)
+        val partition = parked.partition
         val fromPosition = parked.fromPosition
             ?: throw UnrecoverableException("Its ledger entry records no offset of $topic to re-scan from.")
         val offsets = source.offsets(topic, partition)
@@ -200,36 +164,30 @@ internal class TopicEntries(
             }
             return undecodable(partition, message, failure)
         }
-        checkPlaced(partition, message, record.ref)
+        val partitions = logPartitionsOf(message) ?: return undecodable(partition, message, UnplacedRecordException(message.offset))
+        checkPlaced(partition, message, record.ref, partitions)
         val transport = OriginAddresses.addressed(record.transport) {
             "offset ${message.offset} of partition $partition of $topic"
         }
         return SourcedEntry(LogPosition(partition, message.offset + 1), stream, transport, record)
     }
 
-    /** The partitions of [topic] warned of a record placed otherwise than by its log's partition. */
+    /** The partitions of [topic] warned of a record not in the partition its header gives. */
     private val warned = ConcurrentHashMap.newKeySet<Int>()
 
     /**
-     * Warns, once per partition, of a record of [ref] in [partition] that names no log partition count, placed by its
-     * key's hash, or that is not in the partition its count gives: its aggregate's records may move when the topic gains
-     * partitions, so its retries look for them where its key maps to now.
+     * Warns, once per partition, of a record of [ref] in [partition] that is not in the partition of the [partitions]
+     * its header names: another producer placed it, so its aggregate's other records may be elsewhere.
      */
-    private fun checkPlaced(partition: Int, message: SourceMessage, ref: AggregateRef) {
-        val partitions = logPartitionsOf(message)
-        if (partitions != null && Partitioner.partitionOf(ref, partitions) == partition) return
-        if (!warned.add(partition)) return
-        val why = if (partitions == null) {
-            "names no log partition (${EnvelopeHeaders.PARTITIONS}): an earlier publisher or another producer placed " +
-                "it by its key's hash"
-        } else {
-            "is not in partition ${Partitioner.partitionOf(ref, partitions)} of the $partitions its header names"
-        }
+    private fun checkPlaced(partition: Int, message: SourceMessage, ref: AggregateRef, partitions: Int) {
+        val placed = Partitioner.partitionOf(ref, partitions)
+        if (placed == partition || !warned.add(partition)) return
         logger.warn {
-            "Partition $partition of $topic holds a record of $ref at offset ${message.offset} that $why. Its " +
-                "aggregate's records may move when the topic gains partitions; warned once per partition."
+            "Partition $partition of $topic holds a record of $ref at offset ${message.offset} that is not in " +
+                "partition $placed of the $partitions its header names; warned once per partition."
         }
     }
+
 
     /** The state event [message] holds, or null when it holds none this version reads. */
     @Suppress("TooGenericExceptionCaught") // A search passes over what it cannot decode.
@@ -254,9 +212,6 @@ internal class TopicEntries(
 
     internal companion object {
         private val logger = KotlinLogging.logger {}
-
-        /** The partitions [partitionsOf] reads at once: each read holds a consumer of its own on Kafka. */
-        const val READS_AT_ONCE: Int = 8
 
         /** The facts of [record] as a stream: each event's payload as JSON text. */
         fun streamOf(record: StateEventRecord): EventStreamRecord = EventStreamRecord(
@@ -294,4 +249,13 @@ internal class ForeignTopicRecordException(
         "services topics of their own with wow.kafka.topics.prefix, the same on the services that publish and on " +
         "those that read, or a broker of their own.",
     cause,
+)
+
+/**
+ * A state event at [offset] that names no log partition count (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]), which
+ * every Wow publisher writes: it holds no placement this version reads, so its aggregate is parked as undecodable.
+ */
+internal class UnplacedRecordException(val offset: Long) : IllegalStateException(
+    "The record at offset $offset names no log partition count (${EnvelopeHeaders.PARTITIONS}), which every Wow " +
+        "publisher writes: it holds no placement this version reads.",
 )
