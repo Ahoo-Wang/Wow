@@ -101,7 +101,7 @@ export function AdminPage() {
   const { user, clients } = useSession();
   const [feedback, setFeedback] = useState<Feedback>();
   const [stockRevision, setStockRevision] = useState(0);
-  const busyRef = useRef(false);
+  const busyRef = useRef(new Set<string>());
   const [lists, reload] = useLoad(
     async (signal) => {
       const all = { filter: filter.matchAll(), limit: 200 };
@@ -130,8 +130,8 @@ export function AdminPage() {
   );
 
   const act: Act = async (place, action, done, form) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    if (busyRef.current.has(place)) return;
+    busyRef.current.add(place);
     setFeedback(undefined);
     try {
       await action();
@@ -140,7 +140,7 @@ export function AdminPage() {
     } catch (error) {
       setFeedback({ place, error });
     } finally {
-      busyRef.current = false;
+      busyRef.current.delete(place);
     }
     reload();
     setStockRevision((revision) => revision + 1);

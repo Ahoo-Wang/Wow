@@ -243,6 +243,47 @@ describe("the catalog admin", () => {
     release();
     expect(await screen.findByRole("status")).toHaveTextContent("Published Wow mug.");
   });
+
+  it("allows submitting independent forms concurrently while guarding duplicate submissions of the same form", async () => {
+    let releaseBrand!: () => void;
+    let brandCalls = 0;
+    let categoryCalls = 0;
+    const { transport } = catalog();
+    const delayed: typeof transport = (input, init) => {
+      const path = String(input);
+      if (path.includes("create-brand")) {
+        brandCalls += 1;
+        return new Promise<Response>((resolve) => {
+          releaseBrand = () => resolve(transport(input, init));
+        });
+      }
+      if (path.includes("create-category")) {
+        categoryCalls += 1;
+      }
+      return transport(input, init);
+    };
+    renderShop("/admin", ERIN, delayed);
+    const brandForm = await screen.findByRole("form", { name: "New brand" });
+    const categoryForm = screen.getByRole("form", { name: "New category" });
+
+    await userEvent.type(within(brandForm).getByLabelText("Id"), "acme");
+    await userEvent.type(within(brandForm).getByLabelText("Name"), "Acme");
+    await userEvent.click(within(brandForm).getByRole("button", { name: "Create brand" }));
+    // Duplicate submission of the same in-flight form is ignored.
+    await userEvent.click(within(brandForm).getByRole("button", { name: "Create brand" }));
+    expect(brandCalls).toBe(1);
+
+    // An independent form submits while the first is still in flight.
+    await userEvent.type(within(categoryForm).getByLabelText("Id"), "cups");
+    await userEvent.type(within(categoryForm).getByLabelText("Name"), "Cups");
+    await userEvent.click(within(categoryForm).getByRole("button", { name: "Create category" }));
+    await waitFor(() => expect(categoryCalls).toBe(1));
+
+    releaseBrand();
+    expect(await within(brandForm.parentElement!).findByRole("status")).toHaveTextContent(
+      "Created Acme.",
+    );
+  });
 });
 
 describe("useLoad and money (#8365)", () => {
