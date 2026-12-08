@@ -14,6 +14,9 @@
 package me.ahoo.wow.runtime.node
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -131,11 +134,80 @@ internal object NodeChecks {
         }
     }
 
+    /**
+     * A context whose models schedule commands or declare `@OnSchedule` jobs needs a timer store
+     * ([ContextBackends.timers]): without one, schedules would commit and never fire.
+     */
+    fun timers(
+        node: String,
+        contracts: ContractDirectory,
+        manifest: Manifest,
+        opened: Map<String, ContextBackends>,
+        jobs: Map<String, List<ScheduleJob>>,
+    ) {
+        val reasons = LinkedHashMap<String, MutableList<String>>()
+        val manifestJobs = HashMap<String, MutableSet<String>>()
+        manifest.contexts.forEach { collectTimerReasons(it, contracts, opened.keys, reasons, manifestJobs) }
+        jobs.forEach { (context, contextJobs) ->
+            if (context in opened) {
+                val seen = manifestJobs[context].orEmpty()
+                contextJobs.filter { it.name !in seen }.forEach { job ->
+                    reasons.getOrPut(context) { ArrayList() } += "job ${job.name}"
+                }
+            }
+        }
+        opened.forEach { (context, backends) ->
+            val needs = reasons[context].orEmpty()
+            configCheck(backends.timers != null || needs.isEmpty(), TIMERS, null, TIMERS_FIX) {
+                "Node $node has no timer store for context $context, but ${needs.joinToString("; ")}."
+            }
+        }
+    }
+
+    private fun collectTimerReasons(
+        contextManifest: ContextManifest,
+        contracts: ContractDirectory,
+        hosted: Set<String>,
+        reasons: MutableMap<String, MutableList<String>>,
+        manifestJobs: MutableMap<String, MutableSet<String>>,
+    ) {
+        val context = contextManifest.name
+        if (context in hosted) {
+            contextManifest.aggregates.forEach { aggregate ->
+                val schedules = aggregate.schedules.orEmpty()
+                if (schedules.isNotEmpty()) {
+                    reasons.getOrPut(context) { ArrayList() } +=
+                        "$context.${aggregate.name} schedules ${schedules.joinToString()}"
+                }
+            }
+        }
+        contextManifest.subscriptions.forEach { subscription ->
+            subscription.schedules.orEmpty()
+                .mapNotNull { ref -> contracts.commandContextOf(ref)?.takeIf { it in hosted }?.let { it to ref } }
+                .groupBy({ it.first }, { it.second })
+                .forEach { (target, scheduled) ->
+                    reasons.getOrPut(target) { ArrayList() } +=
+                        "$context.${subscription.name} schedules ${scheduled.joinToString()}"
+                }
+            subscription.job?.takeIf { context in hosted }?.let { job ->
+                manifestJobs.getOrPut(context) { HashSet() } += job.name
+                reasons.getOrPut(context) { ArrayList() } += "$context.${subscription.name} declares job ${job.name}"
+            }
+        }
+    }
+
     /** The key of the node's topic transport, which carries its command topics. */
     const val TRANSPORT: String = "wow.transport"
 
     /** What a node without the command transport it needs changes. */
     const val TRANSPORT_FIX: String = "Give the node a command transport: its topic transport, with its source."
+
+    /** The key of the node's stores, which provide each context's timer store. */
+    const val TIMERS: String = "wow.stores"
+
+    /** What a node without the timer store a context needs changes. */
+    const val TIMERS_FIX: String =
+        "Give the context a TimerStore in ContextBackends.of(..., timers = ...)."
 
     /** What a setting of a subscription the node does not have changes. */
     const val SUBSCRIPTION_FIX: String =

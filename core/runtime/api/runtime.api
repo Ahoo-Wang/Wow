@@ -484,19 +484,12 @@ public final class me/ahoo/wow/runtime/node/ContextBackends {
 	public final fun getStores ()Lme/ahoo/wow/runtime/node/PlacedStores;
 	public final fun getTimers ()Lme/ahoo/wow/spi/timer/TimerStore;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;)Lme/ahoo/wow/runtime/node/ContextBackends;
-	public static final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
-	public static final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;Lme/ahoo/wow/spi/reservation/ReservationStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
 	public static final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;Lme/ahoo/wow/spi/reservation/ReservationStore;Lme/ahoo/wow/spi/timer/TimerStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/runtime/node/ContextBackends$Companion {
-	public final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;)Lme/ahoo/wow/runtime/node/ContextBackends;
-	public final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
-	public final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;Lme/ahoo/wow/spi/reservation/ReservationStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
 	public final fun of (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;Lme/ahoo/wow/spi/reservation/ReservationStore;Lme/ahoo/wow/spi/timer/TimerStore;)Lme/ahoo/wow/runtime/node/ContextBackends;
-	public static synthetic fun of$default (Lme/ahoo/wow/runtime/node/ContextBackends$Companion;Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/subscription/CheckpointStore;Lme/ahoo/wow/spi/subscription/LeaseStore;Lme/ahoo/wow/spi/ledger/FailureLedger;Lme/ahoo/wow/spi/snapshot/SnapshotStore;Lme/ahoo/wow/spi/reservation/ReservationStore;Lme/ahoo/wow/spi/timer/TimerStore;ILjava/lang/Object;)Lme/ahoo/wow/runtime/node/ContextBackends;
 }
 
 public final class me/ahoo/wow/runtime/node/LogGroupBackends {

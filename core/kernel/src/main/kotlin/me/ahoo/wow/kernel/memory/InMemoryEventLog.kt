@@ -230,6 +230,15 @@ class InMemoryEventLog(
         return lineages[partition]
     }
 
+    /** Exact heads: every append lands in sequence order on the partition's one list. */
+    override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> =
+        heads(cursors.keys).filter { (partition, head) -> head != null && head > cursors.getValue(partition) }.keys
+
+    /** Nothing to finalize: no sequence is given out ahead of its append. */
+    override suspend fun handedOff(partition: Int) {
+        require(partition in 0 until partitions) { "No partition $partition among $partitions." }
+    }
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         var next = (after ?: 0L) + 1

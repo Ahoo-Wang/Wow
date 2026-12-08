@@ -37,8 +37,11 @@ class StoreTckSelfTest : StoreTck() {
     /** A store of nothing: each port it is asked for is refused, naming the store. */
     private class EmptyStore(config: StoreConfig) : Store(config) {
         override val location: Any = "nowhere"
+        override val durable: Boolean = false
         override val holdsLogs: Boolean = false
         override val holdsSnapshots: Boolean = false
+
+        override suspend fun probe() = Unit
 
         private fun refused(): Nothing = throw UnsupportedOperationException("The store $name holds nothing.")
 

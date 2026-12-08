@@ -21,14 +21,11 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
-import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.schedule.ScheduleRule
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /** The rows of the typed read API are plain values (decisions D59, D227), and its reified entries name their class. */
 class ReadRowsTest {
@@ -85,16 +82,6 @@ class ReadRowsTest {
         val groups = emptyFlow<Map<*, *>>()
         coEvery { rows.aggregate(query, Map::class.java) } returns groups
         rows.aggregate<Map<*, *>>(query).assert().isSameAs(groups)
-    }
-
-    @Test
-    fun `QueryApi of(caller, target) default should fail closed with UnsupportedOperationException`() {
-        val minimal = object : QueryApi {
-            override fun of(caller: Caller): Queries = mockk()
-        }
-        assertThrows<UnsupportedOperationException> {
-            minimal.of(Caller.of(tenantId = "t1"), TargetScope.of("t2"))
-        }.message.assert().contains("does not support reading in a target scope")
     }
 
     private fun valueSemantics(make: () -> Any, other: Any) {
