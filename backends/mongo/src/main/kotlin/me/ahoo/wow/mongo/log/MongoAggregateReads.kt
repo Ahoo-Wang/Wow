@@ -35,9 +35,9 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.VersionPages
 import org.bson.BsonArray
 import org.bson.BsonDocument

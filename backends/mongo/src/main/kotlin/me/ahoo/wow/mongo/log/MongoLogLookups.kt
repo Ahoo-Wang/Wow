@@ -21,6 +21,7 @@ import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.FACTS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
@@ -29,7 +30,6 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VOID
-import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -73,7 +73,13 @@ internal class MongoLogLookups(private val partitions: Int, private val document
         reads.find(Filters.and(partitions, Filters.eq(TENANT_ID, tenantId), Filters.eq(REQUEST_ID, requestId)))
             .projection(FACTS)
             .first()
-            ?.let { if (it.getBoolean(VOID, false)) RequestLookup.Voided else documents.streamOf(collection.aggregate, it) }
+            ?.let { found ->
+                if (found.getBoolean(VOID, false)) {
+                    RequestLookup.Voided
+                } else {
+                    documents.streamOf(collection.aggregate, found)
+                }
+            }
 
     /**
      * Voids [requestId] where an append of [ref] meets its key: a document of the request key alone, in [ref]'s
