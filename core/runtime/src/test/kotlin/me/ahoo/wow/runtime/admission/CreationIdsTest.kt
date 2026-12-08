@@ -97,7 +97,10 @@ class CreationIdsTest {
         unnamed.ref.isAssigned.assert().isFalse()
         val assigned = checkNotNull(creations.assign(model, unnamed))
         assigned.ref.assert().isEqualTo(type.ref("t", "order-n1"))
-        assigned.copyWith(ref = unnamed.ref).assert().isEqualTo(unnamed)
+        // Marked: another attempt of its request may be given another id (#8545); a named one never is.
+        assigned.assigned.assert().isTrue()
+        named.assigned.assert().isFalse()
+        assigned.copyWith(ref = unnamed.ref, assigned = false).assert().isEqualTo(unnamed)
         runCatching { creations.assign(model, Command("c-3", "r-3", type.unassigned("t"), Touch())) }
             .exceptionOrNull()!!.message.assert().contains("names no shop.order to act on")
         runCatching { creations.assign(model, Command("c-4", "r-4", type.unassigned("t"), "unknown")) }
@@ -115,7 +118,10 @@ class CreationIdsTest {
                 evolve<Opened> { }
             }
             val unnamed = Command("c-1", "r-1", basket.type.unassigned("t"), Touch(), scope = Scope("alice", "s-1"))
-            checkNotNull(creations.assign(basket, unnamed)).ref.assert().isEqualTo(basket.type.ref("t", "alice"))
+            val own = checkNotNull(creations.assign(basket, unnamed))
+            own.ref.assert().isEqualTo(basket.type.ref("t", "alice"))
+            // Every attempt of the request takes the owner's id: not marked.
+            own.assigned.assert().isFalse()
             val opening = Command("c-2", "r-2", basket.type.unassigned("t"), Open(), scope = Scope(ownerId = "bob"))
             checkNotNull(creations.assign(basket, opening)).ref.assert().isEqualTo(basket.type.ref("t", "bob"))
             drawn.assert().isEqualTo(0)

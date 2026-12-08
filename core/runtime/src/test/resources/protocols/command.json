@@ -50,7 +50,8 @@
     "caller": null,
     "actingTenant": null,
     "target": null,
-    "relayed": false
+    "relayed": false,
+    "assigned": false
   },
   "transport": {
     "wait": {
