@@ -25,8 +25,9 @@ import kotlin.time.Duration
  * 1 runs each alone.
  * - [maxInFlight]: the commands the node may have in flight in its executors, all contexts together
  *   ([InFlightLimit]); beyond it a command is refused as busy. Each partition append queue holds at most as many.
- * - [decideTimeout]: how long a command's decision (its decide function and after hooks, unless they are pure) may run
- *   before it is ended and the command answered `wow.command.decide-timeout` with nothing appended
+ * - [decideTimeout]: how long each attempt of a command's decision (its decide function and after hooks, unless they are
+ *   pure) may run before it is ended, when what it waits on answers a cancellation or an interrupt, and the command
+ *   answered `wow.command.decide-timeout` with nothing appended
  *   ([Executor.DEFAULT_DECIDE_TIMEOUT], 2 minutes, by default; [Duration.INFINITE] for none); [decideTimeouts], an
  *   aggregate type's own (#8484). The node's watch ends a decision no sooner than its bound and no later than a tenth
  *   of the shortest bound after ([me.ahoo.wow.kernel.AttemptWatch.periodOf]).

@@ -57,7 +57,7 @@ export const FrameworkErrorCodes = {
   COMMAND_UNKNOWN: 'wow.command.unknown',
   /** 500 Command failed: The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. */
   COMMAND_FAILED: 'wow.command.failed',
-  /** 504 Decision timed out: The command's decision did not finish in time (its bound, a store's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. */
+  /** 504 Decision timed out: The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. */
   COMMAND_DECIDE_TIMEOUT: 'wow.command.decide-timeout',
   /** 409 Command refused: The aggregate's current state refuses the command (a check of its decide function); the message says why. */
   COMMAND_REFUSED: 'wow.command.refused',

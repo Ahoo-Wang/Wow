@@ -163,9 +163,9 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.COMMAND_DECIDE_TIMEOUT,
             504,
-            "The command's decision did not finish in time (its bound, a store's time limit, or a call it bounded), so " +
-                "it committed nothing; retrying with the same request id is safe, though what the decision did " +
-                "outside the log may have been done.",
+            "The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call " +
+                "it bounded), so it committed nothing; retrying with the same request id is safe, though what the " +
+                "decision did outside the log may have been done.",
             retry = RetryAdvice.SAME_REQUEST,
             retryAfter = RETRY_AFTER_SECONDS,
         ),

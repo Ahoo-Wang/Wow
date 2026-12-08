@@ -59,7 +59,7 @@ When the owner cannot take a forwarded command, the receiving node runs it local
 
 ## Execution
 
-On the executing node, each aggregate with commands in flight has one lane. Its commands run one at a time, in the order they arrived. Lanes do not block each other: a command waiting on I/O holds up only its own aggregate, and at most for its decision's bound (`wow.executor.decide-timeout`, 2 minutes). A lane has a bounded queue, and the node has a bound on all commands in flight. When either is full, the command is refused at once as busy (429) instead of waiting. When the node shuts down, it refuses new commands and finishes the ones in flight.
+On the executing node, each aggregate with commands in flight has one lane. Its commands run one at a time, in the order they arrived. Lanes do not block each other: a command waiting on I/O holds up only its own aggregate. Its decision is bounded (`wow.executor.decide-timeout`, 2 minutes, each attempt), when what it waits on answers a cancellation or an interrupt. A lane has a bounded queue, and the node has a bound on all commands in flight. When either is full, the command is refused at once as busy (429) instead of waiting. When the node shuts down, it refuses new commands and finishes the ones in flight.
 
 ## Duplicates are found before deciding
 
