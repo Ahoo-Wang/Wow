@@ -106,7 +106,8 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** The aggregates of [table] whose versions are not exactly 1..max once each. */
     fun versionGaps(table: String): List<Map<String, Any?>> = query(
-        "SELECT tenant_id, aggregate_id, count(*), min(version), max(version) FROM \"$table\" GROUP BY 1, 2 " +
+        "SELECT tenant_id, aggregate_id, count(*), min(version), max(version) FROM \"$table\" WHERE $STREAMS " +
+            "GROUP BY 1, 2 " +
             "HAVING count(*) <> max(version) OR min(version) <> 1 OR count(DISTINCT version) <> count(*)",
     ) { row ->
         linkedMapOf<String, Any?>(
@@ -120,7 +121,7 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** The ids of the aggregates [table] holds. */
     fun aggregateIds(table: String): Set<String> =
-        query("SELECT DISTINCT aggregate_id FROM \"$table\"") { it.getString(1) }.toSet()
+        query("SELECT DISTINCT aggregate_id FROM \"$table\" WHERE $STREAMS") { it.getString(1) }.toSet()
 
     /** The tenant, id and version of each commit of [commandType] [table] holds. */
     fun commitsOf(table: String, commandType: String): List<Triple<String, String, Int>> = query(
@@ -136,14 +137,15 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** How many aggregates [table] holds. */
     fun aggregateCount(table: String): Long =
-        query("SELECT count(DISTINCT (tenant_id, aggregate_id)) FROM \"$table\"") { it.getLong(1) }.single()
+        query("SELECT count(DISTINCT (tenant_id, aggregate_id)) FROM \"$table\" WHERE $STREAMS") { it.getLong(1) }
+            .single()
 
     /** The aggregates of the log [table] whose snapshot is missing or not at their last version. */
     fun snapshotsBehind(table: String): List<Map<String, Any?>> {
         val snapshots = table.replaceFirst("wow_log__", "wow_snapshot__")
         return query(
             "SELECT l.aggregate_id, l.v, s.version FROM (SELECT tenant_id, aggregate_id, max(version) v FROM \"$table\" " +
-                "GROUP BY 1, 2) l LEFT JOIN \"$snapshots\" s ON s.tenant_id = l.tenant_id AND " +
+                "WHERE $STREAMS GROUP BY 1, 2) l LEFT JOIN \"$snapshots\" s ON s.tenant_id = l.tenant_id AND " +
                 "s.aggregate_id = l.aggregate_id WHERE s.version IS DISTINCT FROM l.v",
         ) { row ->
             linkedMapOf<String, Any?>(
@@ -196,7 +198,8 @@ class SoakDatabase(private val connection: Connection, val context: String) {
      */
     fun forEachCommit(table: String, onCommit: (Commit) -> Unit) {
         stream(
-            "SELECT aggregate_id, version, request_id, events FROM \"$table\" ORDER BY aggregate_id, version",
+            "SELECT aggregate_id, version, request_id, events FROM \"$table\" WHERE $STREAMS " +
+                "ORDER BY aggregate_id, version",
         ) { row ->
             onCommit(readCommit(row))
         }
@@ -229,12 +232,12 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** Every request id of [table] with how many times it was committed, aggregated in SQL. */
     fun requestCounts(table: String): Map<String, Int> = query(
-        "SELECT request_id, count(*) FROM \"$table\" GROUP BY request_id",
+        "SELECT request_id, count(*) FROM \"$table\" WHERE $STREAMS GROUP BY request_id",
     ) { it.getString(1) to it.getInt(2) }.toMap()
 
     /** The request ids of [table] that match [pattern] (`LIKE`), with how many times each is there. */
     fun requestIds(table: String, pattern: String): Map<String, Int> = query(
-        "SELECT request_id, count(*) FROM \"$table\" WHERE request_id LIKE ? GROUP BY request_id",
+        "SELECT request_id, count(*) FROM \"$table\" WHERE $STREAMS AND request_id LIKE ? GROUP BY request_id",
         pattern,
     ) { it.getString(1) to it.getInt(2) }.toMap()
 
@@ -305,6 +308,9 @@ class SoakDatabase(private val connection: Connection, val context: String) {
     private companion object {
         const val REASON = 500
         const val FETCH_SIZE = 500
+
+        /** The streams of a log table, not the voids of requests (#8491), which have no version. */
+        const val STREAMS = "version IS NOT NULL"
 
         /** The prefix of the system events the kernel commits beside the domain's (decision D198). */
         const val SYSTEM_PREFIX = "wow."

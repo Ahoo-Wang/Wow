@@ -228,7 +228,7 @@ internal class MongoLogAppender(
     ): AppendOutcome = try {
         if (isRequestKey(failure.message.orEmpty())) {
             lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
-                ?.let { AppendOutcome.AlreadyCommitted(it) } ?: AppendOutcome.Unknown(failure)
+                ?.let(::heldBy) ?: AppendOutcome.Unknown(failure)
         } else {
             versionRefused(collection, stream, failure, deadline)
         }
@@ -304,8 +304,7 @@ internal class MongoLogAppender(
         conflict: AppendOutcome.Conflict,
         deadline: AppendDeadline,
     ): AppendOutcome =
-        lookups.requestIn(collection, stream.ref, stream.requestId, deadline)?.let { AppendOutcome.AlreadyCommitted(it) }
-            ?: conflict
+        lookups.requestIn(collection, stream.ref, stream.requestId, deadline)?.let(::heldBy) ?: conflict
 }
 
 /** Whether a duplicate key [message] is the position's: another writer's entry, or a placeholder, took it. */

@@ -40,6 +40,8 @@ class OptionalCapabilitiesTest {
         override suspend fun claimCreation(type: AggregateType, tenantId: String, requestId: String, claim: CreationClaim) =
             claim
 
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = RequestLookup.Voided
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 
         override suspend fun head(partition: Int): Long? = null

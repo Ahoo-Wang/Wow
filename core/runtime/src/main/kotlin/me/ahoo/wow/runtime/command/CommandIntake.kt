@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.CallerRefusal
+import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -244,6 +245,7 @@ class CommandIntake internal constructor(
         admission.refusalOf(model, relayed, wire.actingTenant)?.let { return refuse(wire, wait, at, it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
         val command = admission.assign(model, relayed, wire.actingTenant)
+            ?: return refuse(wire, wait, at, CreationIds.voided(relayed.requestId))
         awaitDue(command)
         val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
         // A receipt carries the rest of the command's chain on, past its commit.

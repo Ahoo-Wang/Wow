@@ -37,7 +37,7 @@ The stores create their tables on first use. Names derive from the context and t
 
 | Table | Holds |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | The log of one aggregate type: one row per committed stream, its facts in columns (version, command, request, scope, causation, operator, access attributes as `jsonb`, `null` when not stamped) and its events |
+| `wow_log__<context>__<aggregate>` | The log of one aggregate type: one row per committed stream (or per void of a request, below), its facts in columns (version, command, request, scope, causation, operator, access attributes as `jsonb`, `null` when not stamped) and its events |
 | `wow_log__<context>__partition` | One counter row per partition of the context's log |
 | `wow_log_aggregate` | Which aggregate tables each context's log has |
 | `wow_snapshot__<context>__<aggregate>` | One row per aggregate: its latest snapshot, state and access attributes as `jsonb`, queried in place |
@@ -50,6 +50,12 @@ The stores create their tables on first use. Names derive from the context and t
 | `wow_format` | The format version of each structure |
 
 A log table's keys are the position (`partition`, `sequence`), the version (`tenant_id`, `aggregate_id`, `version`) and the request (`tenant_id`, `request_id`): the database itself refuses a second commit of the same version or the same request.
+
+**Voids.** When a command's pending reservation expires and another aggregate takes its key over, Wow voids the first command's request: a row that holds the request key alone, so that an append of that request still in flight can never commit. A void has partition `-1`, the position after the table's last void's, and `NULL` in every column a stream has: it is its row alone, so a copy of the table's rows by any means carries the voids whole. No tail, read or query of Wow sees it, and it is never removed. SQL written over the log tables does see voids: filter them out with `version IS NOT NULL`. This counts them:
+
+```sql
+SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
+```
 
 **A snapshot table dropped under its record** in `wow_snapshot_table` is not created again: the first statement that misses it, or the next start, records it removed, and it is served no more until its generation is raised (`snapshot.generation`, or `query.snapshot.generation` for a query copy), which creates it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)).
 

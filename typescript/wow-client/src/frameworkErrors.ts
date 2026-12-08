@@ -47,6 +47,8 @@ export const FrameworkErrorCodes = {
   AGGREGATE_VERSION_MISMATCH: 'wow.aggregate.version-mismatch',
   /** 409 Request id reused: The request id was used by another command. */
   COMMAND_REQUEST_ID_REUSED: 'wow.command.request-id-reused',
+  /** 409 Request voided: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id. */
+  COMMAND_REQUEST_VOIDED: 'wow.command.request-voided',
   /** 409 Command contended: Concurrent writers kept winning the version; retrying with the same request id is safe. */
   COMMAND_CONTENDED: 'wow.command.contended',
   /** 410 Aggregate deleted: The aggregate is deleted; only RestoreAggregate applies. */

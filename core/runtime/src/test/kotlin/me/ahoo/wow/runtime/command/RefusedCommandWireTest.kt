@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.cluster.CallerWire
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -114,7 +115,7 @@ class RefusedCommandWireTest {
         log.findByRequestId(command.ref, command.requestId).assert().isNull()
         // Settled, not thrown: the aggregate's next command is executed.
         intake.execute(wire, null)
-        log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+        log.findByRequestId(command.ref, command.requestId).committed()!!.version.assert().isEqualTo(1)
     }
 
     @Test
@@ -197,7 +198,7 @@ class RefusedCommandWireTest {
             .isEqualTo("shop.cart.")
         // Settled, not thrown: the aggregate's next valid command still executes.
         intake.execute(wire, null)
-        log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+        log.findByRequestId(command.ref, command.requestId).committed()!!.version.assert().isEqualTo(1)
     }
 
     @Test
@@ -225,7 +226,7 @@ class RefusedCommandWireTest {
             receipts().assert().hasSize(2)
             // Settled, not thrown: the aggregate's next valid command executes.
             intake.execute(wire, null)
-            log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+            log.findByRequestId(command.ref, command.requestId).committed()!!.version.assert().isEqualTo(1)
         }
 
     @Test
@@ -261,7 +262,7 @@ class RefusedCommandWireTest {
             // Unassigned creation with valid ids is still admitted and assigned an id.
             val creation = wire.copyWith(id = "c-create", requestId = "r-create", ref = CART.unassigned(TENANT))
             intake.execute(creation, null).assert().isEqualTo(HandledEntry.NOTHING)
-            log.findByRequestId(CART, TENANT, "r-create")!!.version.assert().isEqualTo(1)
+            log.findByRequestId(CART, TENANT, "r-create").committed()!!.version.assert().isEqualTo(1)
         }
 
     private companion object {

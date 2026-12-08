@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
  * the uniqueness and concurrency cases.
  */
 @WowSpi
-abstract class EventLogSpec : EventLogWriterCases() {
+abstract class EventLogSpec : EventLogVoidCases() {
     @Test
     fun `a request id reused by another command type finds the stream committed for it`(): Unit = runBlocking {
         // One partition: a request key may be unique within a partition only.
@@ -68,17 +68,20 @@ abstract class EventLogSpec : EventLogWriterCases() {
             again.existing.requestId.assert().isEqualTo("request")
             log.append(stream("a", 1, requestId = "request", tenant = "other"))
                 .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            log.findByRequestId(type, "tenant", "request")?.ref.assert().isEqualTo(first.ref)
-            log.findByRequestId(type, "tenant", "missing").assert().isNull()
-            log.findByRequestId(type, "nobody", "request").assert().isNull()
-            log.findByRequestId(type, "tenant", "request")?.ref.assert().isEqualTo(first.ref)
-            log.findByRequestId(type, "tenant", "missing").assert().isNull()
-            log.findByRequestId(type, "nobody", "request").assert().isNull()
-            log.findByRequestId(other, "tenant", "request").assert().isNull()
+            log.findByRequestId(type, "tenant", "request").committed()?.ref.assert().isEqualTo(first.ref)
+            log.findByRequestId(type, "tenant", "missing").committed().assert().isNull()
+            log.findByRequestId(type, "nobody", "request").committed().assert().isNull()
+            log.findByRequestId(type, "tenant", "request").committed()?.ref.assert().isEqualTo(first.ref)
+            log.findByRequestId(type, "tenant", "missing").committed().assert().isNull()
+            log.findByRequestId(type, "nobody", "request").committed().assert().isNull()
+            log.findByRequestId(other, "tenant", "request").committed().assert().isNull()
             // The lookup by an aggregate finds what an append of it meets: here the first commit.
-            log.findByRequestId(type.ref("tenant", "b"), "request")?.ref.assert().isEqualTo(first.ref)
-            log.findByRequestId(type.ref("tenant", "b"), "missing").assert().isNull()
-            log.findByRequestId(type.ref("other", "b"), "request")?.ref.assert().isEqualTo(type.ref("other", "a"))
+            log.findByRequestId(type.ref("tenant", "b"), "request").committed()?.ref.assert().isEqualTo(first.ref)
+            log.findByRequestId(type.ref("tenant", "b"), "missing").committed().assert().isNull()
+            log.findByRequestId(
+                type.ref("other", "b"),
+                "request"
+            ).committed()?.ref.assert().isEqualTo(type.ref("other", "a"))
         }
 
     @Test
@@ -93,11 +96,11 @@ abstract class EventLogSpec : EventLogWriterCases() {
             when (val again = log.append(stream(elsewhere, 1, requestId = "request"))) {
                 is AppendOutcome.AlreadyCommitted -> again.existing.ref.assert().isEqualTo(first.ref)
                 is AppendOutcome.Committed ->
-                    log.findByRequestId(type.ref("tenant", elsewhere), "request")?.ref.assert()
+                    log.findByRequestId(type.ref("tenant", elsewhere), "request").committed()?.ref.assert()
                         .isEqualTo(type.ref("tenant", elsewhere))
                 else -> throw AssertionError("Neither a duplicate nor a commit: $again")
             }
-            log.findByRequestId(first.ref, "request")?.ref.assert().isEqualTo(first.ref)
+            log.findByRequestId(first.ref, "request").committed()?.ref.assert().isEqualTo(first.ref)
         }
 
     @Test
@@ -228,7 +231,7 @@ abstract class EventLogSpec : EventLogWriterCases() {
         (log.append(stream("d", 1, requestId = "request", aggregate = other)) as AppendOutcome.AlreadyCommitted)
             .existing.ref.assert().isEqualTo(other.ref("tenant", "c"))
         // The lookup by aggregate type finds that type's stream only.
-        log.findByRequestId(type, "tenant", "request")?.ref.assert().isEqualTo(first.ref)
-        log.findByRequestId(other, "tenant", "request")?.ref.assert().isEqualTo(other.ref("tenant", "c"))
+        log.findByRequestId(type, "tenant", "request").committed()?.ref.assert().isEqualTo(first.ref)
+        log.findByRequestId(other, "tenant", "request").committed()?.ref.assert().isEqualTo(other.ref("tenant", "c"))
     }
 }

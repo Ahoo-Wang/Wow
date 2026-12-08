@@ -569,6 +569,13 @@ public final class me/ahoo/wow/spi/log/AppendOutcome$Unwritable$Companion {
 	public final fun of (Ljava/lang/Throwable;)Lme/ahoo/wow/spi/log/AppendOutcome$Unwritable;
 }
 
+public final class me/ahoo/wow/spi/log/AppendOutcome$Voided : me/ahoo/wow/spi/log/AppendOutcome {
+	public static final field INSTANCE Lme/ahoo/wow/spi/log/AppendOutcome$Voided;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/spi/log/AppendOutcomeKt {
 	public static final fun notAppendedAfter (Lme/ahoo/wow/spi/log/EventStreamRecord;Lme/ahoo/wow/spi/log/AppendOutcome;)Lme/ahoo/wow/spi/log/AppendOutcome$Conflict;
 	public static final fun requireChains (Ljava/util/List;)V
@@ -628,6 +635,7 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 	public fun readTail (Lme/ahoo/wow/api/aggregate/AggregateRef;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun tail (ILjava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun tail$default (Lme/ahoo/wow/spi/log/EventLog;ILjava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun voidRequest (Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/log/EventRecord {
@@ -645,7 +653,7 @@ public final class me/ahoo/wow/spi/log/EventRecord$Companion {
 	public final fun of (Ljava/lang/String;ILjava/lang/String;)Lme/ahoo/wow/spi/log/EventRecord;
 }
 
-public final class me/ahoo/wow/spi/log/EventStreamRecord {
+public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/RequestLookup {
 	public static final field Companion Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;
 	public static final field REJECTION_CODE Ljava/lang/String;
 	public static final field REJECTION_EXTENSIONS Ljava/lang/String;
@@ -744,6 +752,16 @@ public final class me/ahoo/wow/spi/log/Partitioner {
 	public final fun partitionOfRequest (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;I)I
 	public final fun requirePartitions (I)I
 	public final fun slotOf (Lme/ahoo/wow/api/aggregate/AggregateRef;)I
+}
+
+public abstract interface class me/ahoo/wow/spi/log/RequestLookup {
+}
+
+public final class me/ahoo/wow/spi/log/RequestLookup$Voided : me/ahoo/wow/spi/log/RequestLookup {
+	public static final field INSTANCE Lme/ahoo/wow/spi/log/RequestLookup$Voided;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/log/SnapshotTail {

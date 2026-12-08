@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -131,7 +132,7 @@ class KernelFailedRetryTest {
             lookups = 0
         }
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             lookups++
             trail += "lookup"
             lookupFailure?.let { throw it }

@@ -50,6 +50,11 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
         return true
     }
 
+    override suspend fun void(ref: AggregateRef, requestId: String): Boolean {
+        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId)
+        return true
+    }
+
     private companion object {
         const val PARTITIONS = 4
     }

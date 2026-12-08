@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import java.io.IOException
 
@@ -92,7 +93,7 @@ class KernelRecentRequestsTest {
             appends = 0
         }
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             lookups++
             return if (hideRequests) null else delegate.findByRequestId(ref, requestId)
         }

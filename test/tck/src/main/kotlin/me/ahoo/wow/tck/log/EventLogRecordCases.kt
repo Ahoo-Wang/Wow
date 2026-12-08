@@ -80,7 +80,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         }
         log.append(appended)
         log.read(appended.ref).toList().single().assertSameAs(appended)
-        checkNotNull(log.findByRequestId(type, "tenant", appended.requestId)).assertSameAs(appended)
+        checkNotNull(log.findByRequestId(type, "tenant", appended.requestId).committed()).assertSameAs(appended)
         withTimeout(tailTimeout) { log.tail(0).take(1).toList() }.single().stream.assertSameAs(appended)
     }
 
@@ -101,7 +101,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         listOf(full, ownerOnly, spaceOnly, none).forEach { log.append(it) }
         listOf(full, ownerOnly, spaceOnly, none).forEach { appended ->
             log.read(appended.ref).toList().single().assertSameAs(appended)
-            checkNotNull(log.findByRequestId(type, "tenant", appended.requestId)).assertSameAs(appended)
+            checkNotNull(log.findByRequestId(type, "tenant", appended.requestId).committed()).assertSameAs(appended)
         }
     }
 
@@ -146,7 +146,7 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         streams.forEach { log.append(it) }
         streams.forEach { appended ->
             log.read(appended.ref).toList().single().assertSameAs(appended)
-            checkNotNull(log.findByRequestId(type, "tenant", appended.requestId)).assertSameAs(appended)
+            checkNotNull(log.findByRequestId(type, "tenant", appended.requestId).committed()).assertSameAs(appended)
         }
         streams.forEach { appended ->
             log.readEntries(appended.ref, 1, 1).toList().single().stream.access.assert().isEqualTo(appended.access)
@@ -217,7 +217,11 @@ abstract class EventLogRecordCases internal constructor() : EventLogFixtures() {
         val log = createLog()
         val appended = stream("a", 1, causation = Causation("root", "$context.aggregate/tenant/b@3"))
         log.append(appended, TransportCodec.encode(Transport(trace = mapOf("traceparent" to "t"))))
-        checkNotNull(log.findByRequestId(type, "tenant", appended.requestId)).assertSameAs(appended)
-        log.findByRequestId(AggregateType(context, "untouched"), "tenant", appended.requestId).assert().isNull()
+        checkNotNull(log.findByRequestId(type, "tenant", appended.requestId).committed()).assertSameAs(appended)
+        log.findByRequestId(
+            AggregateType(context, "untouched"),
+            "tenant",
+            appended.requestId
+        ).committed().assert().isNull()
     }
 }

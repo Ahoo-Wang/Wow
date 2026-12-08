@@ -14,20 +14,83 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
+import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.log.RequestLookup
+import org.postgresql.util.PSQLException
 import java.sql.Connection
 
-/** Where a stream is found in its aggregate's log table by a key: its request's stream, and the aggregate's version. */
+/**
+ * Where a stream is found in its aggregate's log table by a key: what holds its request's key (the stream, or a void),
+ * and the aggregate's version. It writes one thing, the void of a request ([voidIn]), whose answer is such a lookup.
+ */
 internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
+    /** What holds the request key `(tenantId, requestId)` in [table]: its stream, a void (a row without a version), or none. */
     fun findByRequestIdIn(
         connection: Connection,
         table: AggregateLogTable,
         tenantId: String,
         requestId: String,
-    ): EventStreamRecord? = connection.prepareStatement(table.byRequest).use { query ->
+    ): RequestLookup? = connection.prepareStatement(table.byRequest).use { query ->
         query.setString(1, tenantId)
         query.setString(2, requestId)
-        query.executeQuery().use { rows -> if (rows.next()) logRows.streamOf(table.aggregate, rows) else null }
+        query.executeQuery().use { rows ->
+            when {
+                !rows.next() -> null
+                rows.getObject("version") == null -> RequestLookup.Voided
+                else -> logRows.streamOf(table.aggregate, rows)
+            }
+        }
+    }
+
+    /**
+     * Voids `(tenantId, requestId)` in [table] where no row holds the key: [RequestLookup.Voided] when the void
+     * holds it (this one or an earlier one), else the stream committed for it. The insert waits for a row of the key
+     * another transaction is writing; once it commits, a statement of its own reads it ([AggregateLogTable.void]).
+     *
+     * A void takes the position after the table's last void's. Another void committed since this one read it takes
+     * that position first, and the position key refuses this one (`23505`: the request key is the insert's arbiter,
+     * and every other column a unique index of a void could meet is its position). The insert runs again, then reads
+     * the position past it, or meets the request key of a void of the same request. After [VOID_ATTEMPTS] refusals
+     * the store is too busy to void now ([StorageBusyException]). On [connection], autocommitted: a refused insert
+     * leaves nothing behind.
+     */
+    fun voidIn(connection: Connection, table: AggregateLogTable, tenantId: String, requestId: String): RequestLookup {
+        var attempt = 1
+        while (true) {
+            try {
+                return voidOnce(connection, table, tenantId, requestId)
+            } catch (failure: PSQLException) {
+                if (failure.sqlState != UNIQUE_VIOLATION) throw failure
+                if (attempt == VOID_ATTEMPTS) {
+                    throw StorageBusyException(
+                        "Voids of ${table.log} took the position of $requestId's void $VOID_ATTEMPTS times running.",
+                        failure,
+                    )
+                }
+                attempt++
+            }
+        }
+    }
+
+    private fun voidOnce(
+        connection: Connection,
+        table: AggregateLogTable,
+        tenantId: String,
+        requestId: String,
+    ): RequestLookup {
+        val voided = connection.prepareStatement(table.void).use { insert ->
+            insert.setString(1, tenantId)
+            insert.setString(2, requestId)
+            insert.executeQuery().use { it.next() }
+        }
+        return if (voided) {
+            RequestLookup.Voided
+        } else {
+            checkNotNull(findByRequestIdIn(connection, table, tenantId, requestId)) {
+                "Request $requestId of $tenantId conflicted with a row of ${table.log} that is not there."
+            }
+        }
     }
 
     fun currentVersion(connection: Connection, table: AggregateLogTable, ref: AggregateRef): Int =
@@ -39,4 +102,9 @@ internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
                 rows.getInt(1)
             }
         }
+
+    private companion object {
+        /** How many times a void is inserted while other voids take its position, before the store is busy. */
+        const val VOID_ATTEMPTS = 8
+    }
 }
