@@ -143,8 +143,8 @@ class InMemoryEventLog(
                 if ((stream.accessVersion ?: 0) > asOf) continue
                 val restamped = stream.copyWith(access = access, accessVersion = asOf)
                 aggregate[version - 1] = restamped
-                val request = RequestKey(ref.type, ref.tenantId, stream.requestId)
-                if (requests[request] === stream) requests[request] = restamped
+                // The stream holds its request's key: no void or other stream can.
+                requests[RequestKey(ref.type, ref.tenantId, stream.requestId)] = restamped
                 val entry = checkNotNull(aggregateEntries[ref])[version - 1]
                 val moved = entry.copyWith(stream = restamped)
                 checkNotNull(aggregateEntries[ref])[version - 1] = moved
