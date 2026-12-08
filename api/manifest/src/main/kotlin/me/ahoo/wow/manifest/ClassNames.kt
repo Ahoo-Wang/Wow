@@ -18,13 +18,23 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * The schema keyword naming the JVM class a value is written from, by its binary name: an api module's generator reads
- * it from the contract to reference the class or copy its structure into a state view. It is the service's internals,
- * so the public port's documents leave it out ([withoutClassNames]); the contract and the internal port keep it. The
- * keys of `$defs` stay in every document: they are the types' binary names, which the references use.
+ * The schema keyword naming the JVM class a value is written from, by its binary name: contracts, runtimes and
+ * clients read it from `$defs` whenever they need a payload's JVM class (command/event decoding, state views, peer
+ * resolution). It is the service's internals, so the public port's documents leave it out ([withoutClassNames]); the
+ * contract and the internal port keep it. The keys of `$defs` are neutral, stable model names in every document.
  */
 @InternalWowApi
 const val CLASS_KEYWORD: String = "x-wow-class"
+
+/** The JVM binary class name of the schema [key] in [defs] (`x-wow-class`), or null when absent. */
+@InternalWowApi
+fun classNameOf(key: String, defs: Map<String, Any?>): String? =
+    (defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String
+
+/** The JVM binary class name of the schema reference [ref] in [defs] (`x-wow-class`), or null when absent. */
+@InternalWowApi
+fun schemaClassName(ref: String, defs: Map<String, Any?>): String? =
+    if (Manifest.isSchemaRef(ref)) classNameOf(Manifest.schemaKey(ref), defs) else null
 
 /** This Manifest without [CLASS_KEYWORD] in any schema of its `$defs`: what the public port serves. */
 @InternalWowApi

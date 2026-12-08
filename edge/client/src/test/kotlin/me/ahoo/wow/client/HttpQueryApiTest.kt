@@ -346,11 +346,20 @@ class HttpQueryApiTest {
 
     @Test
     fun `a peer's state class should be found by its contract, once`() {
-        val state = StateManifest(Manifest.schemaRef(HttpCommandClientTest.DeliverItems::class.java.name))
         val mail = Manifest(
             contexts = listOf(
-                ContextManifest("mail", aggregates = listOf(AggregateManifest("box", state = state))),
-                ContextManifest("post", aggregates = listOf(AggregateManifest("box", state = state))),
+                ContextManifest(
+                    "mail",
+                    aggregates = listOf(AggregateManifest("box", state = StateManifest(Manifest.schemaRef("mail.box"))))
+                ),
+                ContextManifest(
+                    "post",
+                    aggregates = listOf(AggregateManifest("box", state = StateManifest(Manifest.schemaRef("post.box"))))
+                ),
+            ),
+            defs = mapOf(
+                "mail.box" to mapOf("type" to "object", CLASS_KEYWORD to HttpCommandClientTest.DeliverItems::class.java.name),
+                "post.box" to mapOf("type" to "object", CLASS_KEYWORD to HttpCommandClientTest.DeliverItems::class.java.name),
             ),
         )
         val models = PeerModels.of(listOf(mail))
@@ -359,7 +368,7 @@ class HttpQueryApiTest {
         caught<IllegalArgumentException> { models.typeOf(String::class.java) }
             // The code's mistake, not the caller's: a command function that makes it fails its command (PA-9).
             .assert().isInstanceOf(Misuse.Argument::class.java)
-        PeerModels.of(listOf(Manifest(contexts = listOf(mail.contexts.first()))))
+        PeerModels.of(listOf(Manifest(contexts = listOf(mail.contexts.first()), defs = mail.defs)))
             .typeOf(HttpCommandClientTest.DeliverItems::class.java).assert().isEqualTo(BOX)
     }
 
@@ -367,9 +376,11 @@ class HttpQueryApiTest {
 
     data class BoxLabelled(val label: String)
 
-    /** A contract of `mail.box` whose events name their classes in each way a contract may, and one it lacks. */
+    /** A contract of `mail.box` whose events name their classes by `x-wow-class`, plus one the class path lacks. */
     private fun boxEvents(): Manifest {
-        val delivered = "mail.BoxDelivered"
+        val delivered = "mail.box.delivered"
+        val labelled = "mail.box.labelled"
+        val lost = "mail.box.lost"
         return Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -377,25 +388,28 @@ class HttpQueryApiTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "box",
-                            state = StateManifest(Manifest.schemaRef("mail.BoxState")),
+                            state = StateManifest(Manifest.schemaRef("mail.box")),
                             events = listOf(
                                 // Its class by the schema's x-wow-class.
                                 EventManifest("delivered", schema = Manifest.schemaRef(delivered)),
-                                // Its class by the schema's key, its binary name; a former name, and one written in
-                                // full.
+                                // Its class by x-wow-class; a former name, and one written in full.
                                 EventManifest(
                                     "labelled",
                                     aliases = listOf("tagged", "mail.box.marked"),
-                                    schema = Manifest.schemaRef(BoxLabelled::class.java.name),
+                                    schema = Manifest.schemaRef(labelled),
                                 ),
                                 // A class this class path lacks.
-                                EventManifest("lost", schema = Manifest.schemaRef("mail.BoxLost")),
+                                EventManifest("lost", schema = Manifest.schemaRef(lost)),
                             ),
                         ),
                     ),
                 ),
             ),
-            defs = mapOf(delivered to mapOf(CLASS_KEYWORD to BoxDelivered::class.java.name)),
+            defs = mapOf(
+                delivered to mapOf(CLASS_KEYWORD to BoxDelivered::class.java.name),
+                labelled to mapOf(CLASS_KEYWORD to BoxLabelled::class.java.name),
+                lost to mapOf(CLASS_KEYWORD to "mail.BoxLost"),
+            ),
         )
     }
 

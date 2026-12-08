@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
@@ -98,12 +99,12 @@ class WriteOnlyAggregateIdTest {
                             commands = aggregate.commands + listOf(
                                 CommandManifest(
                                     "RecountItem",
-                                    schema = Manifest.schemaRef(RecountItem::class.java.name),
+                                    schema = Manifest.schemaRef("$STOCK.item.RecountItem"),
                                     idProperty = "item",
                                 ),
                                 CommandManifest(
                                     "FirstCountItem",
-                                    schema = Manifest.schemaRef(FirstCountItem::class.java.name),
+                                    schema = Manifest.schemaRef("$STOCK.item.FirstCountItem"),
                                     creation = Creation.ALLOWED,
                                     idProperty = "item",
                                 ),
@@ -112,6 +113,10 @@ class WriteOnlyAggregateIdTest {
                     },
                 )
             },
+            defs = manifest.defs + mapOf(
+                "$STOCK.item.RecountItem" to mapOf("type" to "object", CLASS_KEYWORD to RecountItem::class.java.name),
+                "$STOCK.item.FirstCountItem" to mapOf("type" to "object", CLASS_KEYWORD to FirstCountItem::class.java.name),
+            ),
         )
     }
 

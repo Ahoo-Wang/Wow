@@ -32,6 +32,7 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -101,39 +102,63 @@ class SagaCancelDeletedScheduleTest {
         evolve<FollowedUp> { }
     }
 
-    private fun cleanupManifest(): Manifest = Manifest(
-        service = ServiceInfo(SHOP_SERVICE),
-        contexts = listOf(
-            ContextManifest(
-                SHOP,
-                aggregates = listOf(
-                    AggregateManifest(
-                        "order",
-                        state = StateManifest(Manifest.schemaRef(OrderState::class.java.name)),
-                        commands = listOf(
-                            PlaceOrder::class.java to Creation.REQUIRED,
-                            PayOrder::class.java to Creation.NONE,
-                            CancelOrder::class.java to Creation.NONE,
-                            DeleteWithCleanup::class.java to Creation.NONE,
-                            FollowUp::class.java to Creation.NONE,
-                        ).map { (command, creation) ->
-                            CommandManifest(
-                                command.simpleName,
-                                schema = Manifest.schemaRef(command.name),
-                                creation = creation,
-                            )
-                        } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(SHOP, "order", it) },
-                        events = listOf(
-                            OrderPlaced::class.java,
-                            OrderPaid::class.java,
-                            OrderCancelled::class.java,
-                            FollowedUp::class.java,
-                        ).map { EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name)) },
+    private fun cleanupManifest(): Manifest {
+        val commands = listOf(
+            PlaceOrder::class.java to Creation.REQUIRED,
+            PayOrder::class.java to Creation.NONE,
+            CancelOrder::class.java to Creation.NONE,
+            DeleteWithCleanup::class.java to Creation.NONE,
+            FollowUp::class.java to Creation.NONE,
+        )
+        val events = listOf(
+            OrderPlaced::class.java,
+            OrderPaid::class.java,
+            OrderCancelled::class.java,
+            FollowedUp::class.java,
+        )
+        return Manifest(
+            service = ServiceInfo(SHOP_SERVICE),
+            contexts = listOf(
+                ContextManifest(
+                    SHOP,
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "order",
+                            state = StateManifest(Manifest.schemaRef("$SHOP.order")),
+                            commands = commands.map { (command, creation) ->
+                                CommandManifest(
+                                    command.simpleName,
+                                    schema = Manifest.schemaRef("$SHOP.order.${command.simpleName}"),
+                                    creation = creation,
+                                )
+                            } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(SHOP, "order", it) },
+                            events = events.map {
+                                EventManifest(
+                                    it.simpleName,
+                                    schema = Manifest.schemaRef("$SHOP.order.${it.simpleName}")
+                                )
+                            },
+                        ),
                     ),
                 ),
             ),
-        ),
-    )
+            defs = buildMap {
+                put("$SHOP.order", mapOf("type" to "object", CLASS_KEYWORD to OrderState::class.java.name))
+                commands.forEach { (c, _) ->
+                    put(
+                        "$SHOP.order.${c.simpleName}",
+                        mapOf("type" to "object", CLASS_KEYWORD to c.name)
+                    )
+                }
+                events.forEach { e ->
+                    put(
+                        "$SHOP.order.${e.simpleName}",
+                        mapOf("type" to "object", CLASS_KEYWORD to e.name)
+                    )
+                }
+            },
+        )
+    }
 
     private fun shopNode(
         backends: TimedBackends,

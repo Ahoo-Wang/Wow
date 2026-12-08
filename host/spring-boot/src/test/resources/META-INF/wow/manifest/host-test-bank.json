@@ -99,7 +99,8 @@
       "x-wow-index" : [ {
         "name" : "ix_account_owner",
         "keys" : [ "state.owner" ]
-      } ]
+      } ],
+      "x-wow-class" : "me.ahoo.wow.spring.boot.Account"
     },
     "AccountOpened" : {
       "type" : "object",

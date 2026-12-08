@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.state.StateEventPayload
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
@@ -44,23 +45,26 @@ import java.util.concurrent.ConcurrentHashMap
  */
 @InternalWowApi
 class PeerEvents(
-    contexts: List<ContextManifest>,
+    manifests: List<Manifest>,
     private val classLoader: ClassLoader = PeerEvents::class.java.classLoader,
 ) {
     private class Known(val binary: String, val revision: Int)
 
     init {
-        val conflicts = conflictsOf(contexts)
+        val conflicts = conflictsOf(manifests.flatMap { it.contexts })
         require(conflicts.isEmpty()) { conflicts.joinToString("; ") }
     }
 
     /** Each aggregate's events (`context.aggregate`), by every name a record of its stream may carry them under. */
-    private val known: Map<String, Map<String, Known>> = contexts.flatMap { context ->
-        context.aggregates.map { aggregate ->
-            "${context.name}.${aggregate.name}" to aggregate.events.flatMap { event ->
-                val known = Known(Manifest.schemaKey(event.schema), event.revision)
-                event.namesIn(context.name, aggregate.name).map { it to known }
-            }.toMap()
+    private val known: Map<String, Map<String, Known>> = manifests.flatMap { manifest ->
+        manifest.contexts.flatMap { context ->
+            context.aggregates.map { aggregate ->
+                "${context.name}.${aggregate.name}" to aggregate.events.flatMap { event ->
+                    val binary = schemaClassName(event.schema, manifest.defs) ?: return@flatMap emptyList()
+                    val known = Known(binary, event.revision)
+                    event.namesIn(context.name, aggregate.name).map { it to known }
+                }.toMap()
+            }
         }
     }.toMap()
 
@@ -123,7 +127,7 @@ class PeerEvents(
             contracts: ContractDirectory,
             classLoader: ClassLoader = PeerEvents::class.java.classLoader
         ): PeerEvents =
-            PeerEvents(contracts.allContexts, classLoader)
+            PeerEvents(contracts.allManifests, classLoader)
 
         /**
          * The names two events of one aggregate of [contexts] claim, by their names or former ones

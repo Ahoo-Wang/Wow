@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
@@ -129,7 +128,7 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
         }
         // A class several aggregates decide is named on the aggregate it is sent to.
         contracts.commands.commandTypeOf(command.ref.type.toString(), type)?.let { return it }
-        val named = checkNotNull(contracts.commandTypeOf(Manifest.schemaRef(type.name))) {
+        val named = checkNotNull(contracts.commandTypeOfClass(type.name)) {
             "No Manifest of the service or its peers declares the command ${type.name} sent to ${command.ref}: depend " +
                 "on the api module of ${command.ref.type.context}, whose jar carries its contract."
         }

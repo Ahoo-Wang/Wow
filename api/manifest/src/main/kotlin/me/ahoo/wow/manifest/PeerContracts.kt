@@ -134,7 +134,7 @@ object PeerContracts {
      * The `<State>View` of each state of [context] an api module generates, by aggregate name: the binary name
      * `<package>.<State>View`, its package the one the aggregate's command and event classes share, else the context's
      * [contractPackage] (`wow { contractPackage }` of its domain module), its name the state class's simple name
-     * followed by `View` (its `x-wow-class` in [defs], else its schema key). A state the contract withholds (its stream
+     * followed by `View` (from its `x-wow-class` in [defs]). A state the contract withholds (its stream
      * published without it) has none, nor has a state of no field.
      *
      * @throws IllegalStateException when two aggregates share a state, or two states would have one view name: a
@@ -147,19 +147,23 @@ object PeerContracts {
             aggregate.name !in withheld && fieldsOf(defs[Manifest.schemaKey(aggregate.state.schema)]).isNotEmpty()
         }
         val names = mutableMapOf<String, String>()
-        return viewed.groupBy { Manifest.schemaKey(it.state.schema) }.entries.associate { (state, aggregates) ->
+        return viewed.groupBy { aggregate ->
+            val state = Manifest.schemaKey(aggregate.state.schema)
+            checkNotNull(classNameOf(state, defs)) {
+                "The state schema $state of ${context.name}.${aggregate.name} carries no $CLASS_KEYWORD."
+            }
+        }.entries.associate { (stateClass, aggregates) ->
             check(aggregates.size == 1) {
-                "The aggregates ${aggregates.joinToString { "${context.name}.${it.name}" }} share the state $state, " +
-                    "which a state view cannot name: give each aggregate a state class of its own."
+                "The aggregates ${aggregates.joinToString { "${context.name}.${it.name}" }} share the state " +
+                    "$stateClass, which a state view cannot name: give each aggregate a state class of its own."
             }
             val aggregate = aggregates.single()
-            val pkg = packageOf(classesOf(aggregate)).ifEmpty { contractPackage }
-            val stateClass = (defs[state] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String ?: state
+            val pkg = packageOf(classesOf(aggregate, defs)).ifEmpty { contractPackage }
             val simple = stateClass.substringAfterLast('.').substringAfterLast('$')
             val view = if (pkg.isEmpty()) "${simple}View" else "$pkg.${simple}View"
-            names.put(view, state)?.let { other ->
+            names.put(view, stateClass)?.let { other ->
                 error(
-                    "The states $other and $state of the context ${context.name} would both be viewed as $view: " +
+                    "The states $other and $stateClass of the context ${context.name} would both be viewed as $view: " +
                         "rename one of them."
                 )
             }
@@ -190,18 +194,21 @@ object PeerContracts {
         return common.orEmpty().joinToString(".")
     }
 
-    private fun classesOf(aggregate: AggregateManifest): List<String> =
+    private fun classesOf(aggregate: AggregateManifest, defs: Map<String, Any?>): List<String> =
         (aggregate.domainCommands.map { it.schema } + aggregate.events.map { it.schema })
-            .filter { Manifest.isSchemaRef(it) }.map(Manifest::schemaKey)
+            .mapNotNull { schemaClassName(it, defs) }
 
     private fun fieldsOf(schema: Any?): Map<*, *> =
         (schema as? Map<*, *>)?.get("properties") as? Map<*, *> ?: emptyMap<String, Any?>()
 
-    /** The binary names of the classes of [context]'s commands and events, the classes its api module holds. */
+    /** The binary names (`x-wow-class` in [defs]) of the classes of [context]'s commands and events. */
     @InternalWowApi
-    fun classesOf(context: ContextManifest): List<String> = context.aggregates.flatMap { aggregate ->
-        aggregate.domainCommands.map { it.schema } + aggregate.events.map { it.schema }
-    }.filter { Manifest.isSchemaRef(it) }.map(Manifest::schemaKey).distinct()
+    fun classesOf(
+        context: ContextManifest,
+        defs: Map<String, Any?>
+    ): List<String> = context.aggregates.flatMap { aggregate ->
+        classesOf(aggregate, defs)
+    }.distinct()
 
     /**
      * The contract the api module [owner] carries: of the contexts of the domain modules' [contracts], those whose
@@ -221,7 +228,7 @@ object PeerContracts {
         val problems = mutableListOf<String>()
         val kept = contracts.flatMap { contract ->
             contract.manifest.contexts.mapNotNull { context ->
-                val classes = classesOf(context)
+                val classes = classesOf(context, contract.manifest.defs)
                 val foreign = classes.filterNot(owns)
                 when {
                     foreign.isEmpty() -> contract to context
