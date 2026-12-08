@@ -225,9 +225,11 @@ class DecideBoundTest {
             }
             eventually { executor.queuedIn(ref) == 3 }
 
-            withTimeout(WITHIN) { leader.await() }.assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            withTimeout(WITHIN) { hung.await() }.exceptionOrNull().assert().isInstanceOf(DecideTimeoutException::class.java)
-            pushes.forEach { withTimeout(WITHIN) { it.await() }.assert().isInstanceOf(CommandOutcome.Committed::class.java) }
+            val committed = CommandOutcome.Committed::class.java
+            withTimeout(WITHIN) { leader.await() }.assert().isInstanceOf(committed)
+            val failure = withTimeout(WITHIN) { hung.await() }.exceptionOrNull()
+            failure.assert().isInstanceOf(DecideTimeoutException::class.java)
+            pushes.forEach { withTimeout(WITHIN) { it.await() }.assert().isInstanceOf(committed) }
         }
 
     @Test

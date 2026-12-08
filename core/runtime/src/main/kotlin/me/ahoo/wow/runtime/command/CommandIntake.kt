@@ -603,7 +603,8 @@ internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): W
  */
 internal fun intakeFailureOf(id: String, ref: AggregateRef, settlement: Settlement): Exception {
     val failure = failureOf(id, ref, settlement)
-    return if ((settlement.cause as? DecideTimeoutException)?.bounded == true) HungDecisionException(failure) else failure
+    val hung = (settlement.cause as? DecideTimeoutException)?.bounded == true
+    return if (hung) HungDecisionException(failure) else failure
 }
 
 /**
