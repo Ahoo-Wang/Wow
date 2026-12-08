@@ -135,12 +135,11 @@ class MongoQueryIndexManagementTest : QueryIndexManagementSpec() {
         return OPERATOR_INDEX
     }
 
-    // A build waits at most a second for the collection's lock, and a write at most as long behind it.
-    // The topology's bound: on a replica set a build waits at most a second for the collection's lock, and a write at
-    // most as long behind it; through a mongos, where nothing watches a build, a write waits for the holder's
-    // transaction to end, at most its lifetime.
+    // The topology's bound, as the operate page states it, not as the code sets it: on a replica set a build waits at
+    // most a second for the collection's lock, and a write at most as long behind it; through a mongos, where nothing
+    // watches a build, a write waits for the holder's transaction to end, at most its lifetime.
     override val heldWritesBound: Duration
-        get() = (if (sharded) TRANSACTION_LIFETIME else MongoIndexBuild.START_LOCK_WAIT) + 1.5.seconds
+        get() = (if (sharded) TRANSACTION_LIFETIME else DOCUMENTED_LOCK_WAIT) + 1.5.seconds
 
     @Test
     fun `a build that meets another's build of its index should be answered as that build, at once`() {
@@ -261,6 +260,9 @@ class MongoQueryIndexManagementTest : QueryIndexManagementSpec() {
         const val TWIN_INDEX = "ops_status"
         const val FAIL_POINT = "hangAfterInitializingIndexBuild"
         const val COMMAND_NOT_FOUND = 59
+
+        /** The longest a build waits for the collection's lock on a replica set, as the operate page says. */
+        val DOCUMENTED_LOCK_WAIT: Duration = 1.seconds
 
         /** The lifetime the held transaction plays through a mongos: MongoDB's `transactionLifetimeLimitSeconds`. */
         val TRANSACTION_LIFETIME: Duration = 3.seconds
