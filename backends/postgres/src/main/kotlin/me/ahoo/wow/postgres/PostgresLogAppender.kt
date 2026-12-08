@@ -20,6 +20,7 @@ import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.postgresql.util.PSQLException
 import java.sql.Connection
@@ -153,7 +154,7 @@ internal class PostgresLogAppender(
                     LogUniqueKey.VERSION -> conflictOf(connection, table, stream)
                     LogUniqueKey.REQUEST ->
                         lookups.findByRequestIdIn(connection, table, stream.ref.tenantId, stream.requestId)
-                            ?.let { AppendOutcome.AlreadyCommitted(it) }
+                            ?.let(::heldBy)
                             ?: AppendOutcome.Unknown(failure)
 
                     LogUniqueKey.OTHER -> outcomeOf(failure)
@@ -222,7 +223,10 @@ internal class PostgresLogAppender(
             AppendOutcome.Conflict(lookups.currentVersion(connection, table, stream.ref))
         }
 
-    /** [AppendOutcome.AlreadyCommitted] when [stream]'s request is committed, else [conflict]. */
+    /**
+     * [AppendOutcome.AlreadyCommitted] when [stream]'s request is committed, [AppendOutcome.Voided] when it was
+     * voided, else [conflict].
+     */
     internal inline fun duplicateOr(
         connection: Connection,
         table: AggregateLogTable,
@@ -230,6 +234,12 @@ internal class PostgresLogAppender(
         conflict: () -> AppendOutcome.Conflict,
     ): AppendOutcome =
         lookups.findByRequestIdIn(connection, table, stream.ref.tenantId, stream.requestId)
-            ?.let { AppendOutcome.AlreadyCommitted(it) }
+            ?.let(::heldBy)
             ?: conflict()
+
+    /** The outcome of an append whose request key [held] holds: its committed stream's duplicate, or the void's. */
+    internal fun heldBy(held: RequestLookup): AppendOutcome = when (held) {
+        is EventStreamRecord -> AppendOutcome.AlreadyCommitted(held)
+        RequestLookup.Voided -> AppendOutcome.Voided
+    }
 }

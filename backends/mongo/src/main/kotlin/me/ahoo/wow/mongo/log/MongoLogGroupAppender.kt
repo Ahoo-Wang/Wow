@@ -444,7 +444,7 @@ internal class MongoLogGroupAppender(
             )
             isRequestKey(error.message) ->
                 lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
-                    ?.let { AppendOutcome.AlreadyCommitted(it) }
+                    ?.let(::heldBy)
                     ?: AppendOutcome.Unknown(MongoException(error.code, error.message))
 
             else -> single.versionRefused(collection, stream, MongoException(error.code, error.message), deadline)

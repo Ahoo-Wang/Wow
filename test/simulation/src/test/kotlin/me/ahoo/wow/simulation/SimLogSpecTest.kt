@@ -13,12 +13,16 @@
 
 package me.ahoo.wow.simulation
 
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogSpec
+import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,6 +42,14 @@ class SimLogSpecTest : EventLogSpec() {
         SimLog(storeOf(context, partitions), nodes.incrementAndGet())
 
     override fun createSnapshots(context: String): SnapshotStore = InMemorySnapshotStore()
+
+    @Test
+    fun `a void through a node's log reaches its store, whose appends then meet it`(): Unit = runBlocking {
+        val log = createLog("sim_void", 1)
+        val ref = AggregateType("sim_void", "account").ref("t", "a")
+        log.voidRequest(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+        createLog("sim_void", 1).findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+    }
 
     /** Every log of a context writes its one store, as each node writes a shared database. */
     override val opensOneStorePerContext: Boolean = true

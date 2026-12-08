@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.postgres.AggregateLogTable
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.postgres.PostgresEventLogTables
 import me.ahoo.wow.postgres.PostgresFixture
@@ -27,8 +28,10 @@ import org.junit.jupiter.api.Test
 
 /**
  * The fields a query table's expressions say hold no `NULL` ([PostgresQueryExpressions.notNullFields]) are `NOT NULL`
- * columns of the tables the stores create, as the catalog has them. The compiler orders such a column plainly and bounds
- * a descending keyset by it: were one nullable, its `NULL`s would sort first descending and the bound would drop them.
+ * columns of the tables the stores create, as the catalog has them, or, in a log table, columns its shape check
+ * ([AggregateLogTable.shape]) requires of every row its layout's scope admits (a stream, never a void). The compiler
+ * orders such a column plainly and bounds a descending keyset by it: were one `NULL` in a row a query reads, its
+ * `NULL`s would sort first descending and the bound would drop them.
  */
 class PostgresNotNullColumnsTest {
     @Test
@@ -48,11 +51,15 @@ class PostgresNotNullColumnsTest {
                 scope = Scope.NONE,
             ),
         )
+        val log = PostgresEventLogTables(context).aggregate(type.name)
+        // A query of the log reads the streams alone, which the shape check holds whole; the voids are NULL there.
+        PostgresEventQueryLayout.EVENTS.scope.assert().isEqualTo("version IS NOT NULL")
+        hasCheck(log.base, log.shape).assert().describedAs("${log.base} keeps its shape check").isTrue()
         listOf(
             PostgresSnapshotTables(context, type.name).base to PostgresSnapshotQueryExpressions,
-            PostgresEventLogTables(context).aggregate(type.name).base to PostgresEventQueryExpressions,
+            log.base to PostgresEventQueryExpressions,
         ).forEach { (table, expressions) ->
-            val notNull = notNullColumns(table)
+            val notNull = notNullColumns(table) + if (table == log.base) AggregateLogTable.STREAM_FACTS else emptyList()
             notNull.assert().describedAs("NOT NULL columns of $table").isNotEmpty()
             expressions.notNullFields.assert().isNotEmpty()
             expressions.notNullFields.forEach { field ->
@@ -72,7 +79,24 @@ class PostgresNotNullColumnsTest {
         }
     }
 
+    /** Whether [table] in the current schema has the check constraint [name]. */
+    private fun hasCheck(table: String, name: String): Boolean =
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement(CHECK).use { statement ->
+                statement.setString(1, table)
+                statement.setString(2, name)
+                statement.executeQuery().use { it.next() }
+            }
+        }
+
     private companion object {
+        val CHECK = """
+            SELECT 1 FROM pg_constraint con
+            JOIN pg_class c ON c.oid = con.conrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = current_schema()
+            WHERE c.relname = ? AND con.conname = ? AND con.contype = 'c'
+        """.trimIndent()
+
         val NOT_NULL_COLUMNS = """
             SELECT a.attname
             FROM pg_attribute a

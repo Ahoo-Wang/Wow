@@ -29,7 +29,9 @@ import java.sql.ResultSet
  *   total (each not already sorted by), in the order of the model's unique key, as a cursor's: the tenant first;
  * - [edgeTieBreakers]: the columns that order the rows of an `ANY`, `FIRST` or `LAST` metric tied on its field;
  * - [tenant]: the physical field of the tenant among them, a constant of the order under a pinned tenant;
- * - [record]: the record of one row read by [select].
+ * - [record]: the record of one row read by [select];
+ * - [scope]: the condition a row is a record of the model at all, which every statement adds to its query's filter
+ *   ([where]): a log table's rows of a stream, not its voids; none for the snapshot table.
  */
 internal class PostgresQueryLayout(
     val expressions: PostgresQueryExpressions,
@@ -38,7 +40,11 @@ internal class PostgresQueryLayout(
     val edgeTieBreakers: List<String> = tieBreakers.map { (_, column) -> column },
     val tenant: String,
     val record: (ResultSet, Projection) -> ObjectNode,
+    val scope: String? = null,
 ) {
+    /** [filter], the SQL of a query's filter, within the layout's [scope]. */
+    fun where(filter: String): String = scope?.let { "$it AND ($filter)" } ?: filter
+
     companion object {
         /**
          * The snapshot table: by tenant, then aggregate id, its key, whose index gives that order (an edge metric's

@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.log.readSnapshotTailApart
@@ -47,9 +48,9 @@ import kotlin.time.Duration.Companion.seconds
  * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
- * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases] and [EventLogWriterCases], then [EventLogSpec] with
- * the uniqueness and concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
- * superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
+ * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases], [EventLogWriterCases] and [EventLogVoidCases], then
+ * [EventLogSpec] with the uniqueness and concurrency cases. They form one chain, in that order, each extending the one
+ * before, because a class has one superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
  * class's fixtures, hooks and constants, never a member of the family it extends, so any order would run the same
  * cases.
  *
@@ -213,6 +214,13 @@ abstract class EventLogFixtures internal constructor() {
         operator = operator,
         access = access,
     )
+
+    /** The stream a request's lookup found, or null when it found nothing; a void fails the case. */
+    internal fun RequestLookup?.committed(): EventStreamRecord? = when (this) {
+        null -> null
+        is EventStreamRecord -> this
+        RequestLookup.Voided -> throw AssertionError("The request was voided, not committed.")
+    }
 
     /** Asserts this is [expected], comparing payloads as JSON: a backend may store them as JSON and reformat them. */
     internal fun EventStreamRecord.assertSameAs(expected: EventStreamRecord) {

@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
+import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * How one execution makes sure its request is not committed already: from the
@@ -38,7 +39,7 @@ import me.ahoo.wow.spi.log.ExecutionLease
  *   committed.
  * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a load or a
  *   decision that threw, a late slot wait refused, an append that wrote nothing) never meets the request key, so the request id is looked up before it
- *   is answered: a retry is answered as a duplicate, as before ([failed]).
+ *   is answered: a retry is answered as a duplicate, as before ([failed]), and a voided request ([voided]) as voided.
  * - A lookup speaks for the states loaded before it, never for one loaded after it: another node may commit the
  *   request in between, and the state then loaded holds it (#8507). Each load is checked anew ([beforeDeciding]),
  *   whatever was looked up before it: before a scheduled command waited for its slot, by a refusal on a state since
@@ -81,8 +82,9 @@ internal class RequestCheck(
     private var foundAt = 0
 
     /**
-     * The duplicate answer when the request id is committed, [CommandOutcome.Unknown] when the lookup fails with a
-     * non-fatal failure other than [StorageUnavailableException], or null when it is not committed (remembered).
+     * The duplicate answer when the request id is committed, the voided answer when it was voided ([voided]),
+     * [CommandOutcome.Unknown] when the lookup fails with a non-fatal failure other than [StorageUnavailableException],
+     * or null when neither holds its key (remembered).
      * A cancellation, a fatal error, or a [StorageUnavailableException] is thrown as it is: the runtime answers an
      * unavailable store [me.ahoo.wow.api.result.FrameworkCodes.STORAGE_UNAVAILABLE], never "committed nothing" (#8159).
      */
@@ -110,9 +112,14 @@ internal class RequestCheck(
             return unknownLookup(lookupFailure, suppress)
         }
         lookedUp = existing == null
-        return existing?.let {
-            foundAt = it.version
-            duplicateOf(it)
+        return when (existing) {
+            null -> null
+            is EventStreamRecord -> {
+                foundAt = existing.version
+                duplicateOf(existing)
+            }
+
+            RequestLookup.Voided -> voided()
         }
     }
 
@@ -160,6 +167,12 @@ internal class RequestCheck(
         }
         return lookUp()?.let { answered(loaded, it) }
     }
+
+    /**
+     * The answer to the command when its request was voided ([EventLog.voidRequest]): refused for good, on every
+     * attempt of the request, since none ever commits.
+     */
+    fun voided(): CommandOutcome = voided(command)
 
     /** The answer to the command when [existing] committed its request: a duplicate, or a refusal. */
     fun duplicateOf(existing: EventStreamRecord): CommandOutcome =
@@ -233,12 +246,13 @@ internal class RequestCheck(
     /**
      * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
      * decision threw, its late slot wait was refused, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
-     * committed ([failedDuplicate]).
+     * committed, or the voided answer when it was voided ([failedDuplicate]).
      */
     suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
 
     /**
-     * The duplicate answer to [failure], as [failed] answers it, when a lookup finds the request committed: a retry
+     * The duplicate answer to [failure], as [failed] answers it, when a lookup finds the request committed (the voided
+     * answer when it finds the request voided, which no attempt of it ever gets past): a retry
      * whose original committed fails nothing, whatever deciding it again on a later state met. Null when the request
      * id was looked up since the state was loaded, when [failure] is a cancellation (the caller's, or under
      * [kotlinx.coroutines.NonCancellable] a backend's, answered as before) or a fatal error, and when it is not
@@ -253,7 +267,7 @@ internal class RequestCheck(
         }
         val outcome = lookUp(suppress = failure.takeIf { suppressFailure })
         if (outcome != null && outcome !is CommandOutcome.Unknown) {
-            val message = { "$ref's command ${command.id} failed on a committed request: answered as a duplicate." }
+            val message = { "$ref's command ${command.id} failed on a request its log holds: answered as it holds it." }
             // What its compensations met is suppressed in it: logged, since the duplicate answer does not carry it.
             if (failure.suppressed.isEmpty()) logger.debug(failure, message) else logger.warn(failure, message)
         }

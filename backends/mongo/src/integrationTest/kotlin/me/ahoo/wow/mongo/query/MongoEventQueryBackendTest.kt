@@ -60,6 +60,11 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
         return true
     }
 
+    override suspend fun void(ref: AggregateRef, requestId: String): Boolean {
+        MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name)).voidRequest(ref, requestId)
+        return true
+    }
+
     @Test
     fun `the reads may go to a secondary`(): Unit = runBlocking {
         val schema = given().schema

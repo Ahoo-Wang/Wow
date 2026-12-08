@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.notAppendedAfter
 
 /**
@@ -118,11 +119,14 @@ internal class LogGroupRouter(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         logOf(ref.type).positionOf(ref, version)
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         logOf(ref.type).findByRequestId(ref, requestId)
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         logOf(type).findByRequestId(type, tenantId, requestId)
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        logOf(ref.type).voidRequest(ref, requestId)
 
     override suspend fun claimCreation(
         type: AggregateType,

@@ -116,7 +116,7 @@ internal object MongoEventDocuments : MongoQueryDocuments {
     )
     private val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
 
-    /** The streams of a log collection, not its placeholders, which have no version. */
+    /** The streams of a log collection, not its placeholders or the voids of requests, which have no version. */
     override val scope: Bson = Filters.exists("version")
 
     private val ABSENT_AS_NULL = setOf(

@@ -17,7 +17,7 @@ select json_build_object(
         from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind = 'r' and n.nspname = 'public'
     ),
-    'records', (select count(*) from wow_log__transfer__account),
+    'records', (select count(*) from wow_log__transfer__account where version is not null),
     'snapshots', (select count(*) from wow_snapshot__transfer__account),
     'events', (
         select json_object_agg(name, stored)

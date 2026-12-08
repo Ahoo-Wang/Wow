@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TailPacer
 import me.ahoo.wow.spi.log.requireChains
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
@@ -441,11 +442,20 @@ class MongoEventLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         aggregateReads.positionOf(ref, version)
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         aggregateReads.findByRequestId(ref, requestId)
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         aggregateReads.findByRequestId(type, tenantId, requestId)
+
+    /**
+     * A void is a document of [ref]'s type collection in [ref]'s partition, the request key alone and [VOID]
+     * ([MongoLogLookups.voidIn]): it takes no sequence, so no tail, frontier or block sees it, and an append of the
+     * request in that partition meets it.
+     */
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = dispatcher.mongo {
+        lookups.voidIn(collections.writable(ref.type), ref, requestId, AppendDeadline(appendMillis))
+    }
 
     /** The request key is unique within a partition: a creation's id is claimed ([MongoCreationClaims]). */
     override suspend fun claimCreation(
@@ -607,6 +617,9 @@ class MongoEventLog(
         const val VERSION = "version"
         const val COMMAND_ID = "command_id"
         const val REQUEST_ID = "request_id"
+
+        /** The mark of a void ([EventLog.voidRequest]): a document of the request key alone, which no stream has. */
+        const val VOID = "void"
         const val COMMAND_TYPE = "command_type"
         const val COMMIT_TIME = "commit_time"
         const val OWNER_ID = "owner_id"

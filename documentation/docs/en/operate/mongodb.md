@@ -170,7 +170,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 
 | Collection | Holds |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, and the placeholders of sequences no stream took |
+| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, the placeholders of sequences no stream took, and the voids of requests (below) |
 | `wow_log__<context>__partition` | One counter document per partition of the context's log: the sequences given out, and the blocks still open |
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
@@ -184,6 +184,12 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_format` | The format version of each structure |
 
 **Checkpoints and leases.** `wow_checkpoint` keys a checkpoint by (`service`, `lease_group`, `incarnation`, `subscription`, `partition`), `wow_topic_incarnation` a topic's incarnation by (`service`, `lease_group`, `incarnation`), `wow_lease` a lease by (`service`, `lease_group`, `partition`), and `wow_lease_member` a node's record by (`service`, `node`), its `groups` the names of the lease groups it serves. Each is a field of its own, compared for equality only, and each key a unique index: `checkpoint_key`, `topic_incarnation_key`, `lease_key` and `member_key`. `lease_group` is a group's name within its service: `<context>` for a context's log, `<context>#<store>` for its log in another store, `topic:<topic>` for a topic its subscriptions read, `intake:<context>` for the checkpoints of the context's command intake ([Kafka](./kafka)), and the names of the node's own maintenance leases, which add `#<what>` to the context's (`<context>#access-walk/<aggregate>`, `<context>#snapshot-rebuild/<store>/<aggregate>`). `service` is `''` for a group a tool owns, `migrate-data`'s. Two memberships narrower than a service also have rows in `wow_lease_member`, keyed in place of a service by the group they are of, `<service>/<context>#access` (a node of the context's access walks) and `<service>/<context>#snapshot/<aggregate>@<revision>` (a node of a state revision): their `groups` are the access schemas the node serves, none for a revision, and the key is matched whole, never taken apart.
+
+**Voids.** When a command's pending reservation expires and another aggregate takes its key over, Wow voids the first command's request: a document of the request key alone (`partition`, `tenant_id`, `request_id`) and `void: true`, in the partition of the aggregate whose append it is to meet, so that an append of that request still in flight can never commit. A void takes no sequence and has no aggregate or version: no tail, read or query of Wow sees it, and it is never removed. A query written by hand over the log collections does see voids: filter them out with `{version: {$exists: true}}`. This counts them:
+
+```js
+db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })
+```
 
 A log collection keeps an index for each access attribute an `events` query under an access policy reads, `access_<name>`: a declared attribute's leads with the tenant and holds every stream. The built-in `owner` and `space` are indexed differently. A stream that has one also stores it scoped by its tenant in its own field, `access_key` (the tenant's length, a colon, the tenant, then the value), and `access_owner` and `access_space` are sparse indexes of those keys. So a stream of an aggregate with neither, such as one a job creates, adds no index entry, and an equality or an `$in` on the owner or the space reads the tenant's entries alone, inside an `anyOf` as well. A negation and `isNull` read the attribute itself, by no index of its own, as on PostgreSQL. A query of every tenant (`Wow-Scope: tenant=*`) has no tenant to scope a key with, so its equality on the owner or the space scans the collection. `access_key` is the store's own: no record and no SPI reads it.
 

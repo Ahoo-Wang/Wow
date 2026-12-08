@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
@@ -82,13 +83,13 @@ internal class KeyReservations(
 
     /**
      * The attempt of [expired] whose request committed a stream with [key], or null when none did: a hold whose request
-     * has no stream of [expired]'s owner never committed it yet, and one whose request committed without the key
-     * never will, a request committing once. A stream found but not read back fails the lookup: it is never taken for
-     * one without the key.
+     * has no stream of [expired]'s owner never committed it yet, one whose request committed without the key never
+     * will, a request committing once, and one whose request was voided never commits. A stream found but not read
+     * back fails the lookup: it is never taken for one without the key.
      */
     private suspend fun committedWith(expired: Reservation, key: ReservationKey): ReservationAttempt? {
         for (hold in expired.holds) {
-            val stream = log.findByRequestId(expired.owner, hold.attempt.requestId)
+            val stream = (log.findByRequestId(expired.owner, hold.attempt.requestId) as? EventStreamRecord)
                 ?.takeIf { it.ref == expired.owner } ?: continue
             val entry = checkNotNull(log.readEntries(stream.ref, stream.version, stream.version).firstOrNull()) {
                 "${stream.ref}@${stream.version} is committed, but its entry could not be read."

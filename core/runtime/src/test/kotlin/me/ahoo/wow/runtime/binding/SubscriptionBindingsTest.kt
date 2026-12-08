@@ -42,6 +42,7 @@ import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
@@ -201,7 +202,7 @@ class SubscriptionBindingsTest {
             last.ref.assert().isEqualTo(CART.ref(TENANT, "alice"))
             last.hop.stage.assert().isEqualTo(Stage.COMMITTED)
             decided.assert().containsExactly(derived)
-            val cart = backends.opened.getValue(SHOP).log.findByRequestId(CART, TENANT, derived)!!
+            val cart = backends.opened.getValue(SHOP).log.findByRequestId(CART, TENANT, derived).committed()!!
             cart.causation!!.causationId.assert().isEqualTo("shop.order/t/o-2@1")
             cart.causation!!.correlationId.assert().isEqualTo(all.first().commandId)
         }

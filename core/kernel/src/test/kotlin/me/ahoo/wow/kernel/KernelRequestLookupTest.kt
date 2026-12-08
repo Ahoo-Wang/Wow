@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 
 /**
@@ -42,7 +43,7 @@ class KernelRequestLookupTest {
     private class CountingLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         val perType = mutableListOf<AggregateType>()
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             perType += ref.type
             return delegate.findByRequestId(ref, requestId)
         }

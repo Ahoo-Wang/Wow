@@ -45,6 +45,7 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -161,7 +162,9 @@ class LogGroupsTest {
         eventually { stores.snapshots.load(invoice)?.version == 1 }
         val again = node.send(invoice, Issue(delayMillis = 60_000), WaitPlan.SNAPSHOT)
         again.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        node.context(CONTEXT).log.findByRequestId(INVOICE, TENANT, "i-2-Issue")?.ref.assert().isEqualTo(invoice)
+        node.context(
+            CONTEXT
+        ).log.findByRequestId(INVOICE, TENANT, "i-2-Issue").committed()?.ref.assert().isEqualTo(invoice)
     }
 
     @Test

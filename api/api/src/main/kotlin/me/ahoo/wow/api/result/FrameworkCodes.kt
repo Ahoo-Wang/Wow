@@ -48,6 +48,13 @@ object FrameworkCodes {
     const val AGGREGATE_EXISTS: String = "wow.aggregate.exists"
     const val AGGREGATE_VERSION_MISMATCH: String = "wow.aggregate.version-mismatch"
     const val COMMAND_REQUEST_ID_REUSED: String = "wow.command.request-id-reused"
+
+    /**
+     * The command's request was voided: its key reservation expired before it committed, and the key was taken over.
+     * No attempt of the request ever commits, so every retry is answered the same: the command is sent again under a
+     * new request id.
+     */
+    const val COMMAND_REQUEST_VOIDED: String = "wow.command.request-voided"
     const val COMMAND_CONTENDED: String = "wow.command.contended"
     const val AGGREGATE_DELETED: String = "wow.aggregate.deleted"
     const val COMMAND_BUSY: String = "wow.command.busy"
@@ -117,6 +124,7 @@ object FrameworkCodes {
         AGGREGATE_EXISTS,
         AGGREGATE_VERSION_MISMATCH,
         COMMAND_REQUEST_ID_REUSED,
+        COMMAND_REQUEST_VOIDED,
         COMMAND_CONTENDED,
         AGGREGATE_DELETED,
         COMMAND_BUSY,

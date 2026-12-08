@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 
 /**
  * The log of an [AggregateSpec] whose aggregate starts in a given state ([AggregateSpec.givenState]) at version
@@ -58,11 +59,14 @@ internal class GivenStateLog(private val delegate: EventLog) : EventLog by deleg
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         if (version <= offset) null else delegate.positionOf(ref, version - offset)
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         delegate.findByRequestId(ref, requestId)?.shifted(offset)
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         delegate.findByRequestId(type, tenantId, requestId)?.shifted(offset)
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        delegate.voidRequest(ref, requestId).shifted(offset)
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
         delegate.tail(partition, after).map { it.shifted(offset) }
@@ -88,6 +92,12 @@ internal class GivenStateLog(private val delegate: EventLog) : EventLog by deleg
 
     private fun EventStreamRecord.shifted(by: Int): EventStreamRecord =
         if (by == 0) this else copyWith(version = version + by)
+
+    /** A committed stream at its version in the given state's numbering; a void as it is. */
+    private fun RequestLookup.shifted(by: Int): RequestLookup = when (this) {
+        is EventStreamRecord -> shifted(by)
+        RequestLookup.Voided -> this
+    }
 
     private fun LogEntry.shifted(by: Int): LogEntry = if (by == 0) this else copyWith(stream = stream.shifted(by))
 }

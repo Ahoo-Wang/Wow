@@ -169,6 +169,15 @@ sealed interface AppendOutcome {
             fun of(cause: Throwable): Unwritable = Unwritable(cause)
         }
     }
+
+    /**
+     * The stream's request was voided ([EventLog.voidRequest]) before any stream of it committed, and nothing was
+     * committed: the void holds the request key, so no append of the request ever commits. It is final for the
+     * request, never retried and never read back; the command is sent again under a new request id. In a group
+     * ([EventLog.appendAll]) it fails that stream alone, and the aggregate's later streams follow it
+     * ([notAppendedAfter]).
+     */
+    data object Voided : AppendOutcome
 }
 
 /**

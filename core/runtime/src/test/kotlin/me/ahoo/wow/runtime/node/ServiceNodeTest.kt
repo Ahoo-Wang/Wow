@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -164,7 +165,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             AggregateType(LEDGER, "account"),
             TENANT,
             ledger.requestId
-        )!!.version.assert().isEqualTo(1)
+        ).committed()!!.version.assert().isEqualTo(1)
         backends.opened.getValue(BANK).leases.owners(LeaseGroup.of(NODE_SERVICE, BANK)).size.assert().isEqualTo(8)
         backends.opened.getValue(LEDGER).leases.owners(LeaseGroup.of(NODE_SERVICE, LEDGER)).size.assert().isEqualTo(8)
 

@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.requireChains
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -216,11 +217,14 @@ class SimLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         reading("positionOf", ref) { store.log.positionOf(ref, version) }
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         reading("findByRequestId", ref) { store.log.findByRequestId(ref, requestId) }
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         reading("findByRequestId", null) { store.log.findByRequestId(type, tenantId, requestId) }
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        reading("voidRequest", ref) { store.log.voidRequest(ref, requestId) }
 
     override suspend fun head(partition: Int): Long? = reading("head", null) { store.log.head(partition) }
 

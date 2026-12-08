@@ -43,7 +43,7 @@ import kotlin.time.Duration.Companion.seconds
  * Under `ddl: none` a missing structure fails at its first use (#7545): MongoDB creates a collection that does not
  * exist on its first insert with the `_id` index alone, so each store's first write to a collection whose writes stand
  * on a unique key is refused, naming the collection and the key, when the collection does not exist or lacks the key;
- * nothing is written.
+ * nothing is written. A void of a request (#8491) is such a first write too.
  */
 class MongoNoneFirstWriteTest {
     private val client = MongoLogFixture.client
@@ -90,6 +90,30 @@ class MongoNoneFirstWriteTest {
                 runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
             }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
+        }
+
+    @Test
+    fun `a first void into a log collection that does not exist, or without its request key, is refused`(): Unit =
+        runBlocking {
+            // A void stands on the request key alone: inserted with no key, it would hold nothing.
+            val database = newDatabase()
+            val context = MongoLogFixture.newContext("none")
+            val ref = AggregateType(context, ORDER).ref("t", "a")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { log(database, context, Ddl.NONE).voidRequest(ref, "voided") }
+            }.hasMessageContaining("The collection ${logName(context)} does not exist")
+                .hasMessageContaining("request_key")
+                .hasMessageContaining("ddl none")
+            collectionExists(database, logName(context)).assert().isFalse()
+
+            val keyless = newDatabase()
+            log(keyless, context, Ddl.AUTO, listOf(ORDER))
+            client.getDatabase(keyless).getCollection(logName(context)).dropIndex("request_key")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { log(keyless, context, Ddl.NONE).voidRequest(ref, "voided") }
+            }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
+                .hasMessageContaining("ddl none")
+            client.getDatabase(keyless).getCollection(logName(context)).countDocuments().assert().isZero()
         }
 
     @Test

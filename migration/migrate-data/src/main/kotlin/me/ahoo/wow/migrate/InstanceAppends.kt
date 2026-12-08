@@ -253,16 +253,30 @@ internal class InstanceAppends(
                 }
 
                 is AppendOutcome.Unknown -> unknowns = retry(unknowns, stream, outcome.cause)
-                is AppendOutcome.Rejected -> throw MigrationException(
-                    "9.x stream ${stream.id}: the log refuses ${attempt.ref} v${attempt.version}: " +
-                        "${outcome.cause.message}",
-                ).apply { initCause(outcome.cause) }
+                is AppendOutcome.Rejected, AppendOutcome.Voided -> throw refusal(outcome, attempt, stream)
 
                 // What the log throws for that stream alone: the import fails with it, as an append that threw.
                 is AppendOutcome.Unwritable -> throw outcome.cause
             }
         }
     }
+
+    /**
+     * Why the log refused [attempt] of [stream] for good, [outcome]: a value it cannot store ([AppendOutcome.Rejected]),
+     * or its request voided ([AppendOutcome.Voided]), which only a V10 kernel does, taking over the request's key, so
+     * V10 has been written to since the import began.
+     */
+    private fun refusal(outcome: AppendOutcome, attempt: EventStreamRecord, stream: NineXStream): MigrationException =
+        if (outcome is AppendOutcome.Rejected) {
+            MigrationException(
+                "9.x stream ${stream.id}: the log refuses ${attempt.ref} v${attempt.version}: ${outcome.cause.message}",
+            ).apply { initCause(outcome.cause) }
+        } else {
+            MigrationException(
+                "The V10 log voided request ${attempt.requestId} of ${attempt.ref}, which the 9.x stream ${stream.id} " +
+                    "carries: V10 has been written to since the import began, so the import stops.",
+            )
+        }
 
     /**
      * The log holds [attempt]'s request id, for [existing]: null when that is [attempt]'s version of its instance, by
