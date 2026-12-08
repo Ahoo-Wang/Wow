@@ -112,6 +112,14 @@ abstract class EventLogFixtures internal constructor() {
     protected abstract val opensOneStorePerContext: Boolean
 
     /**
+     * Whether the log's request key spans the aggregate type, `(tenant, request id)` within it, so that an append of a
+     * request committed on another aggregate of the type meets it wherever that aggregate lies. False for a key
+     * narrower than the type, unique within a partition as MongoDB's: an append in another partition does not meet it,
+     * and commits ([EventLog]'s contract, #8545).
+     */
+    protected abstract val requestKeySpansType: Boolean
+
+    /**
      * Another node's log of [context] with [partitions] partitions, over the store [createLog] opens, each of whose
      * writes of a stream calls [hold] on the thread that writes and waits until it returns: how the case of a writer
      * held in flight ([EventLogWriterCases]) keeps one stream uncommitted while other nodes commit theirs.

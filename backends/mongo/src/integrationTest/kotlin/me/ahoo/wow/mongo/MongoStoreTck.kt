@@ -23,6 +23,9 @@ import me.ahoo.wow.tck.StoreTck
 
 /** The whole MongoDB store, opened through its provider as the host opens it, against every port's contract. */
 class MongoStoreTck : StoreTck() {
+    /** MongoDB's request key leads with the partition. */
+    override val requestKeySpansType: Boolean = false
+
     override fun config(): StoreConfig = StoreConfig.of(
         name = "tck",
         type = MongoStoreProvider.TYPE,
