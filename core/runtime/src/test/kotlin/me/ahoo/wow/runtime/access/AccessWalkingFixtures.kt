@@ -38,6 +38,8 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 /**
  * A document type with a department attribute, its history appended without attributes, and the walks over it: what
@@ -61,6 +63,13 @@ abstract class AccessWalkingFixtures {
     }
     protected val type = model.type
     protected val options = AccessStampOptions(walkBatch = 2, walkRate = 1_000_000, interval = 1.seconds)
+
+    /**
+     * The walks' clock (#8489): it moves only when the test moves it, so the deadline [AccessStampOptions.interval] on
+     * passes where the test says, never because a loaded machine was slow. A test whose pace or lease needs time
+     * to pass gives its walk a clock of its own.
+     */
+    protected val walkTime = TestTimeSource()
     protected val observed = ArrayList<ObservedEvent>()
     protected val observer = object : Observer {
         override fun observed(event: ObservedEvent) {
@@ -102,12 +111,14 @@ abstract class AccessWalkingFixtures {
         leases,
         options,
         observer = observer,
+        time = walkTime,
     )
 
     protected fun walkingOf(
         log: EventLog,
         leases: LeaseStore = InMemoryLeaseStore(),
         options: AccessStampOptions = this.options,
+        time: TimeSource = walkTime,
     ) = AccessWalking(
         "office",
         "service/office",
@@ -118,6 +129,7 @@ abstract class AccessWalkingFixtures {
         leases,
         options,
         observer = observer,
+        time = time,
     )
 
     /** [log], recording the reads and stamps the walk makes, in order, by aggregate id. */

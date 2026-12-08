@@ -92,6 +92,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             InMemoryLeaseStore(),
             options,
             snapshots,
+            time = walkTime,
         )
         walking.maintain().assert().isFalse()
         // The page of one to learn the pace from, the page of two, then the empty page after a full one.

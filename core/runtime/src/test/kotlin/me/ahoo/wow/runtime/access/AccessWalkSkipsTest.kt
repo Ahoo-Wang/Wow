@@ -92,6 +92,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         options,
         observer = observer,
         skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, 4) }, classification, observer),
+        time = walkTime,
     )
 
     private fun completed(walking: AccessWalking) = runBlocking {
@@ -214,6 +215,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             { log },
             InMemoryLeaseStore(),
             options,
+            time = walkTime,
         )
         runBlocking { plain.retry(poisoned) }.assert().isFalse()
     }
@@ -231,6 +233,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
             { log },
             InMemoryLeaseStore(),
             options,
+            time = walkTime,
         )
 
         assertThrows<UnreplayableHistoryException> { runBlocking { walking.maintain() } }
