@@ -96,7 +96,7 @@ class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
                     "Index [${index.name}] has the key [${key.field}], which holds many values."
                 }
             }
-            QueryIndexNames.managed(index.name, index.keys.joinToString { it.field.path }, index.name)
+            QueryIndexNames.managed("", index.name, index.keys.joinToString { it.field.path }, index.name)
         }
         // endregion indexes
     }

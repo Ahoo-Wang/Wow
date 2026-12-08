@@ -38,14 +38,25 @@ object QueryIndexNames {
     private val MANAGED = Regex(Regex.escape(MARK) + "[0-9a-f]{$FINGERPRINT_CHARS}$")
 
     /**
-     * The name of the index whose readable [stem] (cut to [MAX_STEM], trailing `_` dropped) and whose [definition],
-     * the store's canonical text of everything that decides what the index answers, name it, with the [declared]
-     * name of the plan's index, so two declarations of one definition stay two indexes.
+     * The name of the index [declared] by the plan, whose [definition] (the store's canonical text of everything that
+     * decides what the index answers, its table or collection included) and declared name the fingerprint is of, so
+     * two declarations of one definition stay two indexes.
+     *
+     * Its stem keeps [readable], the declared name as the store may write it, whole: it is the one part of the name an
+     * operator reads to know the index. Only a [readable] longer than [MAX_STEM] is cut. What room is left leads with
+     * as much of [prefix] (the table's base, say) as fits, or none: a catalog gives every index's table anyway, and the
+     * fingerprint, not the stem, keeps two indexes apart. A stem ends with no `_`.
      */
-    fun managed(stem: String, definition: String, declared: String): String {
+    fun managed(prefix: String, readable: String, definition: String, declared: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest("$definition\n$declared".toByteArray(Charsets.UTF_8))
         val fingerprint = digest.joinToString("") { "%02x".format(it) }.take(FINGERPRINT_CHARS)
-        return stem.take(MAX_STEM).trimEnd('_') + MARK + fingerprint
+        return stemOf(prefix, readable) + MARK + fingerprint
+    }
+
+    private fun stemOf(prefix: String, readable: String): String {
+        val name = readable.take(MAX_STEM).trimEnd('_')
+        val lead = prefix.take((MAX_STEM - name.length - 1).coerceAtLeast(0)).trimEnd('_')
+        return if (lead.isEmpty()) name else lead + "_" + name
     }
 
     /** Whether [name] is the name of a managed index ([managed]). */

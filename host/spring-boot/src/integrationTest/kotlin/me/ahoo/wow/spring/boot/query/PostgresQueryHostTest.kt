@@ -63,9 +63,9 @@ class PostgresQueryHostTest {
     @Test
     fun `the declared index should be created at startup and kept by a validating start`() {
         val report = host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account)
-        // The declared name, cut to the stem's length, then the fingerprint of its definition.
+        // The declared name whole, after as much of the table's name as the stem's length leaves, then the fingerprint.
         val index = report.created.single()
-        index.assert().startsWith("wow_snapshot__bank__account_ix_account_own" + QueryIndexNames.MARK)
+        index.assert().startsWith("wow_snapshot__bank__accou_ix_account_owner" + QueryIndexNames.MARK)
         host.context.getBean(DataSource::class.java).connection.use { connection ->
             connection.prepareStatement(
                 "SELECT indexname FROM pg_indexes WHERE tablename = 'wow_snapshot__bank__account'"

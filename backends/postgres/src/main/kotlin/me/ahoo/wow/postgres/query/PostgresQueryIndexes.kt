@@ -132,7 +132,7 @@ object PostgresQueryIndexes {
             "(tenant_id, ${columns.joinToString(", ")})" to keys.first()
         }
         val definition = "$table $columns WHERE ${predicate(first)}"
-        val name = QueryIndexNames.managed(base + "_" + PostgresIdentifiers.part(index.name), definition, index.name)
+        val name = QueryIndexNames.managed(base, PostgresIdentifiers.part(index.name), definition, index.name)
         PostgresQueryIndex(
             name,
             table,
