@@ -255,3 +255,93 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "networkPolicy.public.sameNamespace cannot be combined with a custom networkPolicy.public.from"
+
+  # What the chart's own objects let around the gateway (#8456): a Service of a node's port or a load balancer, which
+  # forwards to the public port what reaches a node or the load balancer, and a monitor on the HTTP port, whose scraper
+  # must be admitted to the public port. Each row states onlyGateway itself, whatever its default.
+  - it: refuses the statement for a NodePort public Service
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: NodePort
+    asserts:
+      - failedTemplate:
+          errorPattern: "publicService.type is NodePort: .*networkPolicy.public.onlyGateway"
+
+  - it: refuses the statement for a LoadBalancer public Service
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: LoadBalancer
+    asserts:
+      - failedTemplate:
+          errorPattern: "publicService.type is LoadBalancer: .*networkPolicy.public.onlyGateway"
+
+  - it: refuses the statement for a ServiceMonitor that scrapes the HTTP port
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      metrics.port: 8080
+      metrics.path: /actuator/prometheus
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.port is the HTTP port and a monitor scrapes it: .*networkPolicy.public.onlyGateway"
+
+  - it: refuses the statement for a PodMonitor that scrapes the HTTP port
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      metrics.port: 8080
+      metrics.path: /actuator/prometheus
+      metrics.podMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.port is the HTTP port and a monitor scrapes it"
+
+  - it: makes the statement for a ClusterIP public Service and the meters on a port of their own
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: ClusterIP
+      metrics.serviceMonitor.enabled: true
+      metrics.podMonitor.enabled: true
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+
+  - it: takes a LoadBalancer and a monitor on the HTTP port without the statement, onlyGateway off
+    set:
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: LoadBalancer
+      metrics.port: 8080
+      metrics.podMonitor.enabled: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: takes a NodePort and a monitor on the HTTP port without the policies, which make no statement
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.public.onlyGateway: true
+      publicService.type: NodePort
+      metrics.port: 8080
+      metrics.podMonitor.enabled: true
+    asserts:
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: checks nothing when config states it, the operator's own statement
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: LoadBalancer
+      metrics.port: 8080
+      metrics.serviceMonitor.enabled: true
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"

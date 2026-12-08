@@ -274,8 +274,12 @@ networkPolicy:
     # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
     # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
     # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. Set it false when `from` admits anything else; a service in gateway mode then does not start until you
-    # state it yourself (where it is true) or change its mode.
+    # gateway. It refuses it too for a publicService.type other than ClusterIP, which forwards what reaches a node's
+    # port or the load balancer, and for a monitor on the HTTP port, whose scraper `from` would have to admit. The
+    # statement also rests on what the chart cannot see: a network plugin that enforces NetworkPolicy, and nothing on
+    # the pods' nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node). Set it false when
+    # any of this does not hold; a service in gateway mode then does not start until you state it yourself (where it is
+    # true) or change its mode.
     onlyGateway: true
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
@@ -318,7 +322,7 @@ networkPolicy:
   ```
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点、它所属平台的 Pod（`partOf`，它给每个对象打上 `app.kubernetes.io/part-of` 标签）、它调用的对端的 Pod（对端会回送等待信号），以及 `networkPolicy.internal.from`。
 
-网络插件不执行 NetworkPolicy 时，这些策略不起作用；这时要用别的办法，让内部端口只在平台自己的网络上可达。
+网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，来自 Pod 所在节点的流量总是放行：`hostNetwork` 的 Pod 或节点上的进程能访问两个端口。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。
 
 ### 其他命名空间的对端 {#peers-in-other-namespaces}
 
@@ -673,7 +677,7 @@ kubectl apply -k deploy/eshop-basket/prod
 - 命名空间，`kubernetes { namespace }`；
 - 对端的命名空间，`service.peers[].namespace`（[其他命名空间的对端](#peers-in-other-namespaces)）；
 - `partOf`，它给 Pod 打标签，并让内部端口的网络策略放行平台；
-- 网关规则 `networkPolicy.public.from` 与 `onlyGateway`，CoSec 的声明随之而定；
+- 网关规则 `networkPolicy.public.from` 与 `onlyGateway`，以及公开 Service 的类型 `publicService.type`，CoSec 的声明随之而定：在 overlay 里改掉的类型绕过了 chart 的检查；
 - 监控 `metrics` 及其策略规则；
 - 自动伸缩 `hpa` 或 `keda`；
 - 停机时限 `shutdown.*`，宽限期是它们之和（[优雅关闭](#graceful-shutdown)）；

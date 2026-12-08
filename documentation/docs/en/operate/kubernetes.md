@@ -274,8 +274,12 @@ networkPolicy:
     # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
     # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
     # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. Set it false when `from` admits anything else; a service in gateway mode then does not start until you
-    # state it yourself (where it is true) or change its mode.
+    # gateway. It refuses it too for a publicService.type other than ClusterIP, which forwards what reaches a node's
+    # port or the load balancer, and for a monitor on the HTTP port, whose scraper `from` would have to admit. The
+    # statement also rests on what the chart cannot see: a network plugin that enforces NetworkPolicy, and nothing on
+    # the pods' nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node). Set it false when
+    # any of this does not hold; a service in gateway mode then does not start until you state it yourself (where it is
+    # true) or change its mode.
     onlyGateway: true
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
@@ -318,7 +322,7 @@ networkPolicy:
   ```
 - `<name>-internal` admits to the internal port the service's own nodes, the pods of its platform (`partOf`, which labels every object `app.kubernetes.io/part-of`), the pods of the peers it calls, which send the wait signals back, and `networkPolicy.internal.from`.
 
-A network plugin that does not enforce NetworkPolicy ignores them; then keep the internal port off every network but the platform's by other means.
+A network plugin that does not enforce NetworkPolicy ignores them: then nothing keeps the internal port to the platform or the public port to the gateway, so keep both off every other network by other means, and do not let the chart state that only the gateway reaches the public port (`onlyGateway`). Where the plugin enforces them, traffic from a pod's own node is always admitted: a `hostNetwork` pod or a node's process reaches both ports. While the chart states it, the public Service stays `ClusterIP` and no monitor scrapes the HTTP port, or the chart does not render: a NodePort or a LoadBalancer forwards to the pods what reaches a node's port or the load balancer, past the policy on a plugin that does not enforce it, and, on one that does, from a node's address, which many plugins are thought to admit as host traffic (suspected, not tested); a monitor's scraper would have to be admitted to the public port.
 
 ### Peers in other namespaces
 
@@ -673,7 +677,7 @@ A value that feeds a derivation goes in the values files: the chart turns it int
 - the namespace, `kubernetes { namespace }`;
 - the peers' namespaces, `service.peers[].namespace` ([Peers in other namespaces](#peers-in-other-namespaces));
 - `partOf`, which labels the pods and opens the internal policy to the platform;
-- the gateway rule, `networkPolicy.public.from` and `onlyGateway`, which the CoSec statement follows;
+- the gateway rule, `networkPolicy.public.from` and `onlyGateway`, and the public Service's type, `publicService.type`, which the CoSec statement follows: a type patched in an overlay escapes the chart's check;
 - the monitors, `metrics` and their policy rule;
 - the autoscaler, `hpa` or `keda`;
 - the shutdown bounds, `shutdown.*`, which the grace period sums ([Graceful shutdown](#graceful-shutdown));

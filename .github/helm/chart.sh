@@ -102,6 +102,9 @@ check() {
   refused "shutdwn|additional" --set shutdwn.marginSeconds=5
   refused "maxSkew" --set topologySpread.maxSkew=zero
   refused "gatewayNamespace" --set networkPolicy.public.gatewayNamespace=Bad_NS
+  # While the chart states that only the gateway reaches the public port, its Service is ClusterIP (#8456).
+  refused "publicService.type is LoadBalancer" --set networkPolicy.public.onlyGateway=true \
+    --set publicService.type=LoadBalancer
   refused "both true" --set autoscaling.hpa.enabled=true --set autoscaling.keda.enabled=true \
     --set autoscaling.keda.prometheus.serverAddress=http://prometheus:9090
   # A pod label the pods are selected by is the chart's: one in podLabels would leave every selector without its pods.

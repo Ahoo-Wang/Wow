@@ -373,6 +373,19 @@ namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the names
 matchLabels or as an In expression; an entry without a namespaceSelector selects the pods of the release's own.
 */ -}}
 {{- if and .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}
+{{- /*
+Nor does it hold where the chart's own objects let something else reach the public port (#8456). A NodePort or
+LoadBalancer Service forwards to it what reaches a node's port or the load balancer: past the policy where the network
+plugin does not enforce it, and, where it does, commonly as host traffic, which plugins tend to admit (suspected, not
+tested). A monitor on the HTTP port needs its scraper admitted there, through from, as one more pod that can claim any
+identity. A statement the operator writes in config is theirs: the chart checks none of it.
+*/ -}}
+{{- if ne (toString .Values.publicService.type) "ClusterIP" -}}
+{{- fail (printf "publicService.type is %s: the Service forwards to the public port what reaches a node's port or the load balancer, around the gateway and its policy, so the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; keep publicService.type ClusterIP and expose the gateway instead, or set onlyGateway: false and, where your network keeps everything but the gateway off that port, state it yourself in config (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH)" (toString .Values.publicService.type)) -}}
+{{- end -}}
+{{- if and (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") -}}
+{{- fail "metrics.port is the HTTP port and a monitor scrapes it: its scraper must be admitted to the public port, where it could claim any identity, so the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; serve the meters on a port of their own (metrics.port 9464, the agent's exporter), or set onlyGateway: false and, where you vouch for what the scraper sends, state it yourself in config (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH)" -}}
+{{- end -}}
 {{- range $index, $from := $publicFrom -}}
 {{- if not (include "wow-service.namesPods" $from) -}}
 {{- fail (printf "networkPolicy.public.from[%d] names no pods by their labels, so it admits every pod it reaches: the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold, and each such pod could claim any identity; name the gateway's pods with a podSelector, or set onlyGateway: false" $index) -}}

@@ -29,3 +29,45 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: The monitor scrapes the HTTP port
+
+  - it: says the policies hold where the network plugin enforces them
+    set:
+      networkPolicy.public.onlyGateway: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "Where the cluster's network plugin enforces NetworkPolicy, only the pods of networkPolicy.public.from reach the public\nport"
+      - matchRegexRaw:
+          pattern: "A plugin that does not enforce\nthem ignores both policies"
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+
+  - it: says what the chart's gateway-only statement rests on, checked and not
+    set:
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "The chart states to CoSec that only the gateway reaches the public port"
+      - matchRegexRaw:
+          pattern: "the\nService is ClusterIP, no monitor scrapes the public port"
+      - matchRegexRaw:
+          pattern: "a network\nplugin that enforces NetworkPolicy; nothing on the pods' nodes you do not trust as the gateway"
+
+  - it: says a statement in config is the operator's, checked by nothing
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+      - matchRegexRaw:
+          pattern: "that statement to CoSec is yours, and the chart checks\nnone of it"
+
+  - it: says a statement in config is the operator's without the policies too
+    set:
+      networkPolicy.enabled: false
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: network plugin enforces
+      - matchRegexRaw:
+          pattern: "that statement to CoSec is yours"

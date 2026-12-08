@@ -391,7 +391,8 @@
             "ClusterIP",
             "NodePort",
             "LoadBalancer"
-          ]
+          ],
+          "description": "The public Service's type. The chart refuses NodePort and LoadBalancer while it states that only the gateway reaches the public port (networkPolicy.public.onlyGateway): they forward what reaches a node's port or the load balancer, around the gateway."
         },
         "port": {
           "type": "integer",

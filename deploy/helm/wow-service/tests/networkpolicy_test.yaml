@@ -131,6 +131,8 @@ tests:
       path: metadata.name
       value: eshop-basket-service-public
     set:
+      # The scraper is admitted to the public port, so the chart makes no gateway-only statement (#8456).
+      networkPolicy.public.onlyGateway: false
       metrics.podMonitor.enabled: true
       metrics.port: 8080
       metrics.path: /actuator/prometheus
