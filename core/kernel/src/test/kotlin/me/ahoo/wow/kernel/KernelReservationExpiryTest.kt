@@ -345,7 +345,7 @@ class KernelReservationExpiryTest {
 
     @Test
     fun `a holder's append that lands between the takeover's lookup and its void keeps the key`() = runTest {
-        crashing.crashing = false
+        // The holder's node crashes after its append: nothing but the void's answer keeps the key for its fact.
         val go = CompletableDeferred<Unit>()
         val landed = CompletableDeferred<Unit>()
         // Bounded in virtual time: a takeover that voids nothing never opens the gate, and the row then fails, not hangs.
@@ -362,7 +362,8 @@ class KernelReservationExpiryTest {
 
         refused("u-2", "ahoo")
         holder.await().assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        find("ahoo")?.owner.assert().isEqualTo(user("u-1"))
+        crashing.crashing = false
+        keptBy("u-1", "ahoo")
     }
 
     @Test
