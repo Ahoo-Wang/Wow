@@ -45,9 +45,11 @@ import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.ValueSerializerModifier
+import tools.jackson.databind.ser.VirtualBeanPropertyWriter
 import tools.jackson.databind.ser.bean.BeanSerializerBase
 import tools.jackson.databind.util.ClassUtil
 import tools.jackson.databind.util.Converter
+import tools.jackson.databind.util.IgnorePropertiesUtil
 
 /**
  * How a command's body built in process is written as JSON: with what its class reads (#7534, #7574), so that the body
@@ -306,12 +308,10 @@ object CommandBodyJson {
             if (readWhole(description)) {
                 return beanProperties
             }
-            val read = description.findProperties().filter { it.isRead() }.mapTo(HashSet()) { it.name }
-            val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
-                ?.findIgnoredForDeserialization().orEmpty()
+            val read = readByWow(description.type)
             val otherwise = readOtherwise(description.classInfo) + beanProperties.mapNotNull { it.externalTypeId() }
             return beanProperties.filterTo(ArrayList()) { writer ->
-                writer.name in otherwise || (writer.name in read && writer.name !in ignored)
+                writer !is VirtualBeanPropertyWriter && (writer.name in otherwise || writer.name in read)
             }.onEach { writer ->
                 when {
                     writer.hasSerializer() -> Unit
@@ -319,6 +319,29 @@ object CommandBodyJson {
                     writer.readByItsOwn() -> writer.assignSerializer(WrittenWhole)
                 }
             }
+        }
+
+        /**
+         * The wire names of the properties Wow's JSON reads into [type], from `WowJson.mapper`'s own deserialization
+         * description (without [ReadersAccess] flipping access marks), with `@JsonIgnoreProperties` and
+         * `@JsonIncludeProperties` applied as Jackson applies them when reading (#7852).
+         */
+        private fun readByWow(type: JavaType): Set<String> {
+            val config = WowJson.mapper.deserializationConfig()
+            val introspector = config.classIntrospectorInstance()
+            val readType = config.constructType(type.rawClass)
+            val description = introspector.introspectForDeserialization(
+                readType,
+                introspector.introspectClassAnnotations(readType),
+            )
+            val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
+                .findIgnoredForDeserialization()
+            val included = config.getDefaultPropertyInclusions(description.beanClass, description.classInfo).included
+            return description.findProperties()
+                .filter { property ->
+                    property.isRead() && !IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included)
+                }
+                .mapTo(HashSet()) { it.name }
         }
 
         /**

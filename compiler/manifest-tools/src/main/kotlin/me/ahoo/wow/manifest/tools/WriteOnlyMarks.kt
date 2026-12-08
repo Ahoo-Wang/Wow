@@ -43,22 +43,16 @@ import kotlin.reflect.jvm.javaGetter
  * they hold and an any-getter's values), naming where the mark stands ([problems]), when Jackson's own descriptions
  * still hold the mark:
  *
- * - a member Jackson holds for the property in the class's description for reading or for writing (the field, the
- *   getter, the setter, the creator's parameter) says `WRITE_ONLY` by Jackson's own annotation introspector: a
- *   `WRITE_ONLY` field under a `READ_WRITE` or `READ_ONLY` getter, a `WRITE_ONLY` setter under a `READ_WRITE` or
- *   `READ_ONLY` getter, a `WRITE_ONLY` parameter beside a `READ_WRITE` field;
- * - or a supertype's own descriptions take the property as write-only, by such a member of theirs: a superclass's
- *   constructor parameter so marked, which is not the class's creator, or a superclass's field so marked that the
- *   class declares anew.
+ * - a member of the class (its field, getter, setter, or any constructor parameter) says `WRITE_ONLY` by Jackson's own
+ *   annotation introspector — including members Jackson dropped from its property descriptions, such as a `WRITE_ONLY`
+ *   setter under a `READ_ONLY` creator parameter or a primary constructor's `WRITE_ONLY` parameter when a secondary
+ *   `@JsonCreator` is selected (#7852);
+ * - or a supertype carries such a `WRITE_ONLY` mark on the property, whether the supertype takes the mark as write-only
+ *   or not: a superclass's constructor parameter, a superclass's field declared anew, or a superclass's or interface's
+ *   `WRITE_ONLY` getter overridden with its own `@JsonProperty` (#7852).
  *
- * The guard is what those descriptions hold, and no second reading of the annotations: a mark Jackson has dropped
- * before it describes the class is not seen, and the class builds, written and unmarked. For example: a write-only
- * bundle declared before a rename, whose `@JsonProperty` Jackson's collector replaces by the one declared last; an
- * interface's or a superclass's getter the class overrides with its own `@JsonProperty`, `READ_WRITE` or plain; a
- * superclass's `WRITE_ONLY` field under a `READ_WRITE` superclass getter, declared anew; a superclass's `WRITE_ONLY`
- * constructor parameter beside a `READ_WRITE` superclass getter or field; a `WRITE_ONLY` setter beside a `READ_ONLY`
- * creator's parameter; the primary constructor's parameter where a secondary `@JsonCreator` is the creator; a
- * computed property's `WRITE_ONLY` setter or parameter, which no field of the schema stands for.
+ * A write-only bundle declared before a rename on the same member (`@field:SecretPin @field:JsonProperty("pinCode")`)
+ * has its `@JsonProperty` replaced by Jackson's annotation collector before introspection and is not seen.
  *
  * One per generation, so the classes of the project's class loader it keeps go with that generation.
  */
@@ -125,8 +119,13 @@ internal class WriteOnlyMarks {
     private fun untakenMark(type: Class<*>, name: String): String? =
         markIn(type, name)?.let { "marked WRITE_ONLY on $it" }
             ?: supertypes(type).firstNotNullOfOrNull { supertype ->
-                markIn(supertype, name)?.takeIf { read(supertype, name) && !written(supertype, name) }
-                    ?.let { "marked WRITE_ONLY on $it, where ${supertype.name} reads it and writes none of it" }
+                markIn(supertype, name)?.let { mark ->
+                    if (read(supertype, name) && !written(supertype, name)) {
+                        "marked WRITE_ONLY on $mark, where ${supertype.name} reads it and writes none of it"
+                    } else {
+                        "marked WRITE_ONLY on $mark"
+                    }
+                }
             }
 
     /**
@@ -160,7 +159,41 @@ internal class WriteOnlyMarks {
                 .flatMap(::membersOf)
                 .firstOrNull { config.writeOnly(it) }
                 ?.let(::where)
-        }
+        } ?: droppedMarkIn(type, name)
+    }
+
+    /**
+     * Finds a `WRITE_ONLY` mark on a member of [type] that Jackson dropped before building its property descriptions
+     * (#7852): a `WRITE_ONLY` setter under a `READ_ONLY` creator parameter, a `WRITE_ONLY` getter on an interface or
+     * neither-read-nor-written superclass, or a `WRITE_ONLY` parameter of a non-creator constructor when another
+     * `@JsonCreator` is selected.
+     */
+    private fun droppedMarkIn(type: Class<*>, name: String): String? {
+        val config = WowJson.mapper.deserializationConfig()
+        val classInfo = reading(type).classInfo
+        val naming = config.accessorNaming.forPOJO(config, classInfo)
+        val member = classInfo.memberMethods().asSequence()
+            .filter { method ->
+                when (method.parameterCount) {
+                    0 -> naming.findNameForRegularGetter(method, method.name) == name ||
+                        naming.findNameForIsGetter(method, method.name) == name ||
+                        (name.startsWith("is") && method.name == name)
+                    1 -> naming.findNameForMutator(method, method.name) == name
+                    else -> false
+                }
+            }
+            .firstOrNull { config.writeOnly(it) }
+            ?: classInfo.fields().asSequence()
+                .filter { it.name == name }
+                .firstOrNull { config.writeOnly(it) }
+            ?: classInfo.constructors.asSequence()
+                .flatMap { ctor -> (0 until ctor.parameterCount).asSequence().map(ctor::getParameter) }
+                .filter { param ->
+                    config.annotationIntrospector.findImplicitPropertyName(config, param) == name ||
+                        config.annotationIntrospector.findNameForDeserialization(config, param)?.simpleName == name
+                }
+                .firstOrNull { config.writeOnly(it) }
+        return member?.let(::where)
     }
 
     private fun MapperConfig<*>.writeOnly(member: AnnotatedMember): Boolean =

@@ -553,7 +553,7 @@ private fun accepted() = listOf(
     ),
     Row(
         "S09",
-        BUILDS,
+        MARKS,
         "key",
         supertypes = " : Vault",
         members = "@Access @get:JsonProperty(\"key\") override val key: String get() = department",

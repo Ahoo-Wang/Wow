@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.cfg.MapperConfig
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.util.IgnorePropertiesUtil
@@ -63,11 +64,28 @@ internal object JacksonReads {
      * name.
      */
     fun reads(description: BeanDescription, name: String, mapper: JsonMapper = WowJson.mapper): Boolean {
+        builderSettableNames(description, mapper)?.let { settable ->
+            return description.findProperties().any { it.internalName == name && it.name in settable }
+        }
         val config = mapper.deserializationConfig()
         val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
             ?.findIgnoredForDeserialization()
         return description.findProperties()
             .any { it.internalName == name && reads(it) && kept(config, description, it, ignored) }
+    }
+
+    /**
+     * When [description]'s class is deserialized through a `@JsonDeserialize(builder = …)` builder, returns the wire
+     * names that Jackson's [BeanDeserializerBase] actually sets on that builder (#7852); null for non-builder types.
+     */
+    private fun builderSettableNames(description: BeanDescription, mapper: JsonMapper): Set<String>? {
+        val config = mapper.deserializationConfig()
+        if (config.annotationIntrospector.findPOJOBuilder(config, description.classInfo) == null) return null
+        val deserializer = runCatching {
+            mapper._deserializationContext().findRootValueDeserializer(description.type)
+        }.getOrNull() as? BeanDeserializerBase ?: return null
+        return (deserializer.properties().asSequence() + deserializer.creatorProperties().asSequence())
+            .mapTo(HashSet()) { it.name }
     }
 
     /**
