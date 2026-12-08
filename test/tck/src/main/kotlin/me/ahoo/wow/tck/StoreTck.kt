@@ -15,6 +15,7 @@ package me.ahoo.wow.tck
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -88,8 +89,11 @@ abstract class StoreTck {
         ServiceLoader.load(StoreProvider::class.java, javaClass.classLoader).firstOrNull { it.type == type }
             ?: error("No StoreProvider of type $type is on the class path (META-INF/services).")
 
-    /** A stream [EventLogSpec.refused] changes so that the store refuses it, or null when it stores every stream. */
-    protected open fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+    /**
+     * A stream [EventLogSpec.refused] changes so that the store refuses it; null when it stores every stream, or holds
+     * no log, which skips the case of a refused stream.
+     */
+    protected abstract fun refused(stream: EventStreamRecord): EventStreamRecord?
 
     /**
      * This stream with [events] in place of its own, every other fact kept: what [refused] returns for a value the
@@ -226,6 +230,18 @@ abstract class StoreTck {
             snapshotsContext?.let { context -> store.openedLog(context)?.let { store.snapshotTails(context) } }
 
         override fun refused(stream: EventStreamRecord): EventStreamRecord? = this@StoreTck.refused(stream)
+
+        /**
+         * A test opens one store, whose log of a context is one node: the cases of several nodes, and of writes held
+         * or failed by a hook, run in the backend's own [EventLogSpec], which reaches its store's driver.
+         */
+        override val opensOneStorePerContext: Boolean = false
+
+        override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog? = null
+
+        override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
+        override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
     }
 
     @Nested

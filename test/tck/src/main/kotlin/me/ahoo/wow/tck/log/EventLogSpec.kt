@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
  * the uniqueness and concurrency cases.
  */
 @WowSpi
-abstract class EventLogSpec : EventLogBatchCases() {
+abstract class EventLogSpec : EventLogWriterCases() {
     @Test
     fun `a request id reused by another command type finds the stream committed for it`(): Unit = runBlocking {
         // One partition: a request key may be unique within a partition only.
@@ -111,9 +111,11 @@ abstract class EventLogSpec : EventLogBatchCases() {
                     Partitioner.partitionOf(type.ref("tenant", first), 4)
             }
             val alice = Scope("alice", "home")
+            // The retry on another node where the backend opens one store per context: a claim is the store's.
+            val retrying = writers(log).last()
             val claimed = log.claimCreation(type, "tenant", "request", CreationClaim.of(first, alice))
             claimed.assert().isEqualTo(CreationClaim.of(first, alice))
-            val again = log.claimCreation(type, "tenant", "request", CreationClaim.of(elsewhere, Scope("bob")))
+            val again = retrying.claimCreation(type, "tenant", "request", CreationClaim.of(elsewhere, Scope("bob")))
             // A log that claims hands every later attempt the first claim; one whose key spans the type, its own.
             again.assert().isIn(claimed, CreationClaim.of(elsewhere, Scope("bob")))
             // Another tenant's or another type's request of the same id claims apart.
@@ -121,7 +123,8 @@ abstract class EventLogSpec : EventLogBatchCases() {
                 .assert().isEqualTo(CreationClaim.of(elsewhere, Scope.NONE))
             log.claimCreation(other, "tenant", "request", CreationClaim.of(elsewhere, alice))
                 .aggregateId.assert().isEqualTo(elsewhere)
-            val outcomes = listOf(claimed, again).map { log.append(stream(it.aggregateId, 1, requestId = "request")) }
+            val outcomes = listOf(log to claimed, retrying to again)
+                .map { (node, claim) -> node.append(stream(claim.aggregateId, 1, requestId = "request")) }
             outcomes.count { it is AppendOutcome.Committed }.assert().describedAs(outcomes.toString()).isEqualTo(1)
             (outcomes[1] as AppendOutcome.AlreadyCommitted).existing.ref.id.assert().isEqualTo(first)
         }
@@ -143,10 +146,29 @@ abstract class EventLogSpec : EventLogBatchCases() {
     fun `concurrent appends to one version let exactly one win`(): Unit = runBlocking {
         val log = createLog()
         log.append(stream("a", 1))
-        val outcomes = coroutineScope { (1..8).map { async { log.append(stream("a", 2)) } }.awaitAll() }
+        // Of two nodes where the backend opens one store per context: the store's key decides, not a node's memory.
+        val nodes = writers(log)
+        val outcomes = coroutineScope {
+            (1..8).map { attempt -> async { nodes[attempt % nodes.size].append(stream("a", 2)) } }.awaitAll()
+        }
         outcomes.count { it is AppendOutcome.Committed }.assert().isEqualTo(1)
         outcomes.filterIsInstance<AppendOutcome.Conflict>().size.assert().isEqualTo(7)
     }
+
+    /** The request key alone, across nodes: each attempt creates another aggregate, so no version key meets them. */
+    @Test
+    fun `concurrent appends of one request to several aggregates of a partition commit once, the others are duplicates`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 1)
+            val nodes = writers(log)
+            val outcomes = coroutineScope {
+                (1..8).map { attempt ->
+                    async { nodes[attempt % nodes.size].append(stream("r-$attempt", 1, requestId = "request")) }
+                }.awaitAll()
+            }
+            outcomes.count { it is AppendOutcome.Committed }.assert().describedAs(outcomes.toString()).isEqualTo(1)
+            outcomes.filterIsInstance<AppendOutcome.AlreadyCommitted>().size.assert().isEqualTo(7)
+        }
 
     @Test
     fun `a retry of a request at the version it committed is a duplicate, not a conflict`(): Unit = runBlocking {
@@ -177,9 +199,13 @@ abstract class EventLogSpec : EventLogBatchCases() {
         runBlocking {
             val log = createLog()
             log.append(stream("a", 1))
+            val nodes = writers(log)
             val outcomes = coroutineScope {
                 (1..8).map { attempt ->
-                    async { log.append(stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$attempt")) }
+                    async {
+                        nodes[attempt % nodes.size]
+                            .append(stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$attempt"))
+                    }
                 }.awaitAll()
             }
             outcomes.count { it is AppendOutcome.Committed }.assert().isEqualTo(1)

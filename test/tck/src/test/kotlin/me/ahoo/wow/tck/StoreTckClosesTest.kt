@@ -16,6 +16,7 @@ package me.ahoo.wow.tck
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Opened
@@ -78,6 +79,8 @@ class StoreTckClosesTest {
             override fun config(): StoreConfig = StoreConfig.of("counting", "counting")
 
             override fun provider(type: String): StoreProvider = counting
+
+            override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
         }
 
         kit.`the store should read only the options its provider declares, each declared once`()

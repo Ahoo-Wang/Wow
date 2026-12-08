@@ -203,10 +203,11 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         (0 until 4).forEach { log.head(it).assert().isNull() }
         val ids = idsInPartitionZero(3, 4)
         ids.forEach { log.append(stream(it, 1)) }
-        log.append(stream(ids.first(), 2))
-        log.head(0).assert().isEqualTo(4L)
+        // A backend may leave sequences unused: the head is the last commit's sequence, not a count.
+        val last = (log.append(stream(ids.first(), 2)) as AppendOutcome.Committed).position.sequence
+        log.head(0).assert().isEqualTo(last)
         log.append(stream(ids.first(), 2)).assert().isEqualTo(AppendOutcome.Conflict(2))
-        log.head(0).assert().isEqualTo(4L)
+        log.head(0).assert().isEqualTo(last)
     }
 
     @Test
@@ -243,7 +244,10 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
     @Test
     fun `a frontier read is never passed by a later commit, and a tail after it delivers every later commit`(): Unit =
         runBlocking {
-            Assumptions.assumeTrue(opensOneStorePerContext, "This backend's logs are stores of their own.")
+            Assumptions.assumeTrue(
+                opensOneStorePerContext,
+                "opensOneStorePerContext is false: this backend's logs are stores of their own."
+            )
             val first = createLog(partitions = 1)
             val second = createLog(context, 1)
             first.append(stream("a", 1))
@@ -313,15 +317,16 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
     }
 
     @Test
-    fun `an entry lands in its ref's partition, sequenced from 1`(): Unit = runBlocking {
+    fun `an entry lands in its ref's partition, at increasing sequences from after 0`(): Unit = runBlocking {
         val log = createLog(partitions = 4)
         val positions = (1..20).map { (log.append(stream("a-$it", 1)) as AppendOutcome.Committed).position }
         (1..20).forEach { index ->
             positions[index - 1].partition.assert()
                 .isEqualTo(Partitioner.partitionOf(type.ref("tenant", "a-$index"), 4))
         }
+        // A backend may leave sequences unused (MongoDB's blocks): they increase, not each by one.
         positions.groupBy { it.partition }.values.forEach { inPartition ->
-            inPartition.map { it.sequence }.assert().isEqualTo((1L..inPartition.size).toList())
+            inPartition.map { it.sequence }.assertIncreasingAfter(0L)
         }
     }
 
@@ -330,13 +335,19 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         val log = createLog(partitions = 1)
         val total = 200
         val tailed = async { withTimeout(tailTimeout) { log.tail(0).take(total).toList() } }
-        coroutineScope {
-            (1..10).forEach { writer ->
-                launch { (1..total / 10).forEach { log.append(stream("w$writer", it)) } }
-            }
+        val committed = coroutineScope {
+            (1..10).map { writer ->
+                async {
+                    (1..total / 10).map {
+                        (log.append(stream("w$writer", it)) as AppendOutcome.Committed).position.sequence
+                    }
+                }
+            }.flatMap { it.await() }
         }
         val entries = tailed.await()
-        entries.map { it.position.sequence }.assert().isEqualTo((1L..total).toList())
+        // Every committed sequence, in sequence order: a backend may leave others unused between them.
+        entries.map { it.position.sequence }.assert().isEqualTo(committed.sorted())
+        entries.map { it.position.sequence }.assertIncreasingAfter(0L)
         (1..10).forEach { writer ->
             entries.filter { it.stream.ref.id == "w$writer" }.map { it.stream.version }
                 .assert().isEqualTo((1..total / 10).toList())
@@ -348,7 +359,8 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         val log = createLog(partitions = 1)
         (1..10).forEach { log.append(stream("a", it)) }
         val first = withTimeout(tailTimeout) { log.tail(0).take(10).toList() }
-        val resumed = withTimeout(tailTimeout) { log.tail(0, after = 4).take(6).toList() }
+        // After the fourth entry's sequence: a backend may leave sequences unused, so not after 4.
+        val resumed = withTimeout(tailTimeout) { log.tail(0, after = first[3].position.sequence).take(6).toList() }
         resumed.assert().isEqualTo(first.drop(4))
     }
 

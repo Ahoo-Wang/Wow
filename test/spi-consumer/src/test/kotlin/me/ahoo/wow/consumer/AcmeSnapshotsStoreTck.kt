@@ -15,6 +15,7 @@ package me.ahoo.wow.consumer
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.tck.StoreTck
 import org.junit.jupiter.api.Test
@@ -28,6 +29,9 @@ class AcmeSnapshotsStoreTck : StoreTck() {
     override fun config(): StoreConfig = StoreConfig.of(name = "tck", type = AcmeSnapshotsProvider.TYPE)
 
     override val facets: List<Class<*>> = listOf(StoreQueries::class.java)
+
+    /** It holds no log, so no stream to refuse. */
+    override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 
     @Test
     fun `the provider should never be the one wow-backend auto takes`() {

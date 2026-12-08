@@ -26,7 +26,7 @@ public abstract class me/ahoo/wow/tck/StoreTck {
 	protected final fun openStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/store/Store;
 	public static synthetic fun openStore$default (Lme/ahoo/wow/tck/StoreTck;Ljava/time/Clock;ILjava/lang/Object;)Lme/ahoo/wow/spi/store/Store;
 	protected fun provider (Ljava/lang/String;)Lme/ahoo/wow/spi/store/StoreProvider;
-	protected fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public final fun the store should answer its probe, and close once however often it is closed ()V
 	public final fun the store should have each facet it says it has, of that type, and none it does not know ()V
 	public final fun the store should name its provider's type ()V
@@ -167,15 +167,15 @@ public abstract class me/ahoo/wow/tck/log/EventLogBatchCases : me/ahoo/wow/tck/l
 	public final fun appendAll gives each stream the outcome append would ()V
 	public final fun appendAll refuses a group that holds a stream of another bounded context, before it writes any ()V
 	public final fun appendAll refuses a group whose streams of one aggregate skip a version, before it writes any ()V
+	public final fun appendAll sequences a group in order, and the next group after it ()V
 	public final fun appendAll sequences a group of two aggregate types in order ()V
-	public final fun appendAll sequences a group without gaps ()V
 	public final fun appendAll sequences the streams around a conflict in order ()V
 }
 
 public abstract class me/ahoo/wow/tck/log/EventLogEntryCases : me/ahoo/wow/tck/log/EventLogAccessCases {
 	public final fun a frontier read is never passed by a later commit, and a tail after it delivers every later commit ()V
 	public final fun a partition count that is not a power of two dividing 4096 is refused ()V
-	public final fun an entry lands in its ref's partition, sequenced from 1 ()V
+	public final fun an entry lands in its ref's partition, at increasing sequences from after 0 ()V
 	public final fun an unknown future transport field round-trips unchanged through tail and readEntries ()V
 	public final fun appendAll keeps each stream's transport ()V
 	public final fun appendedElsewhere names a partition another node appended to past its cursor, and none at its heads ()V
@@ -195,15 +195,16 @@ public abstract class me/ahoo/wow/tck/log/EventLogEntryCases : me/ahoo/wow/tck/l
 public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected static final field Companion Lme/ahoo/wow/tck/log/EventLogFixtures$Companion;
 	protected abstract fun createLog (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
-	protected fun createSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
-	protected fun failingReadAfterWrite (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
-	protected fun getOpensOneStorePerContext ()Z
+	protected abstract fun createSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
+	protected abstract fun failingReadAfterWrite (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun getOpensOneStorePerContext ()Z
 	protected fun getTailTimeout-UwyO8pc ()J
-	protected fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected abstract fun holdingLog (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	protected fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
 	protected final fun withEvents (Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/List;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
 
@@ -233,7 +234,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogRecordCases : me/ahoo/wow/tck/
 	public final fun the schedule system events read back as appended, alone or with the events ()V
 }
 
-public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/EventLogBatchCases {
+public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/EventLogWriterCases {
 	public fun <init> ()V
 	public final fun a request id is unique within its tenant and aggregate type ()V
 	public final fun a request id reused by aggregates of two partitions is answered by the first commit or commits again ()V
@@ -242,10 +243,16 @@ public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/Eve
 	public final fun a retry of a request at the version it committed is a duplicate, not a conflict ()V
 	public final fun appendAll reports a retry of a request at the version it committed as a duplicate ()V
 	public final fun concurrent appends of one request at one version commit once, the others are duplicates ()V
+	public final fun concurrent appends of one request to several aggregates of a partition commit once, the others are duplicates ()V
 	public final fun concurrent appends to one version let exactly one win ()V
 	public final fun the attempts of one creation aimed at its request's partition commit one aggregate, with no claim ()V
 	public final fun the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim ()V
 	public final fun two tenants may use the same aggregate id ()V
+}
+
+public abstract class me/ahoo/wow/tck/log/EventLogWriterCases : me/ahoo/wow/tck/log/EventLogBatchCases {
+	public final fun a tail across nodes delivers every commit once and in order, past a writer held in flight ()V
+	public final fun an aggregate's next version, appended by another node, lies after its last and a tail gives them in order ()V
 }
 
 public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {

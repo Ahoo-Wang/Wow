@@ -1,0 +1,304 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.tck.log
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.yield
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CreationClaim
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.Partitioner
+import java.util.TreeMap
+import java.util.TreeSet
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The store of a fake log that gives its sequences out ahead of its writes, as MongoDB's does: each node takes a block
+ * of [BLOCK] sequences, numbers its streams from it before it writes them, and uses every other sequence, so that the
+ * kit meets sequences a backend leaves unused. [rules] says how it answers the questions the contract asks of such a
+ * log; only [Rules.CORRECT] keeps the contract.
+ */
+internal class BlockStore(private val rules: Rules) {
+    enum class Rules {
+        /**
+         * A node that would number a stream below another node's leaves its block for a new one above every sequence
+         * given out, so nothing commits below a commit; a tail and the frontier stop below the lowest stream in flight.
+         */
+        CORRECT,
+
+        /**
+         * A node keeps numbering from its own block, below the others' commits, and a tail delivers whatever committed
+         * up to the highest sequence, with no rule for an open block. Its frontier stops below every open block and
+         * stream in flight, so only the tail is wrong.
+         */
+        SKIPPING_TAIL,
+
+        /** As [CORRECT], but its frontier is the head, which a stream in flight below it later commits under. */
+        PASSED_FRONTIER,
+
+        /** As [CORRECT], but its frontier lies one past its head. */
+        FRONTIER_PAST_HEAD,
+
+        /** As [CORRECT], but a commit's outcome names the sequence after the one it took. */
+        MISREPORTED_POSITION,
+
+        /**
+         * As [CORRECT], but a group takes its sequences in reverse: an aggregate's later version lies below its
+         * earlier one, and a tail gives them in that order.
+         */
+        REVERSED_GROUP,
+
+        /** As [CORRECT], but a tail from the start (no position) starts at the frontier, as one from the end would. */
+        START_AT_END,
+
+        /** As [CORRECT], but a node held while it writes gives the write up, writing nothing, once it is let go. */
+        GIVES_UP_HELD,
+
+        /** As [CORRECT], but a node is held while it holds the store, so no other node writes until it is let go. */
+        HOLDS_THE_STORE,
+
+        /**
+         * As [CORRECT], but a request is unique within a partition only, and each node keeps its creation claims in
+         * its own memory: two nodes' attempts of one creation, drawn in two partitions, both commit.
+         */
+        NODE_CLAIMS,
+
+        /**
+         * As [CORRECT], but a stream's version and request are checked against the store and then written, two steps
+         * that only the node's own lock makes one: two nodes' appends of one version both commit.
+         */
+        NODE_KEYS,
+    }
+
+    private class Block(var next: Long, val end: Long)
+
+    private class Partition {
+        var reserved = 0L
+        val blocks = HashMap<Int, Block>()
+        val inFlight = TreeSet<Long>()
+        val committed = TreeMap<Long, LogEntry>()
+    }
+
+    private val partitions = HashMap<Int, Partition>()
+
+    private fun partition(index: Int): Partition = partitions.getOrPut(index) { Partition() }
+
+    /** The sequence [node] numbers its next stream of [index] with, in flight until [commit] settles it. */
+    @Synchronized
+    fun take(node: Int, index: Int): Long {
+        val partition = partition(index)
+        val others = partition.blocks.filterKeys { it != node }.values.maxOfOrNull { it.next } ?: 0L
+        val current = partition.blocks[node]
+        val below = rules != Rules.SKIPPING_TAIL && current != null && current.next < others
+        val block = if (current == null || current.next > current.end || below) {
+            Block(partition.reserved + 1, partition.reserved + BLOCK).also {
+                partition.reserved += BLOCK
+                partition.blocks[node] = it
+            }
+        } else {
+            current
+        }
+        return block.next.also {
+            block.next += STEP
+            partition.inFlight += it
+        }
+    }
+
+    /** Whether the store's keys hold a write: else a node checks them apart from its write ([Rules.NODE_KEYS]). */
+    val keyed: Boolean get() = rules != Rules.NODE_KEYS
+
+    /** Whether a group takes its sequences in reverse ([Rules.REVERSED_GROUP]). */
+    val reversesGroups: Boolean get() = rules == Rules.REVERSED_GROUP
+
+    /** Whether a held write is given up ([Rules.GIVES_UP_HELD]). */
+    val givesUpHeld: Boolean get() = rules == Rules.GIVES_UP_HELD
+
+    /** Whether a node is held while it holds the store ([Rules.HOLDS_THE_STORE]). */
+    val holdsTheStore: Boolean get() = rules == Rules.HOLDS_THE_STORE
+
+    /** Whether a node keeps its creation claims in its own memory ([Rules.NODE_CLAIMS]). */
+    val claimsInNode: Boolean get() = rules == Rules.NODE_CLAIMS
+
+    /** Whether a tail from the start starts at the frontier ([Rules.START_AT_END]). */
+    val startsAtEnd: Boolean get() = rules == Rules.START_AT_END
+
+    /**
+     * Settles [sequence]: commits [stream] at it, or leaves it unused when the store's keys refuse the stream, or when
+     * [refusal], a node's own check, did.
+     */
+    @Synchronized
+    fun commit(
+        index: Int,
+        sequence: Long,
+        stream: EventStreamRecord,
+        transport: ByteArray?,
+        refusal: AppendOutcome? = null,
+    ): AppendOutcome {
+        val partition = partition(index)
+        partition.inFlight -= sequence
+        val outcome = refusal ?: if (keyed) refusal(stream, index) else null
+        if (outcome != null) return outcome
+        val position = LogPosition(index, sequence)
+        partition.committed[sequence] = LogEntry.of(position, stream, transport)
+        val reported = if (rules == Rules.MISREPORTED_POSITION) LogPosition(index, sequence + 1) else position
+        return AppendOutcome.Committed.of(reported)
+    }
+
+    /** What the store's keys answer [stream]: a duplicate of its request, a conflict of its version, or null. */
+    @Synchronized
+    fun refusal(stream: EventStreamRecord, index: Int): AppendOutcome? {
+        val entries = partitions.values.flatMap { it.committed.values }
+        entries.firstOrNull {
+            it.stream.ref.type == stream.ref.type && it.stream.ref.tenantId == stream.ref.tenantId &&
+                it.stream.requestId == stream.requestId && (!claimsInNode || it.position.partition == index)
+        }?.let { return AppendOutcome.AlreadyCommitted.of(it.stream) }
+        val current = entries.filter { it.stream.ref == stream.ref }.maxOfOrNull { it.stream.version } ?: 0
+        return if (stream.version != current + 1) AppendOutcome.Conflict.of(current) else null
+    }
+
+    /** What a tail after [cursor] may deliver now, in sequence order. */
+    @Synchronized
+    fun deliverable(index: Int, cursor: Long): List<LogEntry> {
+        val partition = partition(index)
+        val bound = if (rules == Rules.SKIPPING_TAIL) Long.MAX_VALUE else lowestOpen(partition, blocks = false)
+        return partition.committed.tailMap(cursor, false).headMap(bound, false).values.toList()
+    }
+
+    @Synchronized
+    fun head(index: Int): Long? = partition(index).committed.lastEntry()?.key
+
+    @Synchronized
+    fun frontier(index: Int): Long {
+        val partition = partition(index)
+        val head = partition.committed.lastEntry()?.key ?: 0L
+        return when (rules) {
+            Rules.PASSED_FRONTIER -> head
+            Rules.FRONTIER_PAST_HEAD -> head + 1
+            Rules.SKIPPING_TAIL -> minOf(head, lowestOpen(partition, blocks = true) - 1)
+            else -> minOf(head, lowestOpen(partition, blocks = false) - 1)
+        }
+    }
+
+    /** The lowest sequence that may still commit: in flight, or, with [blocks], the next of an open block. */
+    private fun lowestOpen(partition: Partition, blocks: Boolean): Long {
+        val nexts = if (blocks) partition.blocks.values.filter { it.next <= it.end }.map { it.next } else emptyList()
+        return (nexts + listOfNotNull(partition.inFlight.firstOrNull())).minOrNull() ?: Long.MAX_VALUE
+    }
+
+    @Synchronized
+    fun entries(): List<LogEntry> = partitions.values.flatMap { it.committed.values }
+
+    companion object {
+        const val BLOCK = 16L
+        const val STEP = 2L
+    }
+}
+
+/**
+ * A node's log over [store]: it numbers a stream from its block, calls [hold], then writes it. Reads see what
+ * committed.
+ */
+internal class BlockLog(
+    private val store: BlockStore,
+    private val node: Int,
+    override val partitions: Int,
+    private val hold: (() -> Unit)? = null,
+) : EventLog {
+    override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+        val partition = Partitioner.partitionOf(stream.ref, partitions)
+        val sequence = store.take(node, partition)
+        if (store.holdsTheStore) synchronized(store) { hold?.invoke() } else hold?.invoke()
+        if (hold != null && store.givesUpHeld) {
+            val givenUp = AppendOutcome.Unknown.of(IllegalStateException("The held write was given up."))
+            return store.commit(partition, sequence, stream, transport, givenUp)
+        }
+        if (store.keyed) return store.commit(partition, sequence, stream, transport)
+        return own.withLock {
+            val refusal = store.refusal(stream, partition)
+            // The check and the write apart: another node's append of the same version may check in between.
+            yield()
+            store.commit(partition, sequence, stream, transport, refusal)
+        }
+    }
+
+    override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+        if (!store.reversesGroups) return super.appendAll(streams)
+        val partition = Partitioner.partitionOf(streams.first().stream.ref, partitions)
+        val taken = streams.map { store.take(node, partition) }.reversed()
+        return streams.zip(taken).map { (append, sequence) ->
+            store.commit(partition, sequence, append.stream, append.transport)
+        }
+    }
+
+    /** What makes a node's check and write one where the store's keys do not ([BlockStore.Rules.NODE_KEYS]). */
+    private val own = Mutex()
+
+    private fun entriesOf(ref: AggregateRef, fromVersion: Int, toVersion: Int): List<LogEntry> =
+        store.entries().filter { it.stream.ref == ref && it.stream.version in fromVersion..toVersion }
+            .sortedBy { it.stream.version }
+
+    override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+        entriesOf(ref, fromVersion, toVersion).map { it.stream }.asFlow()
+
+    override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+        entriesOf(ref, fromVersion, toVersion).asFlow()
+
+    override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
+        entriesOf(ref, version, version).singleOrNull()?.position
+
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+        store.entries().firstOrNull {
+            it.stream.ref.type == type && it.stream.ref.tenantId == tenantId && it.stream.requestId == requestId
+        }?.stream
+
+    override suspend fun claimCreation(
+        type: AggregateType,
+        tenantId: String,
+        requestId: String,
+        claim: CreationClaim,
+    ): CreationClaim = if (store.claimsInNode) claims.getOrPut(Triple(type, tenantId, requestId)) { claim } else claim
+
+    /** This node's creation claims, where it keeps them ([BlockStore.Rules.NODE_CLAIMS]). */
+    private val claims = ConcurrentHashMap<Triple<AggregateType, String, String>, CreationClaim>()
+
+    override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
+        var cursor = after ?: if (store.startsAtEnd) store.frontier(partition) else 0L
+        while (true) {
+            val next = store.deliverable(partition, cursor)
+            next.forEach {
+                emit(it)
+                cursor = it.position.sequence
+            }
+            if (next.isEmpty()) delay(1)
+        }
+    }
+
+    override suspend fun head(partition: Int): Long? = store.head(checked(partition))
+
+    override suspend fun frontier(partition: Int): Long = store.frontier(checked(partition))
+
+    private fun checked(partition: Int): Int =
+        partition.also { require(it in 0 until partitions) { "No partition $it among $partitions." } }
+}

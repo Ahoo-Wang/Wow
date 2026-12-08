@@ -40,12 +40,15 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fixtures and hooks of the [EventLog] contract ([EventLogSpec], the class a backend's test extends): the backend's
- * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [opensOneStorePerContext],
+ * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [opensOneStorePerContext], [holdingLog],
  * [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
  *
+ * Every hook that can skip a case is abstract: a backend answers each, `null` or `false` where it has none, so that no
+ * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
+ *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
- * [EventLogEntryCases], [EventLogReadCases] and [EventLogBatchCases], then [EventLogSpec] with the uniqueness and
- * concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
+ * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases] and [EventLogWriterCases], then [EventLogSpec] with
+ * the uniqueness and concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
  * superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
  * class's fixtures, hooks and constants, never a member of the family it extends, so any order would run the same
  * cases.
@@ -72,10 +75,10 @@ abstract class EventLogFixtures internal constructor() {
     internal fun createLog(partitions: Int = DEFAULT_PARTITIONS): EventLog = createLog(context, partitions)
 
     /**
-     * [stream] changed so that this backend refuses it ([AppendOutcome.Rejected]): a value it cannot store. Null, the
-     * default, for a backend that stores every stream, which skips the cases of a refused stream.
+     * [stream] changed so that this backend refuses it ([AppendOutcome.Rejected]): a value it cannot store. Null for a
+     * backend that stores every stream, which skips the cases of a refused stream.
      */
-    protected open fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+    protected abstract fun refused(stream: EventStreamRecord): EventStreamRecord?
 
     /**
      * This stream with [events] in place of its own, every other fact kept: what [refused] returns for a value the
@@ -86,29 +89,54 @@ abstract class EventLogFixtures internal constructor() {
     /**
      * A log of [context] with [partitions] partitions whose store, as it now stands, cannot take [unwritable]
      * ([AppendOutcome.Unwritable]), while still taking every other aggregate type of [context] (such as [type] when
-     * [unwritable] is [other]). Null, the default, for a backend that has no per-type write refusal, which skips the
-     * case (#8172).
+     * [unwritable] is [other]). Null for a backend that has no per-type write refusal, or holds it in suites of its
+     * own, which skips the case (#8172).
      */
-    protected open fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+    protected abstract fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog?
 
     /**
      * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose store fails once,
      * transiently, at the first read a call of `appendAll` makes after it wrote: the lookup of a stream the write
-     * refused. Null, the default, for a backend whose `appendAll` reads nothing after it writes, which skips the case.
+     * refused. Null for a backend whose `appendAll` reads nothing after it writes, or that holds the case in a suite of
+     * its own, which skips the case.
      */
-    protected open fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
+    protected abstract fun failingReadAfterWrite(context: String, partitions: Int): EventLog?
 
     /**
-     * Whether [createLog] called again with one context opens the same log, as another node of the service does. False,
-     * the default, for a backend whose every log is a store of its own, which skips the cases of two writers.
+     * Whether [createLog] called again with one context opens the same log, as another node of the service does: each
+     * call another instance, with what a node keeps of its own (a block of sequences, a cache), over one store. False
+     * for a backend whose every log is a store of its own: the cases that need two nodes are then skipped, and those
+     * that spread their writers over the nodes there are ([writers]) run with one.
      */
-    protected open val opensOneStorePerContext: Boolean = false
+    protected abstract val opensOneStorePerContext: Boolean
+
+    /**
+     * Another node's log of [context] with [partitions] partitions, over the store [createLog] opens, each of whose
+     * writes of a stream calls [hold] on the thread that writes and waits until it returns: how the case of a writer
+     * held in flight ([EventLogWriterCases]) keeps one stream uncommitted while other nodes commit theirs.
+     *
+     * [hold] is called after the log has taken the sequence the write will use, and before a tail can see the write.
+     * A log takes it in one of two places:
+     * - in the write itself, as PostgreSQL's one statement bumps the partition's counter and inserts: [hold] runs just
+     *   before that write. Holding then only slows the writer and leaves no sequence open, and the case proves that
+     *   the tail gives every commit once and in order;
+     * - ahead of the write, as MongoDB numbers a stream from the node's block before it inserts it: [hold] runs between
+     *   the two. Holding then leaves a sequence open below the other nodes' later commits, which is what the case is
+     *   for: a tail must not pass it, and a frontier read meanwhile must stay below it.
+     *
+     * A log that takes its sequence ahead but calls [hold] before it has taken it holds nothing open: the case then
+     * passes and proves nothing of that log. [hold] blocks the thread it is called on, so the log writes through a
+     * client or threads of its own, never ones the other nodes' logs write through: the others commit while it holds.
+     * A hold that outlasts the other nodes' appends fails the case, saying so. Null where [opensOneStorePerContext] is false (a store per log, or one
+     * per test), or for a backend that cannot reach its writes, which skips the case.
+     */
+    protected abstract fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog?
 
     /**
      * A new, empty snapshot store of bounded context [context] that this backend's log reads with its tails:
-     * one in the log's database where the backend has one. Null, the default, skips those cases.
+     * one in the log's database where the backend has one. Null skips those cases.
      */
-    protected open fun createSnapshots(context: String): SnapshotStore? = null
+    protected abstract fun createSnapshots(context: String): SnapshotStore?
 
     /**
      * The one-round-trip read of [snapshots], a store of [createSnapshots], with [log]'s tails, as the backend's store
@@ -139,6 +167,13 @@ abstract class EventLogFixtures internal constructor() {
         operator = Operator("bob", "tenant"),
         schedules = mapOf("remind" to ScheduleRule.After(60_000)),
     )
+
+    /**
+     * The writers of a case where the contract speaks of several: [log] and, where the backend opens one store per
+     * context, another node's log of it.
+     */
+    internal fun writers(log: EventLog): List<EventLog> =
+        if (opensOneStorePerContext) listOf(log, createLog(context, log.partitions)) else listOf(log)
 
     /**
      * These sequences increase from after [floor]: a partition's sequences only increase, and a backend may leave some
@@ -197,6 +232,18 @@ abstract class EventLogFixtures internal constructor() {
 
         /** The streams of one aggregate a long read's appends commit at a time. */
         internal const val APPEND_GROUP = 64
+
+        /** The streams each node appends at a time in the case of a held writer. */
+        internal const val HELD_RUN = 8
+
+        /** How often a case looks again at what a tail has given, in milliseconds. */
+        internal const val TAIL_POLL = 10L
+
+        /**
+         * How long, in milliseconds, a case gives a tail started while a write is held to read before it releases it:
+         * under MongoDB's grace before it seals a sequence left open (one second).
+         */
+        internal const val HOLD_WINDOW = 300L
         internal const val CONTEXT_SUFFIX = 12
     }
 }

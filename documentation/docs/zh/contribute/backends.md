@@ -152,7 +152,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
    }
    ```
 
-3. **每个端口继承一个 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部，外加四个可选钩子：同一上下文的第二次 `createLog` 是否打开同一个存储（保留 `false` 时跳过两个写入者的用例）、读取它尾部时所用的快照存储、它一次往返读取两者的方式，以及它拒绝的流：
+3. **每个端口继承一个 spec。** 每个 spec 都是一个抽象的 JUnit 5 类：实现它的抽象成员，把一个全新的存储交给 spec，别的什么都不用做。它的测试是 final 的，所以后端不能修改或关闭其中某个测试。spec 与端口一样是 `@WowSpi`：次版本可能给某个 spec 加一个钩子。端口是 `@WowSpi`，编译器会对这种选择加入给出警告，所以测试类用 `@OptIn(WowSpi::class)`（或由测试源码集）选择加入，让构建没有警告。PostgreSQL 日志的测试就是一个日志所需的全部。`EventLogSpec` 中凡是可能跳过用例的钩子都是抽象的，所以后端要逐一回答，没有时回答 `null` 或 `false`，被跳过的用例会在原因里点出这个钩子：同一上下文的第二次 `createLog` 是否像另一个节点那样打开同一个存储（`false` 时跳过需要两个节点的用例，把写入者分到各节点的用例只用一个节点运行）、另一个节点的日志，它的写入会调用一个钩子并在那里被卡住（`holdingLog`，用于一个写入者在途被卡住、其他写入者照常提交的用例）、它拒绝的流、它无法写入的类型、写入后读取失败一次的日志，以及读取它尾部时所用的快照存储。一次往返读取快照和尾部的方式仍是可选的：
 
    <!-- sample: fragment -->
 
@@ -161,6 +161,16 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
        override fun createLog(context: String, partitions: Int): EventLog = PostgresFixture.log(partitions, context)
 
        override val opensOneStorePerContext: Boolean = true
+
+       /** Another node's log, its append statements held before they run: PostgreSQL takes the sequence in them. */
+       override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
+           PostgresEventLog(holdingWrites(PostgresFixture.dataSource, hold), context, partitions)
+               .also { it.createSchema() }
+
+       /** Its refusal of a type is held by its own suites. */
+       override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
+       // failingReadAfterWrite: a connection proxy that fails the first query after a group's statement, once.
 
        override fun createSnapshots(context: String): SnapshotStore =
            PostgresSnapshotStore(PostgresFixture.dataSource, context)
@@ -181,7 +191,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 | Spec | 制品 | 需实现 | 可选 |
 | --- | --- | --- | --- |
 | `StoreTck` | `wow-tck` | `config()`：后端类型的一个存储 | `provider(type)`、`refused(stream)`、`facets` |
-| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)` | `opensOneStorePerContext`、`createSnapshots(context)`、`snapshotTailsOf(log, snapshots)`、`refused(stream)` |
+| `EventLogSpec` | `wow-tck` | `createLog(context, partitions)`、`opensOneStorePerContext`、`holdingLog(context, partitions, hold)`、`refused(stream)`、`unwritableType(context, partitions, unwritable)`、`failingReadAfterWrite(context, partitions)`、`createSnapshots(context)`：后端没有时回答 `null` 或 `false` | `snapshotTailsOf(log, snapshots)`、`tailTimeout` |
 | `SnapshotStoreSpec` | `wow-tck` | `createStore(context)` | `removeTable(aggregate)`、`createGatedStore(context, beforeRecordWrite)`、`writeRecordField(aggregate, field, value)` 与 `recordField(aggregate, field)` |
 | `CheckpointStoreSpec` | `wow-tck` | `createStore()` | |
 | `LeaseStoreSpec` | `wow-tck` | `createStore(clock)`：spec 会拨动时钟 | |
@@ -206,7 +216,7 @@ topic 传输和 Sink 的发现方式与存储相同。`TransportProvider`（`:sp
 后端在端口本身上声明它能做什么，spec 通过一个说明原因的 JUnit 假设，跳过它不能做的那些测试：
 
 - **存储保存什么。** `Store.holdsLogs` 与 `Store.holdsSnapshots` 默认都为 `true`，说明它打开哪些端口。对不保存日志的存储，`StoreTck` 跳过日志的 spec 和控制面（`Skipped: the <type> store holds no log, so no control plane either.`），对不保存快照的存储跳过快照的 spec，并改为检查这样的存储会拒绝它不保存的东西。测试列出的 `facets` 是断言，从不跳过。
-- **存储的可选能力。** 快照尾读的测试用日志的尾部读取 `createSnapshots` 返回的快照：在 `EventLogSpec` 里经由 `snapshotTailsOf`，在 `StoreTck` 下经由存储的 `openSnapshotTails`，即节点使用的一次往返读取；两者都没有时，spec 像节点那时一样分开读取快照和尾部，没有 `createSnapshots` 时则跳过这些测试。`EventLog.appendsAcrossPartitions` 让跨分区的单次 `appendAll` 测试运行。是 `AccessStamps` 的日志运行盖章的测试，是 `AccessWalks` 的日志还运行分页取聚合与认领遍历的测试。在 10.0 中两者都是 `@InternalWowApi`，是 Wow 自己的日志的能力（内存日志、MongoDB 与 PostgreSQL 的日志；Elasticsearch 的事件 Sink 也会盖章），这些用例为 Wow 的后端运行：Wow 之外写的日志两者都没有。事件查询按这些属性判定，所以当某个类型的事件模型由无法让它们保持最新的存储提供时，节点拒绝启动，并点名类型、存储和所缺的能力：由该类型的日志提供时，日志须两者兼备；由另一个存储提供时（某个 Sink 写入的事件索引），Sink 须是 `AccessStamps`，日志须是 `AccessWalks`，因为遍历要逐页读日志。事件模型不由这类存储提供的类型照常启动，其历史上的属性也就不再保持最新：没有东西读它们。`SnapshotStore.rebuilds`（一个 `SnapshotRebuildStore`）让重建的测试运行。`SnapshotStoreSpec` 的 `removeTable` 像运维那样在记录之下删掉一张表的结构，让已删除表的测试运行；`createGatedStore` 给出一个存储，它对表记录的每次写入都先调用一个钩子，在驱动层卡住（命令监听器、传输层、连接代理），让在那里卡住两个节点交错的测试运行；`writeRecordField` 像之后的版本那样往表记录里写一个字段，`recordField` 把它读回来，让“记录的每次写入都保留它”的测试运行。`renew` 对已认领的表回答其记录的存储（SPI 的默认实现不会）运行续期的测试：spec 直接问存储，存储的 spec 无须声明。
+- **存储的可选能力。** 快照尾读的测试用日志的尾部读取 `createSnapshots` 返回的快照：在 `EventLogSpec` 里经由 `snapshotTailsOf`，在 `StoreTck` 下经由存储的 `openSnapshotTails`，即节点使用的一次往返读取；两者都没有时，spec 像节点那时一样分开读取快照和尾部，`createSnapshots` 回答 `null` 时则跳过这些测试。`EventLog.appendsAcrossPartitions` 让跨分区的单次 `appendAll` 测试运行。是 `AccessStamps` 的日志运行盖章的测试，是 `AccessWalks` 的日志还运行分页取聚合与认领遍历的测试。在 10.0 中两者都是 `@InternalWowApi`，是 Wow 自己的日志的能力（内存日志、MongoDB 与 PostgreSQL 的日志；Elasticsearch 的事件 Sink 也会盖章），这些用例为 Wow 的后端运行：Wow 之外写的日志两者都没有。事件查询按这些属性判定，所以当某个类型的事件模型由无法让它们保持最新的存储提供时，节点拒绝启动，并点名类型、存储和所缺的能力：由该类型的日志提供时，日志须两者兼备；由另一个存储提供时（某个 Sink 写入的事件索引），Sink 须是 `AccessStamps`，日志须是 `AccessWalks`，因为遍历要逐页读日志。事件模型不由这类存储提供的类型照常启动，其历史上的属性也就不再保持最新：没有东西读它们。`SnapshotStore.rebuilds`（一个 `SnapshotRebuildStore`）让重建的测试运行。`SnapshotStoreSpec` 的 `removeTable` 像运维那样在记录之下删掉一张表的结构，让已删除表的测试运行；`createGatedStore` 给出一个存储，它对表记录的每次写入都先调用一个钩子，在驱动层卡住（命令监听器、传输层、连接代理），让在那里卡住两个节点交错的测试运行；`writeRecordField` 像之后的版本那样往表记录里写一个字段，`recordField` 把它读回来，让“记录的每次写入都保留它”的测试运行。`renew` 对已认领的表回答其记录的存储（SPI 的默认实现不会）运行续期的测试：spec 直接问存储，存储的 spec 无须声明。
 - **提供者。** `SinkSpec` 和 `TopicTransportSpec` 里的 `provided()` 通过提供者、按它声明的选项打开 Sink 或传输，并运行「提供者只读取这些选项」的测试；没有它时跳过这个测试（`No provider opens this sink.`）。
 - **存储拒绝什么。** `refused` 返回一个后端的存储无法保存的流，比如 PostgreSQL `jsonb` 字符串中的 NUL，spec 期望它的追加被拒绝（`AppendOutcome.Rejected`），并且在 `appendAll` 中只有它单独失败；没有它时，spec 跳过这个测试。
 - **存储无法接收的类型。** 当存储以现有状态无法接收某个聚合类型（在不建表的模式下其表或集合缺失、缺少授权、键或格式不符），且在流的任何部分写入之前就已知道时，`append` 抛出这个拒绝，`appendAll` 把该类型的每个流回答为 `AppendOutcome.Unwritable`，携带 `append` 会抛出的内容，并继续处理其他类型。无论存储是在确认该类型时发现，还是在写入时才发现（比如 PostgreSQL 因缺少权限拒绝该语句），都是如此。可能掩盖了一次已落地写入的拒绝（比如重试后的 MongoDB 插入得到 `Unauthorized`）仍是 `AppendOutcome.Unknown`。SPI 默认的 `appendAll` 无法把这种拒绝与存储故障区分开，所以 `append` 可能抛出这种拒绝的后端要重写 `appendAll`。

@@ -226,7 +226,10 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             walks.walk(type).assert().isNull()
             val first = AccessWalk("region:string", mapOf(0 to 4L, 1 to 0L))
             walks.claim(type, first, expected = "other").assert().isFalse()
-            val claims = (1..4).map { async { walks.claim(type, first, expected = null) } }.awaitAll()
+            // Of two nodes where the backend opens one store per context: the store decides the claim.
+            val claimants = writers(log).map { it as AccessWalks }
+            val claims = (1..4).map { async { claimants[it % claimants.size].claim(type, first, expected = null) } }
+                .awaitAll()
             claims.count { it }.assert().isEqualTo(1)
             walks.walk(type).assert().isEqualTo(first)
             walks.walk(other).assert().isNull()

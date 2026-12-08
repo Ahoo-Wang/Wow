@@ -18,6 +18,7 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
 import me.ahoo.wow.postgres.reservation.PostgresReservationStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
@@ -26,6 +27,8 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -101,6 +104,21 @@ class PostgresNonAutoCommitTest {
         override fun snapshotTailsOf(log: EventLog, snapshots: SnapshotStore): SnapshotTailReader =
 
             (log as PostgresEventLog).snapshotTailsWith(snapshots as PostgresSnapshotStore)
+
+        /** Another log over the same pool is another node of the service. */
+        override val opensOneStorePerContext: Boolean = true
+
+        override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
+            PostgresEventLog(holdingWrites(dataSource, hold), context, partitions).also { it.createSchema() }
+
+        /** As `PostgresEventLogTest` refuses it: a `\u0000` in a payload string, which `jsonb` does not take. */
+        override fun refused(stream: EventStreamRecord): EventStreamRecord =
+            stream.copyWith(events = listOf(EventRecord.of("x.aggregate.Named", 1, """{"name":"a\u0000b"}""")))
+
+        /** As `PostgresEventLogTest`: its own suites hold the refusal of a type and a failed read after a write. */
+        override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
+        override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
         @AfterEach
         fun restored() = returned.assertRestored()

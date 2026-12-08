@@ -119,7 +119,10 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
     fun `a snapshot tail read gives the snapshot and the tail from its version with the earlier request keys`(): Unit =
         runBlocking {
             val snapshots = createSnapshots(context)
-            Assumptions.assumeTrue(snapshots != null, "This backend has no snapshot store to read with the log.")
+            Assumptions.assumeTrue(
+                snapshots != null,
+                "createSnapshots is null: this backend has no snapshot store to read with the log."
+            )
             checkNotNull(snapshots)
             val log = createLog()
             val appended = (1..6).map { stream("a", it) }
@@ -144,7 +147,10 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
     @Test
     fun `a snapshot tail read without a snapshot gives every stream and no earlier request keys`(): Unit = runBlocking {
         val snapshots = createSnapshots(context)
-        Assumptions.assumeTrue(snapshots != null, "This backend has no snapshot store to read with the log.")
+        Assumptions.assumeTrue(
+            snapshots != null,
+            "createSnapshots is null: this backend has no snapshot store to read with the log."
+        )
         checkNotNull(snapshots)
         val log = createLog()
         val appended = (1..3).map { stream("a", it) }
