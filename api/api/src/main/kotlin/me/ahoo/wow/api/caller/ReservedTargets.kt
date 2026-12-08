@@ -28,9 +28,14 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * - It gives no reach: only [Caller.crossScope] reaches every tenant (an operator's routes: the parked entries, the
  *   subscriptions), so a caller that names one is answered there as any caller of its own tenant.
  * - It gives no other target: another scope still takes [Caller.crossScope].
- * - One that names another tenant than the caller's opens none of that tenant's aggregates that belong to their tenant
- *   (`Ownership.TENANT`), which check no owner, so the owner it names would restrict nothing there: their reads and
- *   their commands are refused as for a target the caller may not name (#8059, #8454).
+ * - One that names another tenant than the caller's opens only that tenant's aggregates the owner it names restricts
+ *   for the caller acting there: one of `Ownership.OWNER` that no access policy governs, and a governed one whose
+ *   policy requires that owner, as `ownerAndSpace(caller)` does (the caller acting there is in the target's scope).
+ *   One that belongs to its tenant checks no owner, and a policy on claims alone holds the caller to no owner, so the
+ *   target would open that tenant's aggregates to any caller: their reads and their commands are refused, a policy's
+ *   with what to write (#8059, #8454, #8499).
+ * - One that names a tenant names its owner too: the node refuses to start with one that names a tenant and no owner,
+ *   which would open nothing to a caller of another tenant (#8499).
  * - Who may write there is the authorizer's to decide, and who is let in at all the resolver's.
  *
  * Experimental: it may change within 10.x. Fields may be added: construct one with [of]; the constructor is internal

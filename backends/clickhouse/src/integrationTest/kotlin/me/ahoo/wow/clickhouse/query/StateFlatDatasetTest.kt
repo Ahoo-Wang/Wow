@@ -52,6 +52,7 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -199,7 +200,9 @@ class StateFlatDatasetTest {
             target.datasets,
             target.catalog,
             factory,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            )
         )
         val gateway = checkNotNull(gateways[dataset.name])
         val owner2 =

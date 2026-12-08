@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -101,18 +102,21 @@ class CallerAdmission private constructor(
         )
 
         /**
-         * The admission of a command of [type], an aggregate of [ownership], that [caller] sends, acting in [target] when
-         * it names one, to an aggregate whose ref names the tenant [named] (null for none), or why it is refused:
+         * The admission of a command of [type], an aggregate of [ownership] that the access [policy] governs (null for
+         * none: the default rule), that [caller] sends, acting in [target] when it names one, to an aggregate whose ref
+         * names the tenant [named] (null for none), or why it is refused:
          *
          * - a target that acts in exactly the caller's own tenant and scope is no target ([TenantPolicy.targetOf],
          *   #7498): the request is the caller's own, which any caller sends; one the service reserves stays a target.
          *   A [called] one's root stands as it is;
          * - a target is the caller's to name only when it acts across scopes ([Caller.crossScope]) or the service
-         *   reserves it for a type of [ownership] ([TenantPolicy.reserves] of a type, which any caller names and which
-         *   reaches nothing else): a reserved target that names another tenant than the caller's opens no aggregate
-         *   of its tenant ([Ownership.TENANT]), which checks no owner, so the owner it names would restrict nothing
-         *   there (#8454), the read side's rule (#8059). [FrameworkCodes.AUTH_FORBIDDEN] else. A service's synchronous
-         *   call ([called]) names its root's scope, which is checked apart;
+         *   reserves it ([TenantPolicy.reserves], which any caller names and which reaches nothing else): a reserved
+         *   target that names another tenant than the caller's opens only an aggregate the owner it names restricts
+         *   for the caller acting there, by the tenant policy's one rule ([TenantPolicy.opens]) on [policy]'s write
+         *   predicate, or on [ownership] without one (#8454, #8499), the read side's rule (#8059).
+         *   [FrameworkCodes.AUTH_FORBIDDEN] else, a policy that does not hold the caller to that owner saying what to
+         *   write ([TenantPolicy.notRestrictedByOwner]). A service's synchronous call ([called]) names its root's
+         *   scope, which is checked apart;
          * - the tenant is [tenants]' ([TenantPolicy.tenantOf]): a target naming another than the type's fixed one is
          *   [FrameworkCodes.COMMAND_MALFORMED]. A call's root tenant is its target's, and the call says which tenant
          *   its saga acts for ([acting]): a root tenant that is that one names none, so a type of a fixed tenant is in
@@ -140,6 +144,7 @@ class CallerAdmission private constructor(
         fun admit(
             type: AggregateType,
             ownership: Ownership,
+            policy: AccessPolicy<*>?,
             caller: Caller,
             target: TargetScope?,
             named: String?,
@@ -151,12 +156,12 @@ class CallerAdmission private constructor(
             // A request's target of the caller's own tenant and scope is none, unless the service reserves it; a call's
             // root is checked apart.
             val kept = if (called) target else tenants.targetOf(caller, target)
-            // A target only a cross-scope caller names: one the service does not reserve for this type, in the tenant
-            // the caller came from.
-            val elsewhere =
-                kept != null && !caller.crossScope && !tenants.reserves(caller, kept, ownership, caller.tenantId)
-            if (!called && elsewhere) {
-                return Refused(FrameworkCodes.AUTH_FORBIDDEN, TenantPolicy.CANNOT_ACT_ELSEWHERE)
+            // A target only a cross-scope caller names: one the service does not reserve, or does not open to this type
+            // for the tenant the caller came from.
+            if (!called && kept != null && !caller.crossScope) {
+                refusalOf(type, ownership, policy, caller, kept, tenants)?.let {
+                    return Refused(FrameworkCodes.AUTH_FORBIDDEN, it)
+                }
             }
             val tenantId = try {
                 tenantOf(type, caller, kept, tenants, called, acting)
@@ -179,6 +184,39 @@ class CallerAdmission private constructor(
                 )
             }
             return of(caller, kept, tenantId)
+        }
+
+        /**
+         * Why [caller], who may not act across scopes, may not send a command of [type] in [target]: not reserved, or a
+         * reserved target of another tenant that does not open the type ([TenantPolicy.opens]), whose owner does not
+         * restrict it for the caller acting there, by [policy]'s write predicate or by [ownership]; null when it may. The
+         * predicate is built only for a target that names another tenant than the caller's.
+         */
+        @Suppress("LongParameterList")
+        private fun refusalOf(
+            type: AggregateType,
+            ownership: Ownership,
+            policy: AccessPolicy<*>?,
+            caller: Caller,
+            target: TargetScope,
+            tenants: TenantPolicy,
+        ): String? {
+            if (!tenants.reserves(caller, target)) {
+                return TenantPolicy.CANNOT_ACT_ELSEWHERE
+            }
+            val opens = TenantPolicy.opens(target, caller.tenantId) {
+                val owner = target.scope?.ownerId
+                val acting = caller.copyWith(
+                    tenantId = target.tenantId ?: caller.tenantId,
+                    scope = target.scopeFor(caller.scope)
+                )
+                owner != null && TenantPolicy.restrictsTo(owner, ownership, policy?.write(acting, ownership))
+            }
+            return when {
+                opens -> null
+                policy != null -> TenantPolicy.notRestrictedByOwner(target, type)
+                else -> TenantPolicy.CANNOT_ACT_ELSEWHERE
+            }
         }
 
         /**

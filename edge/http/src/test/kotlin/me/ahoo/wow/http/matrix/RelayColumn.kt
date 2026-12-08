@@ -119,7 +119,11 @@ fun relayOf(case: EntryCase): EntryAnswer {
         listOf(cartModel(recorded, ownership = case.ownership)),
         cartManifest(ownership = case.ownership),
         ContractDirectory(cartManifest(ownership = case.ownership)),
-        AdmissionPlugins(tenants = case.tenants, platformRoles = case.platformRoles),
+        AdmissionPlugins(
+            tenants = case.tenants,
+            platformRoles = case.platformRoles,
+            policies = writePoliciesOf(case.access),
+        ),
     )
     val cart = contractOf(cartManifest(ownership = case.ownership))
     // The sending service's own policy, of its own types: it neither fixes the cart's tenant nor reserves the case's

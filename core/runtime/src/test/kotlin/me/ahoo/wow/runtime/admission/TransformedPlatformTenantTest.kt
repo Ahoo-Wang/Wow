@@ -33,6 +33,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -173,6 +174,7 @@ class TransformedPlatformTenantTest {
         },
         transformers = listOf(transformer),
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private fun register(caller: Caller, wait: WaitPlan = WaitPlan.COMMITTED) = ServerCommandRequest(

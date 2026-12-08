@@ -29,6 +29,7 @@ import me.ahoo.wow.api.result.TransformedFrom
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateIds
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
@@ -121,6 +122,7 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
             ModelRegistry(listOf(model)),
             mapOf(CONTEXT to coordinator),
             committed = CommittedRequests.NONE,
+            policies = WritePolicies.NONE,
         )
         bare.decidesOperational.assert().isFalse()
         bare.execute(request()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)

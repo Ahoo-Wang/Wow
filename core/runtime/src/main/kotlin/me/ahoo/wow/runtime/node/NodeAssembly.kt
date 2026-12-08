@@ -382,6 +382,7 @@ internal class NodeAssembly(
         ids = admission.ids,
         tenants = admission.tenants,
         committed = CommittedRequests.of { type -> contexts[type.context]?.log },
+        policies = admission.policies,
         observer = observer,
         peers = PeerCommands(contracts, sender).takeIf { contexts.isNotEmpty() },
         clock = clock,

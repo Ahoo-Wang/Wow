@@ -32,6 +32,7 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -93,7 +94,9 @@ class PublicRouteParametersTest {
             datasets,
             catalog,
             storage,
-            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS))
+            policies = listOf(
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            )
         )
         HttpNode(manifest = queryManifest()) { HttpQueries(datasets = gateways, displayShared = true) }
     }

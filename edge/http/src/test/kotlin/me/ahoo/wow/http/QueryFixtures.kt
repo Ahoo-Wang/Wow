@@ -33,6 +33,7 @@ import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
@@ -112,7 +113,12 @@ fun cartEvents(
         checkNotNull(storage.binding(cartType)).backend,
         catalog.provider(cartType, QueryModel.EVENTS),
         policies = listOf(
-            ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), crossTenant = crossTenant),
+            ScopeQueryPolicy(
+                tenants,
+                ownerships = QueryOwnership.of(manifest),
+                restrictions = OwnerRestrictions.BY_OWNERSHIP,
+                crossTenant = crossTenant
+            ),
         ),
         entryPolicy = entryPolicy,
         masks = masks,
@@ -139,7 +145,7 @@ fun cartSnapshots(
         checkNotNull(storage.binding(cartType)).backend,
         catalog.provider(cartType, QueryModel.SNAPSHOT),
         policies = listOf(
-            ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), crossTenant = crossTenant),
+            ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), restrictions = OwnerRestrictions.BY_OWNERSHIP, crossTenant = crossTenant),
         ) + policies,
         entryPolicy = entryPolicy,
         authorizer = authorizer,
@@ -194,7 +200,7 @@ class QueryNode(
             cartType,
             catalog.policyProvider(cartType),
             listOf(
-                ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), crossTenant = crossTenant),
+                ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), restrictions = OwnerRestrictions.BY_OWNERSHIP, crossTenant = crossTenant),
             ) + policies,
             entryPolicy,
         )
@@ -234,7 +240,12 @@ class QueryNode(
                 ReadFacade(
                     { type -> if (type == cartType) gateway ?: policyGateway else null },
                     PayloadMasks(manifest),
-                    targets = QueryTargets(tenants, QueryOwnership.of(manifest), crossTenant),
+                    targets = QueryTargets(
+                        tenants,
+                        QueryOwnership.of(manifest),
+                        OwnerRestrictions.BY_OWNERSHIP,
+                        crossTenant
+                    ),
                     authorizer = readAuthorizer,
                 )
             },

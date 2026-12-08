@@ -54,7 +54,7 @@ fun serviceOf(sender: Caller): String = sender.takeIf { it.service }?.let(Declar
  * the contract it sends by.
  */
 fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership)
+    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership, case.access)
     InternalServer(node.routes).use { public ->
         InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
             val client = WowClient.builder()
@@ -125,6 +125,9 @@ private val SPEC_REFUSAL = Regex(
         "([a-z0-9.-]+): (.*?) A specification sends only what admission takes",
 )
 
+/** The DSL's rejection of a command the kernel decided, as `AggregateSpec` words it: its code and message. */
+private val SPEC_REJECTION = Regex("The command was rejected ([a-z0-9.-]+): (.*?), which the scenario does not check")
+
 /**
  * The test DSL's aggregate specification sending [case]'s command as its caller, reserving [RESERVED] and passing the
  * target to `whenCommand`, which admits it by the kernel's rule (`CallerAdmission.admit`): the cart model records the
@@ -140,6 +143,7 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
             id = CART,
             caller = case.sender,
             fixedTenant = case.fixedTenant,
+            policy = case.access,
             tenantId = target?.tenantId ?: case.fixedTenant ?: case.sender.tenantId,
         ) {
             reserve(ReservedTargets.of(RESERVED))
@@ -152,6 +156,10 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
         EntryAnswer.admitted(recorded.single())
     } catch (refused: IllegalArgumentException) {
         val answer = SPEC_REFUSAL.find(refused.message.orEmpty()) ?: throw refused
+        EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2])
+    } catch (rejected: AssertionError) {
+        // The kernel rejected what the specification admitted: answered as the rejection it is, not a failure.
+        val answer = SPEC_REJECTION.find(rejected.message.orEmpty()) ?: throw rejected
         EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2])
     }
 }
