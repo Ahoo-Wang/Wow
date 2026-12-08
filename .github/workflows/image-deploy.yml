@@ -74,6 +74,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
+          package-manager-cache: false
 
       # gradle.properties, every package.json and the release tag agree.
       - name: Verify release versions
@@ -91,6 +92,8 @@ jobs:
     needs: plan
     name: Push ${{ matrix.image }}
     runs-on: ubuntu-latest
+    # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); with none (below) the
+    # time is unmeasured until the first release run: the timeout is a bound.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -150,16 +153,18 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # No pnpm store cache: a release's jobs that run unpinned code (npm-check,
-      # or the package job of the ci.yml run admission dispatches on the tag)
-      # can save an entry into the tag's scope, and a restore on a tag falls
-      # back to main's, which ci.yml's runs on main write. The console goes
-      # into the pushed image, beside the registry credentials; its store is
-      # filled from the registry, checked against the lockfile's integrity.
+      # or the package and fetcher-floor jobs of the ci.yml run admission
+      # dispatches on the tag) can save an entry into the tag's scope, and a
+      # restore on a tag falls back to main's, which ci.yml's runs on main
+      # write. The console goes into the pushed image, beside the registry
+      # credentials; its store is filled from the registry, checked against the
+      # lockfile's integrity.
       - name: Set up Node.js
         if: matrix.console != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
+          package-manager-cache: false
 
       # The console the server serves from its distribution's ui/.
       - name: Build the console
@@ -191,9 +196,16 @@ jobs:
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        # Its default caches the binfmt image in the Actions cache (restored in 10.0.0-rc.1's run) and loads it, as
+        # root, when a pull fails: an entry planted in the tag's or main's scope would run beside the credentials.
+        with:
+          cache-image: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        # Its default caches a downloaded buildx binary in the Actions cache; the runner's own is used today.
+        with:
+          cache-binary: false
 
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -334,6 +346,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
+          package-manager-cache: false
 
       - name: Check the published images
         env:

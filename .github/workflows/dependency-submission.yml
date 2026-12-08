@@ -64,8 +64,8 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # No cache: ci.yml's runs on main write main's scope, and their package job runs npm installs with no
-          # lockfile (install scripts included), whose processes can save entries with the run's token. A restored
+          # No cache: ci.yml's runs on main write main's scope, and their package and fetcher-floor jobs run npm
+          # installs with no lockfile (install scripts included), whose processes can save entries with the run's token. A restored
           # Gradle home would run in this build beside a token that can push. Read-only only stops this job saving.
           cache-disabled: true
           # The main runtime class path alone. `.*[rR]untimeClasspath` also matched `testRuntimeClasspath` and

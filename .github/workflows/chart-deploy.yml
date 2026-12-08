@@ -64,6 +64,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
+          package-manager-cache: false
 
       # gradle.properties, every package.json, the chart and the release tag agree.
       - name: Verify release versions
@@ -128,6 +129,7 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
+          package-manager-cache: false
 
       - name: Check the published chart
         env:
