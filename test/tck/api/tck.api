@@ -281,7 +281,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public final fun only the owner abandons, confirms or releases a reservation ()V
 	public final fun releasing frees the key, pending or confirmed ()V
 	public final fun reserving again adds the hold, keeps the later expiry and keeps a confirmed reservation ()V
-	public final fun reserving an own expired pending reservation again starts it afresh ()V
+	public final fun reserving an own expired pending reservation again keeps its earlier holds, with the later expiry ()V
 	public final fun tenants are separate ()V
 }
 

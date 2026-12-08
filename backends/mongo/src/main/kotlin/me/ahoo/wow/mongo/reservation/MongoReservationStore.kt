@@ -194,6 +194,7 @@ class MongoReservationStore(
         )
         val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
         val onlyHold = listOf(literal(hold))
+        val earlierHolds = Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>()))
         return listOf(
             Document(
                 "\$set",
@@ -203,8 +204,8 @@ class MongoReservationStore(
                         cond(
                             confirmedBySame,
                             null,
-                            // The owner's pending one, live or expired: the later expiry, its earlier holds kept.
-                            cond(sameOwner, Document("\$max", listOf("$$EXPIRES_AT", expiresAt)), expiresAt),
+                            // The owner's pending one, live or expired, keeps the later expiry; a new one has none.
+                            Document("\$max", listOf("$$EXPIRES_AT", expiresAt)),
                         ),
                     )
                     .append(
@@ -212,7 +213,8 @@ class MongoReservationStore(
                         cond(
                             confirmedBySame,
                             "$$HOLDS",
-                            cond(sameOwner, Document("\$setUnion", listOf("$$HOLDS", onlyHold)), onlyHold),
+                            // Its earlier holds kept, as one may have committed with the key; a new one has none.
+                            Document("\$setUnion", listOf(earlierHolds, onlyHold)),
                         ),
                     ),
             ),
