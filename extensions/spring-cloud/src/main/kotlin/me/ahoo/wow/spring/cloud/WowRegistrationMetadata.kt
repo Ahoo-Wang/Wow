@@ -54,7 +54,7 @@ class WowRegistrationMetadata(
             }
             return
         }
-        val metadata = WowInstanceMetadata.of(node.service, node.address)
+        val metadata = WowInstanceMetadata.of(node.service, node.address, node.node)
         val registered = metadataOf(registration) ?: throw noMetadata(registration, node, metadata, null)
         try {
             registered.putAll(metadata)

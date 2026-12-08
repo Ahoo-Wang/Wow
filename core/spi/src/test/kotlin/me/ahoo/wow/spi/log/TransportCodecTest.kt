@@ -27,7 +27,7 @@ import tools.jackson.databind.node.ObjectNode
 class TransportCodecTest {
     private val wait = WaitContext(
         "w-1",
-        Origin("bank-service", "node-1", "10.0.0.1:9090"),
+        Origin("bank-service", "node-1"),
         listOf(Hop.handled("bank.projector", "bank"), Hop.snapshot()),
         1_000L,
     )
@@ -52,6 +52,8 @@ class TransportCodecTest {
         val tree = WowJson.mapper.readTree(TransportCodec.encode(full))
         tree.properties().map { it.key }.assert().containsExactly("wait", "reservations", "trace", "releases")
         tree["wait"].properties().map { it.key }.assert().containsExactly("waitId", "origin", "remaining", "deadline")
+        tree["wait"]["origin"].properties().map { it.key }.assert().containsExactly("node", "service")
+        tree["wait"]["origin"].has("address").assert().isFalse()
         tree["reservations"][0].has("system").assert().isFalse()
         tree["reservations"][1]["system"].booleanValue().assert().isTrue()
     }

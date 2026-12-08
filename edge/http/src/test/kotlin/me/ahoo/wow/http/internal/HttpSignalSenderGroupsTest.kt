@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -51,8 +52,11 @@ class HttpSignalSenderGroupsTest {
                 }
             },
         ).use { server ->
-            val origin = Origin("bank-service", "node-1", server.address)
-            val sender = HttpSignalSender(options = HttpSignalSenderOptions(concurrency = 2, maxBatch = 1))
+            val origin = Origin("bank-service", "node-1")
+            val sender = HttpSignalSender(
+                options = HttpSignalSenderOptions(concurrency = 2, maxBatch = 1),
+                origins = OriginResolver { server.address },
+            )
             try {
                 sender.send(origin, signal(0), deadline())
                 eventually { requests.size == 1 }
@@ -83,9 +87,12 @@ class HttpSignalSenderGroupsTest {
                 }
             },
         ).use { server ->
-            val origin = Origin("bank-service", "node-1", server.address)
+            val origin = Origin("bank-service", "node-1")
             // One request at a time, one entry a batch: what is queued behind the held one stays in the queue.
-            val sender = HttpSignalSender(options = HttpSignalSenderOptions(concurrency = 1, maxBatch = 1))
+            val sender = HttpSignalSender(
+                options = HttpSignalSenderOptions(concurrency = 1, maxBatch = 1),
+                origins = OriginResolver { server.address },
+            )
             try {
                 sender.sendAll(origin, emptyList(), deadline())
                 // A group of one is a lone signal.

@@ -18,18 +18,17 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.wire.WaitWire
-import java.net.URI
-import java.net.URISyntaxException
 
 /**
- * The node a wait started on: its [service], its [node] id and its internal [address] (`host:port` of the internal
- * signal entry, never the public one), in the order a membership record names them. A signal goes straight to it, not through a load balancer.
- * Every reader of an origin from a wire asks whether its address is one ([isAddress]).
+ * The node a wait started on: its [service] and its [node] id, in the order a membership record names them. A wait
+ * carries no internal address on stored log rows or published records: the reader resolves the origin's internal
+ * address on its own side through cluster membership and peer discovery, so signals still go straight to that node,
+ * not through a load balancer (#7856).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
-class Origin @InternalWowApi constructor(val service: String, val node: String, val address: String) {
+class Origin @InternalWowApi constructor(val service: String, val node: String) {
     init {
         require(node.isNotBlank()) { "An origin names its node." }
         require(service.isNotBlank()) { "An origin names its service." }
@@ -40,53 +39,23 @@ class Origin @InternalWowApi constructor(val service: String, val node: String, 
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "Origin(service=$service, node=$node, address=$address)"
+    override fun toString(): String = "Origin(service=$service, node=$node)"
 
-    private fun valueFields(): List<Any?> = listOf(service, node, address)
+    private fun valueFields(): List<Any?> = listOf(service, node)
 
     /**
-     * The wait [waitId] of this origin as a log line names it: the wait, the node and the service, never the address,
-     * which may be any text, user info among it. Each is text a record or a call gave, so a control character in it, a
-     * line break that would forge a log line among them, is left out (#7788).
+     * The wait [waitId] of this origin as a log line names it: the wait, the node and the service. Each is text a
+     * record or a call gave, so a control character in it, a line break that would forge a log line among them, is
+     * left out (#7788).
      */
     @InternalWowApi
     fun logged(waitId: String): String =
         "wait ${waitId.printable()} of node ${node.printable()} of service ${service.printable()}"
 
     companion object {
-        /** What a log line says of an origin whose address is no host and port ([isAddress]). */
-        @InternalWowApi
-        const val NO_ADDRESS: String = "its origin names no host and port as its address"
-
         /** An Origin of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(service: String, node: String, address: String): Origin = Origin(service, node, address)
-
-        /**
-         * Whether [address] is one an origin names, the internal address of a node: a host and a port and nothing else,
-         * `host:port`, which the internal port's clients join into `http://<address><path>` and dial. The host is a DNS
-         * name, an IPv4 literal or an IPv6 literal in brackets (`[::1]`, RFC 3986), the port one from 1 to 65535. No
-         * path, query or fragment, no user info, no scheme, no whitespace or control character, no bare IPv6 literal
-         * (whose colons a URI cannot tell from the port's): a node posts signals and forwards there in its own name, and
-         * whatever follows the port would choose what it posts to (#7788). This holds an address's shape, not whose it
-         * is: which hosts a node may reach is the network's to restrict.
-         *
-         * The one rule of what a node's internal address is: the node's own address is held to it before the node
-         * starts, a call whose wait's origin names another address is refused at the internal port, every other reader
-         * of a wait from a wire (a topic's record, a forward) leaves such a wait out, and the internal port's clients
-         * dial no other.
-         */
-        @InternalWowApi
-        fun isAddress(address: String): Boolean = try {
-            val uri = URI("http://$address")
-            // Nothing before the host or after the port: the authority is the whole address.
-            uri.rawAuthority == address && uri.rawUserInfo == null && uri.host != null && uri.port in 1..MAX_PORT
-        } catch (_: URISyntaxException) {
-            false
-        }
-
-        /** The highest TCP port. */
-        private const val MAX_PORT = 65_535
+        fun of(service: String, node: String): Origin = Origin(service, node)
     }
 }
 
@@ -157,15 +126,12 @@ class WaitContext @InternalWowApi constructor(
 /** This text without its control characters, as a log line repeats text a wire gave. */
 private fun String.printable(): String = filterNot(Char::isISOControl)
 
-/** This context on the wire, as `Wow-Call` and the cluster channel carry it. */
+/** This context on the wire, as `Wow-Call`, the cluster channel, logs and topics carry it. */
 @InternalWowApi
 fun WaitContext.toWire(): WaitWire =
-    WaitWire(waitId, WaitWire.Origin(origin.node, origin.address, origin.service), remaining, deadline)
+    WaitWire(waitId, WaitWire.Origin(origin.node, origin.service), remaining, deadline)
 
-/**
- * The context this wire form carries, as it is: its reader decides what a wait whose origin's address is no host and
- * port ([Origin.isAddress]) comes to, the internal port refusing the call, every other reader leaving the wait out.
- */
+/** The context this wire form carries. */
 @InternalWowApi
 fun WaitWire.toContext(): WaitContext =
-    WaitContext(waitId, Origin(origin.service, origin.node, origin.address), remaining, deadline)
+    WaitContext(waitId, Origin(origin.service, origin.node), remaining, deadline)

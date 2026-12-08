@@ -58,7 +58,6 @@
       "waitId": "w-7",
       "origin": {
         "node": "bank-1",
-        "address": "10.0.0.5:9090",
         "service": "bank-service"
       },
       "remaining": [

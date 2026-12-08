@@ -110,7 +110,7 @@ Every message Wow writes to Kafka is an envelope.
 
 A consumer deduplicates by `id`. `transport` is null or holds the `wait` context and the `trace` propagation fields only.
 
-A state event carries the `wait` context while a reader of the stream may answer it and signal the node it names (its `origin`, with its internal address): the wait is not past its `deadline`, and the hop it reaches next is a `HANDLED` hop of a subscription of another context than the publishing one, or names no context. The publisher reads no contract of that context, so the record carries the wait whether or not the subscription reads the stream ([Published topics](../operate/security#published-topics)). A wait that goes on or ended in the publishing context (a saga's derived commands carry the rest of its chain), or is past its deadline, is left out of the record. `trace` is that of the sink's handling when it is observed, else the entry's; a record that has neither carries none.
+A state event carries the `wait` context while a reader of the stream may answer it and signal the node it names (its `origin`, naming only `service` and `node` — never an internal address): the wait is not past its `deadline`, and the hop it reaches next is a `HANDLED` hop of a subscription of another context than the publishing one, or names no context. The publisher reads no contract of that context, so the record carries the wait whether or not the subscription reads the stream ([Published topics](../operate/security#published-topics)). A wait that goes on or ended in the publishing context (a saga's derived commands carry the rest of its chain), or is past its deadline, is left out of the record. `trace` is that of the sink's handling when it is observed, else the entry's; a record that has neither carries none.
 
 A published state event:
 
@@ -260,7 +260,6 @@ The topic's partition is the one the target context's log assigns to `ref`, so t
       "waitId": "w-7",
       "origin": {
         "node": "bank-1",
-        "address": "10.0.0.5:9090",
         "service": "bank-service"
       },
       "remaining": [
@@ -276,7 +275,7 @@ The topic's partition is the one the target context's log assigns to `ref`, so t
 }
 ```
 
-The wait context names the node the command came from (`origin`, with its internal address), the hops still to reach and the absolute deadline. The address is a host and a port and nothing else: a DNS name, an IPv4 literal or an IPv6 literal in brackets, and a port from 1 to 65535, with no path, query, fragment, user info or scheme. A node that reads a command record, a receipt, a state event, a forward or an entry of its own log whose wait's origin names anything else handles it without its wait and logs a WARN each time it reads one, naming the origin's node and service, never the address; nothing is signalled there, nothing it derives carries the wait on, and the waiter ends at its deadline. Unlike a wait that names no node, which makes its record one the reader cannot read, such a wait leaves its record readable: a wait is transport data, not a fact. A `Wow-Call` whose wait names such an origin is refused with 400 `wow.command.malformed`.
+The wait context names only the service and node id the command came from (`origin`: `service` and `node`, never an internal `host:port` address), the hops still to reach and the absolute deadline. When a signalling node delivers a signal, it resolves `(service, node)` to an internal `host:port` address on its own side — from its live lease memberships within the same service, or from peer discovery (`wow-node` metadata when available, else `GET /wow/internal/members` on a seed of the origin service) across services — and checks that the resolved address is a host and a port (a DNS name, an IPv4 literal or an IPv6 literal in brackets, and a port from 1 to 65535, with no path, query, fragment, user info or scheme) before dialling. When an origin cannot be resolved or resolves to no valid host and port, the signal is dropped cleanly and the waiter ends at its deadline.
 
 ## Receipts
 

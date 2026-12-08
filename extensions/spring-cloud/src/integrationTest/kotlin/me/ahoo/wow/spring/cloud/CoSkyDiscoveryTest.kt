@@ -112,7 +112,9 @@ class CoSkyDiscoveryTest {
         val instances = instancesOf(CATALOG_SERVICE)
         instances.map { instance -> instance.metadata.orEmpty().filterKeys { it.startsWith("wow-") } }.assert()
             .containsExactlyInAnyOrderElementsOf(
-                catalogs.map { WowInstanceMetadata.of(CATALOG_SERVICE, "$LOOPBACK:${it.internalPort}") },
+                catalogs.mapIndexed { index, server ->
+                    WowInstanceMetadata.of(CATALOG_SERVICE, "$LOOPBACK:${server.internalPort}", "catalog-${index + 1}")
+                },
             )
         instances.map { it.port }.assert().containsExactlyInAnyOrderElementsOf(catalogs.map { it.publicPort })
     }

@@ -137,7 +137,7 @@ class SinkPublishedWaitTest {
             waitOf(Hop.handled("Fulfilment.onOrder", SHOP), Hop.committed(STOCK)),
             waitOf(Hop.handled("Fulfilment.onOrder", SHOP), Hop.handled(BOARD, STOCK)),
             // The hop's context decides, not the service of the node the wait started on.
-            waitOf(Hop.handled("OrderView.onEvent", SHOP), origin = Origin(FRONT, "f-1", "10.0.0.9:9090")),
+            waitOf(Hop.handled("OrderView.onEvent", SHOP), origin = Origin(FRONT, "f-1")),
             // A wait with no hop left: the kernel stores none so, but nothing a reader answers is in it.
             waitOf(),
         ).forEach { carriesNone(sink, it) }
@@ -158,7 +158,7 @@ class SinkPublishedWaitTest {
             waitOf(Hop.handled("Pricing.onPriced", STOCK), Hop.committed(SHOP)),
             waitOf(Hop.handled("Ledger.onOrder", "billing")),
             // Started on a node of the reader's own service: still the hop's context against the stream's.
-            waitOf(Hop.handled(BOARD, STOCK), origin = Origin(STOCK, "s-1", "10.0.0.8:9090")),
+            waitOf(Hop.handled(BOARD, STOCK), origin = Origin(STOCK, "s-1")),
             // At its deadline, not past it.
             waitOf(Hop.handled(BOARD, STOCK), deadline = NOW),
         ).forEach { carries(sink, it) }
@@ -201,7 +201,7 @@ class SinkPublishedWaitTest {
         const val NAME = "wow.transport-sink.order"
         const val BOARD = "Board.onOrder"
         const val NOW = 1_700_000_000_000L
-        val ORIGIN = Origin(SHOP, "n-1", "10.0.0.7:9090")
+        val ORIGIN = Origin(SHOP, "n-1")
         val TRACE = mapOf("traceparent" to "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
     }
 }

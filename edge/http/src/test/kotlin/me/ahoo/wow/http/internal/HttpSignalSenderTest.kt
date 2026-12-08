@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
@@ -53,6 +54,7 @@ class HttpSignalSenderTest {
     private val senders = CopyOnWriteArrayList<HttpSignalSender>()
 
     private fun sender(
+        address: String = server.address,
         queueCapacity: Int = HttpSignalSenderOptions.DEFAULT_QUEUE_CAPACITY,
         concurrency: Int = HttpSignalSenderOptions.DEFAULT_CONCURRENCY,
         idle: Duration = HttpSignalSenderOptions.DEFAULT_IDLE_TIMEOUT,
@@ -64,6 +66,7 @@ class HttpSignalSenderTest {
             idleTimeout = idle,
             maxBatch = maxBatch,
         ),
+        origins = OriginResolver { address },
     )
         .also { senders += it }
 
@@ -73,7 +76,7 @@ class HttpSignalSenderTest {
         server.close()
     }
 
-    private fun origin(address: String) = Origin("bank-service", "node-1", address)
+    private fun origin() = Origin("bank-service", "node-1")
 
     private fun signal(n: Int) = WaitSignal(waitId = "w-$n", result = committed("c-$n"))
 
@@ -82,7 +85,7 @@ class HttpSignalSenderTest {
         assumeIpv6Loopback()
         InternalServer(internalRoutes(refusing, { received += it }), host = "::1").use { origin ->
             origin.address.assert().startsWith("[::1]:")
-            sender().send(origin(origin.address), signal(1), deadline())
+            sender(origin.address).send(origin(), signal(1), deadline())
             eventually { received.isNotEmpty() }
             received.assert().containsExactly(signal(1))
         }
@@ -92,7 +95,7 @@ class HttpSignalSenderTest {
     fun `signals reach the origin's signal entry over HTTP2`(): Unit = runBlocking {
         val sender = sender()
         val signals = (1..20).map(::signal)
-        signals.forEach { sender.send(origin(server.address), it, deadline()) }
+        signals.forEach { sender.send(origin(), it, deadline()) }
         eventually { received.size == signals.size }
         received.assert().containsExactlyInAnyOrderElementsOf(signals)
         sender.dropped.assert().isEqualTo(0)
@@ -119,7 +122,7 @@ class HttpSignalSenderTest {
                 derived = listOf("c-2", "c-3"),
             ),
         )
-        sender.send(origin(server.address), signal, deadline())
+        sender.send(origin(), signal, deadline())
         eventually { received.size == 1 }
         received.single().assert().isEqualTo(signal)
         (received.single().result.results["price"] as BigDecimal).scale().assert().isEqualTo(2)
@@ -141,9 +144,9 @@ class HttpSignalSenderTest {
         ).use { stuck ->
             // One signal a request: a batch drains the queue while the sends refill it, so how many signals a batch
             // takes from a queue of one depends on how the two interleave (review A5-12); the batches have their test.
-            val sender = sender(queueCapacity = 1, concurrency = 1, maxBatch = 1)
+            val sender = sender(stuck.address, queueCapacity = 1, concurrency = 1, maxBatch = 1)
             val elapsed = measureTimeMillis {
-                (1..10).forEach { sender.send(origin(stuck.address), signal(it), deadline()) }
+                (1..10).forEach { sender.send(origin(), signal(it), deadline()) }
             }
             elapsed.assert().isLessThan(1_000)
             // At most one is in flight, one taken off the queue for the next request and one queued; the rest are
@@ -170,10 +173,10 @@ class HttpSignalSenderTest {
                 }
             },
         ).use { origin ->
-            val sender = sender(concurrency = 1)
-            sender.send(origin(origin.address), signal(0), deadline())
+            val sender = sender(origin.address, concurrency = 1)
+            sender.send(origin(), signal(0), deadline())
             eventually { requests.get() == 1 }
-            (1..30).forEach { sender.send(origin(origin.address), signal(it), deadline()) }
+            (1..30).forEach { sender.send(origin(), signal(it), deadline()) }
             release.complete(Unit)
             eventually { signals.size == 31 }
             requests.get().assert().isLessThan(5)
@@ -205,15 +208,15 @@ class HttpSignalSenderTest {
                     }
                 },
             ).use { origin ->
-                val sender = sender(concurrency = 1)
-                (1..6).forEach { sender.send(origin(origin.address), signal(it), deadline()) }
+                val sender = sender(origin.address, concurrency = 1)
+                (1..6).forEach { sender.send(origin(), signal(it), deadline()) }
                 gate.get().complete(Unit)
                 eventually { received.size == 5 && sender.dropped == 1L }
                 received.map { it.waitId }.assert().containsExactlyInAnyOrder("w-1", "w-2", "w-4", "w-5", "w-6")
                 // The origin is not marked: the next burst goes in batches again.
                 val before = batches.get()
                 gate.set(CompletableDeferred())
-                (7..12).forEach { sender.send(origin(origin.address), signal(it), deadline()) }
+                (7..12).forEach { sender.send(origin(), signal(it), deadline()) }
                 gate.get().complete(Unit)
                 eventually { received.size == 11 }
                 batches.get().assert().isGreaterThan(before)
@@ -243,12 +246,12 @@ class HttpSignalSenderTest {
                     }
                 },
             ).use { origin ->
-                val sender = sender(concurrency = 1)
+                val sender = sender(origin.address, concurrency = 1)
                 // w-0 holds the one request at the gate while the burst queues behind it, so that the burst goes in
                 // batches, one of them at least three signals.
-                sender.send(origin(origin.address), signal(0), deadline())
+                sender.send(origin(), signal(0), deadline())
                 eventually { arrived.get() == 1 }
-                (1..6).forEach { sender.send(origin(origin.address), signal(it), deadline()) }
+                (1..6).forEach { sender.send(origin(), signal(it), deadline()) }
                 gate.complete(Unit)
                 eventually { received.size == 6 && sender.dropped == 1L }
                 received.map { it.waitId }.assert()
@@ -269,11 +272,14 @@ class HttpSignalSenderTest {
             }
         }
         withRefusingPort { gone ->
-            val sender = HttpSignalSender(observer = observer).also { senders += it }
-            sender.send(origin("127.0.0.1:$gone"), signal(1), deadline())
+            val sender = HttpSignalSender(
+                observer = observer,
+                origins = OriginResolver { "127.0.0.1:$gone" },
+            ).also { senders += it }
+            sender.send(origin(), signal(1), deadline())
             eventually { reasons.size == 1 }
             sender.close()
-            sender.send(origin("127.0.0.1:$gone"), signal(2), deadline())
+            sender.send(origin(), signal(2), deadline())
         }
         reasons.assert().containsExactly(
             ObservedEvent.SignalDropped.Reason.FAILED,
@@ -285,13 +291,13 @@ class HttpSignalSenderTest {
     fun `a signal the origin cannot take is dropped`(): Unit = runBlocking {
         InternalServer(coRouter { POST(InternalHttp.SIGNALS_PATH) { ServerResponse.status(503).buildAndAwait() } })
             .use { failing ->
-                val sender = sender()
-                sender.send(origin(failing.address), signal(1), deadline())
+                val sender = sender(failing.address)
+                sender.send(origin(), signal(1), deadline())
                 eventually { sender.dropped == 1L }
             }
         withRefusingPort { gone ->
-            val sender = sender()
-            sender.send(origin("127.0.0.1:$gone"), signal(2), deadline())
+            val sender = sender("127.0.0.1:$gone")
+            sender.send(origin(), signal(2), deadline())
             eventually { sender.dropped == 1L }
         }
     }
@@ -311,8 +317,8 @@ class HttpSignalSenderTest {
                 }
             },
         ).use { lagging ->
-            val sender = sender()
-            sender.send(origin(lagging.address), signal(1), deadline())
+            val sender = sender(lagging.address)
+            sender.send(origin(), signal(1), deadline())
             eventually(5.seconds) { taken.size == 1 }
             delay(200)
             sender.dropped.assert().isEqualTo(0)
@@ -331,8 +337,9 @@ class HttpSignalSenderTest {
                     }
                 }
             },
+            origins = OriginResolver { server.address },
         ).also { senders += it }
-        sender.send(origin(server.address), signal(1), System.currentTimeMillis() - 1)
+        sender.send(origin(), signal(1), System.currentTimeMillis() - 1)
         eventually { reasons.size == 1 }
         reasons.assert().containsExactly(ObservedEvent.SignalDropped.Reason.EXPIRED)
         received.assert().isEmpty()
@@ -349,9 +356,9 @@ class HttpSignalSenderTest {
                 }
             },
         ).use { stuck ->
-            val sender = sender()
+            val sender = sender(stuck.address)
             val elapsed = measureTimeMillis {
-                sender.send(origin(stuck.address), signal(1), deadline(300.milliseconds))
+                sender.send(origin(), signal(1), deadline(300.milliseconds))
                 eventually(5.seconds) { sender.dropped == 1L }
             }
             elapsed.assert().isLessThan(3_000)
@@ -362,10 +369,10 @@ class HttpSignalSenderTest {
     @Test
     fun `an idle origin's queue goes away and a new one takes its next signals`(): Unit = runBlocking {
         val sender = sender(idle = 50.milliseconds)
-        sender.send(origin(server.address), signal(1), deadline())
+        sender.send(origin(), signal(1), deadline())
         eventually { received.size == 1 }
         delay(200)
-        sender.send(origin(server.address), signal(2), deadline())
+        sender.send(origin(), signal(2), deadline())
         eventually { received.size == 2 }
         sender.dropped.assert().isEqualTo(0)
     }
@@ -384,9 +391,11 @@ class HttpSignalSenderTest {
                 }
             },
         ).use { origin ->
-            val sender = HttpSignalSender(options = HttpSignalSenderOptions(retryBackoff = 10.milliseconds))
-                .also { senders += it }
-            sender.send(origin(origin.address), signal(1), deadline())
+            val sender = HttpSignalSender(
+                options = HttpSignalSenderOptions(retryBackoff = 10.milliseconds),
+                origins = OriginResolver { origin.address },
+            ).also { senders += it }
+            sender.send(origin(), signal(1), deadline())
             eventually { landed.size == 2 }
             landed.assert().containsExactly(signal(1), signal(1))
             delay(100)
@@ -401,9 +410,10 @@ class HttpSignalSenderTest {
         val port = withRefusingPort { it }
         val sender = HttpSignalSender(
             options = HttpSignalSenderOptions(retryBackoff = 100.milliseconds, maxAttempts = 10),
+            origins = OriginResolver { "127.0.0.1:$port" },
         )
             .also { senders += it }
-        sender.send(origin("127.0.0.1:$port"), signal(1), deadline())
+        sender.send(origin(), signal(1), deadline())
         delay(150)
         InternalServer(internalRoutes(refusing, { received += it }), port = port).use {
             eventually { received.size == 1 }
@@ -436,18 +446,19 @@ class HttpSignalSenderTest {
             val sender = HttpSignalSender(
                 observer = observer,
                 options = HttpSignalSenderOptions(retryBackoff = 10.milliseconds, maxAttempts = 3),
+                origins = OriginResolver { origin.address },
             )
                 .also { senders += it }
-            sender.send(origin(origin.address), signal(1), deadline())
+            sender.send(origin(), signal(1), deadline())
             eventually { sender.dropped == 1L }
             requests.get().assert().isEqualTo(3)
             status = 404
-            sender.send(origin(origin.address), signal(2), deadline())
+            sender.send(origin(), signal(2), deadline())
             eventually { sender.dropped == 2L }
             requests.get().assert().isEqualTo(4)
             // A lone signal refused as malformed has nothing to split: it is dropped, not sent again.
             status = 400
-            sender.send(origin(origin.address), signal(3), deadline())
+            sender.send(origin(), signal(3), deadline())
             eventually { sender.dropped == 3L }
             requests.get().assert().isEqualTo(5)
         }
@@ -463,10 +474,11 @@ class HttpSignalSenderTest {
         withRefusingPort { gone ->
             val sender = HttpSignalSender(
                 options = HttpSignalSenderOptions(retryBackoff = 100.milliseconds, maxAttempts = 100),
+                origins = OriginResolver { "127.0.0.1:$gone" },
             )
                 .also { senders += it }
             val elapsed = measureTimeMillis {
-                sender.send(origin("127.0.0.1:$gone"), signal(1), deadline(500.milliseconds))
+                sender.send(origin(), signal(1), deadline(500.milliseconds))
                 eventually { sender.dropped == 1L }
             }
             elapsed.assert().isLessThan(1_500)
@@ -490,7 +502,7 @@ class HttpSignalSenderTest {
     fun `a closed sender drops what it is given`(): Unit = runBlocking {
         val sender = sender()
         sender.close()
-        sender.send(origin(server.address), signal(1), deadline())
+        sender.send(origin(), signal(1), deadline())
         sender.dropped.assert().isEqualTo(1)
         received.assert().isEmpty()
     }

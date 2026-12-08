@@ -59,7 +59,7 @@ class RejectedStreamHopsTest {
         decide<Cancel>(Creation.NONE) { _, _ -> Decision.NoOp }
     }
     private val rejection = Rejection("shop.order.locked", "Locked.", mapOf("until" to 7))
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
     private val committed = Hop.committed("shop")
     private val saga = Hop.handled("order.saga", "shop")
     private val snapshot = Hop.snapshot("shop")

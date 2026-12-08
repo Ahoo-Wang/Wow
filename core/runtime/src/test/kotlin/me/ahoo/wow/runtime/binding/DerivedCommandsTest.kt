@@ -76,7 +76,7 @@ class DerivedCommandsTest {
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
-        Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+        Origin(SHOP_SERVICE, "node-1"),
         WaitOptions(),
     )
     private val derived = DerivedCommands(listOf(cart), coordinator, admission = admissionOf())

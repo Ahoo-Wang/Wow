@@ -23,7 +23,6 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.shownAddress
-import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import org.springframework.core.env.Environment
@@ -181,16 +180,15 @@ data class NodeIdentity(
         }
 
         /**
-         * Refuses a `wow.node.address` that is no host and port ([Origin.isAddress]), which the other nodes refuse as a
-         * wait's origin and their clients never dial (#7788): a bare IPv6 literal, a host without its port, a port
-         * outside 1 to 65535, a path, query or fragment after the port, user info, or a host that is no DNS name or IP
-         * literal (an underscore).
+         * Refuses a `wow.node.address` that is no host and port ([NodeAddress.isAddress]), which the other nodes never
+         * dial (#7788): a bare IPv6 literal, a host without its port, a port outside 1 to 65535, a path, query or
+         * fragment after the port, user info, or a host that is no DNS name or IP literal (an underscore).
          */
         private fun checkAddress(address: String) {
             // User info, a path or a query may hold a credential: such an address is refused without its value (#7640).
             val shown = shownAddress(address)
             configCheck(
-                Origin.isAddress(address),
+                NodeAddress.isAddress(address),
                 "wow.node.address",
                 shown,
                 "Write host:port, the port the internal port listens on (1 to 65535), and an IPv6 host in brackets, " +
@@ -202,7 +200,7 @@ data class NodeIdentity(
         }
 
         /**
-         * Refuses a [host] that is no host name or IP address ([Origin.isAddress], #7788, #8058): [named], the
+         * Refuses a [host] that is no host name or IP address ([NodeAddress.isAddress], #7788, #8058): [named], the
          * operator's `wow.internal.host` (whether `wow.node.address` is set or not, so a value carrying user info, a
          * path or a query never reaches Reactor Netty's bind failure message); or, when `wow.node.address` is unset and
          * `wow.internal.host` is unset or binds every interface, the address this host's name resolves to, derived,
@@ -213,7 +211,7 @@ data class NodeIdentity(
             // A host the operator named with user info, a path or a query is refused without it (#7640).
             val shown = named?.let(::shownAddress)
             configCheck(
-                Origin.isAddress(NodeAddress.of(host, 1)),
+                NodeAddress.isAddress(NodeAddress.of(host, 1)),
                 "wow.internal.host",
                 shown,
                 "Set wow.internal.host to a name or address the node's peers reach it by, or wow.node.address.",

@@ -54,7 +54,7 @@ class ShardedJobsStreamTest {
             waits,
             SubscriptionDirectory.NONE,
             LocalSignalSender("node-1", waits),
-            Origin("shop-service", "node-1", "127.0.0.1:9090"),
+            Origin("shop-service", "node-1"),
             router = CommandRouter { _, _, _, _ -> throw failure() },
         )
         return CommandGateway(

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
 import me.ahoo.wow.spi.observation.Observer
@@ -94,7 +95,7 @@ class HttpSignalSenderHandOverTest {
 
     private fun signal(n: Int) = WaitSignal(waitId = "w-$n", result = committed("c-$n"))
 
-    private fun origin() = Origin("bank-service", "node-1", server.address)
+    private fun origin() = Origin("bank-service", "node-1")
 
     @Test
     fun `a signal handed over as idleTimeout fires is dispatched, never dropped`(): Unit = runBlocking {
@@ -102,6 +103,7 @@ class HttpSignalSenderHandOverTest {
         val sender = HttpSignalSender(
             options = HttpSignalSenderOptions(idleTimeout = 5.seconds),
             context = handOver,
+            origins = OriginResolver { server.address },
         ).also { senders += it }
 
         // First signal opens the outbox, runs to delivery, and leaves the outbox suspended on the next receive().
@@ -132,6 +134,7 @@ class HttpSignalSenderHandOverTest {
             observer = observer,
             options = HttpSignalSenderOptions(idleTimeout = 5.seconds),
             context = handOver,
+            origins = OriginResolver { server.address },
         ).also { senders += it }
 
         sender.send(origin(), signal(1), deadline())

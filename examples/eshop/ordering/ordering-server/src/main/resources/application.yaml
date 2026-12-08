@@ -130,3 +130,13 @@ wow:
     tenant-level:
       roles: employee
 # endregion
+---
+# On this machine (`dev` profile): resolve wait origins back to the basket service's local internal port (#7856).
+spring:
+  config:
+    activate:
+      on-profile: dev
+wow:
+  peer:
+    services:
+      eshop-basket-service: http://127.0.0.1:9092

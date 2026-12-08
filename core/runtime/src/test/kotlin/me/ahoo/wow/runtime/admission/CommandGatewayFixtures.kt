@@ -104,7 +104,7 @@ abstract class CommandGatewayFixtures {
     }
 
     protected val registry = WaitRegistry()
-    protected val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    protected val origin = Origin("shop", "node-1")
     protected val log = InMemoryEventLog(partitions = 2)
     protected val executor = Executor(Kernel(log), laneCapacity = 1)
     protected val coordinator = coordinator()

@@ -72,6 +72,7 @@ wow:
 | 元数据键 | 值 |
 | --- | --- |
 | `wow-service` | 节点所属的服务：`wow.service`，否则 `spring.application.name` |
+| `wow-node` | 节点的 ID（`wow.node.id` 或生成的 ID），用于直接解析等待来源而不必查询 `/wow/internal/members` |
 | `wow-internal-host` | 节点内部地址的主机 |
 | `wow-internal-port` | 节点内部地址的端口 |
 
@@ -98,7 +99,7 @@ CoSky 把实例登记在 Spring Cloud 找到的第一个非回环地址上，自
 
    在云上，在节点的安全组里只对平台自己的安全组放行这个端口，不对比它更宽的地址段放行。
 2. **把它绑定到私有网卡**，用 `wow.internal.host`；有公网地址的机器上，绝不绑定到所有网卡。不设置时，端口绑定机器名字解析到的地址，这个地址是公网地址时节点拒绝启动。
-3. **限制谁能读注册中心**，用注册中心自己的认证（CoSky 的令牌、Consul 的 ACL、Nacos 的鉴权），让其中的内部地址列表留在平台之内。携带等待的已发布事件流记录，同样指明等待开始的节点及其内部地址（哪些记录携带，见[已发布的主题](./security#published-topics)）：平台外系统只读记录不携带等待的主题，或者由主题的 ACL 不让它看到这些地址。
+3. **限制谁能读注册中心**，用注册中心自己的认证（CoSky 的令牌、Consul 的 ACL、Nacos 的鉴权），让其中的内部地址列表留在平台之内。已发布事件流的记录只携带等待来源的服务名与节点 ID，从不携带内部地址（[已发布的主题](./security#published-topics)），因此限制注册中心访问就能把内部地址留在平台之内。
 4. **让公开端口留在网关之后**，与 Kubernetes 上一样（[把网关放在前面](./security#put-the-gateway-in-front)）。
 
 ## 在非 Wow 应用中解析 `lb://` {#load-balancer}

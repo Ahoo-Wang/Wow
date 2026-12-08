@@ -29,6 +29,7 @@ import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
@@ -54,6 +55,9 @@ import tools.jackson.core.JacksonException
  * - `POST` [InternalHttp.SIGNALS_PATH] reads a [WaitSignal], or a batch of them ([ClusterCodec.decodeSignals]),
  *   hands each to [signals] and answers 204, whether or not a
  *   wait took it: a signal is an observation, its sender does not act on the answer.
+ * - With [members], `GET` [InternalHttp.MEMBERS_PATH] returns this service's live nodes ([ClusterMembers]) to any
+ *   service that names itself, so a reader resolves a wait's origin by service and node id without carrying internal
+ *   addresses on stored log rows or published records (#7856).
  *
  * A forward this node cannot read is refused, never answered 400: one larger than the port's codecs take
  * ([Refusal.TOO_LARGE]), one of a format it does not read ([Refusal.UNKNOWN_FORMAT], [ClusterCodec]) and a body that is
@@ -81,7 +85,9 @@ fun internalRoutes(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     service: String? = null,
     standby: StandbyControl? = null,
-): RouterFunction<ServerResponse> = routes(forward, { batch -> batch.forEach(signals) }, scope, service, standby)
+    members: (() -> ClusterMembers)? = null,
+): RouterFunction<ServerResponse> =
+    routes(forward, { batch -> batch.forEach(signals) }, scope, service, standby, members)
 
 private fun routes(
     forward: ClusterChannelHandler,
@@ -89,6 +95,7 @@ private fun routes(
     scope: CoroutineScope,
     service: String?,
     standby: StandbyControl?,
+    members: (() -> ClusterMembers)?,
 ): RouterFunction<ServerResponse> = coRouter {
     POST(InternalHttp.FORWARD_PATH) { request ->
         request.refusal(service, anyService = false)?.let { return@POST it.respond() }
@@ -117,24 +124,38 @@ private fun routes(
         signals(batch)
         ServerResponse.noContent().buildAndAwait()
     }
+    if (members != null) {
+        GET(InternalHttp.MEMBERS_PATH) { request ->
+            request.refusal(service, anyService = true)?.let { return@GET it.respond() }
+            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
+                .bodyValueAndAwait(ClusterCodec.encode(members()))
+        }
+    }
     if (standby != null) {
-        GET(InternalHttp.STANDBY_PATH) { request ->
-            request.refusal(service, anyService = false)?.let { return@GET it.respond() }
-            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.status())
-        }
-        POST(InternalHttp.ACTIVATE_PATH) { request ->
-            request.refusal(service, anyService = false)?.let { return@POST it.respond() }
-            val body = request.decode { HttpJson.mapper.readTree(it) }
-            val by = body?.get("by")?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
-                ?: return@POST Problem(
-                    HttpStatus.BAD_REQUEST.value(),
-                    HttpStatus.BAD_REQUEST.reasonPhrase,
-                    "An activation names who activates the node, for the audit: {\"by\": \"…\", \"reason\": \"…\"}.",
-                    FrameworkCodes.COMMAND_MALFORMED,
-                ).respond()
-            val reason = body.get("reason")?.takeIf { it.isString }?.stringValue()
-            ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.activate(by, reason))
-        }
+        standbyRoutes(service, standby)
+    }
+}
+
+private fun org.springframework.web.reactive.function.server.CoRouterFunctionDsl.standbyRoutes(
+    service: String?,
+    standby: StandbyControl,
+) {
+    GET(InternalHttp.STANDBY_PATH) { request ->
+        request.refusal(service, anyService = false)?.let { return@GET it.respond() }
+        ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.status())
+    }
+    POST(InternalHttp.ACTIVATE_PATH) { request ->
+        request.refusal(service, anyService = false)?.let { return@POST it.respond() }
+        val body = request.decode { HttpJson.mapper.readTree(it) }
+        val by = body?.get("by")?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
+            ?: return@POST Problem(
+                HttpStatus.BAD_REQUEST.value(),
+                HttpStatus.BAD_REQUEST.reasonPhrase,
+                "An activation names who activates the node, for the audit: {\"by\": \"…\", \"reason\": \"…\"}.",
+                FrameworkCodes.COMMAND_MALFORMED,
+            ).respond()
+        val reason = body.get("reason")?.takeIf { it.isString }?.stringValue()
+        ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValueAndAwait(standby.activate(by, reason))
     }
 }
 
@@ -166,7 +187,8 @@ fun internalRoutes(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     service: String? = null,
     standby: StandbyControl? = null,
-): RouterFunction<ServerResponse> = routes(forward, { registry.signalAll(it) }, scope, service, standby)
+    members: (() -> ClusterMembers)? = null,
+): RouterFunction<ServerResponse> = routes(forward, { registry.signalAll(it) }, scope, service, standby, members)
 
 private val logger = KotlinLogging.logger {}
 

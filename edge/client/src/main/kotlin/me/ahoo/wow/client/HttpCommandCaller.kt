@@ -34,7 +34,6 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.toWire
 import java.net.URI
 import java.net.http.HttpClient
@@ -240,21 +239,10 @@ class HttpCommandCaller internal constructor(
 
         /**
          * The root command [call] acts for, as `Wow-Call` carries it, with the request facts its command inherited
-         * that propagate: the target records the root request's application, not this service's. A wait whose origin
-         * names no host and port is left out, with a WARN line ([Origin.logged]): the target refuses a `Wow-Call` that
-         * carries one (400), which would fail the call each time it is retried (#7788). The node's readers leave such a
-         * wait out before a saga inherits it; this is the last line.
+         * that propagate: the target records the root request's application, not this service's.
          */
         internal fun contextOf(call: OutgoingCall): CallWire {
             val command = call.command
-            val inherited = call.wait
-            val wait = inherited?.takeIf { Origin.isAddress(it.origin.address) }
-            if (inherited != null && wait == null) {
-                callerLogger.warn {
-                    "Left out the ${inherited.origin.logged(inherited.waitId)} of call ${command.id} to " +
-                        "${call.type}: ${Origin.NO_ADDRESS}, which the target refuses; the call is made without it."
-                }
-            }
             return CallWire(
                 commandId = command.id,
                 tenantId = command.ref.tenantId,
@@ -262,7 +250,7 @@ class HttpCommandCaller internal constructor(
                 spaceId = command.scope.spaceId,
                 causation = checkNotNull(command.causation),
                 operator = command.operator,
-                wait = wait?.toWire(),
+                wait = call.wait?.toWire(),
                 facts = RequestFacts.propagatedOf(command.headers),
                 actingTenant = call.actingTenant,
             )

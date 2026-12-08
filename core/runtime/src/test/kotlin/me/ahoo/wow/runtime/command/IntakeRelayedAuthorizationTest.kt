@@ -195,7 +195,7 @@ class IntakeRelayedAuthorizationTest {
             registry,
             SubscriptionDirectory.NONE,
             SignalSender { _, signal, _ -> signalled += signal },
-            Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+            Origin(SHOP_SERVICE, "node-1"),
             WaitOptions(),
         )
         return CommandIntake(
@@ -282,7 +282,7 @@ class IntakeRelayedAuthorizationTest {
     /** A live wait of the relaying node's, for the command's COMMITTED. */
     private val waiting = WaitContext(
         "w-1",
-        Origin("desk-service", "desk-1", "desk-1:9090"),
+        Origin("desk-service", "desk-1"),
         listOf(Hop.committed(SHOP)),
         System.currentTimeMillis() + 60_000,
     )
