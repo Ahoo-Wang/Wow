@@ -67,10 +67,22 @@ class WowLocalTest {
     fun `a service should call the contexts of the services started before it at their internal ports`() {
         wowLocal(LocalPorts.RANDOM) { service<BankServer>(BANK, listOf("bank")) }.use { local ->
             val bank = local.servers.getValue(BANK)
-            val service = WowLocal.LocalService(BankServer::class.java, BANK, listOf("bank"), 0, 0, emptyMap())
+            val service = WowLocal.LocalService(
+                BankServer::class.java,
+                BANK,
+                listOf("bank", "acme.billing"),
+                0,
+                0,
+                emptyMap(),
+            )
             WowLocal.peersOf(mapOf(service to bank), listOf("shop"))
-                .assert().isEqualTo(mapOf("wow.peers.bank.url" to "http://127.0.0.1:${bank.internalPort}"))
-            WowLocal.peersOf(mapOf(service to bank), listOf("bank")).assert().isEmpty()
+                .assert().isEqualTo(
+                    mapOf(
+                        "wow.peers.bank.url" to "http://127.0.0.1:${bank.internalPort}",
+                        "wow.peers.[acme.billing].url" to "http://127.0.0.1:${bank.internalPort}",
+                    ),
+                )
+            WowLocal.peersOf(mapOf(service to bank), listOf("bank", "acme.billing")).assert().isEmpty()
         }
     }
 

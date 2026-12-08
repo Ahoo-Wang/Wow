@@ -34,6 +34,7 @@ import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.spi.config.bindingForm
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.read.TenantQueryApi
 import tools.jackson.databind.node.ObjectNode
 

@@ -233,7 +233,9 @@ class ContractDirectory @InternalWowApi constructor(
      * schema reference no Manifest decides, or a system command's name, which is no context's.
      */
     private fun commandContextOf(reference: String): String? =
-        (commandTypeOf(reference) ?: reference.takeUnless { isPlacedByNoName(it) })?.substringBefore('.')
+        (commandTypeOf(reference) ?: reference.takeUnless { isPlacedByNoName(it) })?.let { type ->
+            commands.contextOf(type) ?: type.substringBefore('.')
+        }
 
     /** Whether [reference] says no context by itself: a schema reference, or a system command's name (`wow.*`). */
     private fun isPlacedByNoName(reference: String): Boolean =
@@ -272,7 +274,7 @@ class ContractDirectory @InternalWowApi constructor(
                 subscription.committed.orEmpty() + subscription.schedules.orEmpty()
             val outside = references.filterNot { it in LIFECYCLE_COMMANDS }.mapNotNullTo(sortedSetOf()) { reference ->
                 val type = if (isPlacedByNoName(reference)) commandTypeOf(reference) else reference
-                val target = type?.substringBefore('.') ?: UNKNOWN_CONTEXT
+                val target = type?.let { commands.contextOf(it) ?: it.substringBefore('.') } ?: UNKNOWN_CONTEXT
                 target.takeUnless { it in hosted }
             }
             outside.takeIf { it.isNotEmpty() }?.let { "${context.name}/${subscription.name}" to it }

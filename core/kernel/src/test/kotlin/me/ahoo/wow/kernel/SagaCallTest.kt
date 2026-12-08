@@ -196,6 +196,12 @@ class SagaCallTest {
         missing.message!!.assert().contains("wow.peers.inventory.url")
         missing.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
         missing.result.assert().isNull()
+        val dotted = thrown<WowProblemException> {
+            runBlocking {
+                unconfigured.call(CommandRequest.to(AggregateType("acme.billing", "invoice").ref("t", "i-1"), "charge"))
+            }
+        }
+        dotted.message!!.assert().contains("wow.peers.[acme.billing].url")
         // A call waits for its commit, nothing else.
         assertThrownBy<InvalidDerivedRequestException> {
             runBlocking {

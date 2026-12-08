@@ -34,6 +34,7 @@ class CommandIndex(manifests: List<Manifest>) {
      */
     private val commandsBySchema = HashMap<String, LinkedHashMap<String, String>>()
     private val schemasByCommand = HashMap<String, String>()
+    private val contextsByCommand = HashMap<String, String>()
     private val routesByCommand = HashMap<String, List<RouteManifest>>()
     private val idPropertiesByCommand = HashMap<String, String>()
     private val systemByTarget = HashMap<String, MutableMap<String, String>>()
@@ -47,6 +48,7 @@ class CommandIndex(manifests: List<Manifest>) {
                         val target = "${context.name}.${aggregate.name}"
                         val type = "$target.${command.name}"
                         routesByCommand.putIfAbsent(type, command.routes)
+                        contextsByCommand.putIfAbsent(type, context.name)
                         command.idProperty?.let { idPropertiesByCommand.putIfAbsent(type, it) }
                         if (command.system) {
                             systemByTarget.getOrPut(target, ::HashMap).putIfAbsent(command.name, type)
@@ -62,6 +64,7 @@ class CommandIndex(manifests: List<Manifest>) {
                 context.commands.filter { it.system }.forEach { command ->
                     val type = "$jobs.${command.name}"
                     routesByCommand.putIfAbsent(type, command.routes)
+                    contextsByCommand.putIfAbsent(type, context.name)
                     systemByTarget.getOrPut(jobs, ::HashMap).putIfAbsent(command.name, type)
                 }
             }
@@ -105,6 +108,9 @@ class CommandIndex(manifests: List<Manifest>) {
 
     /** The schema reference of the command type [commandType] (`ctx.agg.Command`). */
     fun schemaOf(commandType: String): String? = schemasByCommand[commandType]
+
+    /** The context name of the command type [commandType] (`ctx.agg.Command`), preserving dotted context names. */
+    fun contextOf(commandType: String): String? = contextsByCommand[commandType]
 
     /**
      * The property of the body of a command of [commandType] (`ctx.agg.Command`) that holds its aggregate's id

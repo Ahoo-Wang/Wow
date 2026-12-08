@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.client
 
+import me.ahoo.wow.spi.config.peerContextKey
 import java.net.URI
 
 /**
@@ -130,10 +131,3 @@ internal fun shownTarget(target: String): String {
 }
 
 private const val SCHEME_SEPARATOR_LENGTH = 3
-
-/**
- * Spring Boot's map-binding key for peer [context]: `wow.peers.[<context>]` when [context] holds a dot,
- * `wow.peers.<context>` otherwise (#8080).
- */
-internal fun peerContextKey(context: String): String =
-    if ('.' in context) "wow.peers.[$context]" else "wow.peers.$context"

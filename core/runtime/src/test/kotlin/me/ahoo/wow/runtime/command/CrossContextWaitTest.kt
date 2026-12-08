@@ -270,6 +270,18 @@ class CrossContextWaitTest {
         // Without the stock's Manifest, the saga's command is still another context's, one no Manifest declares.
         assertThrows<WowConfigurationException> { salesNodeWithout(ContractDirectory(salesManifest)) }
             .message.assert().contains("$SALES/$SAGA sends commands to ${ContractDirectory.UNKNOWN_CONTEXT}")
+        // An explicit command type name whose context is not in any Manifest still identifies its external context.
+        val rawExternal = salesManifest.copyWith(
+            contexts = salesManifest.contexts.map { context ->
+                context.copyWith(
+                    subscriptions = context.subscriptions.map {
+                        it.copyWith(derives = listOf("warehouse.bin.Reserve"))
+                    },
+                )
+            },
+        )
+        ContractDirectory(rawExternal).commandsOutside(setOf(SALES))
+            .assert().isEqualTo(mapOf("$SALES/$SAGA" to setOf("warehouse")))
     }
 
     @Test
@@ -302,6 +314,14 @@ class CrossContextWaitTest {
         unreached.message.assert()
             .contains("Node sales-1 cannot make its sagas' calls")
             .contains("$SALES/$SAGA calls $STOCK, which the node's caller does not reach")
+        // A dotted context name uses Spring Boot's bracketed map-binding key (#8080).
+        val dottedManifest = stockManifest.copyWith(
+            contexts = stockManifest.contexts.map { it.copyWith(name = "acme.billing") },
+        )
+        val dottedUnreached = assertThrows<WowConfigurationException> {
+            salesNode(ContractDirectory(calling, listOf(peer(dottedManifest))), null)
+        }
+        dottedUnreached.key.assert().isEqualTo("wow.peers.[acme.billing].url")
         val elsewhere = object : CommandCaller {
             override suspend fun call(call: OutgoingCall): CommandResult = error("not called")
 

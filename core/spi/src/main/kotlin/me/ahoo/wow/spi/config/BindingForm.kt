@@ -33,3 +33,11 @@ fun bindingForm(name: String): String = buildString(name.length) {
         }
     }
 }
+
+/**
+ * Spring Boot's map-binding key for peer [context]: `wow.peers.[<context>]` when [context] holds a dot,
+ * `wow.peers.<context>` otherwise (#8080).
+ */
+@InternalWowApi
+fun peerContextKey(context: String): String =
+    if ('.' in context) "wow.peers.[$context]" else "wow.peers.$context"

@@ -83,4 +83,27 @@ class CommandIndexTest {
         index.commandTypeOf("peer.gamma", Refresh::class.java).assert().isNull()
         index.commandTypeOf("peer.alpha", String::class.java).assert().isNull()
     }
+
+    @Test
+    fun `contextOf preserves dotted context names for domain and context system commands`() {
+        val scheduled = CommandManifest("wow.schedule.Trigger", schema = schema, system = true)
+        val refresh = CommandManifest("Refresh", schema = schema)
+        val dotted = CommandIndex(
+            listOf(
+                Manifest(
+                    contexts = listOf(
+                        ContextManifest(
+                            "acme.billing",
+                            aggregates = listOf(aggregate("invoice", listOf(refresh))),
+                            commands = listOf(scheduled),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        dotted.contextOf("acme.billing.invoice.Refresh").assert().isEqualTo("acme.billing")
+        dotted.contextOf("acme.billing.${SystemCommands.JOB_AGGREGATE}.wow.schedule.Trigger")
+            .assert().isEqualTo("acme.billing")
+        dotted.contextOf("unknown.agg.Cmd").assert().isNull()
+    }
 }

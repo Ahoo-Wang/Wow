@@ -27,6 +27,7 @@ import me.ahoo.wow.http.internal.InternalPort
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -98,7 +99,7 @@ fun wowServer(
     peers: List<FakePeer> = emptyList(),
 ): WowServer {
     val transport = topics?.let { mapOf(TRANSPORT to MEMORY) }.orEmpty()
-    val called = peers.associate { "wow.peers.${it.context}.url" to it.url }
+    val called = peers.associate { "${peerContextKey(it.context)}.url" to it.url }
     val arguments = (TEST_PROPERTIES + transport + called + properties).mapNotNull { (key, value) ->
         value?.let { "--$key=$it" }
     }
