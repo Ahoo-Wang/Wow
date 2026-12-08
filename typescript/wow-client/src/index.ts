@@ -28,7 +28,6 @@ export {
   type CreateCommandOptions,
   type LifecycleCommand,
   LifecycleCommands,
-  newRequestId,
   type TransferOwner,
   type TransferSpace,
 } from './commands.js';
@@ -49,6 +48,7 @@ export {
 } from './developmentCaller.js';
 export {
   formatScope,
+  newRequestId,
   type RequestOptions,
   type TargetScope,
   type WowClientOptions,

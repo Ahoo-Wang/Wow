@@ -9,7 +9,7 @@
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
     "analytics-catalog/index.ts": "e315fabae9a569ae104f492a911ef02b48dbd643841343ae37063061723145ad",
     "analytics-catalog/manifest.ts": "e03f66e6f35dc657b7380ea93897d745efe13f28a4a3f41271e9cccefcc3a238",
-    "analytics-catalog/routes.ts": "69726658037359d079f8ae9ec8a96b981e7c930c1f0224fa83b2e92df48cb7c9",
+    "analytics-catalog/routes.ts": "05c4a3c2f5a6b1493588b997c86df50e85fedc550fbe748144949b65f900f22d",
     "analytics-catalog/source/aggregate.ts": "d0b5ad452baf065e02b74611f06e2ee93d3474a6b1695ae36fe11c55938f6241",
     "analytics-catalog/source/commandClient.ts": "3830f0cf750db93542165250883304c4fdb8c31e3710df3e4e7207ed3c809afd",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",

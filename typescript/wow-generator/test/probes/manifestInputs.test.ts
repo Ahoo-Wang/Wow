@@ -197,7 +197,7 @@ describe('A computed property in what a caller sends', () => {
       'export interface ProductRefInput {\n  raw: string;\n}',
     );
     expect((await generated()).read('probe/routes.ts')).toContain(
-      'search(body: SearchInput, options?: RequestOptions): Promise<ProductRefInput>',
+      'search(body: SearchInput, options?: ServiceRouteOptions): Promise<ProductRefInput>',
     );
   });
 

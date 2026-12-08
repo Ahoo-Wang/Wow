@@ -177,9 +177,9 @@ export class WowProblemError extends Error {
   readonly cause?: unknown;
 
   /**
-   * The request id (`Wow-Request-Id`) of the command this answers: its
-   * result's, else the one the client sent. Retry with it when
-   * {@link WowProblemError.retry} is `same-request`.
+   * The request id (`Wow-Request-Id`) of the command or service route call
+   * this answers: its result's, else the one the client sent. Retry with it
+   * when {@link WowProblemError.retry} is `same-request`.
    */
   get requestId(): string | undefined {
     return this.result?.requestId ?? SENT_REQUEST_IDS.get(this);
@@ -311,13 +311,12 @@ export function rememberRequestId(error: unknown, requestId: string): void {
 }
 
 /**
- * The request id (`Wow-Request-Id`) a command that failed with `error` was
- * sent with: also after a failure no server answered (the network, a proxy,
- * an abort), so the command can be retried with the same id and the service
- * answers a commit that did happen as a duplicate.
- * Undefined for an error of no command the client sent.
+ * The request id (`Wow-Request-Id`) a command or service route call that
+ * failed with `error` was sent with: also after a failure no server answered
+ * (the network, a proxy, an abort), so the request can be retried with the
+ * same id. Undefined for an error of neither.
  *
- * @param error - What a command rejected with
+ * @param error - What a command or service route call rejected with
  */
 export function requestIdOf(error: unknown): string | undefined {
   if (error instanceof WowProblemError) return error.requestId;

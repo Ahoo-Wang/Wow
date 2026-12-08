@@ -282,7 +282,7 @@ describe('the names of a Manifest', () => {
     );
     const routes = read('probe/routes.ts');
     expect(routes).toContain(
-      'pick(options2: string, body2: string, query2: string, class_: string, body: string, query?: { readonly options?: string; }, options?: RequestOptions)',
+      'pick(options2: string, body2: string, query2: string, class_: string, body: string, query?: { readonly options?: string; }, options?: ServiceRouteOptions)',
     );
     expect(routes).toContain(
       'path: { options: options2, body: body2, query: query2, class: class_ }',
