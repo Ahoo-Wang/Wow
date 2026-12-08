@@ -237,8 +237,8 @@ class KernelRecentRequestsTest {
         kernel.commit(command(AddItem("apple", 1), requestId = "reused"))
         kernel.commit(command(CreateCart("bob"), target = other))
         log.reset()
-        fun CommandOutcome.reused() =
-            (this as CommandOutcome.Rejected).rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+        fun CommandOutcome.reused() = (this as CommandOutcome.Rejected).rejection.code
+            .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
         // A pure decide misses the other aggregate's recent requests and appends: the request key answers it (#8545).
         kernel.execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = other)).reused()
         log.read(other).toList().size.assert().isEqualTo(1)
