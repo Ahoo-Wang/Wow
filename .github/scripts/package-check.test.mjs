@@ -5,7 +5,13 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -466,13 +472,17 @@ function workflowJobs(file) {
     ].map(([, name, lines]) => {
       // Comments are not what a job does.
       const body = lines.replace(/^ *#.*\n/gm, '');
-      const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
+      // `needs: x`, `needs: [a, b]`, or a list over several lines.
+      const needs = /^ {4}needs:\s*(?:\[([^\]]*)\]|(\S+))/m.exec(body);
       return [
         name,
         {
           body,
           needs: needs
-            ? (needs[1] ?? needs[2]).split(',').map(need => need.trim())
+            ? (needs[1] ?? needs[2])
+                .split(',')
+                .map(need => need.trim())
+                .filter(Boolean)
             : [],
           steps: body.split(/^ {6}- /m).slice(1),
         },
@@ -573,62 +583,114 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
   assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
 });
 
-/** The workflows a release runs: package-deploy.yml and the two it calls. */
-const RELEASE_WORKFLOWS = [
-  'package-deploy.yml',
-  'image-deploy.yml',
-  'chart-deploy.yml',
-];
+/** Every workflow of the repository. */
+const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
+  .filter(file => /\.ya?ml$/.test(file))
+  .sort();
 
-test('the jobs of a release that hold a secret or can write, and the job that packs, restore no cache', () => {
-  // Any job of the release that runs unpinned code (npm-check, or the
-  // package job of the ci.yml run admission dispatches on the tag) can save
-  // an entry into the tag's cache scope with the run's own token, and a
-  // restore on a tag falls back to the default branch's scope, which
-  // ci.yml's runs on main write, their package job included: read-only was
-  // never enough. A restored Gradle home, build cache or pnpm store would run
-  // beside a credential, or reach what is packed or pushed.
-  const writers = Object.fromEntries(
-    RELEASE_WORKFLOWS.map(file => [file, writersOf(workflowJobs(file))]),
-  );
-  assert.deepEqual(writers, {
-    'package-deploy.yml': [
-      'admission',
-      'preflight',
-      'github-deploy',
-      'central-deploy',
-      'npm-deploy',
-      'images',
-      'chart',
-      'release-notes',
-    ],
-    'image-deploy.yml': ['image-deploy'],
-    'chart-deploy.yml': ['chart-deploy'],
-  });
-  for (const file of RELEASE_WORKFLOWS) {
+/**
+ * The jobs the no-cache rule leaves out, each with why. A job is named here,
+ * never left out of the rule silently.
+ */
+const CACHE_EXCEPTIONS = Object.fromEntries(
+  ['check', 'integration', 'unit', 'view-engine'].map(name => [
+    `ci.yml:${name}`,
+    "hands ci.yml's coverage job its coverage reports, which that job uploads to Codecov with an id-token that reaches Codecov alone: data an informational Codecov shows, never code anyone runs, while a cold build here would slow every pull request",
+  ]),
+);
+
+/**
+ * The jobs that must restore no cache: every job of every workflow that
+ * holds a secret or can write, and every job whose artifact such a job
+ * downloads (what it publishes or deploys).
+ */
+function noCacheJobs() {
+  const names = new Set();
+  for (const file of WORKFLOWS) {
     const workflow = workflowJobs(file);
-    const names = [
-      ...writers[file],
-      ...(file === 'package-deploy.yml' ? ['npm-pack'] : []),
-    ];
-    for (const name of names) {
-      const { body, steps } = workflow[name];
-      const where = `${file}: ${name}`;
-      assert.doesNotMatch(body, /actions\/cache(?:\/restore)?@/, where);
-      // The docker layer cache is the same cache service.
-      assert.doesNotMatch(body, /type=gha|cache-from/, where);
-      for (const step of steps) {
-        if (/actions\/setup-node@/.test(step))
-          assert.doesNotMatch(step, /^ {10}cache:/m, `${where}: setup-node`);
-        if (
-          /gradle\/actions\/(?:setup-gradle|dependency-submission)@/.test(step)
+    for (const name of writersOf(workflow)) {
+      names.add(`${file}:${name}`);
+      if (
+        workflow[name].steps.some(step =>
+          /actions\/download-artifact@/.test(step),
         )
-          assert.match(
-            step,
-            /^ {10}cache-disabled: true$/m,
-            `${where}: setup-gradle`,
-          );
+      )
+        for (const need of workflow[name].needs)
+          if (
+            workflow[need]?.steps.some(step =>
+              /actions\/upload-artifact@/.test(step),
+            )
+          )
+            names.add(`${file}:${need}`);
+    }
+  }
+  return [...names].sort();
+}
+
+test('a job that holds a secret or can write, or builds what one publishes, restores no cache', () => {
+  // A job that runs unpinned code (npm-check in a release; the package and
+  // fetcher-floor jobs of ci.yml, on main and on the tag admission
+  // dispatches) can save a cache entry in its ref's scope with the run's own
+  // token. A restore on a tag falls back to the default branch's scope, and
+  // on main reads main's: read-only only stops a job saving, never restoring.
+  // A restored Gradle home, build cache or pnpm store would then run beside a
+  // credential, or reach what is published or deployed.
+  const jobs = noCacheJobs();
+  assert.deepEqual(jobs, [
+    'chart-deploy.yml:chart-deploy',
+    'ci.yml:check',
+    'ci.yml:coverage',
+    'ci.yml:integration',
+    'ci.yml:unit',
+    'ci.yml:view-engine',
+    'dependency-submission.yml:submit',
+    'documentation-deploy.yml:assemble-and-deploy',
+    'documentation-deploy.yml:dokka',
+    'documentation-deploy.yml:site',
+    'documentation-deploy.yml:site-9x',
+    'gitee-sync.yml:build',
+    'image-deploy.yml:image-deploy',
+    'nightly-issues.yml:report',
+    'nightly.yml:dispatch',
+    'package-deploy.yml:admission',
+    'package-deploy.yml:central-deploy',
+    'package-deploy.yml:chart',
+    'package-deploy.yml:github-deploy',
+    'package-deploy.yml:images',
+    'package-deploy.yml:npm-deploy',
+    'package-deploy.yml:npm-pack',
+    'package-deploy.yml:preflight',
+    'package-deploy.yml:release-notes',
+    'pr-labeler.yml:breaking',
+    'pr-labeler.yml:label',
+    'renovate.yml:renovate',
+  ]);
+  // `writersOf` reads a job's own permissions; a job with none takes the
+  // workflow's, or with none there the repository's default token, which may
+  // write. So such a job sits in a workflow whose permissions grant no write.
+  for (const file of WORKFLOWS) {
+    const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+    const top = /^permissions:(.*(?:\n {2}.*)*)/m.exec(text);
+    for (const [name, { body }] of Object.entries(workflowJobs(file)))
+      if (!/^ {4}permissions:/m.test(body)) {
+        assert.ok(top, `${file}: ${name} takes the default token`);
+        assert.doesNotMatch(top[0], /: write/, `${file}: ${name}`);
       }
+  }
+  // An exception names a job the rule covers.
+  for (const name of Object.keys(CACHE_EXCEPTIONS))
+    assert.ok(jobs.includes(name), `${name}: a stale exception`);
+  for (const where of jobs.filter(name => !(name in CACHE_EXCEPTIONS))) {
+    const [file, name] = where.split(':');
+    const { body, steps } = workflowJobs(file)[name];
+    assert.doesNotMatch(body, /actions\/cache(?:\/restore)?@/, where);
+    // The docker layer cache is the same cache service.
+    assert.doesNotMatch(body, /type=gha|cache-from/, where);
+    for (const step of steps) {
+      if (/actions\/setup-(?:node|java|python|go)@/.test(step))
+        assert.doesNotMatch(step, /^ {10}cache:/m, `${where}: setup-*`);
+      if (/gradle\/actions\/(?:setup-gradle|dependency-submission)@/.test(step))
+        assert.match(step, /^ {10}cache-disabled: true$/m, `${where}: gradle`);
     }
   }
 });
