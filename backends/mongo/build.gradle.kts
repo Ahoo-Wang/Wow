@@ -12,6 +12,8 @@ dependencies {
     implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation(project(":query-tck"))
     integrationTestImplementation(project(":tck"))
+    // A kernel over the store's own log and reservations, as :postgres's tests reach it (#8436).
+    integrationTestImplementation(project(":test-dsl"))
     integrationTestImplementation(project(":tck-containers"))
     integrationTestImplementation(project(":query-tck"))
 }

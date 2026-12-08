@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import java.time.Clock
 import kotlin.time.Duration
 
@@ -39,7 +40,7 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
-    ): Reservation? {
+    ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
@@ -48,11 +49,35 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             val expiresAt = now + ttl.inWholeMilliseconds
             val held = reservations[scope to key]
             when {
-                held == null || !held.isLive(now) -> Reservation(scope, key, owner, expiresAt, setOf(hold))
-                held.owner != owner -> return@withLock null
-                held.confirmed -> return@withLock held
+                held == null -> Reservation(scope, key, owner, expiresAt, setOf(hold))
+                held.owner != owner ->
+                    return@withLock if (held.isLive(now)) ReserveOutcome.Held(held) else ReserveOutcome.Expired(held)
+                held.confirmed -> return@withLock ReserveOutcome.Reserved(held)
+                // Live or expired, the earlier holds stay: one of them may have committed with the key.
                 else -> held.copyWith(expiresAt = maxOf(held.expiresAt!!, expiresAt), holds = held.holds + hold)
-            }.also { reservations[scope to key] = it }
+            }.also { reservations[scope to key] = it }.let(ReserveOutcome::Reserved)
+        }
+    }
+
+    override suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
+    ): Reservation? {
+        require(ttl.isPositive()) { "A reservation's time to live is positive." }
+        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
+        require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
+        return lock.withLock {
+            val now = clock.millis()
+            val held = reservations[scope to key]
+            if (held?.isStill(expired, now) != true) {
+                return@withLock null
+            }
+            Reservation(scope, key, owner, now + ttl.inWholeMilliseconds, setOf(hold))
+                .also { reservations[scope to key] = it }
         }
     }
 
@@ -95,6 +120,10 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             reservations.remove(scope to key)
             true
         }
+
+    /** Whether this reservation is still [expired], the same owner with the same expiry, and expired at [now]. */
+    private fun Reservation.isStill(expired: Reservation, now: Long): Boolean =
+        owner == expired.owner && expiresAt == expired.expiresAt && !isLive(now)
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = lock.withLock {
         reservations[scope to key]?.takeIf { it.isLive(clock.millis()) }

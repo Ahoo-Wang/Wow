@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
 
@@ -35,8 +36,10 @@ class ReservationRouterTest {
         val order = ReservationScope.of(ORDER, "t", "number")
         val i1 = INVOICE.ref("t", "i-1")
         val o1 = ORDER.ref("t", "o-1")
-        router.reserve(invoice, "n-1", i1, "h", 1.minutes).assert().isNotNull()
-        router.reserve(order, "n-1", o1, "h", 1.minutes).assert().isNotNull()
+        val held = (router.reserve(invoice, "n-1", i1, "h", 1.minutes) as ReserveOutcome.Reserved).reservation
+        router.reserve(order, "n-1", o1, "h", 1.minutes).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        // A live reservation is never taken over: the call reached the invoices' store, which refused it.
+        router.takeOver(invoice, "n-1", INVOICE.ref("t", "i-2"), "h2", 1.minutes, held).assert().isNull()
         invoices.find(invoice, "n-1")?.owner.assert().isEqualTo(i1)
         default.find(invoice, "n-1").assert().isNull()
         default.find(order, "n-1")?.owner.assert().isEqualTo(o1)

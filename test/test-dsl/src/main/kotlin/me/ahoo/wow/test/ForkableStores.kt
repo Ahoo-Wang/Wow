@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStore
@@ -121,7 +122,16 @@ internal class ForkableReservationStore(writes: List<ReservationWrite> = emptyLi
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
-    ): Reservation? = write { it.reserve(scope, key, owner, hold, ttl) }
+    ): ReserveOutcome = write { it.reserve(scope, key, owner, hold, ttl) }
+
+    override suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
+    ): Reservation? = write { it.takeOver(scope, key, owner, hold, ttl, expired) }
 
     override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
         write { it.abandon(scope, key, owner, hold) }

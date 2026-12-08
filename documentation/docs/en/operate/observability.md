@@ -124,6 +124,6 @@ A rejection a saga's `@OnRejected` handler accepts, deriving nothing, is logged 
 | `wow.subscription.backlog` growing | A subscription falls behind | Its lag, its handler's latency, the node's executor |
 | `wow.timer.delay` growing | Timers fire late | The node's load, the timers' store |
 | `wow.subscription.offset.gaps` above 0 | A subscription skipped or stopped at retained data | The topic's retention |
-| `wow.reservation.losses` above 0 | A unique key two aggregates now both rely on | The error log naming the key and its holder; the reservation time to live |
+| `wow.reservation.losses` above 0 | A unique key two aggregates now both rely on | The error log naming the key's scope and both owners; a stalled append, or a release replayed late |
 | `wow.node.fatal.errors` above 0 | A node ran out of memory, or met another fatal error of the JVM, and handed its partitions off; it waits for its restart | Its ERROR log; the heap's size ([Kubernetes](./kubernetes#memory)) |
 | `wow.command.refusals` with `error.type=wow.command.busy` | Nodes refuse commands under load | The number of nodes, the store's latency |
