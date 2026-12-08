@@ -33,6 +33,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.alternativesOrSelf
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
@@ -54,17 +55,48 @@ class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
 
         // region indexes
         override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-            val declared = plan.indexes.map { index ->
-                // Acme's rule on top of the plan's: an index keys one value per record.
-                index.keys.forEach { key ->
-                    require(key.cardinality == QueryCardinality.SINGLE) {
-                        "Index [${index.name}] has the key [${key.field}], which holds many values."
-                    }
+            // Builds what the plan names and the store lacks, at once, under `auto`; drops nothing.
+            if (!options.indexDdl.creates) return inspectIndexes(type, plan)
+            val planned = namesOf(plan)
+            val missing = planned - indexes[type].orEmpty()
+            indexes.merge(type, planned) { held, _ -> held + planned }
+            return report(type, planned, missing.toList(), missing.toList())
+        }
+
+        override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+            if (!options.indexDdl.checks) return QueryIndexReport.NONE
+            val planned = namesOf(plan)
+            return report(type, planned, emptyList(), (planned - indexes[type].orEmpty()).toList())
+        }
+
+        override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
+            // Nothing goes while a planned index is not there: a replacement first, then what it replaces.
+            if (!options.indexDdl.creates) return emptyList()
+            val found = inspectIndexes(type, plan)
+            if (found.missing.isNotEmpty()) return emptyList()
+            indexes.computeIfPresent(type) { _, held -> held - found.unplanned.toSet() }
+            return found.unplanned
+        }
+
+        /** What Acme holds against [planned]: Acme builds an index at once, so none is invalid or building. */
+        private fun report(type: AggregateType, planned: Set<String>, created: List<String>, missing: List<String>) =
+            QueryIndexReport(
+                created = created,
+                missing = missing,
+                invalid = emptyList(),
+                building = emptyList(),
+                unplanned = (indexes[type].orEmpty() - planned).filter(QueryIndexNames::isManaged),
+            )
+
+        /** Each planned index's managed name: its fingerprint is of its keys, Acme's whole definition of an index. */
+        private fun namesOf(plan: QueryIndexPlan): Set<String> = plan.indexes.mapTo(LinkedHashSet()) { index ->
+            // Acme's rule on top of the plan's: an index keys one value per record.
+            index.keys.forEach { key ->
+                require(key.cardinality == QueryCardinality.SINGLE) {
+                    "Index [${index.name}] has the key [${key.field}], which holds many values."
                 }
-                index.name
-            }.toSet()
-            val existing = indexes.put(type, declared).orEmpty()
-            return QueryIndexReport(created = (declared - existing).toList())
+            }
+            QueryIndexNames.managed(index.name, index.keys.joinToString { it.field.path }, index.name)
         }
         // endregion indexes
     }

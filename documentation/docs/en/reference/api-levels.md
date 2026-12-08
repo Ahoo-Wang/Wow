@@ -321,10 +321,12 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.schema.AbsentValues` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.StorageSupport` | class | `wow-query` |
 | `me.ahoo.wow.query.spec.MetricSpec` | class | `wow-query` |
+| `me.ahoo.wow.query.store.QueryIndexNames` | object | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.SnapshotStoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.EventStoreQueries` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
+| `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |
@@ -371,6 +373,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.QueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeSupported` | fun | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.assumeBound` | fun | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.QueryIndexManagementSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotDateBucketCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.SnapshotFilterCases` | class | `wow-query-tck` |

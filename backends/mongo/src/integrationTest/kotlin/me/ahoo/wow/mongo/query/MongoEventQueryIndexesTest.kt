@@ -52,6 +52,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessValues
@@ -161,6 +162,9 @@ class MongoEventQueryIndexesTest {
             recording.sent.clear()
             val events = MongoQueries(store).events(StoreQueryOptions.DEFAULT)
             events.manageIndexes(type, plan).created.assert().isNotEmpty()
+            // As it then stands, through the port: nothing missing, nothing MongoDB names after its definition yet.
+            events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            events.dropUnplannedIndexes(type, plan).assert().isEmpty()
             // Listed from the primary, built at majority, each build waited for without a call's bound.
             val listing = recording.sent.first { it.name == "listIndexes" }
             listing.readPreference.assert().isNotEqualTo("secondaryPreferred")
@@ -195,10 +199,10 @@ class MongoEventQueryIndexesTest {
                 missing = listOf("access_teams"),
                 invalid = listOf("access_region", "access_owner", "access_space"),
             )
-            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensured).assert().isEqualTo(invalid)
-            MongoQueryIndexes.manage(database, Ddl.AUTO, indexes, ensured).created.assert()
+            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensure = ensured).assert().isEqualTo(invalid)
+            MongoQueryIndexes.manage(database, Ddl.AUTO, indexes, ensure = ensured).created.assert()
                 .containsExactlyInAnyOrderElementsOf(indexes.map { it.name })
-            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensured)
+            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensure = ensured)
                 .assert().isEqualTo(MongoQueryIndexReport())
         }
 

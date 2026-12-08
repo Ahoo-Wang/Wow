@@ -22,7 +22,6 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
-import me.ahoo.wow.query.store.QueryIndexReport
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 
@@ -130,6 +129,6 @@ class ElasticsearchPayloadTest {
         ElasticsearchPayload.Root("state").value(schema).assert().isNull()
         ElasticsearchPayload.EventBodies.value(schema).assert().isNull()
         ElasticsearchStateMappings(mockk(), mockk(), ElasticsearchPayload.EventBodies).manage("index", schema)
-            .assert().isEqualTo(QueryIndexReport.NONE)
+            .assert().isEqualTo(ElasticsearchMappingReport())
     }
 }

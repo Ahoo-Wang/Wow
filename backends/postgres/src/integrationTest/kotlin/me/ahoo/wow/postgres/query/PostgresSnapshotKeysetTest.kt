@@ -31,6 +31,8 @@ import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.store.QueryIndexNames
+import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
@@ -58,7 +60,7 @@ class PostgresSnapshotKeysetTest {
             type.name,
             QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("amount", listOf("state.amount")))),
         )
-        storage.manageIndexes(indexes)
+        storage.manageIndexes(type.name, indexes)
         val table = storage.table(type.name)
         seed(table)
         val compiler = PostgresSnapshotSqlCompiler(table)
@@ -80,7 +82,7 @@ class PostgresSnapshotKeysetTest {
         // A declared field, ascending: its index, from the field's position on.
         val amount = Sort(QueryField("state.amount"), Sort.Direction.ASC)
         val byAmount = deepPage(listOf(amount), listOf(BigDecimal(DEEP), "t1", "id-%06d".format(DEEP)))
-        byAmount.assert().contains("Index Scan using").contains("_amount").contains("ROW(")
+        byAmount.assert().contains("Index Scan using").contains(indexes.single().name).contains("ROW(")
         removed(byAmount).assert().isLessThanOrEqualTo(PAGE.toLong())
         // The declared index ends with the aggregate ID, so it gives the whole order: no sort of any kind (MG-2/PG-11).
         byAmount.assert().doesNotContain("Sort")
@@ -91,7 +93,7 @@ class PostgresSnapshotKeysetTest {
             listOf(amount.copy(direction = Sort.Direction.DESC)),
             listOf(BigDecimal(DEEP), "t1", "id-%06d".format(DEEP)),
         )
-        descending.assert().contains("Index Scan Backward using").contains("_amount").doesNotContain("Sort")
+        descending.assert().contains("Index Scan Backward using").contains(indexes.single().name).doesNotContain("Sort")
     }
 
     @Test
@@ -124,18 +126,29 @@ class PostgresSnapshotKeysetTest {
             type.name,
             QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("amount", listOf("state.amount")))),
         ).single()
-        // The index of the name as a build before the tie-breaker made it: its keys without the aggregate ID.
+        // The index as a build before the tie-breaker made it, its keys without the aggregate ID: another definition,
+        // so another index, under the name its own definition gave it.
+        val earlier = planned.name.substringBefore(QueryIndexNames.MARK) + QueryIndexNames.MARK + "0".repeat(16)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use {
-                it.execute(planned.ddl.replace(", aggregate_id)", ")").replace(" CONCURRENTLY", ""))
+                it.execute(
+                    planned.ddl.replace(", aggregate_id)", ")").replace(" CONCURRENTLY", "")
+                        .replace(planned.name, earlier),
+                )
             }
         }
-        PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.VALIDATE, listOf(planned)).invalid.assert()
-            .containsExactly(planned.name)
-        PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.AUTO, listOf(planned)).created.assert()
-            .containsExactly(planned.name)
-        PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.VALIDATE, listOf(planned)).assert()
-            .isEqualTo(PostgresQueryIndexReport())
+        fun manage(
+            ddl: Ddl
+        ) = PostgresQueryIndexes.manage(PostgresFixture.dataSource, ddl, planned.table, listOf(planned))
+        manage(Ddl.VALIDATE).assert()
+            .isEqualTo(QueryIndexReport(emptyList(), listOf(planned.name), emptyList(), emptyList(), listOf(earlier)))
+        // Built beside the earlier one, which stays until it is dropped.
+        manage(Ddl.AUTO).assert().isEqualTo(
+            QueryIndexReport(listOf(planned.name), listOf(planned.name), emptyList(), emptyList(), listOf(earlier)),
+        )
+        PostgresQueryIndexes.dropUnplanned(PostgresFixture.dataSource, Ddl.AUTO, planned.table, listOf(planned))
+            .assert().containsExactly(earlier)
+        manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT pg_get_indexdef(to_regclass(?))").use { query ->
                 query.setString(1, "\"${planned.name}\"")
@@ -158,9 +171,9 @@ class PostgresSnapshotKeysetTest {
             }
             val schema = QueryFixtures.schema(type, PostgresSnapshotStorageAdapter)
             val declared = QueryIndexDeclaration("amount", listOf("state.amount"))
-            storage.manageIndexes(
-                PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declared)))
-            )
+            val amount = PostgresQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(declared)))
+                .single()
+            storage.manageIndexes(type.name, listOf(amount))
             val table = storage.table(type.name)
             // Every tenth snapshot has no amount: tenant t1's are i = 10, 40, ..., 89 980 (i % 30 == 10).
             seed(table, nulls = true)
@@ -181,7 +194,7 @@ class PostgresSnapshotKeysetTest {
             page(deep).assert().hasSize(PAGE).first().isEqualTo("id-%06d".format(DEEP - 3))
             statements.count { it.contains(" LIMIT ") }.assert().isEqualTo(1)
             val values = analyze(compiler.keyset(admitted(), deep).first)
-            values.assert().contains("Index Scan Backward using").contains("_amount").contains("Index Cond")
+            values.assert().contains("Index Scan Backward using").contains(amount.name).contains("Index Cond")
                 .contains("ROW(").doesNotContain("Sort")
             removed(values).assert().isLessThanOrEqualTo(PAGE.toLong())
 

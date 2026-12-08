@@ -34,6 +34,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.postgres.PostgresEventLogTables
 import me.ahoo.wow.postgres.PostgresFixture
+import me.ahoo.wow.postgres.PostgresStore
+import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
@@ -41,11 +43,16 @@ import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.QueryIndexReport
+import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -111,12 +118,16 @@ class PostgresEventQueryIndexesTest {
                 QueryIndexDeclaration.BUILT_IN_ACCESS
             val indexes = PostgresQueryIndexes.planLog(type.context, type.name, QueryIndexPlan.of(schema, declarations))
             val names = indexes.map { it.name }
-            PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.VALIDATE, indexes).missing.assert()
-                .containsExactlyInAnyOrderElementsOf(names)
-            PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.AUTO, indexes).created.assert()
-                .containsExactlyInAnyOrderElementsOf(names)
-            PostgresQueryIndexes.manage(PostgresFixture.dataSource, Ddl.VALIDATE, indexes).assert()
-                .isEqualTo(PostgresQueryIndexReport())
+            fun manage(ddl: Ddl) = PostgresQueryIndexes.manage(PostgresFixture.dataSource, ddl, table, indexes)
+            manage(Ddl.VALIDATE).missing.assert().containsExactlyInAnyOrderElementsOf(names)
+            manage(Ddl.AUTO).created.assert().containsExactlyInAnyOrderElementsOf(names)
+            manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
+            // Through the stores' port: what stands, and nothing to drop.
+            val store = PostgresStore(StoreConfig("events", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
+            val events = checkNotNull(checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.DEFAULT))
+            val plan = QueryIndexPlan.of(schema, declarations)
+            events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            events.dropUnplannedIndexes(type, plan).assert().isEmpty()
             // The statistics a log of this size has, so the planner weighs a tenant's streams as it would.
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use { it.execute("ANALYZE $table") }

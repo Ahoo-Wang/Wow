@@ -34,11 +34,14 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.QueryIndexBuild
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.sql.Statement
 import javax.sql.DataSource
 
@@ -55,15 +58,15 @@ class PostgresQueryIndexesTest {
                 listOf(QueryIndexDeclaration("ix_order_state_name", listOf("state.name", "ownerId", "state.amount"))),
             ),
         ).single()
-        index.name.assert().isEqualTo("wow_snapshot__shop__order_ix_order_state_name")
+        // Pinned: a change here means an edit of the definition's text, which builds every declared index of every
+        // deployment again, under a new name, beside the one it replaces.
+        index.name.assert().isEqualTo("wow_snapshot__shop__order_ix_order_state_n__wq_353b5dd7a1e16483")
         val name = PostgresSnapshotQueryExpressions.value(QueryField("state.name"), PostgresQueryType.TEXT)
         val amount = PostgresSnapshotQueryExpressions.value(QueryField("state.amount"), PostgresQueryType.NUMERIC)
         index.ddl.assert().isEqualTo(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"wow_snapshot__shop__order_ix_order_state_name\" ON \"wow_snapshot__shop__order\" " +
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"${index.name}\" ON \"wow_snapshot__shop__order\" " +
                 "(tenant_id, ($name) NULLS FIRST, owner_id NULLS FIRST, ($amount) NULLS FIRST, aggregate_id) WHERE NOT deleted",
         )
-        // Pinned: a change here means an edit of the DDL text, which rebuilds every declared index of every deployment.
-        index.fingerprint.assert().isEqualTo("wow:737e78848e0e429f8d62c589bbd460ca")
     }
 
     @Test
@@ -124,7 +127,7 @@ class PostgresQueryIndexesTest {
             QueryField("access.$name"),
             PostgresQueryType.TEXT
         )
-        indexes.map { it.name }.assert().containsExactly(
+        indexes.map { it.name.substringBefore(QueryIndexNames.MARK) }.assert().containsExactly(
             "wow_log__shop__order_access_owner",
             "wow_log__shop__order_access_space",
             "wow_log__shop__order_access_region",
@@ -132,12 +135,12 @@ class PostgresQueryIndexesTest {
         )
         indexes.forEach { it.table.assert().isEqualTo(log) }
         indexes.first().ddl.assert().isEqualTo(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"wow_log__shop__order_access_owner\" ON $log " +
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"${indexes.first().name}\" ON $log " +
                 "(tenant_id, (${value("owner")}) NULLS FIRST) WHERE (${value("owner")}) IS NOT NULL",
         )
         val teams = PostgresEventQueryExpressions.node(QueryField("access.teams"))
         indexes.last().ddl.assert().isEqualTo(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"wow_log__shop__order_access_teams\" ON $log " +
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"${indexes.last().name}\" ON $log " +
                 "USING gin ($teams jsonb_path_ops) WHERE $teams IS NOT NULL",
         )
     }
@@ -150,7 +153,7 @@ class PostgresQueryIndexesTest {
             QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("ix_keywords", listOf("state.keywords")))),
         ).single()
         index.ddl.assert().isEqualTo(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"wow_snapshot__shop__order_ix_keywords\" ON \"wow_snapshot__shop__order\" " +
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"${index.name}\" ON \"wow_snapshot__shop__order\" " +
                 "USING gin ((state #> '{keywords}') jsonb_path_ops) WHERE NOT deleted",
         )
     }
@@ -203,17 +206,27 @@ class PostgresQueryIndexesTest {
             "order",
             QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("Access_SharedWith", listOf("state.name")))),
         ).single()
-        index.name.assert().isEqualTo("wow_snapshot__shop__order_access_sharedwith")
-        index.ddl.assert().contains("IF NOT EXISTS \"wow_snapshot__shop__order_access_sharedwith\"")
+        // The stem is cut to 42 characters, lower case as PostgresIdentifiers.part makes it.
+        index.name.assert().startsWith("wow_snapshot__shop__order_access_sharedwit" + QueryIndexNames.MARK)
+        index.ddl.assert().contains("IF NOT EXISTS \"${index.name}\"")
         PostgresQueryIndexes.quoteIdentifier("ix\"quoted").assert().isEqualTo("\"ix\"\"quoted\"")
 
+        // An invalid index of a name that needs quoting: dropped first, quoted, then built.
         val executedSql = mutableListOf<String>()
-        val emptyRows = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        val custom = PostgresQueryIndex("ix\"quoted", index.table, index.ddl)
+        fun invalidRows() = mockk<ResultSet>(relaxed = true) {
+            every { next() } returnsMany listOf(true, false)
+            every { getString(1) } returns custom.name
+            every { getBoolean(2) } returns false
+            // No build runs: the progress view's pid is null.
+            every { wasNull() } returns true
+        }
         val lockRows = mockk<ResultSet>(relaxed = true) {
             every { next() } returns true
             every { getBoolean(1) } returns true
         }
-        val validityQuery = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns emptyRows }
+        val inspectQuery =
+            mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } answers { invalidRows() } }
         val lockQuery = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns lockRows }
         val ddlStatement = mockk<Statement>(relaxed = true) {
             every { execute(any()) } answers {
@@ -223,7 +236,7 @@ class PostgresQueryIndexesTest {
         }
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { prepareStatement(match { it.contains("pg_index") }) } returns validityQuery
+            every { prepareStatement(match { it.contains("pg_index") }) } returns inspectQuery
             every {
                 prepareStatement(match { it.contains("pg_try_advisory_lock") || it.contains("pg_advisory_unlock") })
             } returns lockQuery
@@ -231,10 +244,70 @@ class PostgresQueryIndexesTest {
         }
         val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
 
-        val custom = PostgresQueryIndex("ix\"quoted", index.table, index.ddl)
-        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, listOf(custom))
+        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, index.table, listOf(custom)).created
+            .assert().containsExactly(custom.name)
 
-        executedSql.assert().contains("DROP INDEX CONCURRENTLY IF EXISTS \"ix\"\"quoted\"")
-        executedSql.assert().contains("COMMENT ON INDEX \"ix\"\"quoted\" IS '${custom.fingerprint}'")
+        executedSql.filterNot { it.startsWith("SET ") || it.startsWith("RESET ") }.assert().containsExactly(
+            "DROP INDEX CONCURRENTLY IF EXISTS \"ix\"\"quoted\"",
+            index.ddl,
+        )
+    }
+
+    @Test
+    fun `a build that runs is answered with its session and its progress, in blocks or else in tuples`() {
+        val index = PostgresQueryIndex("ix_b", "\"t\"", "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"ix_b\" ON \"t\" (a)")
+        fun inspect(blocksTotal: Long): QueryIndexBuild {
+            val rows = mockk<ResultSet>(relaxed = true) {
+                every { next() } returnsMany listOf(true, false)
+                every { getString(1) } returns index.name
+                every { getBoolean(2) } returns false
+                every { getInt(3) } returns 42
+                every { wasNull() } returns false
+                every { getString(4) } returns "building index: scanning table"
+                every { getLong(5) } returns 40
+                every { getLong(6) } returns blocksTotal
+                every { getLong(7) } returns 7
+                every { getLong(8) } returns 9
+            }
+            val query = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns rows }
+            val connection = mockk<Connection>(relaxed = true) {
+                every { autoCommit } returns true
+                every { prepareStatement(any()) } returns query
+            }
+            val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+            return PostgresQueryIndexes.inspect(dataSource, Ddl.AUTO, index.table, listOf(index)).building.single()
+        }
+        inspect(blocksTotal = 100).assert()
+            .isEqualTo(QueryIndexBuild("ix_b", "pid 42", "building index: scanning table", 40, 100))
+        inspect(blocksTotal = 0).assert()
+            .isEqualTo(QueryIndexBuild("ix_b", "pid 42", "building index: scanning table", 7, 9))
+    }
+
+    @Test
+    fun `a build that fails gives the table's build lock back`() {
+        val index = PostgresQueryIndex("ix_f", "\"t\"", "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"ix_f\" ON \"t\" (a)")
+        val prepared = mutableListOf<String>()
+        val missing = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        val held = mockk<ResultSet>(relaxed = true) {
+            every { next() } returns true
+            every { getBoolean(1) } returns true
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(any()) } answers {
+                val sql = firstArg<String>()
+                prepared += sql
+                mockk<PreparedStatement>(relaxed = true) {
+                    every { executeQuery() } returns if (sql.contains("advisory")) held else missing
+                }
+            }
+            every { createStatement() } returns mockk<Statement>(relaxed = true) {
+                every { execute(match { it.startsWith("CREATE INDEX") }) } throws SQLException("boom", "XX000")
+            }
+        }
+        val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+        assertThrownBy<SQLException> { PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, index.table, listOf(index)) }
+        prepared.filter { it.contains("advisory") }.map { it.substringBefore("((") }
+            .assert().containsExactly("SELECT pg_try_advisory_lock", "SELECT pg_advisory_unlock")
     }
 }
