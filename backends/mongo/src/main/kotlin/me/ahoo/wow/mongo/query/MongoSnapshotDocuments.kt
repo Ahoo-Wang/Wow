@@ -17,6 +17,7 @@ import com.mongodb.client.model.Filters
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.ExactBson
+import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -31,8 +32,8 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The snapshot document `MongoSnapshotStore` writes, as the query side reads it: each system
  * field of a snapshot record is a top-level field under its stored name ([PHYSICAL]), the state is the document
- * `state`, the access attributes the document `access`, the operators the documents `{id, tenantId, actedElsewhere}` or
- * null, and the schedules the
+ * `state`, the access attributes the document `access`, the operators the documents `{id, tenant_id, acted_elsewhere}`
+ * or null, and the schedules the
  * document of each rule by its key, `{type, ...}`. `_id` is the store's own and never part of a record.
  */
 internal object MongoSnapshotDocuments : MongoQueryDocuments {
@@ -118,11 +119,16 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
         }
     }
 
-    /** [path], a logical path of the snapshot model, where the document stores it: its root renamed. */
-    override fun physical(path: QueryPathTemplate): QueryPathTemplate = renameRoot(path, PHYSICAL)
+    private val LOGICAL_OPERATORS: Set<String> = setOf(SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR)
+    private val PHYSICAL_OPERATORS: Set<String> = setOf(MongoSnapshotStore.OPERATOR, MongoSnapshotStore.FIRST_OPERATOR)
+
+    /** [path], a logical path of the snapshot model, where the document stores it: its root and operator fields renamed. */
+    override fun physical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, PHYSICAL, LOGICAL_OPERATORS, MongoOperators.PHYSICAL)
 
     /** [path], a path of the document, as the logical path it stores. */
-    override fun logical(path: QueryPathTemplate): QueryPathTemplate = renameRoot(path, LOGICAL)
+    override fun logical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, LOGICAL, PHYSICAL_OPERATORS, MongoOperators.LOGICAL)
 
     /**
      * The snapshot record of [document], the shape of `SnapshotRecord.toQueryRecord()`: each record field the
@@ -131,7 +137,12 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
      */
     override fun record(document: Document): ObjectNode = nodes.objectNode().apply {
         PHYSICAL.forEach { (logical, physical) ->
-            if (document.containsKey(physical)) set(logical, ExactBson.node(document[physical]))
+            if (!document.containsKey(physical)) return@forEach
+            when (logical) {
+                SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR ->
+                    set(logical, MongoOperators.record(document.get(physical, Document::class.java)))
+                else -> set(logical, ExactBson.node(document[physical]))
+            }
         }
     }
 
@@ -216,9 +227,30 @@ internal class MongoKeyedSort(val sort: List<Sort>, val values: (List<Any?>) -> 
 /** [filter] within [scope], when there is one. */
 internal fun scoped(filter: Bson, scope: Bson?): Bson = scope?.let { Filters.and(it, filter) } ?: filter
 
-/** [path] with its first segment renamed as [names] says, when it names one. */
-internal fun renameRoot(path: QueryPathTemplate, names: Map<String, String>): QueryPathTemplate {
+/**
+ * [path] with its first segment renamed as [names] says, when it names one, and its second segment renamed as
+ * [operatorFields] says when its root is one of [operators].
+ */
+internal fun renamePath(
+    path: QueryPathTemplate,
+    names: Map<String, String>,
+    operators: Set<String>,
+    operatorFields: Map<String, String>,
+): QueryPathTemplate {
     val root = path.segments.firstOrNull() as? QueryPathSegment.Property ?: return path
-    val renamed = names[root.name] ?: return path
-    return QueryPathTemplate(listOf(QueryPathSegment.Property(renamed)) + path.segments.drop(1))
+    val renamedRoot = names[root.name] ?: root.name
+    val second = path.segments.getOrNull(1) as? QueryPathSegment.Property
+    val renamedSecond = if (root.name in operators && second != null) operatorFields[second.name] else null
+    if (renamedRoot == root.name && (renamedSecond == null || renamedSecond == second?.name)) return path
+    return QueryPathTemplate(
+        buildList(path.segments.size) {
+            add(QueryPathSegment.Property(renamedRoot))
+            if (renamedSecond != null) {
+                add(QueryPathSegment.Property(renamedSecond))
+                addAll(path.segments.drop(2))
+            } else {
+                addAll(path.segments.drop(1))
+            }
+        },
+    )
 }

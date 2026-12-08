@@ -20,14 +20,18 @@ import com.mongodb.client.model.Filters
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.log.Partitioner
@@ -178,9 +182,13 @@ class MongoQueryPartsTest {
             .append("last_event_time", 2L)
             .append("tenant_id", "t")
             .append("owner_id", null)
+            .append("operator", Document("id", "u").append("tenant_id", "ot").append("acted_elsewhere", true))
+            .append("first_operator", Document("tenant_id", "ot"))
             .append("access", Document("region", listOf("east")))
         MongoSnapshotDocuments.record(document).toString().assert().isEqualTo(
-            """{"tenantId":"t","ownerId":null,"access":{"region":["east"]},"lastEventTime":2,"state":{"amount":0.10}}""",
+            """{"tenantId":"t","ownerId":null,"access":{"region":["east"]},"lastEventTime":2,""" +
+                """"operator":{"id":"u","tenantId":"ot","actedElsewhere":true},""" +
+                """"firstOperator":{"tenantId":"ot"},"state":{"amount":0.10}}""",
         )
         val projected = MongoProjections.project(
             admitted(
@@ -210,13 +218,29 @@ class MongoQueryPartsTest {
         record.get("ownerId").isNull.assert().isTrue()
         record.get("spaceId").isNull.assert().isTrue()
         val held = Document("tenant_id", "t")
-            .append("operator", Document("id", "u").append("tenantId", "t"))
+            .append("operator", Document("id", "u").append("tenant_id", "t").append("acted_elsewhere", false))
             .append("access", Document("region", "east"))
         MongoEventDocuments.record(held).toString().assert().isEqualTo(
             """{"tenantId":"t","ownerId":null,"spaceId":null,""" +
                 """"operator":{"id":"u","tenantId":"t","actedElsewhere":false},""" +
                 """"access":{"owner":null,"space":null,"region":"east"}}""",
         )
+
+        val op = Operator.of("u-1", "t-1", actedElsewhere = true)
+        val doc = checkNotNull(MongoOperators.document(op))
+        doc.keys.assert().containsExactlyInAnyOrder("id", "tenant_id", "acted_elsewhere")
+        MongoOperators.document(null).assert().isNull()
+        MongoOperators.of(doc).assert().isEqualTo(op)
+        MongoOperators.of(null).assert().isNull()
+        MongoOperators.record(null).isNull.assert().isTrue()
+
+        fun path(vararg parts: String) = QueryPathTemplate(parts.map(QueryPathSegment::Property))
+        MongoEventDocuments.physical(path("operator", "tenantId")).assert().isEqualTo(path("operator", "tenant_id"))
+        MongoEventDocuments.logical(path("operator", "tenant_id")).assert().isEqualTo(path("operator", "tenantId"))
+        MongoEventDocuments.physical(path("operator", "actedElsewhere"))
+            .assert().isEqualTo(path("operator", "acted_elsewhere"))
+        MongoEventDocuments.logical(path("operator", "acted_elsewhere"))
+            .assert().isEqualTo(path("operator", "actedElsewhere"))
     }
 
     @Test

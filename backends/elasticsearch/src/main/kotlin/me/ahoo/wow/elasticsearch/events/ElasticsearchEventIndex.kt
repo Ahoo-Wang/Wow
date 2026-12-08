@@ -21,9 +21,9 @@ import java.io.StringReader
  * The definition of an aggregate type's events index, format [FORMAT]: one document per event
  * stream, the commit of one command at one version, written by the event search Sink ([ElasticsearchEventSink]).
  *
- * - The stream's system fields are mapped explicitly under the `events` model's names: the ids, tenant, command type,
- *   owner and space as `keyword`, the version as `integer`, the commit time as `long`, the operator as an object of
- *   `keyword` and `boolean`.
+ * - The stream's system fields are mapped explicitly under their stored `snake_case` names: the ids, tenant, command
+ *   type, owner and space as `keyword`, the version as `integer`, the commit time as `long`, the operator as an object
+ *   of `keyword` and `boolean`.
  * - `access`, the aggregate's access attributes, is a dynamic object: each attribute's strings a `keyword`, none
  *   dropped as over-long (no `ignore_above`), so an attribute's presence is exact, its integers a `long`, its booleans
  *   a `boolean`. Elasticsearch indexes nothing for an empty object or a null value, so [ACCESS_VERSION], an `integer`
@@ -54,7 +54,7 @@ internal object ElasticsearchEventIndex {
     val ADDED: Map<String, String> = emptyMap()
 
     /** The version of the stream whose access attributes a stream document holds; see the class. */
-    const val ACCESS_VERSION = "accessVersion"
+    const val ACCESS_VERSION = "access_version"
 
     /** The dynamic templates of the index. */
     private const val DYNAMIC_TEMPLATES = """
@@ -72,25 +72,25 @@ internal object ElasticsearchEventIndex {
             "numeric_detection": false,
             "dynamic_templates": $DYNAMIC_TEMPLATES,
             "properties": {
-              "aggregateId": { "type": "keyword" },
-              "tenantId": { "type": "keyword" },
+              "aggregate_id": { "type": "keyword" },
+              "tenant_id": { "type": "keyword" },
               "version": { "type": "integer" },
-              "commitTime": { "type": "long" },
-              "commandId": { "type": "keyword" },
-              "requestId": { "type": "keyword" },
-              "commandType": { "type": "keyword", "ignore_above": ${ElasticsearchSnapshotIndex.KEYWORD_LIMIT} },
-              "ownerId": { "type": "keyword" },
-              "spaceId": { "type": "keyword" },
+              "commit_time": { "type": "long" },
+              "command_id": { "type": "keyword" },
+              "request_id": { "type": "keyword" },
+              "command_type": { "type": "keyword", "ignore_above": ${ElasticsearchSnapshotIndex.KEYWORD_LIMIT} },
+              "owner_id": { "type": "keyword" },
+              "space_id": { "type": "keyword" },
               "operator": {
                 "properties": {
                   "id": { "type": "keyword" },
-                  "tenantId": { "type": "keyword" },
-                  "actedElsewhere": { "type": "boolean" }
+                  "tenant_id": { "type": "keyword" },
+                  "acted_elsewhere": { "type": "boolean" }
                 }
               },
               "access": { "type": "object", "dynamic": true },
-              "accessPresent": { "type": "object", "dynamic": true },
-              "accessNull": { "type": "keyword" },
+              "access_present": { "type": "object", "dynamic": true },
+              "access_null": { "type": "keyword" },
               "$ACCESS_VERSION": { "type": "integer" },
               "events": {
                 "type": "nested",

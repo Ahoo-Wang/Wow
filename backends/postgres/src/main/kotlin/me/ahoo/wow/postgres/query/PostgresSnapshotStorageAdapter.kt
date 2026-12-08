@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
@@ -33,6 +34,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.alternativesOrSelf
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
+import me.ahoo.wow.spi.json.query.SnapshotFields
 
 /**
  * What a PostgreSQL snapshot table proves about a snapshot query model, from the types of its columns
@@ -124,8 +126,9 @@ internal object PostgresSnapshotStorageAdapter : QueryStorageAdapter {
                 } else {
                     setOf(QueryCapability.PRESENCE)
                 }
+                val physical = physical(path)
                 val bindings = capabilities.associateWith { capability ->
-                    QueryFieldBindingTemplate(path, storageTypes, indexed = sortIndexed(capability, path, leads))
+                    QueryFieldBindingTemplate(physical, storageTypes, indexed = sortIndexed(capability, path, leads))
                 }
                 QueryValueBindings(bindings, path, path)
             },
@@ -159,6 +162,20 @@ internal object PostgresSnapshotStorageAdapter : QueryStorageAdapter {
     ): Boolean? = if (capability in SORTS) path in leads else null
 
     private val SORTS = setOf(QueryCapability.SORT, QueryCapability.CURSOR_SORT)
+
+    private val OPERATORS: Set<String> = setOf(SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR)
+
+    /** The physical path of [path]: operator sub-fields use their stored `snake_case` keys. */
+    private fun physical(path: QueryPathTemplate): QueryPathTemplate {
+        val head = (path.segments.firstOrNull() as? QueryPathSegment.Property)?.name ?: return path
+        if (head !in OPERATORS) return path
+        val second = (path.segments.getOrNull(1) as? QueryPathSegment.Property)?.name ?: return path
+        val renamed = PostgresOperators.PHYSICAL[second] ?: return path
+        if (renamed == second) return path
+        return QueryPathTemplate(
+            listOf(QueryPathSegment.Property(head), QueryPathSegment.Property(renamed)) + path.segments.drop(2),
+        )
+    }
 
     /** Whether the column [path] is stored in has the type this module creates it with. */
     private fun proven(path: QueryPathTemplate, columns: Map<String, String>): Boolean {

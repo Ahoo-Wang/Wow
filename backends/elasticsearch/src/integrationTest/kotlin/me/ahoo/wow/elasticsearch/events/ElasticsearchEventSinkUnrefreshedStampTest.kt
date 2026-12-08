@@ -83,7 +83,7 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
 
     /** How many documents of [ref] a search finds now: those a refresh has made searchable. */
     private suspend fun searchable(ref: AggregateRef = this.ref): Long = ElasticsearchFixture.client.count { count ->
-        count.index(index).query { query -> query.term { it.field("aggregateId").value(ref.id) } }
+        count.index(index).query { query -> query.term { it.field("aggregate_id").value(ref.id) } }
     }.await().count()
 
     /** The sequence number of each document of [ref] of [versions], read in real time by id; null for none. */
@@ -102,7 +102,7 @@ class ElasticsearchEventSinkUnrefreshedStampTest {
         val response = ElasticsearchFixture.client.mget({ it.index(index).ids(ids) }, ObjectNode::class.java).await()
         return response.docs().map { doc ->
             val source = checkNotNull(doc.result().source())
-            AccessValues.of(source.get("access")) to source.get("accessVersion")?.intValue()
+            AccessValues.of(source.get("access")) to source.get("access_version")?.intValue()
         }
     }
 

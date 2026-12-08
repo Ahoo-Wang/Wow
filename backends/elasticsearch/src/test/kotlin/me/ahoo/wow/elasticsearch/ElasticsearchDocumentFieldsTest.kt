@@ -16,10 +16,16 @@ package me.ahoo.wow.elasticsearch
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventDocuments
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
@@ -50,8 +56,119 @@ class ElasticsearchDocumentFieldsTest {
     fun `a snapshot document should name its state revision, never read as 1 when it does not`() {
         val document = WowJson.mapper.createObjectNode().put(ElasticsearchSnapshotDocuments.AGGREGATE_ID, "o-1")
         assertThrownBy<IllegalStateException> { ElasticsearchSnapshotDocuments.stateRevisionOf(document) }
-            .message().contains("A snapshot document names its stateRevision; this one does not")
+            .message().contains("A snapshot document names its state_revision; this one does not")
         document.put(ElasticsearchSnapshotDocuments.STATE_REVISION, 2)
         ElasticsearchSnapshotDocuments.stateRevisionOf(document).assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `snapshot documents store snake_case fields and translate back to camelCase query records`() {
+        val type = AggregateType("shop", "order")
+        val snapshot = SnapshotRecord.of(
+            ref = type.ref("tenant", "o-1"),
+            version = 3,
+            schemaFingerprint = "fp",
+            state = """{"title":"Book"}""",
+            scope = Scope("owner-1", "space-1"),
+            access = mapOf("region" to null, "tier" to "gold"),
+            firstEventTime = 10L,
+            lastEventTime = 20L,
+            operator = Operator.of("u-2", "t-2", actedElsewhere = true),
+            firstOperator = Operator.of("u-1", "t-1", actedElsewhere = false),
+            schedules = mapOf("remind" to ScheduleRule.At.of(30L)),
+            stateRevision = 2,
+        )
+        val doc = ElasticsearchSnapshotDocuments.document(snapshot, staleVersion = 4)
+        doc.path("tenant_id").asString().assert().isEqualTo("tenant")
+        doc.path("aggregate_id").asString().assert().isEqualTo("o-1")
+        doc.path("first_event_time").longValue().assert().isEqualTo(10L)
+        doc.path("last_event_time").longValue().assert().isEqualTo(20L)
+        doc.path("schema_fingerprint").asString().assert().isEqualTo("fp")
+        doc.path("state_revision").intValue().assert().isEqualTo(2)
+        doc.path("stale_version").intValue().assert().isEqualTo(4)
+        doc.path("operator").path("tenant_id").asString().assert().isEqualTo("t-2")
+        doc.path("operator").path("acted_elsewhere").booleanValue().assert().isTrue()
+        doc.path("first_operator").path("tenant_id").asString().assert().isEqualTo("t-1")
+        doc.path("access_null").single().asString().assert().isEqualTo("region")
+        ElasticsearchSnapshotDocuments.staleVersionOf(doc).assert().isEqualTo(4)
+        ElasticsearchSnapshotDocuments.snapshot(type, doc).assert().isEqualTo(snapshot)
+
+        val record = ElasticsearchSnapshotDocuments.record(doc)
+        record.path("tenantId").asString().assert().isEqualTo("tenant")
+        record.path("aggregateId").asString().assert().isEqualTo("o-1")
+        record.path("ownerId").asString().assert().isEqualTo("owner-1")
+        record.path("spaceId").asString().assert().isEqualTo("space-1")
+        record.path("firstEventTime").longValue().assert().isEqualTo(10L)
+        record.path("lastEventTime").longValue().assert().isEqualTo(20L)
+        record.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
+        record.path("operator").path("actedElsewhere").booleanValue().assert().isTrue()
+        record.path("firstOperator").path("tenantId").asString().assert().isEqualTo("t-1")
+        record.has("tenant_id").assert().isFalse()
+        record.has("access_present").assert().isFalse()
+        record.has("access_null").assert().isFalse()
+
+        val partial = WowJson.mapper.createObjectNode().apply {
+            set("operator", WowJson.mapper.createObjectNode().put("tenant_id", "t-2"))
+            putNull("first_operator")
+        }
+        ElasticsearchSnapshotDocuments.record(partial).let { mapped ->
+            mapped.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
+            mapped.path("operator").has("id").assert().isFalse()
+            mapped.path("firstOperator").isNull.assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `event documents and path maps translate snake_case fields and operator sub-fields`() {
+        val ref = AggregateType("shop", "order").ref("tenant", "o-1")
+        val op = Operator.of("u-2", "t-2", actedElsewhere = true)
+        val eventDoc = ElasticsearchEventDocuments.document(
+            StateEventRecord.of(
+                ref = ref,
+                version = 3,
+                commandId = "c-1",
+                requestId = "r-1",
+                commandType = "shop.order.Place",
+                commitTime = 1_000L,
+                events = listOf(StateEventPayload.of("Placed", 1, WowJson.mapper.readTree("{}"))),
+                scope = Scope("owner-1", "space-1"),
+                operator = op,
+                access = mapOf("region" to "eu"),
+                accessVersion = 2,
+            ),
+        )
+        eventDoc.path("command_id").asString().assert().isEqualTo("c-1")
+        eventDoc.path("request_id").asString().assert().isEqualTo("r-1")
+        eventDoc.path("command_type").asString().assert().isEqualTo("shop.order.Place")
+        eventDoc.path("commit_time").longValue().assert().isEqualTo(1_000L)
+        eventDoc.path("operator").path("tenant_id").asString().assert().isEqualTo("t-2")
+        eventDoc.path("access_version").intValue().assert().isEqualTo(2)
+        val eventRecord = ElasticsearchEventDocuments.record(eventDoc)
+        eventRecord.path("commandId").asString().assert().isEqualTo("c-1")
+        eventRecord.path("commitTime").longValue().assert().isEqualTo(1_000L)
+        eventRecord.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
+        eventRecord.path("operator").path("actedElsewhere").booleanValue().assert().isTrue()
+        eventRecord.has("access_version").assert().isFalse()
+
+        ElasticsearchOperators.document(null).isNull.assert().isTrue()
+        ElasticsearchOperators.of(WowJson.mapper.nullNode()).assert().isNull()
+        ElasticsearchOperators.record(WowJson.mapper.nullNode()).isNull.assert().isTrue()
+        ElasticsearchOperators.record(WowJson.mapper.valueToTree("raw")).isNull.assert().isTrue()
+
+        fun path(vararg parts: String) = QueryPathTemplate(parts.map(QueryPathSegment::Property))
+        ElasticsearchSnapshotDocuments.physical(path("firstOperator", "actedElsewhere"))
+            .assert().isEqualTo(path("first_operator", "acted_elsewhere"))
+        ElasticsearchSnapshotDocuments.logical(path("first_operator", "acted_elsewhere"))
+            .assert().isEqualTo(path("firstOperator", "actedElsewhere"))
+        ElasticsearchSnapshotDocuments.physical(QueryPathTemplate(emptyList()))
+            .assert().isEqualTo(QueryPathTemplate(emptyList()))
+        ElasticsearchEventDocuments.physical(path("operator", "tenantId"))
+            .assert().isEqualTo(path("operator", "tenant_id"))
+        ElasticsearchEventDocuments.logical(path("operator", "tenant_id"))
+            .assert().isEqualTo(path("operator", "tenantId"))
+        ElasticsearchEventDocuments.physical(path("commandId"))
+            .assert().isEqualTo(path("command_id"))
+        ElasticsearchEventDocuments.logical(path("command_id"))
+            .assert().isEqualTo(path("commandId"))
     }
 }

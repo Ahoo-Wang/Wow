@@ -20,13 +20,19 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.postgres.query.PostgresSnapshotStorageAdapter
+import me.ahoo.wow.postgres.query.QueryTestSchemas
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
+import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.exc.JsonNodeException
 import java.sql.ResultSet
 
 /** Fast unit tests for pure PostgreSQL SQL builders, identifier rules, and value/record mappers (no containers). */
@@ -78,8 +84,10 @@ class PostgresTablesAndMappingTest {
 
     @Test
     fun `PostgresSnapshotStore encodes and decodes operators and schedules`() {
-        val operator = PostgresSnapshotStore.decodeOperator("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
-        operator.assert().isEqualTo(Operator(id = "u-1", tenantId = "t-1", actedElsewhere = true))
+        val expected = Operator(id = "u-1", tenantId = "t-1", actedElsewhere = true)
+        val encodedOperator = PostgresSnapshotStore.encodeOperator(expected)
+        encodedOperator.assert().isEqualTo("""{"id":"u-1","tenant_id":"t-1","acted_elsewhere":true}""")
+        PostgresSnapshotStore.decodeOperator(encodedOperator).assert().isEqualTo(expected)
 
         val rules = mapOf(
             "expire" to ScheduleRule.At(1_700_000_000_000L),
@@ -87,6 +95,28 @@ class PostgresTablesAndMappingTest {
         )
         val encoded = PostgresSnapshotStore.encodeSchedules(rules)
         PostgresSnapshotStore.decodeSchedules(encoded).assert().isEqualTo(rules)
+
+        PostgresOperators.record(null).isNull.assert().isTrue()
+        PostgresOperators.record("null").isNull.assert().isTrue()
+        PostgresOperators.record("42").isNull.assert().isTrue()
+        PostgresOperators.record("""{"tenant_id":"t-1"}""").toString().assert().isEqualTo("""{"tenantId":"t-1"}""")
+        PostgresOperators.record(encodedOperator).toString().assert()
+            .isEqualTo("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
+        assertThrows<JsonNodeException> {
+            PostgresOperators.decode("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
+        }
+        assertThrows<JsonNodeException> { PostgresOperators.decode("""{"tenant_id":"t-1"}""") }
+
+        val facts = kotlinx.coroutines.runBlocking {
+            PostgresSnapshotStorageAdapter.facts(QueryTestSchemas.SCHEMA.definition)
+        }
+        fun path(vararg parts: String) = QueryPathTemplate(parts.map(QueryPathSegment::Property))
+        facts.bindings.getValue(path("operator", "tenantId")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("operator", "tenant_id"))
+        facts.bindings.getValue(path("firstOperator", "actedElsewhere")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("firstOperator", "acted_elsewhere"))
+        facts.bindings.getValue(path("operator", "id")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("operator", "id"))
     }
 
     @Test

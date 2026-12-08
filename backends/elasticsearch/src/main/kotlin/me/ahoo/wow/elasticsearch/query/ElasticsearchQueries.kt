@@ -188,7 +188,10 @@ internal class ElasticsearchSnapshotQueries(
 
     /** The snapshot documents as snapshot records. */
     private object SnapshotDocuments : ElasticsearchQueryDocuments {
-        override val tieBreakers: List<String> = listOf(SnapshotFields.TENANT_ID, SnapshotFields.AGGREGATE_ID)
+        override val tieBreakers: List<String> = listOf(
+            ElasticsearchSnapshotDocuments.TENANT_ID,
+            ElasticsearchSnapshotDocuments.AGGREGATE_ID,
+        )
 
         override val storeFields: List<String> = ElasticsearchSnapshotDocuments.STORE_FIELDS
 

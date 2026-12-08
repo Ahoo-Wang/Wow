@@ -84,9 +84,9 @@ internal class ElasticsearchEventQueries(
     /** The stream documents as stream records, in their key's order: tenant, aggregate, version. */
     private object StreamDocuments : ElasticsearchQueryDocuments {
         override val tieBreakers: List<String> = listOf(
-            EventStreamFields.TENANT_ID,
-            EventStreamFields.AGGREGATE_ID,
-            EventStreamFields.VERSION,
+            ElasticsearchEventDocuments.TENANT_ID,
+            ElasticsearchEventDocuments.AGGREGATE_ID,
+            ElasticsearchEventDocuments.VERSION,
         )
 
         override val storeFields: List<String> = emptyList()

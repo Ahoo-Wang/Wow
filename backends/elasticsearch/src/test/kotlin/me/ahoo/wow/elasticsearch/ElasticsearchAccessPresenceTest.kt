@@ -40,21 +40,21 @@ class ElasticsearchAccessPresenceTest {
         ).assert().containsExactly("level", "org")
         ElasticsearchAccessPresence.nullsJson(mapOf("owner" to null, "level" to 2L, "org" to null)).toString()
             .assert().isEqualTo("""["org"]""")
-        ElasticsearchAccessPresence.declaredNameOf("accessPresent.org").assert().isEqualTo("org")
-        val others = listOf("accessPresent", "accessPresent.a.b", "access.org", "accessVersion")
-        (others + listOf("accessPresent.owner", "accessPresent.space")).forEach {
+        ElasticsearchAccessPresence.declaredNameOf("access_present.org").assert().isEqualTo("org")
+        val others = listOf("access_present", "access_present.a.b", "access.org", "access_version")
+        (others + listOf("access_present.owner", "access_present.space")).forEach {
             ElasticsearchAccessPresence.declaredNameOf(it).assert().describedAs(it).isNull()
         }
     }
 
     @Test
     fun `only an attribute directly under access has a marker, and only a marker names one`() {
-        ElasticsearchAccessPresence.markerOf("access.sharedWith").assert().isEqualTo("accessPresent.sharedWith")
-        listOf("access", "access.", "access.a.b", "state.access.a", "accessVersion").forEach {
+        ElasticsearchAccessPresence.markerOf("access.sharedWith").assert().isEqualTo("access_present.sharedWith")
+        listOf("access", "access.", "access.a.b", "state.access.a", "access_version").forEach {
             ElasticsearchAccessPresence.markerOf(it).assert().describedAs(it).isNull()
         }
-        ElasticsearchAccessPresence.valuesOf("accessPresent.sharedWith").assert().isEqualTo("access.sharedWith")
-        listOf("accessPresent", "accessPresent.", "accessPresent.a.b", "access.sharedWith").forEach {
+        ElasticsearchAccessPresence.valuesOf("access_present.sharedWith").assert().isEqualTo("access.sharedWith")
+        listOf("access_present", "access_present.", "access_present.a.b", "access.sharedWith").forEach {
             ElasticsearchAccessPresence.valuesOf(it).assert().describedAs(it).isNull()
         }
     }

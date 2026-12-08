@@ -193,7 +193,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 日志集合为访问策略下的 `events` 查询所读的每个访问属性保有一个索引，名为 `access_<name>` 加上每个查询索引名末尾的指纹（见下文）：声明属性的索引以租户开头，包含每一个流。内置的 `owner` 和 `space` 的索引方式不同。有其中之一的流还会在自己的字段 `access_key` 中保存按租户限定的值（租户的长度、一个冒号、租户，再接值），`access_owner` 和 `access_space` 是这些键的稀疏索引。因此，两者都没有的聚合（例如由任务创建的聚合）的流不会添加索引项；对 owner 或 space 的相等与 `$in` 只读取该租户的索引项，在 `anyOf` 中也是如此。取反与 `isNull` 读取属性本身，不走它自己的索引，与 PostgreSQL 相同。读取所有租户的查询（`Wow-Scope: tenant=*`）没有用来限定键的租户，所以它对 owner 或 space 的相等会扫描集合。`access_key` 是存储自己的字段：记录和 SPI 都不会读取它。
 
-声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `accessNull`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{accessNull: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
+声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `access_null`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, access_null: 1, _id: 1}`，部分过滤 `{deleted: false, access_null: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{access_null: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
 
 **创建命令的 ID。** 日志的请求键以分区开头，所以一个请求只在分区内唯一。不指定聚合 ID 的创建命令在准入时取 ID，同一请求的两次尝试（第一次尝试还在决策时发出的重试）可能取到两个分区的 ID，并且都提交。因此这样的创建命令取请求所在分区的 ID；请求所在的分区只由聚合类型、租户和请求 ID 决定：该请求的每次尝试都在请求键上相遇，请求只提交一次。已提交的请求（第一次尝试提交之后的重试，由 `migrate-data` 导入的日志）会先被找到，因为准入在取 ID 之前会先在日志中查找该请求。
 

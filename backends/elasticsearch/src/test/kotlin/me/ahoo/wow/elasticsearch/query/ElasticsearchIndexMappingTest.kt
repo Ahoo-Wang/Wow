@@ -207,8 +207,8 @@ class ElasticsearchIndexMappingTest {
             provisional = true
         )
         mapping.provisional.assert().isTrue()
-        mapping.fields.getValue("tenantId").kind.assert().isEqualTo(Property.Kind.Keyword)
-        mapping.fields.getValue("operator.actedElsewhere").kind.assert().isEqualTo(Property.Kind.Boolean)
+        mapping.fields.getValue("tenant_id").kind.assert().isEqualTo(Property.Kind.Keyword)
+        mapping.fields.getValue("operator.acted_elsewhere").kind.assert().isEqualTo(Property.Kind.Boolean)
         mapping.fields.keys.filter { it.startsWith("state.") }.assert().isEmpty()
     }
 }
