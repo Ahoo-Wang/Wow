@@ -188,9 +188,9 @@ internal object KernelFailures {
 
 /**
  * A recoverable failure Wow has established is its aggregate's alone, never a sign that what every aggregate of a
- * partition needs is down: a subscription's partition pause counts it toward no pause, so it is retried within its
- * budget and then parked, however many aggregates fail so within the window, while the partition goes on with the
- * rest. Wow's own failures implement it:
+ * partition needs is down: a subscription's partition pause counts it toward no pause, and charges it to its aggregate
+ * while paused too, so it is retried within its budget and then parked, however many aggregates fail so within the
+ * window, while the partition goes on with the rest. Wow's own failures implement it:
  * - an attempt that ran past its handler's timeout ([HandlerTimeoutException], #8467), which the kernel classifies
  *   before a handler's lists and every classifier ([KernelFailures]), so none takes it for systemic first: a hung
  *   aggregate spends its own budget, and a store that hangs for every aggregate still counts when its own time limit

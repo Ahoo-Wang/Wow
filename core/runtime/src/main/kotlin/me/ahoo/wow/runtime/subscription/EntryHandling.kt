@@ -137,8 +137,8 @@ internal class EntryHandling(
      *
      * Each failure is classified ([classification]): an unrecoverable one returns at once, so
      * the aggregate parks without a retry; a recoverable one is retried within the budget; a systemic one, or any
-     * failure while the partition is paused, is the partition's ([pause]): the entry is tried again once the pause lets
-     * it, spending no attempt.
+     * failure while the partition is paused but its aggregate's own ([me.ahoo.wow.kernel.AggregateOwnFailure]), is the
+     * partition's ([pause]): the entry is tried again once the pause lets it, spending no attempt.
      *
      * A downstream that pushed back ([FailureClass.BACKPRESSURE]: a command refused as busy, a wait
      * that ran out, a busy query store, a 429 with `Retry-After`) is not a failure of the aggregate:
