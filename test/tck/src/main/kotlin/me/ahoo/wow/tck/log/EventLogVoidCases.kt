@@ -40,7 +40,9 @@ import org.junit.jupiter.api.Test
 abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() {
     @Test
     fun `a voided request is never appended, and its lookups answer the void`(): Unit = runBlocking {
-        val log = createLog()
+        // One partition: a request key may be unique within a partition only, and another aggregate's append below
+        // must meet it.
+        val log = createLog(partitions = 1)
         val stream = stream("a", 1, requestId = "voided")
         log.voidRequest(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
 

@@ -74,6 +74,8 @@ internal object PostgresSchema {
         """^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?IF\s+NOT\s+EXISTS\s+$NAME\s+ON\s+$NAME""",
         RegexOption.IGNORE_CASE,
     )
+    private val CREATE_SEQUENCE =
+        Regex("""^\s*CREATE\s+SEQUENCE\s+IF\s+NOT\s+EXISTS\s+$NAME\s*$""", RegexOption.IGNORE_CASE)
     private val ADD_COLUMN = Regex(
         """^\s*ALTER\s+TABLE\s+$NAME\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|\w+)""",
         RegexOption.IGNORE_CASE,
@@ -81,7 +83,8 @@ internal object PostgresSchema {
 
     /**
      * What [statement] makes. Only the idempotent forms the stores write are known: `CREATE TABLE IF NOT EXISTS`,
-     * `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS … ON` and `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, the
+     * `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS … ON`, `CREATE SEQUENCE IF NOT EXISTS` (a sequence is its
+     * own target) and `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, the
      * form of a column added within a format: a table of the format made before it lacks it, which `auto` adds and
      * `validate` refuses, naming the statement.
      */
@@ -91,6 +94,10 @@ internal object PostgresSchema {
             return Target(table, table)
         }
         CREATE_INDEX.find(statement)?.let { return Target(it.groupValues[1], it.groupValues[2]) }
+        CREATE_SEQUENCE.find(statement)?.let {
+            val sequence = it.groupValues[1]
+            return Target(sequence, sequence)
+        }
         ADD_COLUMN.find(statement)?.let {
             val table = it.groupValues[1]
             val column = it.groupValues[2]
