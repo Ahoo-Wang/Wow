@@ -128,11 +128,16 @@ abstract class ReservationStoreSpec {
             val renewed = store.reserve(scope, "alice", user1, H3, TTL).reserved()!!
             store.takeOver(scope, "alice", user2, H2, TTL, live).assert().isNull()
             store.find(scope, "alice").assert().isEqualTo(renewed)
-
+            // Expired again, under another expiry than the one the taker read: still not the reservation it names.
             clock.advance(TTL)
+            store.takeOver(scope, "alice", user2, H2, TTL, live).assert().isNull()
             store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.takeOver(scope, "alice", user2, H2, TTL, renewed).assert().isNull()
-            store.find(scope, "alice")?.owner.assert().isEqualTo(user1)
+
+            val confirmed = store.reserve(scope, "carol", user1, H1, TTL).reserved()!!
+            clock.advance(TTL)
+            store.confirm(scope, "carol", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.takeOver(scope, "carol", user2, H2, TTL, confirmed).assert().isNull()
+            store.find(scope, "carol")?.owner.assert().isEqualTo(user1)
 
             val given = store.reserve(scope, "bob", user1, H1, TTL).reserved()!!
             clock.advance(TTL)
