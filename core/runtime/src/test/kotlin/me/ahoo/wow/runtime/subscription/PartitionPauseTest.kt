@@ -105,6 +105,18 @@ class PartitionPauseTest {
     }
 
     @Test
+    fun `a handler's timeout between store timeouts neither counts nor clears the count`() {
+        val pause = pause()
+        val storeTimedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))
+        pause.failed(cart("x"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("y"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        val timedOut = HandlerTimeoutException("projection", cart("z"), 1, 5.minutes)
+        pause.failed(cart("z"), FailureClass.RECOVERABLE, timedOut, probing = false).assert().isFalse()
+        // x and y still count: the third different aggregate a store's timeout fails pauses.
+        pause.failed(cart("w"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isTrue()
+    }
+
+    @Test
     fun `no failing aggregates pause when the count is off`() {
         val pause = pause(SystemicFailureOptions(failingAggregates = 0))
         listOf("x", "y", "z", "w").forEach {

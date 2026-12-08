@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException
@@ -164,7 +165,7 @@ internal object ExecutorFailures : FailureClassifier {
 /**
  * A receipt the command intake could not write while the broker answers the node ([UndeliverableReceiptException]) is
  * that command's own failure, [FailureClass.RECOVERABLE]: retried within its budget, then parked, and counted toward no
- * pause ([me.ahoo.wow.kernel.AggregateOwnFailure]). It is classified before its cause, the transport's unavailability, which would pause
+ * pause ([AggregateOwnFailure]). It is classified before its cause, the transport's unavailability, which would pause
  * the partition for an outage only the commands that reply to that topic meet (#7804).
  */
 internal object ReceiptFailures : FailureClassifier {

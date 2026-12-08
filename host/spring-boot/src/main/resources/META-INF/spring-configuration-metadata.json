@@ -1520,7 +1520,7 @@
   }, {
     "name" : "wow.subscription.systemic.failing-aggregates",
     "type" : "java.lang.Integer",
-    "description" : "How many different aggregates failing within `window` pause the partition; 0 turns that off.",
+    "description" : "How many different aggregates failing within `window` pause the partition, a handler's timeout not counted; 0 turns that off.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : 3
   }, {

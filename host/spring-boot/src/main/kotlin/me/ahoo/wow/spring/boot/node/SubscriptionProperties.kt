@@ -193,7 +193,10 @@ class BackpressureProperties {
  */
 @InternalWowApi
 class SystemicProperties {
-    /** How many different aggregates failing within `window` pause the partition; 0 turns that off. */
+    /**
+     * How many different aggregates failing within `window` pause the partition, a handler's timeout not counted; 0
+     * turns that off.
+     */
     var failingAggregates: Int = DEFAULT_SYSTEMIC.failingAggregates
 
     /** The window in which `failing-aggregates` failures pause the partition. */

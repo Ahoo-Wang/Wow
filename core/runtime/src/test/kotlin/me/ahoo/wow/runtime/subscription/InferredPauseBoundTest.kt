@@ -43,9 +43,9 @@ import kotlin.time.Duration.Companion.seconds
  * A pause taken because [SystemicFailureOptions.failingAggregates] aggregates failed recoverably is bounded (#8424): a
  * handler defect several aggregates meet parks each of them once [SystemicFailureOptions.maxInferredPause] passed with
  * no success, and the watermark moves, while an outage classified systemic still pauses without a bound and parks
- * nothing. A handler's attempt past its timeout is its aggregate's own failure (#8467) and counts toward no pause, while
- * a store's own timeout still does. The clock stands still unless the test moves it, so the window counts every failure and only the test's
- * move runs a pause out.
+ * nothing. A handler's attempt past its timeout is its aggregate's own failure (#8467) and counts toward no pause,
+ * while a store's own timeout still does. The clock stands still unless the test moves it, so the window counts every
+ * failure and only the test's move runs a pause out.
  */
 class InferredPauseBoundTest {
     private val log = InMemoryEventLog(partitions = 1)
@@ -226,7 +226,7 @@ class InferredPauseBoundTest {
     }
 
     @Test
-    fun `three hung aggregates each time out and park, in parallel and pausing nothing`(): Unit = runBlocking {
+    fun `three hung aggregates each time out and park, pausing nothing`(): Unit = runBlocking {
         val handled = Handled()
         val attempts = AtomicInteger()
         val together = CompletableDeferred<Unit>()
@@ -247,7 +247,7 @@ class InferredPauseBoundTest {
         (POISONED + listOf("h1", "h2")).forEach { appender.append(it) }
         runtime.start(setOf(0))
         try {
-            // Each hangs in its own lane, the healthy entries handled beside them: their timeouts are theirs alone.
+            // Each hangs in its own lane: its timeouts are its own, and count toward no pause.
             withTimeout(10.seconds) { together.await() }
             eventually { POISONED.all { ledger.parked(id, cart(it)) != null } }
             eventually { checkpoints.load("group", "projection", 0) == appender.ends[0] }

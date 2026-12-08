@@ -136,8 +136,9 @@ class FailureClassification(
  *   failure a handler says no retry changes ([UnrecoverableHandlingException]). The kernel's own are [KernelFailures]'.
  *
  * Nothing else is unrecoverable: an entry this version cannot decode, say, is retried and parked, and its parked
- * retries handle it once a version that can runs. A store's timeout ([me.ahoo.wow.spi.StorageTimeoutException]) is the
- * aggregate's own, retried within its budget.
+ * retries handle it once a version that can runs. A store's timeout ([me.ahoo.wow.spi.StorageTimeoutException]) is
+ * recoverable, retried within its budget, and counted toward an inferred pause: a store that hangs hangs for every
+ * aggregate, so it is no [AggregateOwnFailure].
  */
 internal object BuiltInFailures : FailureClassifier {
     private const val TOO_MANY_REQUESTS = 429
@@ -192,10 +193,12 @@ internal object KernelFailures {
  * rest. Wow's own failures implement it:
  * - an attempt that ran past its handler's timeout ([HandlerTimeoutException], #8467), which the kernel classifies
  *   before a handler's lists and every classifier ([KernelFailures]), so none takes it for systemic first: a hung
- *   aggregate spends its own budget, and a store that hangs for every aggregate fails at its own, shorter, time limit,
- *   which still counts;
+ *   aggregate spends its own budget, and a store that hangs for every aggregate still counts when its own time limit
+ *   ([me.ahoo.wow.spi.StorageTimeoutException]) is shorter than the handler's timeout;
  * - the command intake's receipt that the receipts topic its record names does not take while the broker answers the
  *   node (#7804).
+ *
+ * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped.
  */
 @InternalWowApi
 interface AggregateOwnFailure

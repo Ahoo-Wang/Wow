@@ -83,7 +83,7 @@ class BlockingTimeoutSpecTest {
             whenEvent(OrderPaid(1)) {
                 val timedOut = expectRetried() as HandlerTimeoutException
                 timedOut.timeout.assert().isEqualTo(TIMEOUT)
-                // The runtime's own failure of the aggregate (#8467), the same class it throws: retried, then parked.
+                // The runtime's class, its aggregate's own (#8467); the DSL has no pause, so this pins the type.
                 timedOut.assert().isInstanceOf(AggregateOwnFailure::class.java)
                 expectParked(attempt = 2)
             }

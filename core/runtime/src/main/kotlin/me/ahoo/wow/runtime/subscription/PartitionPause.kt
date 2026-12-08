@@ -38,11 +38,10 @@ import kotlin.time.Duration
  * charged for it. A recoverable failure that Wow has established is its aggregate's own ([AggregateOwnFailure]), a
  * handler's attempt past its timeout among them, counts toward no pause: it is retried within its budget and parked,
  * however many aggregates fail so. While paused, the lanes take turns, first come first served, to run one attempt at a
- * time (the
- * probe), each after the probe backoff ([SystemicFailureOptions.backoff], growing with each failed probe); the others
- * wait. Any failure meanwhile is the partition's: it spends no attempt of the aggregate's budget and parks nothing,
- * an unrecoverable one included, which parks once the partition runs again if it fails again. The first handling that
- * succeeds, or meets a rejection (the handler reached a decision), resumes the partition.
+ * time (the probe), each after the probe backoff ([SystemicFailureOptions.backoff], growing with each failed probe);
+ * the others wait. Any failure meanwhile is the partition's: it spends no attempt of the aggregate's budget and parks
+ * nothing, an unrecoverable one included, which parks once the partition runs again if it fails again. The first
+ * handling that succeeds, or meets a rejection (the handler reached a decision), resumes the partition.
  *
  * No pause rests on inference alone for long: the same handler defect on several aggregates looks like an outage, and
  * once only their lanes are left (the in-flight window full behind them, or a quiet partition) no success can come to
