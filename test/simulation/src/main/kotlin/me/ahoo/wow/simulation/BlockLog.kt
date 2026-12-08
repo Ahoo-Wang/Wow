@@ -40,15 +40,18 @@ import java.util.concurrent.ConcurrentHashMap
  * kit meets sequences a backend leaves unused. [rules] says how it answers the questions the contract asks of such a
  * log; only [Rules.CORRECT] keeps the contract.
  *
- * As MongoDB's log does, a sequence left open past a grace (its writer crashed, or is paused) is sealed by another
- * node's tail ([sealStalled]): it is left unused, the writer's block is dropped, and a write that comes to it late is
- * taken again from a new block above ([commit] answers null). [now] is the time the grace is read against.
+ * A sequence left open past a grace (its writer crashed, or is paused) is sealed ([sealStalled]): it is left unused,
+ * the writer's block is dropped, and a write that comes to it late is taken again from a new block above ([commit]
+ * answers null). [now] is the time the grace is read against. It seals more often than MongoDB's log does, which seals
+ * only a sequence another node's block holds, that a tail waits at with something past it, a grace after the tail
+ * found it missing: here any node's tail seals, the writer's own included, a grace after the sequence was taken, a lone
+ * write at the top too. The only effect is a commit landing higher, which MongoDB's seals produce as well.
  */
 class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L }) {
     enum class Rules {
         /**
          * A node that would number a stream below another node's leaves its block for a new one above every sequence
-         * given out, so nothing commits below a commit; a tail and the frontier stop below the lowest stream in flight.
+         * given out, so nothing is taken below a commit; a tail and the frontier stop below the lowest stream in flight.
          */
         CORRECT,
 
@@ -141,7 +144,7 @@ class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L })
     }
 
     /**
-     * Seals every sequence of [index] taken before [before] and still in flight, as another node's tail seals a stalled
+     * Seals every sequence of [index] taken before [before] and still in flight, as a tail seals a stalled
      * block's sequences: left unused, its writer's block dropped. The sequences sealed, in order.
      */
     @Synchronized

@@ -199,6 +199,10 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
         ).let { if (it.giveUpAfter != null && tape.chance(CANCELS_PERCENT)) it.copy(cancels = true) else it }
         sends += send
         actions += send
+        // A clock stepped back just as a scheduled command loads: its attempt finds its slot not due yet, and waits again.
+        if (scheduled && tape.chance(STEP_BACK_PERCENT)) {
+            actions += StepClock(at + tape.between(0..STEP_BACK_WITHIN), send.arrival, -tape.between(1..MAX_DUE).toLong())
+        }
     }
 
     private fun gap(): Long = when (tape.draw(GAPS)) {
@@ -234,6 +238,8 @@ private class Actions(private val tape: Tape, private val topology: Topology) {
         const val MAX_GIVE_UP = 2_000
         const val CANCELS_PERCENT = 50
         const val SCHEDULED_PERCENT = 20
+        const val STEP_BACK_PERCENT = 30
+        const val STEP_BACK_WITHIN = 20
 
         /** The latest a scheduled command is due after it is sent: within the kernel's early wait (5 s). */
         const val MAX_DUE = 3_000

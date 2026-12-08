@@ -47,7 +47,7 @@ enum class LogMode {
     /**
      * Blocks given out ahead of the writes, as MongoDB's log does ([BlockStore]): each node numbers its streams from
      * its own block before it writes them, so a sequence may stay open below other nodes' later commits, sequences go
-     * unused, and a sequence left open past its grace is sealed by another node's tail.
+     * unused, and a sequence left open past its grace is sealed by a tail ([BlockStore] says how this differs).
      */
     BLOCKS,
 }
@@ -94,6 +94,10 @@ class SimStore(
     /** The sequences of [partition] a tail seals, open since before [before]: none in a counter store. */
     internal fun sealStalled(partition: Int, before: Long): List<Long> =
         blocks?.sealStalled(partition, before).orEmpty()
+
+    /** Every entry the store holds, in each partition's sequence order: what a run's commits are reconciled with. */
+    internal suspend fun entries(): List<LogEntry> =
+        blocks?.entries() ?: (0 until partitions).flatMap { deliverableAfter(it, 0L) }
 
     /** The entries of [partition] after [cursor] a tail may deliver now, in sequence order, without waiting. */
     internal suspend fun deliverableAfter(partition: Int, cursor: Long): List<LogEntry> {
@@ -167,7 +171,9 @@ class SimLog(
         if (!handsOver) hold?.invoke()
         val outcome = conflictFirst(stream) ?: writer.append(stream, transport)
         if (!handsOver && outcome is AppendOutcome.Committed) committed(stream, outcome.position)
-        return failedAt("append.after")?.let { AppendOutcome.Unknown.of(it) } ?: outcome
+        failedAt("append.after")?.let { return AppendOutcome.Unknown.of(it) }
+        acknowledged(stream, outcome)
+        return outcome
     }
 
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
@@ -185,8 +191,15 @@ class SimLog(
             }
         }
         // A call of parts never throws once a part may be written: each part is told it is unknown.
-        return failedAt("appendAll.after")?.let { failure -> streams.map { AppendOutcome.Unknown.of(failure) } }
-            ?: outcomes
+        failedAt("appendAll.after")?.let { failure -> return streams.map { AppendOutcome.Unknown.of(failure) } }
+        streams.zip(outcomes).forEach { (append, outcome) -> acknowledged(append.stream, outcome) }
+        return outcomes
+    }
+
+    /** Records that the node was answered [outcome] for [stream], when it is a commit. */
+    private fun acknowledged(stream: EventStreamRecord, outcome: AppendOutcome) {
+        if (outcome !is AppendOutcome.Committed) return
+        sim?.record { step, at -> Acknowledged(step, at, node, stream.ref.id, stream.version, incarnation) }
     }
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {

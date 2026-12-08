@@ -73,6 +73,18 @@ class TailChecksTest {
     }
 
     @Test
+    fun `a delivery that is not the entry the log committed at its sequence breaks I3`() {
+        open(after = 0, start = TailStart.BEGINNING)
+        commit(2, 1)
+        delivered(1, 1, aggregate = "tank-9")
+        delivered(2, 2)
+        messages().assert().containsExactly(
+            "tail 1 (BEGINNING, after 0) delivered tank-9 at version 1 at 1, where the log committed nothing",
+            "tail 1 (BEGINNING, after 0) delivered tank-0 at version 2 at 2, where the log committed tank-0 at version 1",
+        )
+    }
+
+    @Test
     fun `what commits after the run closed its tails is not asked of them`() {
         open(after = 0, start = TailStart.CHECKPOINT)
         add { RunEnd(it, 0, -1) }

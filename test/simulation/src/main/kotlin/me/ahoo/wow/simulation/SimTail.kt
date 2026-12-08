@@ -87,7 +87,7 @@ class SimTail(
         /** How often a read gives this node's own commits back, as a tail that overflowed reads them. */
         const val READ_BACK_PERCENT = 5
 
-        /** How long a sequence stays open before another node's tail seals it: MongoDB's log's `STALL_GRACE`. */
+        /** How long a sequence stays open before a tail seals it: MongoDB's log's `STALL_GRACE`. */
         const val SEAL_GRACE = 1_000L
     }
 }

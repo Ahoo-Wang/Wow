@@ -133,6 +133,36 @@ data class Take(
     val version: Int?,
     /** Which run of [node] between restarts: 0 for the first. */
     val incarnation: Int,
+    /** The command whose execution took it ([Running]): a batch's leader; null outside an execution. */
+    val commandId: String?,
+) : Event
+
+/**
+ * [node]'s log answered its append of [aggregate] at [version] as committed: the node knows it. An append whose answer
+ * was lost (the store failed after it wrote) commits without this.
+ */
+data class Acknowledged(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val aggregate: String,
+    val version: Int,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
+) : Event
+
+/**
+ * [node]'s execution of [commandId] settled as [outcome], whatever its caller is told: a reply may be lost, and a caller
+ * may give up, while the node's cache still holds what the execution learnt.
+ */
+data class Settled(
+    override val step: Long,
+    override val at: Long,
+    override val node: Int,
+    val commandId: String,
+    val outcome: Outcome,
+    /** Which run of [node] between restarts: 0 for the first. */
+    val incarnation: Int,
 ) : Event
 
 /** [node]'s kernel put the state of [aggregate] at [version] back in its cache. */

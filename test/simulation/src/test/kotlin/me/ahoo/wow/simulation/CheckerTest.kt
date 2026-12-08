@@ -51,8 +51,13 @@ class CheckerTest {
         fun notice(version: Int, node: Int = 0, incarnation: Int = 0) =
             add { Notice(it, 0, node, "tank-0", version, incarnation) }
 
-        fun take(version: Int?, node: Int = 0, incarnation: Int = 0) =
-            add { Take(it, 0, node, "tank-0", version, incarnation) }
+        fun take(version: Int?, node: Int = 0, incarnation: Int = 0, by: String? = null) =
+            add { Take(it, 0, node, "tank-0", version, incarnation, by) }
+
+        fun settled(command: String, outcome: Outcome, node: Int = 0) =
+            add { Settled(it, 0, node, command, outcome, 0) }
+
+        fun acknowledged(version: Int, node: Int = 0) = add { Acknowledged(it, 0, node, "tank-0", version, 0) }
 
         fun put(version: Int, node: Int = 0) = add { Put(it, 0, node, "tank-0", version, 0) }
 
@@ -73,6 +78,19 @@ class CheckerTest {
         }
         val violation = history.violations().single()
         violation.invariant.assert().isEqualTo("I1")
+        violation.evidence.assert().containsExactly(first, second)
+    }
+
+    @Test
+    fun `an aggregate's version committed twice breaks I1`() {
+        lateinit var first: Event
+        lateinit var second: Event
+        val history = built {
+            first = commit("c1", "r1", 1)
+            second = commit("c2", "r2", 1, node = 1)
+        }
+        val violation = history.violations().single()
+        violation.message.assert().isEqualTo("tank-0 at version 1 committed 2 times")
         violation.evidence.assert().containsExactly(first, second)
     }
 
@@ -141,42 +159,64 @@ class CheckerTest {
     }
 
     @Test
-    fun `a take behind the node's own commit breaks I4`() {
-        lateinit var commit: Event
+    fun `a take behind the node's own commit it was answered breaks I4, one whose answer was lost does not`() {
+        lateinit var acknowledged: Event
         val history = built {
-            commit = commit("c1", "r1", 3)
+            commit("c1", "r1", 3)
+            acknowledged = acknowledged(3)
             take(2)
         }
-        history.violations().single().evidence.first().assert().isEqualTo(commit)
+        history.violations().single().evidence.first().assert().isEqualTo(acknowledged)
+        built {
+            // The store failed after it wrote: the node was told unknown, and read nothing back.
+            commit("c1", "r1", 3)
+            take(2)
+        }.violations().assert().isEmpty()
     }
 
     @Test
-    fun `a take behind a duplicate the node found breaks I4, on the node that ran it, not the caller's`() {
-        lateinit var answer: Event
+    fun `a commit an execution settled after its answer was lost tells the node`() {
+        val history = built {
+            invoke("c1", "r1")
+            exec("c1", "r1")
+            commit("c1", "r1", 3)
+            settled("c1", Outcome.Committed(3))
+            take(2)
+        }
+        history.violations().single().message.assert()
+            .isEqualTo("node 0 took tank-0 at version 2 after it was told of version 3")
+    }
+
+    @Test
+    fun `a take behind a duplicate the node's execution found after it took breaks I4, whatever the caller was told`() {
+        lateinit var settled: Event
         lateinit var take: Event
         val history = built {
             commit("c1", "r1", 3, node = 2)
             invoke("c2", "r1")
+            // Forwarded: the caller reached node 0, node 1 ran it, and its reply was lost.
             exec("c2", "r1", node = 1)
-            take(2, node = 1)
-            // Forwarded: the caller reached node 0, and node 1 ran it.
-            answer = answer("c2", "r1", Outcome.Duplicate(3))
+            take(2, node = 1, by = "c2")
+            settled = settled("c2", Outcome.Duplicate(3), node = 1)
+            answer("c2", "r1", Outcome.Unknown("no reply"))
             take(2)
             take = take(2, node = 1)
         }
         val violation = history.violations().single()
         violation.message.assert().isEqualTo("node 1 took tank-0 at version 2 after it was told of version 3")
-        violation.evidence.assert().containsExactly(answer, take)
+        violation.evidence.assert().containsExactly(settled, take)
     }
 
     @Test
-    fun `a duplicate found before the state was taken tells the cache nothing`() {
+    fun `a duplicate its execution found without taking tells the cache nothing, another command's take besides`() {
         built {
             commit("c1", "r1", 3, node = 2)
-            invoke("c2", "r1")
-            // A scheduled command looks its request up before it loads: it takes nothing.
-            exec("c2", "r1", node = 1)
-            answer("c2", "r1", Outcome.Duplicate(3))
+            invoke("c3", "r1")
+            // A scheduled command, queued behind another in the lane: the other command takes, and this one looks its
+            // request up before it loads, so it takes nothing.
+            exec("c3", "r1", node = 1)
+            take(1, node = 1, by = "c4")
+            settled("c3", Outcome.Duplicate(3), node = 1)
             take(2, node = 1)
         }.violations().assert().isEmpty()
     }
@@ -235,6 +275,9 @@ class CheckerTest {
             invoke("c8", "r8")
             commit("c8", "r8", 3)
             answer("c8", "r8", Outcome.Contended)
+            invoke("c9", "r9")
+            commit("c9", "r9", 4)
+            answer("c9", "r9", Outcome.NotDue)
         }
         history.violations().map { it.invariant to it.message }.assert().containsExactly(
             "I5" to "c1 (r1) answered committed at 2, the log holds 1 of it",
@@ -245,6 +288,7 @@ class CheckerTest {
             "I5" to "c6 (r6) answered a duplicate at 1, the log holds nothing of the request",
             "I5" to "c7 (r1) answered Contended for a request committed at 1 before it was sent",
             "I5" to "c8 (r8) answered Contended, and it committed at 3",
+            "I5" to "c9 (r9) answered NotDue, and it committed at 4",
         )
     }
 

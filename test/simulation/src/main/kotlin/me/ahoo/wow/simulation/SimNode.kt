@@ -114,10 +114,11 @@ class SimNode(
         val incarnation = incarnation
         sim.record { step, at -> Exec(step, at, index, command.id, command.requestId, held, incarnation) }
         try {
-            val outcome = withContext(if (held) ExecutionLease.HELD else ExecutionLease.NOT_HELD) {
-                executor.execute(model, command)
+            val lease = if (held) ExecutionLease.HELD else ExecutionLease.NOT_HELD
+            val outcome = withContext(lease + Running(command.id)) { executor.execute(model, command) }
+            outcomeOf(outcome).also { settled ->
+                sim.record { step, at -> Settled(step, at, index, command.id, settled, incarnation) }
             }
-            outcomeOf(outcome)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (full: ExecutorBusyException) {

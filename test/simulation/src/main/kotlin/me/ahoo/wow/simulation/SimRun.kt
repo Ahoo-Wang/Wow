@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.schedule.ScheduleContext
@@ -41,8 +42,57 @@ object SimRun {
     /** How long a run goes on after its horizon: long enough for any reply, freeze or tail's backstop to pass. */
     const val QUIESCE: Long = 30_000L
 
-    /** How long the raw tails read after the last seal: many times a block store's poll. */
+    /** How long the raw tails read after the run settled: many times a block store's poll. */
     const val DRAIN: Long = 1_000L
+
+    /**
+     * I1's other side: what the store holds is what the run recorded as committed, entry by entry. A store that wrote an
+     * entry and answered a refusal, or named another position than the one it wrote, holds what no commit recorded.
+     */
+    private fun reconciled(sim: Sim, store: SimStore): List<Violation> {
+        val recorded = sim.history.all.filterIsInstance<Commit>()
+            .associateBy { it.partition to it.sequence }
+        return runBlocking { store.entries() }.mapNotNull { entry ->
+            val position = entry.position.partition to entry.position.sequence
+            val commit = recorded[position]
+            if (commit != null && commit.aggregate == entry.stream.ref.id && commit.version == entry.stream.version) {
+                return@mapNotNull null
+            }
+            Violation(
+                "I1",
+                "the log holds ${entry.stream.ref.id} at version ${entry.stream.version} at $position, which no " +
+                    "commit recorded",
+                listOfNotNull(commit),
+            )
+        }
+    }
+
+    /** How long a step of the settling after the nodes stop lasts: past any seam's latency. */
+    private const val SETTLE_STEP: Long = 15_000L
+
+    /** The most steps of settling: enough for any group's members, each of which may wait at a seam. */
+    private const val MAX_SETTLE_STEPS = 40
+
+    /**
+     * Advances [sim] a step at a time until a step commits nothing and leaves nothing open in [store], sealing at the
+     * end of each step whatever is open, as a seal is recorded: what the stopped nodes' appends still write lands in
+     * a block above, and the tails then have every commit before them.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun settle(sim: Sim, store: SimStore, partitions: Int) {
+        var commits = sim.history.all.count { it is Commit }
+        repeat(MAX_SETTLE_STEPS) {
+            sim.scheduler.advanceTimeBy(SETTLE_STEP)
+            sim.scheduler.runCurrent()
+            val sealed = (0 until partitions).associateWith { store.sealStalled(it, Long.MAX_VALUE) }
+                .filterValues { it.isNotEmpty() }
+            if (sealed.isNotEmpty()) sim.record { step, at -> Fault(step, at, -1, "sealed at the end: $sealed") }
+            val now = sim.history.all.count { it is Commit }
+            if (now == commits && sealed.isEmpty()) return
+            commits = now
+        }
+        sim.unexpected(-1, IllegalStateException("The run did not settle in $MAX_SETTLE_STEPS steps."))
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun run(tape: Tape, rules: BlockStore.Rules = BlockStore.Rules.CORRECT): RunResult {
@@ -70,17 +120,17 @@ object SimRun {
         sim.thawAll()
         sim.scheduler.advanceTimeBy(QUIESCE)
         sim.scheduler.runCurrent()
-        // The nodes stop; their appends, which nothing cancels, settle; what is still open is sealed, as the nodes are
-        // gone; the raw tails read what is left; then they close.
+        // The nodes stop. Their appends, which nothing cancels, go on: what they leave open is sealed, as the nodes are
+        // gone, until a whole step passes with nothing committed and nothing open. Then the raw tails read what is
+        // left, and close.
         nodes.forEach(SimNode::stop)
-        sim.scheduler.advanceTimeBy(QUIESCE)
-        repeat(topology.partitions) { store.sealStalled(it, Long.MAX_VALUE) }
+        settle(sim, store, topology.partitions)
         sim.scheduler.advanceTimeBy(DRAIN)
         sim.scheduler.runCurrent()
         sim.record { step, at -> RunEnd(step, at, -1) }
         environment.cancel()
         sim.scheduler.advanceUntilIdle()
-        val failures = sim.escapes.map { Violation("I0", it, emptyList()) } +
+        val failures = reconciled(sim, store) + sim.escapes.map { Violation("I0", it, emptyList()) } +
             sim.unexpected.map { Violation("I0", "unexpected failure: $it", emptyList()) } +
             sim.history.all.filterIsInstance<Answer>().filter { it.outcome is Outcome.Unexpected }
                 .map { Violation("I0", "unexpected failure of ${it.commandId}", listOf(it)) }
