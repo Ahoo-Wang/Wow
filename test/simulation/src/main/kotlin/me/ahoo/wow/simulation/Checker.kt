@@ -37,8 +37,9 @@ data class Violation(val invariant: String, val message: String, val evidence: L
  *   - busy, not due, a refusal, an unchanged or a contended answer means nothing of that command committed;
  *   - a refusal, an unchanged or a contended answer is not given for a request whose commit came before the caller
  *     sent it;
- *   - a refusal is not decided on a state the log had moved past by what its execution had seen when it decided (its
- *     last read of the aggregate, or its start): a refusal decided again after a check is judged by its last decision;
+ *   - a refusal is not decided on a state the log had moved past by what its execution had seen of the state when it
+ *     decided (its last read of the aggregate's entries, or its start; a lookup of a request says nothing of the
+ *     state, #8521): a refusal decided again after a check is judged by its last decision;
  *   - unknown, lost and injected failures say nothing, and are allowed.
  *
  * I0 (a failure nothing injected) is [SimRun]'s. I6 (checkpoints) and I7 (reserved keys) come with the simulation's
@@ -64,7 +65,7 @@ object Checker {
         val committed = commits.associateBy { it.requestId }
         return events.filterIsInstance<IoDecide>().mapNotNull { decide ->
             val commit = committed[decide.requestId] ?: return@mapNotNull null
-            val saw = runs.lastSeen(decide.commandId, decide.aggregate, decide.step)
+            val saw = runs.lastSeen(decide.commandId, decide.aggregate, decide.step, lookups = true)
             if (commit.step >= saw.step) return@mapNotNull null
             Violation(
                 "I2",
@@ -129,10 +130,11 @@ object Checker {
 
     /**
      * Why the refusal last decided by [decided] was decided on a state the log had moved past by what its execution had
-     * seen when it decided; null when it was not.
+     * seen of the state when it decided; null when it was not. A lookup of the request is not counted: it tells whether
+     * the request committed, not where the aggregate is, and the kernel trusts it only for the states loaded before it.
      */
     private fun stale(decided: Decided, commits: List<Commit>, runs: Runs): String? {
-        val saw = runs.lastSeen(decided.commandId, decided.aggregate, decided.step)
+        val saw = runs.lastSeen(decided.commandId, decided.aggregate, decided.step, lookups = false)
         val past = commits.firstOrNull { commit ->
             commit.aggregate == decided.aggregate && commit.version > decided.stateVersion && commit.step < saw.step
         } ?: return null
@@ -150,12 +152,19 @@ internal class Runs(events: List<Event>) {
 
     /**
      * What the execution of [commandId] last saw of [aggregate] before [step]: the last read of it on its node's lane,
-     * or the execution's start when it read nothing since. A node runs an aggregate's commands one at a time in its
-     * lane, so a read on the lane after the start is this execution's, or its batch's.
+     * a lookup of a request ([LOOKUP]) counted only with [lookups], or the execution's start when it read nothing since.
+     * A node runs an aggregate's commands one at a time in its lane, so a read on the lane after the start is this
+     * execution's, or its batch's.
      */
-    fun lastSeen(commandId: String, aggregate: String, step: Long): Event {
+    fun lastSeen(commandId: String, aggregate: String, step: Long, lookups: Boolean): Event {
         val start = starts.getValue(commandId)
-        val read = reads[Triple(start.node, start.incarnation, aggregate)].orEmpty().lastOrNull { it.step < step }
+        val read = reads[Triple(start.node, start.incarnation, aggregate)].orEmpty()
+            .lastOrNull { it.step < step && (lookups || it.name != LOOKUP) }
         return if (read != null && read.step > start.step) read else start
+    }
+
+    private companion object {
+        /** The read that looks a request up: it finds the request's commit, or nothing, and reads no state. */
+        const val LOOKUP = "findByRequestId"
     }
 }

@@ -127,12 +127,8 @@ class Workload(val topology: Topology, val owners: IntArray, val actions: List<A
         private const val MAX_AGGREGATES = 6
         private val CACHE_CAPACITIES = listOf(64, 4, 1)
 
-        /**
-         * How often a run keeps no recent requests: 25 once #8507 is fixed. Until then none does, since without them an
-         * I/O decide runs again on a state holding its request's commit (I2, #8507); the draw is kept so that tapes do
-         * not move when it comes back.
-         */
-        private const val NO_RECENT_PERCENT = 0
+        /** How often a run keeps no recent requests, so that the kernel looks every request up (#8507). */
+        private const val NO_RECENT_PERCENT = 25
 
         private const val VERSION_FIRST_PERCENT = 30
         private const val BLOCKS_PERCENT = 50

@@ -999,3 +999,13 @@
 998
 999
 1000
+# #8507: seven of the nine seeds of a budget run that broke I2 before its fix (#8521). The draws have moved since, so
+# they play other runs now. With #8521's fix taken out, on the draws of the commit that added them, 4371979100976048442
+# breaks I2 again, and so do 15, 145, 154, 355, 516, 923, 954 and 986 above.
+-7043163163997180738
+428095558849086198
+7442020205503955220
+2466437336406054649
+4371979100976048442
+6213882790024688053
+8573006032197912796

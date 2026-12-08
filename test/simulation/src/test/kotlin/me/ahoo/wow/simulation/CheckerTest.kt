@@ -34,7 +34,8 @@ class CheckerTest {
         fun exec(command: String, request: String, node: Int = 0, incarnation: Int = 0) =
             add { Exec(it, 0, node, command, request, true, incarnation) }
 
-        fun read(node: Int = 0, incarnation: Int = 0) = add { Read(it, 0, node, "tank-0", "readTail", incarnation) }
+        fun read(node: Int = 0, incarnation: Int = 0, name: String = "readTail") =
+            add { Read(it, 0, node, "tank-0", name, incarnation) }
 
         fun commit(command: String, request: String, version: Int, node: Int = 0, incarnation: Int = 0) =
             add { Commit(it, 0, node, "tank-0", version, request, command, 0, it, incarnation) }
@@ -327,6 +328,22 @@ class CheckerTest {
             read(node = 1)
             decided("c4", 2, node = 1)
             answer("c4", "r4", Outcome.Rejected, node = 1)
+        }.violations().assert().isEmpty()
+    }
+
+    @Test
+    fun `a refusal is judged by what its execution read of the state, not by a later lookup of its request`() {
+        built {
+            commit("c1", "r1", 1)
+            invoke("c3", "r3", node = 1)
+            exec("c3", "r3", node = 1)
+            read(node = 1)
+            commit("c2", "r2", 2)
+            // Without recent requests the kernel looks the request up after the load: served after the commit of
+            // version 2, it finds nothing of r3 and reads no state.
+            read(node = 1, name = "findByRequestId")
+            decided("c3", 1, node = 1)
+            answer("c3", "r3", Outcome.Rejected, node = 1)
         }.violations().assert().isEmpty()
     }
 

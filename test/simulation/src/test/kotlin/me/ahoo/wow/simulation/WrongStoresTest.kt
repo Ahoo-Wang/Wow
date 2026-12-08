@@ -58,7 +58,7 @@ class WrongStoresTest {
     }
 
     @Test
-    fun `runs whose store gives out blocks seal what stalls, during the run and at its end`() {
+    fun `runs whose store gives out blocks seal what stalls`() {
         val seals = blockRuns(BlockStore.Rules.CORRECT).flatMap { run ->
             run.history.all.filterIsInstance<Fault>().map { it.kind }.filter { it.startsWith("sealed") }
         }
