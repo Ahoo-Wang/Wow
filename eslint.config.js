@@ -18,7 +18,7 @@ import globals from 'globals';
 // has its own eslint.config.js, and `pnpm lint` runs ESLint inside each package.
 export default [
   {
-    files: ['eslint.config.js', '.github/scripts/**/*.mjs'],
+    files: ['eslint.config.js', '.github/scripts/**/*.mjs', 'scripts/**/*.mjs'],
     ...js.configs.recommended,
     languageOptions: {
       ecmaVersion: 2022,

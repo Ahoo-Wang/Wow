@@ -38,6 +38,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         # The service's distribution, from the image its nodes run: its lib holds the domain modules whose models
         # compare, snapshot and check --decode rebuild states with, and their Manifest fragments.
@@ -58,6 +60,9 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
       containers:
         - name: migrate-data
           # Built from this repository (README.md), or the released ahoowang/wow-migrate-data:<version>, the version
@@ -92,6 +97,9 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
       volumes:
         - name: config
           configMap:
