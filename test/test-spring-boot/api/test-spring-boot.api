@@ -156,7 +156,24 @@ public final class me/ahoo/wow/test/server/WowServer : java/lang/AutoCloseable {
 
 public final class me/ahoo/wow/test/server/WowServerKt {
 	public static final fun getTEST_PROPERTIES ()Ljava/util/Map;
+	public static final fun wowInMemoryServer (Ljava/lang/Class;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/time/Clock;Lme/ahoo/wow/kernel/memory/InMemoryTopics;Ljava/util/List;)Lme/ahoo/wow/test/server/WowServer;
+	public static synthetic fun wowInMemoryServer$default (Ljava/lang/Class;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/time/Clock;Lme/ahoo/wow/kernel/memory/InMemoryTopics;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/test/server/WowServer;
 	public static final fun wowServer (Ljava/lang/Class;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/time/Clock;Lme/ahoo/wow/kernel/memory/InMemoryTopics;Ljava/util/List;)Lme/ahoo/wow/test/server/WowServer;
 	public static synthetic fun wowServer$default (Ljava/lang/Class;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/time/Clock;Lme/ahoo/wow/kernel/memory/InMemoryTopics;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/test/server/WowServer;
+}
+
+public abstract interface annotation class me/ahoo/wow/test/server/WowTestInMemory : java/lang/annotation/Annotation {
+}
+
+public final class me/ahoo/wow/test/server/WowTestInMemoryInitializer : org/springframework/context/ApplicationContextInitializer {
+	public static final field Companion Lme/ahoo/wow/test/server/WowTestInMemoryInitializer$Companion;
+	public static final field PROPERTY_SOURCE_NAME Ljava/lang/String;
+	public fun <init> ()V
+	public static final fun apply (Lorg/springframework/core/env/ConfigurableEnvironment;)V
+	public fun initialize (Lorg/springframework/context/ConfigurableApplicationContext;)V
+}
+
+public final class me/ahoo/wow/test/server/WowTestInMemoryInitializer$Companion {
+	public final fun apply (Lorg/springframework/core/env/ConfigurableEnvironment;)V
 }
 
