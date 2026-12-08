@@ -251,17 +251,39 @@ non-empty values). Negative-only selectors (DoesNotExist, NotIn) admit every unl
 {{- end -}}
 
 {{/*
-"true" when config sets cosec.pipeline.identity.only-gateway-can-reach under any spelling Spring's relaxed binding
-reads (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...); empty otherwise.
+"true" when config states CoSec's boundary itself, under any spelling Spring's relaxed binding reads
+(COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...): either
+cosec.pipeline.identity.only-gateway-can-reach, or cosec.pipeline.identity.only-trusted-callers-can-reach, which a host
+that services call directly states instead and which CoSec refuses beside the first; empty otherwise.
 */}}
 {{- define "wow-service.configSetsOnlyGateway" -}}
 {{- $found := false -}}
 {{- range $name, $value := .Values.config -}}
-{{- if eq (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" -}}
+{{- if has (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) (list "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" "COSECPIPELINEIDENTITYONLYTRUSTEDCALLERSCANREACH") -}}
 {{- $found = true -}}
 {{- end -}}
 {{- end -}}
 {{- if $found -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the chart itself states to CoSec that only the gateway reaches the public port
+(COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH): the public NetworkPolicy is on, networkPolicy.public.onlyGateway says
+its from names the gateway's pods alone, and config does not state it itself. The ConfigMap writes it, the validation
+checks it and the notes say what it rests on, all under this one condition (#8456).
+*/}}
+{{- define "wow-service.chartStatesOnlyGateway" -}}
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+What the gateway-only statement rests on that the chart cannot see, as the notes and the ConfigMap say it.
+*/}}
+{{- define "wow-service.onlyGatewayUnseen" -}}
+that the pods networkPolicy.public.from names are the gateway's alone; a network plugin that enforces
+NetworkPolicy; no other policy that admits more to these pods (NetworkPolicies add up); no second network attached to
+them; nothing on the pods' own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node);
+and no one the cluster's RBAC lets port-forward to the pods or exec into them
 {{- end -}}
 
 {{/* Refuses values that cannot work together; each template that renders them includes it, so one rendered alone (helm template -s) refuses them too. */}}
@@ -372,7 +394,26 @@ the namespaces some other label selects, lets the owner of each such namespace p
 namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name, in its namespaceSelector's
 matchLabels or as an In expression; an entry without a namespaceSelector selects the pods of the release's own.
 */ -}}
-{{- if and .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}
+{{- if include "wow-service.chartStatesOnlyGateway" . -}}
+{{- /*
+Nor does it hold where the chart's own objects let something else reach the public port (#8456). A NodePort or
+LoadBalancer Service forwards to it what reaches a node's port or the load balancer: past the policy where the network
+plugin does not enforce it, and, where it does, commonly as host traffic, which plugins tend to admit (suspected, not
+tested). A monitor on the HTTP port needs its scraper admitted there, through from, as one more pod that can claim any
+identity. An internal port of the HTTP port's number would let the internal policy admit the platform's pods and the
+peers to it. A statement the operator writes in config is theirs: the chart checks none of it. An empty type is the
+API server's ClusterIP, as the Service renders it.
+*/ -}}
+{{- $type := toString (.Values.publicService.type | default "ClusterIP") -}}
+{{- if ne $type "ClusterIP" -}}
+{{- fail (printf "publicService.type is %s: the Service forwards to the public port what reaches a node's port or the load balancer, around the gateway, past its policy where the network plugin does not enforce it and, where it does, possibly as traffic from a node, so the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; keep publicService.type ClusterIP and expose the gateway instead, or set onlyGateway: false and, where your network keeps everything but the gateway off that port, state it yourself in config (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH)" $type) -}}
+{{- end -}}
+{{- if and (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") -}}
+{{- fail "metrics.port is the HTTP port and a monitor scrapes it: its scraper must be admitted to the public port, where it could claim any identity, so the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; serve the meters on a port of their own (metrics.port 9464, the agent's exporter), or set onlyGateway: false and, where you vouch for what the scraper sends, state it yourself in config (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH)" -}}
+{{- end -}}
+{{- if eq (int .Values.ports.internal) (int .Values.ports.http) -}}
+{{- fail "ports.internal is ports.http: the internal NetworkPolicy would admit the service's own nodes, its platform's pods and its peers to the public port's number, so the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold; give the internal port a number of its own" -}}
+{{- end -}}
 {{- range $index, $from := $publicFrom -}}
 {{- if not (include "wow-service.namesPods" $from) -}}
 {{- fail (printf "networkPolicy.public.from[%d] names no pods by their labels, so it admits every pod it reaches: the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold, and each such pod could claim any identity; name the gateway's pods with a podSelector, or set onlyGateway: false" $index) -}}

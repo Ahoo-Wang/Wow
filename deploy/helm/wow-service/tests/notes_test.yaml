@@ -14,6 +14,8 @@ tests:
 
   - it: warns that a monitor on the HTTP port admits its scraper to the API, with the policies on
     set:
+      # Values the chart renders: the statement is off by default; with it, a monitor on the HTTP port is refused.
+      networkPolicy.public.gatewayNamespace: gateway
       metrics.port: 8080
       metrics.path: /actuator/prometheus
       metrics.podMonitor.enabled: true
@@ -29,3 +31,114 @@ tests:
     asserts:
       - notMatchRegexRaw:
           pattern: The monitor scrapes the HTTP port
+
+  - it: says what the policies admit, and that they hold where the network plugin enforces them
+    asserts:
+      - matchRegexRaw:
+          pattern: "Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port."
+      - matchRegexRaw:
+          pattern: "They hold where the cluster's network plugin enforces NetworkPolicy; one that does not ignores them"
+      - matchRegexRaw:
+          pattern: "NetworkPolicy always admits a pod's own node."
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+
+  - it: says what the chart's gateway-only statement rests on, checked and not
+    set:
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "The chart states to CoSec that only the gateway reaches the public port"
+      - matchRegexRaw:
+          pattern: "which onlyGateway says are the gateway's; the Service is ClusterIP; no monitor scrapes the public port"
+      - matchRegexRaw:
+          pattern: "that the pods networkPolicy.public.from names are the gateway's alone; a network plugin that enforces\nNetworkPolicy; no other policy that admits more to these pods"
+
+  - it: says nothing of a statement the chart does not write, without the policies
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+      - notMatchRegexRaw:
+          pattern: Its NetworkPolicies admit
+
+  - it: says what a NodePort or LoadBalancer lets around the gateway and its policy
+    set:
+      publicService.type: LoadBalancer
+    asserts:
+      - matchRegexRaw:
+          pattern: "The Service eshop-ordering-service is a LoadBalancer: it forwards to the public port what reaches a node's port or the load\nbalancer, around the gateway."
+      - matchRegexRaw:
+          pattern: "may admit it as\ntraffic from a node \\(suspected, not tested\\)"
+
+  - it: says what a NodePort lets around the gateway, without the policies
+    set:
+      networkPolicy.enabled: false
+      publicService.type: NodePort
+    asserts:
+      - matchRegexRaw:
+          pattern: "is a NodePort: it forwards to the public port"
+      - notMatchRegexRaw:
+          pattern: past the public policy
+
+  - it: says nothing of the Service's type for a ClusterIP
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "forwards to the public port what reaches a node's port"
+
+  - it: says a statement in config is the operator's, checked by nothing
+    set:
+      networkPolicy.public.onlyGateway: true
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+      - matchRegexRaw:
+          pattern: "that statement to CoSec is yours, and the chart checks none of it"
+
+  - it: says a statement in config is the operator's without the policies too
+    set:
+      networkPolicy.enabled: false
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: network plugin enforces
+      - matchRegexRaw:
+          pattern: "that statement to CoSec is yours"
+
+  # The statement is off by default (#8456): the notes say what a service in gateway mode then needs.
+  - it: says, by default, that the chart states nothing and what a service in gateway mode needs to start
+    asserts:
+      - matchRegexRaw:
+          pattern: "The chart does not state to CoSec that only the gateway reaches the public port: networkPolicy.public.onlyGateway is\noff."
+      - matchRegexRaw:
+          pattern: "CoSec refuses, naming\ncosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once\nnetworkPolicy.public.from admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy"
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+
+  - it: says, without the policies, that a service in gateway mode needs the statement in config
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "Without its NetworkPolicies the chart states nothing to CoSec"
+      - notMatchRegexRaw:
+          pattern: Set networkPolicy.public.onlyGateway
+
+  - it: says nothing of what a service in gateway mode needs when config states it
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "does not state to CoSec|states nothing to CoSec"
+
+  - it: takes a trusted-callers statement in config as the operator's own
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLYTRUSTEDCALLERSCANREACH: "true"
+    asserts:
+      - matchRegexRaw:
+          pattern: "config states CoSec's boundary itself"
+      - notMatchRegexRaw:
+          pattern: "does not state to CoSec"

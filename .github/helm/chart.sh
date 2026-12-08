@@ -16,7 +16,8 @@
 #
 #   chart.sh tools       helm-unittest and kubeconform, each checked against its SHA-256
 #   chart.sh check       helm lint --strict of every CI value set (ci/*.yaml), the unit tests (tests/), the schema's
-#                        refusals, and every rendered set validated by kubeconform, the CRDs' schemas included
+#                        refusals, the gateway-only statement of the deploy values (deploy/*/values.yaml), and every
+#                        rendered set validated by kubeconform, the CRDs' schemas included
 #   chart.sh umbrella    the chart twice in an umbrella chart (.github/helm/umbrella), with the umbrella's global values
 #   chart.sh smoke       an install on the kind cluster helm/kind-action created, with the eShop catalog's image built
 #                        from the commit (wow-eshop-catalog-server:local): the rollout, the SRV records of the internal
@@ -102,11 +103,40 @@ check() {
   refused "shutdwn|additional" --set shutdwn.marginSeconds=5
   refused "maxSkew" --set topologySpread.maxSkew=zero
   refused "gatewayNamespace" --set networkPolicy.public.gatewayNamespace=Bad_NS
+  # While the chart states that only the gateway reaches the public port, its Service is ClusterIP (#8456).
+  refused "publicService.type is LoadBalancer" --set networkPolicy.public.onlyGateway=true \
+    --set publicService.type=LoadBalancer
   refused "both true" --set autoscaling.hpa.enabled=true --set autoscaling.keda.enabled=true \
     --set autoscaling.keda.prometheus.serverAddress=http://prometheus:9090
   # A pod label the pods are selected by is the chart's: one in podLabels would leave every selector without its pods.
   refused "podLabels.app.kubernetes.io/name is a label the chart sets itself" \
     --set 'podLabels.app\.kubernetes\.io/name=custom-label'
+  stated
+}
+
+# The gateway-only statement is the operator's (#8456): off by default, where the rendered ConfigMap says what a service
+# in CoSec's gateway mode needs, since `helm template` prints no notes; and every deploy values file of a service in that
+# mode (its profiles name cosec) makes it, or the service would not start.
+stated() {
+  local deployed count=0
+  helm template stated "$chart" -f "$chart/ci/minimal-values.yaml" | grep -q '# No statement to CoSec' || {
+    log "::error::the chart's default render does not say it makes no gateway-only statement"
+    return 1
+  }
+  for deployed in "$root"/deploy/*/values.yaml; do
+    grep -qE 'SPRING_PROFILES_ACTIVE:.*(:|,| )cosec( |,|$)' "$deployed" || continue
+    count=$((count + 1))
+    helm template stated "$chart" -f "$deployed" --set service.name=stated --set image.repository=stated |
+      grep -q 'COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"' || {
+      log "::error::${deployed#"$root"/} runs CoSec's gateway mode, but makes no statement that only the gateway reaches it"
+      return 1
+    }
+  done
+  [ "$count" -gt 0 ] || {
+    log "::error::no deploy values file runs CoSec's gateway mode"
+    return 1
+  }
+  log "every deploy values file of a service in gateway mode states the boundary ($count)"
 }
 
 umbrella() {

@@ -57,6 +57,10 @@ resources:
 #     kubernetes.io/metadata.name: <the gateway's namespace>
 networkPolicy:
   public:
+    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port: true where `from`
+    # admits the gateway's pods alone, the network plugin enforces NetworkPolicy and nothing reaches the pods around the
+    # pod network, as on the GA end-to-end run (Calico).
+    onlyGateway: true
     from:
       - podSelector:
           matchLabels:

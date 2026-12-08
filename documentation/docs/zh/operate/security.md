@@ -190,7 +190,7 @@ class ReaderRole : ReadAuthorizer {
 
 Wow 信任网关转发的身份，所以网关本身就是一条边界。每个部署都要满足两条要求：
 
-1. **只有网关能访问公开端口。** 绕过网关访问到公开端口的客户端，可以自己发送一个 `CoSec-Identity`，冒充任何人。部署清单里的网络策略只让网关的 Pod 访问它。
+1. **只有网关能访问公开端口。** 绕过网关访问到公开端口的客户端，可以自己发送一个 `CoSec-Identity`，冒充任何人。部署清单里的网络策略只让网关的 Pod 访问它，前提是集群的网络插件执行网络策略，且公开 Service 是 `ClusterIP`。
 2. **网关覆盖服务信任的请求头。** 它根据自己接受的连接设置转发头 `X-Forwarded-For` 和 `Forwarded`，而不是把客户端发来的传下去或在后面追加；它还去掉客户端发来的 `CoSec-Identity`，只转发它自己校验过的身份，CoSec 网关在每条路由上都这样做，与配置无关。否则客户端可以自己选择地址或身份。
 
 宿主看不到网络，所以启动时不检查这两条。
@@ -211,7 +211,7 @@ wow:
 
 网关认证并授权每个请求，把它校验过的内容放在 `CoSec-Identity` 中转发：主体、主体的租户，以及作用域的应用、空间和角色。服务从中读取调用方。它不持有 CoSec 的签名密钥、文档或 Redis，也没有 `AuthorizationChecker`：在网关的决定之外，调用方还能做什么，由服务自己的授权器决定。`wow.cosec.mode: disabled` 关闭 CoSec（`cosec.enabled=false`），用于不带网关运行的服务。eShop 的服务和 Wow 的平台服务（ops 服务、视图存储和分析目录）在 `cosec` profile 下以网关模式运行。
 
-**只有网关能访问网关模式的服务。** 它相信收到的任何 `CoSec-Identity`：其他能给它发请求的人，声称是谁就是谁。要在网络上保证这一点：像部署清单那样，用只放行网关 Pod 的网络策略，然后声明它：在 `cosec.pipeline.identity.only-gateway-can-reach: true`（`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true`）声明只有网关能访问它之前，服务不会启动；开着隐藏方法过滤器（`spring.webflux.hiddenmethod.filter.enabled`）时也不会启动。`wow-service` chart 在它的公共 NetworkPolicy 开启（`networkPolicy.enabled`，默认开启），且 `networkPolicy.public.onlyGateway`（默认 true）表明那条策略放行的 `networkPolicy.public.from` 只有网关的 Pod 时，写出这个声明。`from` 放行的每个 Pod 都能向服务声称任何身份：`from` 中有条目不按标签指明 Pod（`podSelector` 为空或没有、`ipBlock`）时，它放行所到之处的每个 Pod，chart 拒绝写出这个声明；条目不点名命名空间时也拒绝：Pod 的标签由它所在命名空间的所有者设置，只按标签、不限命名空间的规则让每个命名空间的所有者都能冒充网关。条目在 `namespaceSelector` 里用 `kubernetes.io/metadata.name` 点名网关的命名空间，或者不带 `namespaceSelector`，表示 release 自己的命名空间；chart 的默认值没有点名，所以在你点名之前不渲染（[网络策略](./kubernetes#network-policies)）；`from` 还放行别的 Pod 时，把 `onlyGateway` 设为 false，服务在你于声明成立之处自己写出它、或改变它的模式之前不会启动。以其他方式部署的服务，在它的网络让这句话成立之后自己写出它。不带这个请求头的请求是匿名的，解析器以 401 回答；CoSec 以 400 回答无法读取的请求头，以 401 回答早于 `cosec.pipeline.identity.max-age`（60 秒）的请求头。详情见 CoSec 的指南：[网关之后的服务](https://cosec.ahoo.me/integration/web#services-behind-the-gateway)、[信任边界](https://cosec.ahoo.me/guide/security-model#trust-boundaries)。
+**只有网关能访问网关模式的服务。** 它相信收到的任何 `CoSec-Identity`：其他能给它发请求的人，声称是谁就是谁。要在网络上保证这一点：像部署清单那样，用只放行网关 Pod 的网络策略，然后声明它：在 `cosec.pipeline.identity.only-gateway-can-reach: true`（`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true`）声明只有网关能访问它之前，服务不会启动；开着隐藏方法过滤器（`spring.webflux.hiddenmethod.filter.enabled`）时也不会启动。`wow-service` chart 只在你设置 `networkPolicy.public.onlyGateway: true`（默认关闭）且它的公共 NetworkPolicy 开启（`networkPolicy.enabled`，默认开启）时写出这个声明：设置它，就是你担保集群的网络插件执行 NetworkPolicy、没有东西绕过 Pod 网络到达这些 Pod，并且那条策略放行的 `networkPolicy.public.from` 只有网关的 Pod。在此之前，网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`；这些事实成立后，设置 `onlyGateway: true`。eShop 与平台服务的部署 values 都设置了它。`from` 放行的每个 Pod 都能向服务声称任何身份：`from` 中有条目不按标签指明 Pod（`podSelector` 为空或没有、`ipBlock`）时，它放行所到之处的每个 Pod，chart 拒绝写出这个声明；条目不点名命名空间时也拒绝：Pod 的标签由它所在命名空间的所有者设置，只按标签、不限命名空间的规则让每个命名空间的所有者都能冒充网关。条目在 `namespaceSelector` 里用 `kubernetes.io/metadata.name` 点名网关的命名空间，或者不带 `namespaceSelector`，表示 release 自己的命名空间；chart 的默认值没有点名，所以在你点名之前不渲染（[网络策略](./kubernetes#network-policies)）；`from` 还放行别的 Pod 时，不要打开 `onlyGateway`，服务在你于声明成立之处自己写出它、或改变它的模式之前不会启动。`publicService.type` 不是 `ClusterIP` 时 chart 也拒绝写出这个声明，因为 NodePort 或 LoadBalancer 会绕过网关，把到达节点端口或负载均衡器的流量转发过来；有监控抓取 HTTP 端口时也拒绝，因为抓取方必须被放行到那里：把指标放到单独的端口上。这个声明还依赖 chart 看不到的东西：网络插件执行 NetworkPolicy；没有别的策略向这些 Pod 放行更多（NetworkPolicy 是叠加的）；Pod 上没有接入第二个网络；Pod 所在节点上没有你不像信任网关那样信任的东西（NetworkPolicy 总是放行 Pod 自己所在的节点）；集群的 RBAC 不允许别人对这些 Pod 做 port-forward 或 exec。不执行 NetworkPolicy 的插件会忽略策略，这时能访问端口的人都能声称任何身份。chart 的安装说明写明它检查了什么、声明依赖什么。`config` 自己写出这个键时，声明是你的，chart 一概不检查。以其他方式部署的服务，在它的网络让这句话成立之后自己写出它。不带这个请求头的请求是匿名的，解析器以 401 回答；CoSec 以 400 回答无法读取的请求头，以 401 回答早于 `cosec.pipeline.identity.max-age`（60 秒）的请求头。详情见 CoSec 的指南：[网关之后的服务](https://cosec.ahoo.me/integration/web#services-behind-the-gateway)、[信任边界](https://cosec.ahoo.me/guide/security-model#trust-boundaries)。
 
 ### 配置 CoSec Gateway {#configure-the-cosec-gateway}
 
@@ -424,7 +424,7 @@ spec:
 {{- end }}
 ```
 
-不执行网络策略的网络插件会忽略它们。这时要用别的办法，例如节点的防火墙，让内部端口只在平台的网络上可达，因为没有别的东西关得上它。
+不执行网络策略的网络插件会忽略它们。这时要用别的办法，例如节点的防火墙，让内部端口只在平台的网络上可达，因为没有别的东西关得上它。公开端口也一样：没有策略把它限制给网关，网关模式的服务就不能声明只有网关能访问它。
 
 **加密。** 内部端口按设计使用明文 HTTP/2（h2c）。平台内的流量必须加密时，把服务放进带双向 TLS 的服务网格，例如 Istio 或 Linkerd。Wow 在内部端口上没有原生 TLS，也没有这个计划。
 

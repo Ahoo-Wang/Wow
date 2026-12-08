@@ -1,6 +1,7 @@
 {{- $name := include "wow-service.name" . -}}
 # The public HTTP port, for what networkPolicy.public.from admits: the gateway by default, which clients and
-# ingresses go through.
+# ingresses go through. ClusterIP while the chart states that only the gateway reaches it: a NodePort or a
+# LoadBalancer forwards what reaches a node's port or the load balancer, around the gateway.
 apiVersion: v1
 kind: Service
 metadata:
@@ -12,7 +13,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  type: {{ .Values.publicService.type }}
+  type: {{ .Values.publicService.type | default "ClusterIP" }}
   selector:
     {{- include "wow-service.selectorLabels" . | nindent 4 }}
   ports:

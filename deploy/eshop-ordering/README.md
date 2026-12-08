@@ -4,7 +4,7 @@ The eShop ordering service (`examples/eshop/ordering`) deployed with Wow's chart
 
 | File | What it holds |
 | --- | --- |
-| `values.yaml` | The service's own values, after the generated ones: the image, the ports, the replicas, the platform (`partOf: eshop`), the profiles, the Kafka brokers, the log partitions, OpenTelemetry, the secret and the resources |
+| `values.yaml` | The service's own values, after the generated ones: the image, the ports, the replicas, the platform (`partOf: eshop`), the profiles, the Kafka brokers, the log partitions, OpenTelemetry, the secret and the resources, and the statement CoSec's gateway mode needs (`networkPolicy.public.onlyGateway: true`) |
 | `values-postgres.yaml` | Passed after `values.yaml`: the `postgres` profile, the database's URL and its secret instead of MongoDB's |
 | `secret.yaml` | The MongoDB connection string, an example value; add your credentials |
 | `postgres-secret.yaml` | The PostgreSQL credentials, example values |

@@ -130,13 +130,20 @@ networkPolicy:
   public:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
-    # start. It holds only while `from` names the gateway's pods alone: each pod `from` admits can claim any identity to
-    # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
-    # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
-    # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. Set it false when `from` admits anything else; a service in gateway mode then does not start until you
-    # state it yourself (where it is true) or change its mode.
-    onlyGateway: true
+    # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that `from` admits the
+    # gateway's pods alone, that the cluster's network plugin enforces NetworkPolicy, and that nothing reaches the pods
+    # around the pod network: no other policy that admits more to them, no second network attached to them, nothing on
+    # their own nodes you do not trust as the gateway (NetworkPolicy always admits a pod's own node), and no one who may
+    # port-forward to them or exec into them.
+    # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
+    # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
+    # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
+    # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
+    # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
+    # instead is yours alone: the chart checks none of it.
+    onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
     # with a custom `from`.
@@ -169,6 +176,9 @@ networkPolicy:
             app.kubernetes.io/name: prometheus
 
 # endregion
+# The public port's Service. While the chart states that only the gateway reaches the public port
+# (networkPolicy.public.onlyGateway), it is ClusterIP: a NodePort or LoadBalancer forwards what reaches a node's port or
+# the load balancer, around the gateway.
 publicService:
   type: ClusterIP
   port: 80
@@ -233,7 +243,9 @@ autoscaling:
 # port 9464, /metrics) is a port of its own, admitted from networkPolicy.metrics.from alone: the scraper reaches the
 # meters and nothing else. Actuator's endpoint on the HTTP port (port: the HTTP port, path: /actuator/prometheus) is on
 # the public port: with the NetworkPolicies on, the scraper is admitted there only through networkPolicy.public.from,
-# which admits it to the service's API too, and the public port believes the CoSec-Identity of whatever reaches it.
+# which admits it to the service's API too, and the public port believes the CoSec-Identity of whatever reaches it. So
+# while the chart states that only the gateway reaches that port (networkPolicy.public.onlyGateway), it refuses a
+# monitor there.
 metrics:
   port: 9464
   path: /metrics
