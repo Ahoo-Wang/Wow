@@ -155,11 +155,10 @@ jobs:
           fi
           echo "description=${description}" >> "$GITHUB_OUTPUT"
 
-      # No pnpm store cache: a release's jobs that run unpinned code (npm-check,
-      # or the package and fetcher-floor jobs of the ci.yml run admission
-      # dispatches on the tag) can save an entry into the tag's scope, and a
-      # restore on a tag falls back to main's, which ci.yml's runs on main
-      # write. The console goes into the pushed image, beside the registry
+      # No pnpm store cache: a release's jobs that run unpinned code on the
+      # runner (npm-check, #8532) can save an entry into the tag's scope, and a
+      # restore on a tag falls back to main's, which every ci.yml run on main
+      # writes (its unpinned code runs in a container since #8470). The console goes into the pushed image, beside the registry
       # credentials; its store is filled from the registry, checked against the
       # lockfile's integrity.
       - name: Set up Node.js

@@ -51,7 +51,8 @@ import {
 // with no lockfile, and runs their install scripts as a user's install does.
 // The release workflow runs them apart: static in npm-pack, consumer in
 // npm-check, a job with no secret whose copy of the tarballs nothing later
-// reads. Without `--only` both run (ci.yml's package jobs).
+// reads; ci.yml's package job too, its consumer half in run-unpinned.sh's
+// container (#8470). Without `--only` both run.
 //
 // `--registry` is the release workflow's smoke test after npm-deploy. It needs
 // no build and no workspace install: it waits, a bounded number of times,
@@ -188,6 +189,9 @@ export function fetcherPeers(args, workspaceYaml) {
 export function checkParts(args) {
   const at = args.indexOf('--only');
   if (at === -1) return { static: true, consumer: true };
+  // One --only: a second would read as the static half to whoever reads the line, and run the first (#8470).
+  if (args.indexOf('--only', at + 1) !== -1)
+    throw new Error('--only is given once: static or consumer');
   const part = args[at + 1];
   if (part !== 'static' && part !== 'consumer')
     throw new Error(
