@@ -39,7 +39,7 @@ Wow 服务有两扇门：公开端口，调用方在这里发送命令和查询�
 
 - **租户和主体标识**来自主体；CoSec 的默认租户 `(0)` 即 `wow.tenant.default`。没有安全上下文的请求，或者其主体未经任何凭据证明的请求，返回 401。标识为空白（空或纯空白）的主体证明不了任何身份：CoSec 在任何路由运行之前就拒绝指明它的凭据；应用自己的代码构造的这种主体的安全上下文返回 401，不论它有哪些角色。标识按原样使用，从不去除首尾空白。
 - **所有者。** 主体是所有者级调用方，作用于它自己的聚合；除非它在请求的作用域中具有 `wow.cosec.tenant-level` 中的某个角色，这时它是租户级调用方，作用于它租户的每个聚合，例如为每个买家发货的员工。
-- **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。CoSec 宿主不从 `Wow-Space` 取空间：`Wow-Space` 指明的空间与 CoSec 的不同时，请求返回 403 `wow.auth.forbidden`。
+- **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。在 CoSec 宿主上，`CoSec-Space-Id` 是宿主自己的空间请求头：OpenAPI 文档以 `CoSec-Space-Id` 替代 `Wow-Space`，携带 `Wow-Space` 的请求会得到 400 `wow.request.malformed`，并指出应发送 `CoSec-Space-Id`。
 - **应用。** 调用方的应用（`Caller.app`），也就是提交记录的请求事实 `app_id`，是 CoSec 作用域的应用：宿主自己的应用（`cosec.authorization.scope.app-id`）；没有时，是请求的凭据声明的应用（令牌的 `aud`、API Key 的 `app`）；再没有时，在 CoSec 网关之后，是网关转发的应用。客户端不能自己声明应用：CoSec 不读取 `CoSec-App-Id`。作用域没有应用时，调用方也没有应用。
 - **角色和属性。** 调用方的 `roles` 属性列出主体在作用域空间中的角色，其余每个主体属性都以自己的名字成为一项声明，供访问策略读取（`caller.claims("departments")`）。CoSec 不告诉应用主体的策略，所以 `wow.cosec.tenant-level` 和 `wow.cosec.cross-scope` 只按角色指明调用方。在 CoSec 网关之后，声明就是网关转发的那些（`cosec.gateway.identity.claims`）。
 - **在别处行事。** 只有平台租户 `(platform)` 中、具有 `wow.cosec.cross-scope` 中某个角色的主体，才能在 `Wow-Scope` 里指明另一个租户或作用域。在别的租户中持有同一角色什么也不授予，边缘会拒绝持有者（[平台角色](#platform-roles)）。

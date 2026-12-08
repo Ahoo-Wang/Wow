@@ -170,6 +170,7 @@ describe('the V10 WowViewStore', () => {
       fetcher,
       basePath: '/views-api',
       defaultWaitMs: 90_000,
+      spaceHeader: 'CoSec-Space-Id',
       pageSize: 10,
       permissions: (): ViewPermissions => ({
         createPersonal: true,
@@ -183,6 +184,7 @@ describe('the V10 WowViewStore', () => {
       fetcher,
       basePath: '/views-api',
       defaultWaitMs: 90_000,
+      spaceHeader: 'CoSec-Space-Id',
     });
     expect(clientOptions({ fetcher })).toEqual({ fetcher });
   });

@@ -66,6 +66,12 @@ export interface WowClientOptions {
    * default sets it, or has each command state its wait.
    */
   readonly defaultWaitMs?: number;
+  /**
+   * The request header that selects one of the caller's own spaces when a
+   * request sets {@link RequestOptions.space}: `Wow-Space` by default, or the
+   * host's own space header such as `'CoSec-Space-Id'` for a CoSec service.
+   */
+  readonly spaceHeader?: string;
 }
 
 /**
@@ -179,15 +185,20 @@ export interface RequestOptions {
    * says.
    */
   readonly scope?: TargetScope;
-  /** The space to act in (`Wow-Space`), among the caller's own. */
+  /**
+   * The space to act in, among the caller's own: sent in
+   * {@link WowClientOptions.spaceHeader} (`Wow-Space` by default, or
+   * `CoSec-Space-Id` for a CoSec host).
+   */
   readonly space?: string;
   /**
    * More headers: the request facts the service records, say. A header the
    * client writes itself from a request's own fields (`Wow-Request-Id`,
-   * `Wow-Wait`, `Wow-Wait-Timeout`, `Wow-Scope`, `Wow-Space`, `If-Match`,
-   * `If-None-Match`, `Last-Event-ID`), in any case, is refused with a
-   * `TypeError` before anything is sent: set the field instead, so that what
-   * is sent is what the client reports (`requestIdOf`) and bounds.
+   * `Wow-Wait`, `Wow-Wait-Timeout`, `Wow-Scope`, `Wow-Space`,
+   * {@link WowClientOptions.spaceHeader}, `If-Match`, `If-None-Match`,
+   * `Last-Event-ID`), in any case, is refused with a `TypeError` before
+   * anything is sent: set the field instead, so that what is sent is what the
+   * client reports (`requestIdOf`) and bounds.
    */
   readonly headers?: Readonly<Record<string, string>>;
   /** Cancels the request. */
@@ -281,17 +292,43 @@ const OWN_HEADERS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
+ * Resolves the client's own-space header ({@link WowClientOptions.spaceHeader},
+ * `Wow-Space` by default) and refuses a blank name, one with whitespace, or
+ * another header the client writes itself (internal).
+ */
+function resolveSpaceHeader(client: WowClientOptions): string {
+  const header = client.spaceHeader;
+  if (header === undefined) return WowHeaders.SPACE;
+  if (header.trim() === '' || /\s/.test(header)) {
+    throw new TypeError(
+      `WowClientOptions.spaceHeader [${header}] must be a non-empty header name without whitespace.`,
+    );
+  }
+  const lower = header.toLowerCase();
+  if (lower !== WowHeaders.SPACE.toLowerCase() && OWN_HEADERS.has(lower)) {
+    throw new TypeError(
+      `WowClientOptions.spaceHeader [${header}] cannot name another header the client writes itself.`,
+    );
+  }
+  return header;
+}
+
+/**
  * Refuses `headers` that name a header the client writes itself
- * ({@link OWN_HEADERS}): spread over the client's own, it would replace the
- * request id or the wait the client reports and bounds.
+ * ({@link OWN_HEADERS} and the configured `spaceHeader`): spread over the
+ * client's own, it would replace the request id or the wait the client reports
+ * and bounds.
  *
  * @throws TypeError naming the header and the field that sets it
  */
 function checkHeaders(
   headers: Readonly<Record<string, string>> | undefined,
+  spaceHeader: string,
 ): void {
+  const spaceLower = spaceHeader.toLowerCase();
   for (const name of Object.keys(headers ?? {})) {
-    const field = OWN_HEADERS.get(name.toLowerCase());
+    const lower = name.toLowerCase();
+    const field = lower === spaceLower ? 'space' : OWN_HEADERS.get(lower);
     if (field !== undefined) {
       throw new TypeError(
         `The header ${name} is the client's own: set the request's ${field} instead of passing it in headers.`,
@@ -312,16 +349,15 @@ export async function send(
   call: Call,
 ): Promise<Answer> {
   const options = call.options ?? {};
-  checkHeaders(options.headers);
+  const spaceHeader = resolveSpaceHeader(client);
+  checkHeaders(options.headers, spaceHeader);
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries({
     ...call.headers,
     ...(options.scope === undefined
       ? {}
       : { [WowHeaders.SCOPE]: formatScope(options.scope) }),
-    ...(options.space === undefined
-      ? {}
-      : { [WowHeaders.SPACE]: options.space }),
+    ...(options.space === undefined ? {} : { [spaceHeader]: options.space }),
     ...options.headers,
   })) {
     if (value !== undefined) headers[name] = value;
