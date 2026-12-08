@@ -51,12 +51,14 @@ object PostgresSchema {
     private val TABLE_LOCK_POLL = 50.milliseconds
 
     /** How long a schema statement waits for a lock, and how many times the step tries again. */
+    @InternalWowApi
     data class LockWait(val timeout: Duration, val attempts: Int, val backoff: Duration) {
         init {
             require(timeout.isPositive()) { "The lock wait is positive." }
             require(attempts >= 1) { "A schema step is tried at least once." }
         }
 
+        @InternalWowApi
         companion object {
             /** Five seconds a lock, five attempts with a backoff doubling from half a second: within a minute. */
             val DEFAULT: LockWait = LockWait(timeout = 5.seconds, attempts = 5, backoff = 500.milliseconds)
@@ -67,6 +69,7 @@ object PostgresSchema {
      * What a schema statement makes: a relation [name] (a table or an index) on [table], the table it locks; or, for an
      * additive column ([column]), that column of [table].
      */
+    @InternalWowApi
     data class Target(val name: String, val table: String, val column: String? = null)
 
     private val CREATE_TABLE =
