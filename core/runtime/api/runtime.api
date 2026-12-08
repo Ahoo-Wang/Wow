@@ -41,33 +41,6 @@ public final class me/ahoo/wow/runtime/access/AccessStampOptions$Companion {
 	public final fun getDEFAULT_TTL-UwyO8pc ()J
 }
 
-public abstract interface class me/ahoo/wow/runtime/admission/Authorization {
-}
-
-public final class me/ahoo/wow/runtime/admission/Authorization$Allowed : me/ahoo/wow/runtime/admission/Authorization {
-	public static final field INSTANCE Lme/ahoo/wow/runtime/admission/Authorization$Allowed;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/runtime/admission/Authorization$Denied : me/ahoo/wow/runtime/admission/Authorization {
-	public static final field Companion Lme/ahoo/wow/runtime/admission/Authorization$Denied$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCode ()Ljava/lang/String;
-	public final fun getMessage ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/Authorization$Denied;
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/Authorization$Denied;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/runtime/admission/Authorization$Denied$Companion {
-	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/Authorization$Denied;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/runtime/admission/Authorization$Denied;
-	public static synthetic fun of$default (Lme/ahoo/wow/runtime/admission/Authorization$Denied$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/runtime/admission/Authorization$Denied;
-}
-
 public final class me/ahoo/wow/runtime/admission/CallContext {
 	public static final field Companion Lme/ahoo/wow/runtime/admission/CallContext$Companion;
 	public fun equals (Ljava/lang/Object;)Z

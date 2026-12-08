@@ -43,9 +43,9 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -91,7 +91,7 @@ class InProcessReservedSubjectReadsTest {
     /** Records each caller it is asked about, and allows it. */
     private val recording = ReadAuthorizer { caller, _ ->
         authorized += caller
-        ReadAuthorization.Allowed
+        Authorization.Allowed
     }
 
     private val api = InProcessQueryApi(

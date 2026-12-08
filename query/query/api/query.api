@@ -809,33 +809,6 @@ public final class me/ahoo/wow/query/policy/ReadAction$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/query/policy/ReadAction$Companion;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/schema/QueryModel;Lme/ahoo/wow/query/filter/QueryType;Lme/ahoo/wow/query/QueryEntry;ZILjava/lang/Object;)Lme/ahoo/wow/query/policy/ReadAction;
 }
 
-public abstract interface class me/ahoo/wow/query/policy/ReadAuthorization {
-}
-
-public final class me/ahoo/wow/query/policy/ReadAuthorization$Allowed : me/ahoo/wow/query/policy/ReadAuthorization {
-	public static final field INSTANCE Lme/ahoo/wow/query/policy/ReadAuthorization$Allowed;
-	public fun equals (Ljava/lang/Object;)Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/policy/ReadAuthorization$Denied : me/ahoo/wow/query/policy/ReadAuthorization {
-	public static final field Companion Lme/ahoo/wow/query/policy/ReadAuthorization$Denied$Companion;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCode ()Ljava/lang/String;
-	public final fun getMessage ()Ljava/lang/String;
-	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/policy/ReadAuthorization$Denied;
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/policy/ReadAuthorization$Denied;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/policy/ReadAuthorization$Denied$Companion {
-	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/policy/ReadAuthorization$Denied;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/policy/ReadAuthorization$Denied;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/policy/ReadAuthorization$Denied$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/query/policy/ReadAuthorization$Denied;
-}
-
 public abstract interface class me/ahoo/wow/query/policy/ReadAuthorizer {
 	public static final field ALLOW_ALL Lme/ahoo/wow/query/policy/ReadAuthorizer;
 	public static final field Companion Lme/ahoo/wow/query/policy/ReadAuthorizer$Companion;

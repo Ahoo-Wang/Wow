@@ -20,8 +20,8 @@ import me.ahoo.cosec.api.context.SecurityContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.RouteAction
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 import reactor.util.context.Context
 

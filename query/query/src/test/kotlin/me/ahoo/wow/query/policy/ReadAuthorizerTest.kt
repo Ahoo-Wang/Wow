@@ -49,6 +49,7 @@ import me.ahoo.wow.query.policy.AccessFixtures.stream
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.state.StateRead
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -61,9 +62,9 @@ class ReadAuthorizerTest {
     private val readers = ReadAuthorizer { caller, read ->
         asked += caller.subject to read
         if ("reader" in caller.attributes["roles"].orEmpty()) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of("${caller.subject} reads nothing here: it needs the reader role.")
+            Authorization.Denied.of("${caller.subject} reads nothing here: it needs the reader role.")
         }
     }
 
@@ -157,9 +158,9 @@ class ReadAuthorizerTest {
     fun `the first refusal answers, and the authorizers after it are not asked`(): Unit = runBlocking {
         val app = ReadAuthorizer { caller, _ ->
             if (caller.app == null) {
-                ReadAuthorization.Denied.of("The request names no application.", FrameworkCodes.QUERY_MALFORMED)
+                Authorization.Denied.of("The request names no application.", FrameworkCodes.QUERY_MALFORMED)
             } else {
-                ReadAuthorization.Allowed
+                Authorization.Allowed
             }
         }
         val engine = engine(app, readers)
@@ -175,12 +176,12 @@ class ReadAuthorizerTest {
         var askedFirst = 0
         val allowing = ReadAuthorizer { _, _ ->
             askedFirst++
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         }
         val both = ReadAuthorizer.allOf(listOf(allowing, readers))
         val read = ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP)
-        both.authorize(checkNotNull(reader.caller), read).assert().isSameAs(ReadAuthorization.Allowed)
-        both.authorize(checkNotNull(stranger.caller), read).assert().isInstanceOf(ReadAuthorization.Denied::class.java)
+        both.authorize(checkNotNull(reader.caller), read).assert().isSameAs(Authorization.Allowed)
+        both.authorize(checkNotNull(stranger.caller), read).assert().isInstanceOf(Authorization.Denied::class.java)
         askedFirst.assert().isEqualTo(2)
         asked.map { it.second }.assert().containsExactly(read, read)
         both.toString().assert().startsWith("ReadAuthorizer.allOf(")
@@ -224,21 +225,27 @@ class ReadAuthorizerTest {
         read.toString().assert().contains("vouched=false")
         ReadAction(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, true).assert()
             .isEqualTo(ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP, vouched = true))
-        val denied = ReadAuthorization.Denied("no")
+        val denied = Authorization.Denied("no")
         val itself: Any = denied
         (denied == itself).assert().isTrue()
         (denied == text).assert().isFalse()
         denied.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        val again = ReadAuthorization.Denied.of("no")
+        val again = Authorization.Denied.of("no")
         denied.assert().isEqualTo(again).hasSameHashCodeAs(again)
-            .isNotEqualTo(ReadAuthorization.Denied.of("no", FrameworkCodes.QUERY_MALFORMED))
+            .isNotEqualTo(Authorization.Denied.of("no", FrameworkCodes.QUERY_MALFORMED))
         denied.toString().assert().contains(FrameworkCodes.AUTH_FORBIDDEN)
     }
 
     @Test
-    fun `a refusal names a code of the framework's error table`() {
-        assertThrows<IllegalArgumentException> { ReadAuthorization.Denied.of("no", "app.not-mine") }
-        ReadAuthorization.Denied.of("no").code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+    fun `a refusal accepts an application code and rejects a blank code`(): Unit = runBlocking {
+        val denied = Authorization.Denied.of("Only clerks may read.", "app.clerks-only")
+        denied.code.assert().isEqualTo("app.clerks-only")
+        val engine = engine(ReadAuthorizer { _, _ -> denied })
+        val refused = refused { engine.snapshots(NOTE)!!.list(ListQuery(MatchAllFilter, limit = 10), reader).toList() }
+        refused.errorCode.assert().isEqualTo("app.clerks-only")
+        refused.message.assert().isEqualTo("Only clerks may read.")
+        assertThrows<IllegalArgumentException> { Authorization.Denied.of("no", " ") }
+        Authorization.Denied.of("no").code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.STATE, QueryEntry.HTTP).toString().assert().contains("STATE")
         Caller.ANONYMOUS.app.assert().isNull()
     }

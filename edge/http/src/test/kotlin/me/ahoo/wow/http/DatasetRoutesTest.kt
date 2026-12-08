@@ -45,7 +45,6 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
@@ -55,6 +54,7 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -285,9 +285,9 @@ class DatasetRoutesTest {
         val authorizer = ReadAuthorizer { caller, read ->
             asked += caller.subject to read
             if (caller.subject == "alice") {
-                ReadAuthorization.Allowed
+                Authorization.Allowed
             } else {
-                ReadAuthorization.Denied.of("${caller.subject} reads no sales.")
+                Authorization.Denied.of("${caller.subject} reads no sales.")
             }
         }
         val guarded = datasetNode(datasets, authorizer = authorizer)

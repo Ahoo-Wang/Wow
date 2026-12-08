@@ -51,10 +51,10 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.access.AccessValues
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -211,7 +211,7 @@ class InProcessReadAdmissionTest {
             QueryEngine.Builder(sensitiveManifest)
                 .snapshots(storage)
                 .tenants(TenantPolicy.fixed(mapOf(cart to "warehouse")))
-                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> ReadAuthorization.Denied.of("Not allowed.") }))
+                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> Authorization.Denied.of("Not allowed.") }))
                 .build(),
             ReadModels.NONE,
         )

@@ -30,10 +30,9 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.schema.QueryModel
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
 class AnalyticsCatalogAuthorizerTest {
@@ -86,16 +85,16 @@ class AnalyticsCatalogAuthorizerTest {
         fun read(context: String, model: QueryModel) =
             ReadAction.of(AggregateType(context, "x"), model, QueryType.LIST, QueryEntry.HTTP)
         val sources = read(AnalyticsCatalogContext.NAME, QueryModel.SNAPSHOT)
-        role.authorize(caller(AnalyticsCatalogRoles.VIEWER), sources).assert().isEqualTo(ReadAuthorization.Allowed)
+        role.authorize(caller(AnalyticsCatalogRoles.VIEWER), sources).assert().isEqualTo(Authorization.Allowed)
         listOf(caller(), caller("other")).forEach { reader ->
-            val refused = role.authorize(reader, sources) as ReadAuthorization.Denied
+            val refused = role.authorize(reader, sources) as Authorization.Denied
             // The read is right, the caller may not make it (UI-35).
             refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             refused.message.assert().contains("reads no source")
         }
         // A published dataset is the data plane's: its readers need no catalog role.
         role.authorize(caller("other"), read(AnalyticsCatalogContext.NAME, QueryModel.DATASET))
-            .assert().isEqualTo(ReadAuthorization.Allowed)
-        role.authorize(caller("other"), read("shop", QueryModel.SNAPSHOT)).assert().isEqualTo(ReadAuthorization.Allowed)
+            .assert().isEqualTo(Authorization.Allowed)
+        role.authorize(caller("other"), read("shop", QueryModel.SNAPSHOT)).assert().isEqualTo(Authorization.Allowed)
     }
 }

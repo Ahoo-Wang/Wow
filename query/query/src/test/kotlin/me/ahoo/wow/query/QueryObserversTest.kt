@@ -38,6 +38,7 @@ import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.observe.audits
 import me.ahoo.wow.query.observe.isolated
 import me.ahoo.wow.query.observe.redacted
+import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.state.InvalidStateReadException
@@ -162,6 +163,12 @@ class QueryObserversTest {
             )
             // A computed value past a double's range: the caller narrows its operands (400 wow.query.out-of-range).
             QueryLogObserver().onError(aggregate, QueryType.LIST, QueryOutOfRangeException())
+            // A read authorizer refusal with an application code is still a caller rejection, logged below ERROR.
+            QueryLogObserver().onError(
+                aggregate,
+                QueryType.LIST,
+                ReadDeniedException("shop.clerks-only", "Only clerks may read."),
+            )
         }
         errors.assert().isEmpty()
     }
