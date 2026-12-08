@@ -35,7 +35,7 @@ internal class AccessWalkClaims(
     /** The walk of each type as last read or claimed. */
     private val walked = ConcurrentHashMap<AggregateType, AccessWalk>()
 
-    /** While no walk of a type is recorded: the head of a partition read before the last read found none. */
+    /** While no walk of a type is recorded: the frontier of a partition read before the last read found none. */
     private val unclaimed = ConcurrentHashMap<Pair<AggregateType, Int>, Long>()
 
     /** The types this node found without a store, read again after fewer runs each time. */
@@ -76,6 +76,11 @@ internal class AccessWalkClaims(
     /**
      * Whether the walk of [type] stamps the stream at [position]: the recorded walk's heads reach it, or no walk is
      * recorded yet, whose claim reads heads that will. A stream it does not reach is the follower's to stamp.
+     *
+     * The heads are the log's frontiers ([EventLog.frontier]), here and in a claim, not its heads: a stream at or below
+     * one committed before it was read, so before the walk began, which then reads it with its aggregate's history. A
+     * stream below the head can commit after it on MongoDB (another node's open block), after the walk has passed its
+     * aggregate: the follower stamps it (#8429).
      */
     suspend fun covers(type: AggregateType, position: LogPosition?): Boolean {
         val walks = walksOf(type) ?: return false
@@ -85,15 +90,15 @@ internal class AccessWalkClaims(
         if (position.sequence <= (unclaimed[key] ?: 0)) {
             return true
         }
-        // The head first: a claim after the read of no walk reads the heads after it.
-        val head = logOf(type)?.head(position.partition) ?: 0
+        // The frontier first: a claim after the read of no walk reads the frontiers after it.
+        val frontier = logOf(type)?.frontier(position.partition) ?: 0
         val walk = walks.walk(type)
         if (walk != null) {
             recorded(type, walk)
             return position.sequence <= (walk.heads[position.partition] ?: 0)
         }
-        unclaimed[key] = head
-        return position.sequence <= head
+        unclaimed[key] = frontier
+        return position.sequence <= frontier
     }
 
     /**
@@ -179,7 +184,10 @@ internal class AccessWalkClaims(
         record(type, walks, schema, recorded?.schema)
     }
 
-    /** Claims the walk of [type] for [schema] in place of [expected]'s, up to the log's heads: completed when empty. */
+    /**
+     * Claims the walk of [type] for [schema] in place of [expected]'s, up to the log's frontiers ([covers]): completed
+     * when empty.
+     */
     private suspend fun record(type: AggregateType, walks: AccessWalks, schema: String, expected: String?) {
         val heads = headsOf(type)
         val walk = AccessWalk(schema, heads, completed = heads.values.all { it == 0L })
@@ -191,9 +199,10 @@ internal class AccessWalkClaims(
         logger.info { "The access walk of $type is claimed for the schema [$schema], up to the heads $heads." }
     }
 
+    /** The frontier of each partition of [type]'s log: a round trip each, once a claim. */
     private suspend fun headsOf(type: AggregateType): Map<Int, Long> {
         val log = checkNotNull(logOf(type))
-        return log.heads((0 until log.partitions).toList()).mapValues { (_, head) -> head ?: 0L }
+        return (0 until log.partitions).associateWith { log.frontier(it) }
     }
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks

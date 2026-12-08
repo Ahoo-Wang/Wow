@@ -182,6 +182,14 @@ class StoreActivityTest {
         log.findByRequestId(ref.type, "t", "missing").assert().isNull()
         log.appendAll(emptyList()).assert().isEmpty()
         activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
+        // The frontier is the store's own, forwarded, never its head in its place (#8429).
+        val behind = trackedLog(
+            object : me.ahoo.wow.spi.log.EventLog by memory {
+                override suspend fun frontier(partition: Int): Long = 7L
+            },
+            activity,
+        )
+        behind.frontier(0).assert().isEqualTo(7L)
 
         // A defect is not an outage; an unavailable store is.
         val failing = trackedLog(

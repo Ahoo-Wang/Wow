@@ -55,7 +55,7 @@ import kotlin.time.TimeSource
  * since, an access revision it raised since (a changed derivation of the same attributes).
  *
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
- *   heads when it was claimed. A node claims its own schema's when none is recorded, and in place of another schema's
+ *   frontiers when it was claimed as its heads ([EventLog.frontier], #8429). A node claims its own schema's when none is recorded, and in place of another schema's
  *   once no node of that one is left (each node is a member of `<group>#access`, serving `<aggregate>@<schema hash>`
  *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
  *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of

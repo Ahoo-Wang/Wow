@@ -156,6 +156,19 @@ class SubscriptionStartTest {
         }
 
     @Test
+    fun `the end should be the log's frontier, not its head, when an entry below the head can still commit`(): Unit =
+        runBlocking {
+            append(10)
+            // Another node's open block below the head (MongoDB, #8429): sequence 4 can still commit.
+            val open = object : EventLog by log {
+                override suspend fun frontier(partition: Int): Long = 3L
+            }
+            open.head(0).assert().isEqualTo(10L)
+            SubscriptionStart.End.checkpointIn(open, 0).assert().isEqualTo(3L)
+            SubscriptionStart.of(StartFrom.JOIN, joined = true).checkpointIn(open, 0).assert().isEqualTo(3L)
+        }
+
+    @Test
     fun `an instant should start at the first entry in log order committed at or after it, whatever the times after it`():
         Unit = runBlocking {
         // History appended out of time order, as an import of 9.x streams appends it: 5 s, 1 s, 7 s, 3 s, 9 s.

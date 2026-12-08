@@ -208,10 +208,24 @@ interface EventLog {
     fun tail(partition: Int, after: Long? = null): Flow<LogEntry>
 
     /**
-     * The sequence of the last entry committed in [partition], or null when the partition is empty. A subscription
-     * that starts from the end starts after it.
+     * The sequence of the last entry committed in [partition], or null when the partition is empty: a figure (how far
+     * the partition reaches, how far behind a reader is). A lower sequence may still commit after it where several
+     * writers take their sequences ahead, so a caller that needs a point nothing commits below reads [frontier].
      */
     suspend fun head(partition: Int): Long?
+
+    /**
+     * The frontier of [partition]: the highest sequence, at most the [head], at or below which no entry can commit any
+     * more; 0 when that is before the first. A subscription that starts from the end starts after it, as does any
+     * caller that splits the partition into what has committed and what a [tail] will deliver: an entry that commits
+     * after this read lies past it. Starting there may deliver again an entry that committed before the read, above a
+     * lower sequence still open; never one at or below it.
+     *
+     * By default the head: right for a log whose commits take their sequences in commit order (one counter, held until
+     * the commit). A log that gives several writers their sequences ahead (MongoDB's blocks) overrides it, and a log
+     * that wraps another forwards it.
+     */
+    suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
 
     /**
      * The head of each of [partitions], as [head] gives it, null for an empty one: every partition of [partitions] is a

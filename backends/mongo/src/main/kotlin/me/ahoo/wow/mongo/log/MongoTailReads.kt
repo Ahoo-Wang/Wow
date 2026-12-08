@@ -309,7 +309,7 @@ internal class MongoTailReads(
      * [blocks], or past [reserved], the counter's own sequence.
      */
     private fun notFinal(sealed: Set<Long>, blocks: List<MongoSequencer.OpenBlock>, reserved: Long): Set<Long> =
-        sealed.filterTo(HashSet()) { sequence -> sequence > reserved || blocks.holding(sequence) != null }
+        sealed.filterTo(HashSet()) { sequence -> blocks.sealing(sequence, reserved) }
 
     /**
      * Whether anything lies past [next], the run's end: an entry or a final placeholder after it, or a seal's

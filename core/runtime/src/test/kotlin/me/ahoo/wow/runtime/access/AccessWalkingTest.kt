@@ -234,6 +234,27 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `the follower's line and a claim's heads are the log's frontiers, below which nothing commits later`(): Unit =
+        runBlocking {
+            val memory = InMemoryEventLog(partitions = 1)
+            unstamped(memory, listOf("d-1", "d-2"), "sales")
+            val first = memory.readEntries(type.ref("tenant", "d-1")).toList().single().position
+            val second = memory.readEntries(type.ref("tenant", "d-2")).toList().single().position
+            // Another node's open block holds the sequence of d-2 below the head (MongoDB, #8429): d-2 may commit after
+            // the walk passed it, so it is the follower's.
+            val log = object : EventLog by memory, AccessWalks by memory {
+                override suspend fun frontier(partition: Int): Long = first.sequence
+            }
+            val walking = walkingOf(log)
+            walking.covers(type, second).assert().isFalse()
+            walking.covers(type, first).assert().isTrue()
+            walking.maintain()
+            memory.walk(type)!!.heads.assert().isEqualTo(mapOf(0 to first.sequence))
+            walkingOf(log).covers(type, second).assert().isFalse()
+            walking.stop()
+        }
+
+    @Test
     fun `an empty held store claims its walk completed immediately`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         var recorded: AccessWalk? = null
