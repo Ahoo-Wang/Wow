@@ -60,18 +60,12 @@ class HttpQueryTargetsTest {
 
     private val target = TargetScope.of("t2", Scope("bob"))
 
-    private fun queries(mode: ClientMode): QueryApi = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .apply {
-            when (mode) {
-                is ClientMode.Service -> service(checkNotNull(mode.service))
-                is ClientMode.User -> user(mode.credential)
-            }
-        }
-        .retry(RetryPolicy.of(backoff = 1.milliseconds))
-        .contracts(contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java))
-        .build()
-        .queries
+    private fun queries(mode: ClientMode): QueryApi = WowClient.open(
+        mode,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+        contracts = contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java),
+    ).queries
 
     private fun listed(queries: Queries): Map<String, String> {
         peer.reply(Reply.json(emptyList<Any>()))
@@ -207,12 +201,12 @@ class HttpQueryTargetsTest {
         every { local.tenant("t1") } returns pinned
         every { pinned.revealed() } returns pinned
 
-        val serviceClient = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service(SERVICE)
-            .retry(RetryPolicy.of(backoff = 1.milliseconds))
-            .contracts(contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java))
-            .build()
+        val serviceClient = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+            contracts = contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java),
+        )
         val peers = PeerClients(
             modes = mapOf("mail" to PeerMode.SERVICE),
             local = emptySet(),

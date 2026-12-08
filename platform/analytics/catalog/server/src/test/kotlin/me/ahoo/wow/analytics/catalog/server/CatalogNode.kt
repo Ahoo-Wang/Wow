@@ -68,10 +68,10 @@ data class Who(val headers: Map<String, String>) {
 class CatalogNode(val server: WowServer) : AutoCloseable {
     val context: ConfigurableApplicationContext get() = server.context
     private val peer = lazy {
-        WowClient.builder()
-            .endpoints(EndpointResolver.of(emptyMap(), mapOf(AnalyticsCatalogContext.NAME to server.internal.base)))
-            .service(PEER_SERVICE)
-            .build()
+        WowClient.service(
+            PEER_SERVICE,
+            EndpointResolver.of(emptyMap(), mapOf(AnalyticsCatalogContext.NAME to server.internal.base)),
+        )
     }
 
     fun post(path: String, body: String, who: Who): Answer = server.http.post(path, body, who.headers)

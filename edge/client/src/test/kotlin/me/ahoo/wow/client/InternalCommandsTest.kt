@@ -68,20 +68,18 @@ class InternalCommandsTest {
     )
 
     private fun client(
+        mode: ClientMode,
         caller: Caller = Caller.of(subject = "alice"),
-        mode: WowClient.Builder.() -> WowClient.Builder,
-    ) = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .mode()
-        .contracts(listOf(contract))
-        .build()
-        .commands
-        .of(caller)
+    ) = WowClient.open(
+        mode,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        contracts = listOf(contract),
+    ).commands.of(caller)
 
     @Test
     fun `a user-mode client should refuse an internal command, naming it, before it is sent`() {
         assertThrownBy<Misuse.Argument> {
-            runBlocking { client { user(UserCredential.NONE) }.send(CommandRequest.of(Seal("audit"), "b-1")) }
+            runBlocking { client(ClientMode.User(UserCredential.NONE)).send(CommandRequest.of(Seal("audit"), "b-1")) }
         }.hasMessageContaining("mail.box.Seal").hasMessageContaining("internal")
         peer.taken.assert().isEmpty()
     }
@@ -90,7 +88,7 @@ class InternalCommandsTest {
     fun `a service should send an internal command as itself to the peer's internal port`() {
         peer.reply(Reply.json(resultOf(BOX.ref("t1", "b-1"))))
         runBlocking {
-            client(Caller.ofService("audit-service")) { service("audit-service") }
+            client(ClientMode.Service("audit-service"), Caller.ofService("audit-service"))
                 .wait(CommandRequest.of(Seal("audit"), "b-1"))
         }
         peer.taken.single().let {
@@ -105,7 +103,7 @@ class InternalCommandsTest {
         listOf(Caller.of(subject = "alice"), Caller.ofService("billing-service")).forEach { caller ->
             assertThrownBy<Misuse.Argument> {
                 runBlocking {
-                    client(caller) { service("audit-service") }.send(CommandRequest.of(Seal("audit"), "b-1"))
+                    client(ClientMode.Service("audit-service"), caller).send(CommandRequest.of(Seal("audit"), "b-1"))
                 }
             }.hasMessageContaining("mail.box.Seal").hasMessageContaining("Caller.ofService")
         }

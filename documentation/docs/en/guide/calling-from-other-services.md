@@ -32,16 +32,16 @@ import me.ahoo.wow.client.WowClient
 import java.net.URI
 
 // In user mode, through the gateway, as the end user whose credential it forwards.
-val asUser = WowClient.builder()
-    .endpoints(EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))))
-    .user(credential)
-    .build()
+val asUser = WowClient.user(
+    credential,
+    EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))),
+)
 
 // In service mode, at the internal port, as the service it names.
-val asService = WowClient.builder()
-    .endpoints(EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))))
-    .service("storefront-app")
-    .build()
+val asService = WowClient.service(
+    "storefront-app",
+    EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))),
+)
 ```
 
 `client.commands` is the same `CommandClient` a Wow service has, and `client.queries` the same `QueryApi`. In service mode the name goes in the `Wow-Service` header of each request, and the called service may list what that name may call (`wow.callers.<service>`).

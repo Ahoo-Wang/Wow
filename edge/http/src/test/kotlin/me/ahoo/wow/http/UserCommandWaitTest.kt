@@ -31,6 +31,7 @@ import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.client.WowClientOptions
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.copyWith
@@ -63,14 +64,12 @@ class UserCommandWaitTest {
         server.close()
     }
 
-    private val commands = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf(CONTEXT to URI.create("http://${server.address}"))))
-        .user(UserCredential.FORWARDED)
+    private val commands = WowClient.user(
+        UserCredential.FORWARDED,
+        EndpointResolver.of(mapOf(CONTEXT to URI.create("http://${server.address}"))),
         // The client reads the cart's Manifest from the node: it has no api jar of the cart.
-        .manifestPeers(setOf(CONTEXT))
-        .build()
-        .commands
-        .of(Caller.of(tenantId = TENANT, scope = Scope("alice"), subject = "alice"))
+        WowClientOptions(manifestPeers = setOf(CONTEXT)),
+    ).commands.of(Caller.of(tenantId = TENANT, scope = Scope("alice"), subject = "alice"))
 
     /** An item for cart `c-1`, by its full type name, as a peer described by its Manifest is sent one. */
     private val addItem = NamedCommand("shop.cart.AddItem", WowJson.mapper.readTree("""{"sku":"apple"}"""))
