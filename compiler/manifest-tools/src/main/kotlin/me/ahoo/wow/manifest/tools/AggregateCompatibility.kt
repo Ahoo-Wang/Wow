@@ -29,7 +29,15 @@ import me.ahoo.wow.manifest.RouteManifest
 // The comparison of an aggregate with its baseline, as [ManifestCompatibility] states it: its state, commands,
 // events, access attributes, query models and published stream.
 
-internal fun Changes.compareAggregate(path: String, baseline: AggregateManifest, current: AggregateManifest, exposure: Exposure) {
+/** [scope] is the aggregate's `context.aggregate`, which qualifies the names its events are stored under. */
+internal fun Changes.compareAggregate(
+    path: String,
+    baseline: AggregateManifest,
+    current: AggregateManifest,
+    exposure: Exposure,
+    scope: String,
+) {
+    val same = { left: String, right: String -> sameStoredName(scope, left, right) }
     compareState(path, baseline, current, exposure)
     if (baseline.snapshot.enabled != current.snapshot.enabled) {
         if (current.snapshot.enabled) {
@@ -64,12 +72,13 @@ internal fun Changes.compareAggregate(path: String, baseline: AggregateManifest,
         current.events,
         { it.name },
         "event",
-        { entry, old, new -> compareEvent(entry, old, new, exposure) },
+        { entry, old, new -> compareEvent(entry, old, new, exposure, current.retired, same) },
         { it.aliases },
+        same,
         renamed = { entry, old, new -> renamedEvent(entry, old, new, exposure) },
-        removed = { entry, old -> removedEvent(entry, old, current.retired) },
+        removed = { entry, old -> removedEvent(entry, old, current.retired, same) },
     )
-    compareValues("$path.retired", baseline.retired, current.retired, "retired event")
+    compareRetired("$path.retired", baseline.retired, current.retired, same)
     compareNamed("$path.queries", baseline.queries, current.queries, { it.model }, "query model", this::compareQuery)
     compareNamed(
         "$path.access",
@@ -96,7 +105,9 @@ private fun Changes.compareAccess(path: String, baseline: AccessAttributeManifes
  * ([readerBreaks]). Every aggregate's state has readers besides the service ([Exposure.state]): the state read's
  * clients at least. So a breaking change breaks whatever the state revision: a raised one rebuilds the stored
  * snapshots from the log, not what the readers were built against. A lowered revision breaks. A constraint counts
- * for the readers alone, as no stored snapshot is checked against one.
+ * for the readers alone, as no stored snapshot is checked against one. No state change leaves history unreadable: a
+ * snapshot is a cache, and one that no longer reads is dropped and the state replayed from the log (#8431), so what
+ * the comparison of stored records finds unreadable is breaking here.
  */
 private fun Changes.compareState(
     path: String,
@@ -110,7 +121,7 @@ private fun Changes.compareState(
         current.state.schema,
         queryRoot = true,
         direction = SchemaDirection.STORED,
-    )
+    ).map { if (it.kind == ChangeKind.UNREADABLE) it.copy(kind = ChangeKind.BREAKING) else it }
     val old = baseline.snapshot.stateRevision
     val new = current.snapshot.stateRevision
     val readers = exposure.state.joinToString(" and ")
@@ -155,7 +166,8 @@ private fun String.isUnder(ancestor: String): Boolean =
 /**
  * What breaks the [readers] of an output (state, events, the published stream), which read what the service writes
  * now with what they were built against: the changes a reader breaks on ([SchemaDirection.OUTPUT]), such as a
- * field made optional, an enum value added or a number widened, that do not already break the service's own records.
+ * field made optional, an enum value added or a number widened, that [own] does not already report as breaking. One
+ * [own] reports unreadable is the service's alone, so its readers' break is reported beside it.
  * A revision only rebuilds or upgrades the service's own records, so it keeps none of these. Each takes the place of
  * the same change found additive for the service's own records: at its path, with its description, which the break
  * follows with what its reader loses (`range changed from int32 (an Int) to int64 (a Long): an Int cannot hold…`).
@@ -272,26 +284,44 @@ private fun Changes.compareInternal(path: String, baseline: Boolean, current: Bo
  * clients at least. So a structural change of an event breaks within its line, its revision raised or not: the
  * revision and its `@Upgrade` keep the service's own history readable, and a new event beside the old one keeps the
  * contract. A constraint counts for the readers alone, as no stored record is checked against one.
+ *
+ * What leaves the service's own records unreadable, no version allows (#8431): at the same revision, a shape its
+ * class refuses to read a stored record of (a type or a range narrowed, an enum value removed, a field made required);
+ * a revision lowered, since no model reads a record above its own revision; a former name removed and not retired.
+ * A raised revision reads its records through its `@Upgrade`s, which the compiler requires from each earlier one.
  */
-private fun Changes.compareEvent(path: String, baseline: EventManifest, current: EventManifest, exposure: Exposure) {
-    compareAliases("$path.aliases", baseline.aliases, current.aliases)
+private fun Changes.compareEvent(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    exposure: Exposure,
+    retired: List<String>,
+    same: (String, String) -> Boolean,
+) {
+    compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
     val schemaChanges =
         schemas.compare("$path.schema", baseline.schema, current.schema, direction = SchemaDirection.STORED)
     val readers = exposure.events.joinToString(" and ")
-    when {
+    val own = when {
         current.revision < baseline.revision -> {
-            breaking("$path.revision", "revision lowered from ${baseline.revision} to ${current.revision}")
-            list += schemaChanges
+            unreadable(
+                "$path.revision",
+                "revision lowered from ${baseline.revision} to ${current.revision}: its records stored at revision " +
+                    "${baseline.revision} no longer load, as no model reads a record above its own revision. Keep " +
+                    "the revision at ${baseline.revision} or above",
+            )
+            schemaChanges
         }
 
         current.revision > baseline.revision -> {
             additive("$path.revision", "revision raised from ${baseline.revision} to ${current.revision}")
             // The compiler requires an @Upgrade from each earlier revision: the old records still read.
-            list += schemaChanges.map {
-                if (it.kind != ChangeKind.BREAKING) {
+            schemaChanges.map {
+                if (it.kind == ChangeKind.ADDITIVE) {
                     it
                 } else {
                     it.copy(
+                        kind = ChangeKind.BREAKING,
                         description = "${it.description}: the service upgrades its records from revision " +
                             "${baseline.revision}, but $readers read the event at its current revision",
                     )
@@ -299,17 +329,24 @@ private fun Changes.compareEvent(path: String, baseline: EventManifest, current:
             }
         }
 
-        else -> list += schemaChanges.map {
-            if (it.kind != ChangeKind.BREAKING) {
-                it
-            } else {
-                it.copy(
+        else -> schemaChanges.map {
+            when (it.kind) {
+                ChangeKind.ADDITIVE -> it
+                ChangeKind.UNREADABLE -> it.copy(
+                    description = "${it.description}: its records stored at revision ${baseline.revision} no " +
+                        "longer read as written. Raise the event's @Revision, with its @Upgrade from revision " +
+                        "${baseline.revision}",
+                )
+
+                ChangeKind.BREAKING -> it.copy(
                     description = "${it.description}: $readers read the event, which a new revision does not change",
                 )
             }
         }
     }
-    readerBreaks("$path.schema", baseline.schema, current.schema, schemaChanges, exposure.events)
+    list += own
+    // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
+    readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
     if (current.revision == baseline.revision) {
         sensitiveAdded(path, baseline, current, exposure.topics)
         writeOnlyRemoved(path, baseline, current, exposure.topics)
@@ -423,27 +460,6 @@ private const val QUERY_RENAMED = "The events query answers it, its history incl
 
 private const val TRACE_RENAMED = "The state trace answers each event committed from now on under the new name, " +
     "which a client on the earlier contract does not know."
-
-/**
- * An event the current Manifest no longer has: retired when each name its records
- * may be stored under, its name and its aliases, is in [retired]; else its history no longer loads.
- */
-private fun Changes.removedEvent(path: String, event: EventManifest, retired: List<String>) {
-    val names = listOf(event.name) + event.aliases
-    val unretired = names.filterNot { name -> retired.any { sameName(it, name) } }
-    when {
-        unretired.isEmpty() -> additive(path, "event retired")
-        unretired.size == names.size -> breaking(
-            path,
-            "event removed: list it in @AggregateRoot(retiredEvents) to retire it, or its history no longer loads",
-        )
-
-        else -> breaking(
-            path,
-            "event retired without its former names ${unretired.joinToString()}: their records no longer load",
-        )
-    }
-}
 
 private fun Changes.compareQuery(path: String, baseline: QueryManifest, current: QueryManifest) {
     compareRoutes("$path.routes", baseline.routes, current.routes)

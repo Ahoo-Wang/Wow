@@ -35,7 +35,9 @@ import javax.inject.Inject
  * after an intended change to the contract, and commit the file it writes. It refuses to record a breaking change
  * within the existing baseline's line (the service's next major version may break it, as may a pre-release of a
  * major's first version) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which its [report] then records. It
- * runs in an isolated worker with the tools, like [MergeManifest].
+ * refuses to record a change that leaves the service's own stored history unreadable, on any version, unless
+ * [discardHistory] (`-Pwow.manifest.discardHistory`), and logs each one it records. It runs in an isolated worker with
+ * the tools, like [MergeManifest].
  */
 @DisableCachingByDefault(because = "Writes one file into the project's sources")
 internal abstract class UpdateManifestBaseline @Inject constructor(
@@ -65,11 +67,21 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
     @get:Input
     abstract val allowBreaking: Property<Boolean>
 
+    /**
+     * Whether a change that leaves the service's own stored history unreadable may be recorded, on any version: the
+     * person's word that that history is given up, `-Pwow.manifest.discardHistory`.
+     */
+    @get:Input
+    abstract val discardHistory: Property<Boolean>
+
     /** The service module, as a failure names it: `project ':shop-server'`. */
     @get:Input
     abstract val owner: Property<String>
 
-    /** What was recorded: the line, the changes, and the breaking ones [allowBreaking] let through. */
+    /**
+     * What was recorded: the line, the changes, the breaking ones [allowBreaking] let through and the unreadable ones
+     * [discardHistory] did.
+     */
     @get:OutputFile
     abstract val report: RegularFileProperty
 
@@ -83,6 +95,7 @@ internal abstract class UpdateManifestBaseline @Inject constructor(
             parameters.manifest.set(manifest)
             parameters.baseline.set(baseline)
             parameters.allowBreaking.set(allowBreaking)
+            parameters.discardHistory.set(discardHistory)
             parameters.report.set(report)
             parameters.owner.set(owner)
             parameters.classpath.from(classpath)

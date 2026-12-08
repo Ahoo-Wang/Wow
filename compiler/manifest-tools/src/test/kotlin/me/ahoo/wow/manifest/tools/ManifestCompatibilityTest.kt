@@ -88,7 +88,16 @@ class ManifestCompatibilityTest {
                 BASELINE.copyWith(service = ServiceInfo("store", "10.1.0")),
                 "BREAKING service: the service was renamed from shop-service to store",
             ),
-            row("context removed", BASELINE.copyWith(contexts = emptyList()), "BREAKING $CONTEXT: context removed"),
+            row(
+                "context removed",
+                BASELINE.copyWith(contexts = emptyList()),
+                "BREAKING $CONTEXT: context removed",
+                "UNREADABLE $CONTEXT: context removed: the stored history of its aggregates cart is no longer read. A " +
+                    "context's name has no alias: it is the storage key of its aggregates' logs and snapshots, so a " +
+                    "context renamed loads each existing aggregate as empty, with no error, and its next creation " +
+                    "command creates it anew. To rename the code, keep the context's name with " +
+                    "@BoundedContext(name = \"shop\")",
+            ),
             row(
                 "context added",
                 BASELINE.copyWith(contexts = BASELINE.contexts + ContextManifest("billing")),
@@ -98,12 +107,21 @@ class ManifestCompatibilityTest {
                 "context renamed",
                 BASELINE.context { it.copyWith(name = "store") },
                 "BREAKING $CONTEXT: context removed",
+                "UNREADABLE $CONTEXT: context removed: the stored history of its aggregates cart is no longer read. A " +
+                    "context's name has no alias: it is the storage key of its aggregates' logs and snapshots, so a " +
+                    "context renamed loads each existing aggregate as empty, with no error, and its next creation " +
+                    "command creates it anew. To rename the code, keep the context's name with " +
+                    "@BoundedContext(name = \"shop\")",
                 "ADDITIVE contexts[store]: context added",
             ),
             row(
                 "aggregate removed",
                 BASELINE.context { it.copyWith(aggregates = emptyList()) },
-                "BREAKING $CART: aggregate removed"
+                "BREAKING $CART: aggregate removed",
+                "UNREADABLE $CART: aggregate removed: its stored history is no longer read. An aggregate's name has no " +
+                    "alias: it is the storage key of its log and snapshots, so an aggregate renamed loads each existing " +
+                    "one as empty, with no error, and its next creation command creates it anew. To rename the class, " +
+                    "keep the aggregate's name with @Name(\"cart\")",
             ),
             row(
                 "aggregate added",
@@ -231,8 +249,9 @@ class ManifestCompatibilityTest {
             row(
                 "event removed",
                 BASELINE.cart { it.copyWith(events = emptyList()) },
-                "BREAKING $CART.events[ItemAdded]: event removed: list it in @AggregateRoot(retiredEvents) to " +
-                    "retire it, or its history no longer loads",
+                "UNREADABLE $CART.events[ItemAdded]: event removed: its stored records no longer load, and an " +
+                    "aggregate that holds one fails to load. List ItemAdded in @AggregateRoot(retiredEvents) to retire " +
+                    "it: its records are then skipped",
             ),
             row(
                 "event retired",
@@ -250,8 +269,8 @@ class ManifestCompatibilityTest {
             row(
                 "event schema broken without a new revision",
                 BASELINE.def("shop.ItemAdded", NARROWED_EVENT),
-                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients and " +
-                    "the subscribers of its published stream read the event, which a new revision does not change",
+                "UNREADABLE $CART.events[ItemAdded].schema.quantity: required field added: its records stored at " +
+                    "revision 1 no longer read as written. Raise the event's @Revision, with its @Upgrade from revision 1",
             ),
             row(
                 "event schema broken with a new revision, of a published aggregate",
@@ -297,8 +316,10 @@ class ManifestCompatibilityTest {
             row(
                 "event revision lowered",
                 BASELINE.itemAdded { it.copyWith(revision = 0) }.def("shop.ItemAdded", NARROWED_EVENT),
-                "BREAKING $CART.events[ItemAdded].revision: revision lowered from 1 to 0",
-                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added",
+                "UNREADABLE $CART.events[ItemAdded].revision: revision lowered from 1 to 0: its records stored at " +
+                    "revision 1 no longer load, as no model reads a record above its own revision. Keep the revision " +
+                    "at 1 or above",
+                "UNREADABLE $CART.events[ItemAdded].schema.quantity: required field added",
             ),
             row(
                 "query field removed",
@@ -518,12 +539,15 @@ class ManifestCompatibilityTest {
         )
 
         changes(BASELINE.cart { it.copyWith(retired = listOf("ItemRemoved")) }, BASELINE)
-            .assert().containsExactly("BREAKING $CART.retired: retired event ItemRemoved removed")
+            .assert().containsExactly(
+                "UNREADABLE $CART.retired: retired event ItemRemoved no longer retired: the records stored under it no " +
+                    "longer load, or load as the event that now takes the name. Keep it in @AggregateRoot(retiredEvents)",
+            )
         val retiring = BASELINE.itemAdded { it.copyWith(aliases = listOf("ItemPut")) }
         changes(retiring, BASELINE.cart { it.copyWith(events = emptyList(), retired = listOf("ItemAdded")) })
             .assert().containsExactlyInAnyOrder(
-                "BREAKING $CART.events[ItemAdded]: event retired without its former names ItemPut: their records " +
-                    "no longer load",
+                "UNREADABLE $CART.events[ItemAdded]: event retired without its former names ItemPut: their records " +
+                    "no longer load. List them in @AggregateRoot(retiredEvents) too",
                 "ADDITIVE $CART.retired: retired event ItemAdded added",
             )
         changes(retiring, BASELINE.cart { it.copyWith(events = emptyList(), retired = listOf("ItemAdded", "ItemPut")) })
@@ -593,7 +617,7 @@ class ManifestCompatibilityTest {
             it.copyWith(commands = it.domainCommands + SystemCommands.lifecycle("shop", "cart", TRANSFER_SPACE))
         }
         ManifestCompatibility.compare(BASELINE, current).render().assert().isEqualTo(
-            "Manifest against its baseline: 1 breaking, 1 additive\n" +
+            "Manifest against its baseline: 0 unreadable, 1 breaking, 1 additive\n" +
                 "BREAKING $CART.commands[$DELETE]: command removed\n" +
                 "ADDITIVE $CART.commands[$TRANSFER_SPACE]: command added\n",
         )

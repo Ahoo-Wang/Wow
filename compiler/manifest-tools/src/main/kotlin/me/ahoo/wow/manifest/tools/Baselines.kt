@@ -36,7 +36,9 @@ internal class UnreadableBaselineException(
  *
  * Within its line the contract only grows: a breaking change needs the service's next major version
  * ([allowsBreaking]). A pre-release of a major's first version (`11.0.0-alpha.1`, Wow's own `10.0.0-beta.2`) keeps the
- * line open: until that major's first release nothing is promised, so it may break.
+ * line open: until that major's first release nothing is promised, so it may break. The line is the contract's alone:
+ * no version makes the service's own stored history readable again, so a change that leaves it unreadable
+ * ([ChangeKind.UNREADABLE]) is refused on every line, whatever the version (#8431).
  */
 internal data class Baseline(val manifest: Manifest, val line: Int?) {
     companion object {
@@ -87,7 +89,7 @@ internal data class Baseline(val manifest: Manifest, val line: Int?) {
 
         /**
          * Whether a service at [version] may break the contract of the [line]: it is of a later major, or a pre-release
-         * of a major's first version.
+         * of a major's first version. The contract only: never what leaves its stored history unreadable.
          */
         fun allowsBreaking(line: Int?, version: String?): Boolean {
             if (opens(version)) return true

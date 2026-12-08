@@ -28,7 +28,6 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CONTEXT
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.INTEGER
-import me.ahoo.wow.manifest.tools.CompatibilityFixtures.NARROWED_EVENT
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.ROUTE
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.addItem
@@ -244,9 +243,9 @@ class AggregateCompatibilityTest {
     fun `the events query's clients should be named among an event's readers, whom a new revision does not keep`() {
         // The events query, which every aggregate lists, is a reader that a new revision does not keep.
         val queried = UNEXPOSED.cart { it.copyWith(queries = listOf(QueryManifest("events"))) }
-        ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", NARROWED_EVENT)).changes
+        ManifestCompatibility.compare(queried, queried.def("shop.ItemAdded", schema())).changes
             .map { it.toString() }.assert().containsExactly(
-                "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients " +
+                "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the state trace's clients " +
                     "and the events query's clients read the event, which a new revision does not change",
             )
     }
@@ -368,8 +367,8 @@ class AggregateCompatibilityTest {
                 "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the service upgrades its records " +
                     "from revision 1, but the state trace's clients read the event at its current revision",
             )
-        changes(UNEXPOSED.def("shop.ItemAdded", NARROWED_EVENT)).assert().containsExactly(
-            "BREAKING $CART.events[ItemAdded].schema.quantity: required field added: the state trace's clients read " +
+        changes(UNEXPOSED.def("shop.ItemAdded", schema())).assert().containsExactly(
+            "BREAKING $CART.events[ItemAdded].schema.productId: field removed: the state trace's clients read " +
                 "the event, which a new revision does not change",
         )
     }

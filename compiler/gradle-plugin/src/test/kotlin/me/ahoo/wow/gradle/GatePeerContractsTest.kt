@@ -105,7 +105,8 @@ class GatePeerContractsTest {
             .contains("0 additive change(s), 0 breaking one(s)")
         update.submit(queue)
         check.submit(queue)
-        check.report.get().asFile.readText().assert().startsWith("Manifest against its baseline: 0 breaking")
+        check.report.get().asFile.readText().assert()
+            .startsWith("Manifest against its baseline: 0 unreadable, 0 breaking")
 
         // Without the contract on their class path the tools cannot tell, and refuse the rename.
         File(directory, WowPlugin.BASELINE_FILE).delete()

@@ -126,6 +126,13 @@ class WowPlugin : Plugin<Project> {
          */
         internal const val ALLOW_BREAKING_PROPERTY = "wow.manifest.allowBreaking"
 
+        /**
+         * The Gradle property that lets [UPDATE_BASELINE_TASK] record a change that leaves the service's own stored
+         * history unreadable, on any version: `-Pwow.manifest.discardHistory`, the person's word that
+         * that history is given up. It does not stand for [ALLOW_BREAKING_PROPERTY], nor that one for it (#8431).
+         */
+        internal const val DISCARD_HISTORY_PROPERTY = "wow.manifest.discardHistory"
+
         /** Where the Manifest baseline lives in the project by default. */
         internal const val BASELINE_FILE = "manifest/baseline.json"
 
@@ -285,8 +292,11 @@ class WowApiPlugin : Plugin<Project> {
  *   line (the service's major; a later major, or a pre-release of a major's first version, may break it), and when the
  *   baseline does not record this build's Manifest; [WowPlugin.UPDATE_BASELINE_TASK] ([UpdateManifestBaseline])
  *   records the merged Manifest, without its version, on the line of its major, refusing a break within the line
- *   unless [WowPlugin.ALLOW_BREAKING_PROPERTY] is given with no value or `true` (`=false` refuses). The service
- *   publishes no Manifest: its contract is the committed baseline;
+ *   unless [WowPlugin.ALLOW_BREAKING_PROPERTY] is given with no value or `true` (`=false` refuses), and a change that
+ *   leaves the service's own stored history unreadable, on any line and version, unless
+ *   [WowPlugin.DISCARD_HISTORY_PROPERTY] is given alike, logging each one it records. [WowPlugin.CHECK_TASK] refuses
+ *   such a change on every line and version. The service publishes no Manifest: its contract is the committed
+ *   baseline;
  * - registers the test suite [WowPlugin.INTEGRATION_TEST] for the tests that run on containers, outside `check`, unless
  *   the build set up a suite or a source set of that name before.
  *

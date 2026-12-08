@@ -1,0 +1,212 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.ManifestTools.ALLOW_BREAKING
+import me.ahoo.wow.manifest.tools.ManifestTools.DISCARD_HISTORY
+import java.io.File
+import java.util.function.Consumer
+
+/**
+ * The Manifest gate a service is held to, against its committed baseline: [gate] what
+ * [ManifestTools.checkCompatibility] runs, [record] what [ManifestTools.recordBaseline] runs, which say what each
+ * refuses.
+ */
+internal object BaselineGate {
+    fun gate(
+        baseline: File,
+        current: File,
+        report: File,
+        owner: String,
+        classpath: List<File>,
+    ): Int {
+        report.parentFile.mkdirs()
+        val update = "$UPDATE_BASELINE_TASK of $owner"
+        check(baseline.isFile) {
+            "$owner has no Manifest baseline (${baseline.name}): run $update to record the Manifest this build " +
+                "produces, review it and commit it."
+        }
+        val recorded = try {
+            Baseline.read(baseline)
+        } catch (unreadable: UnreadableBaselineException) {
+            throw IllegalStateException(
+                "$owner has an unreadable Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
+                    "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name} and run $update, " +
+                    "or run $update with -P$ALLOW_BREAKING -P$DISCARD_HISTORY to record anew over it, which compares " +
+                    "nothing with it.",
+                unreadable,
+            )
+        }
+        val manifest = ManifestJson.read(current)
+        val version = manifest.service?.version
+        val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
+        val result = ManifestCompatibility.compare(
+            recorded.manifest,
+            built.manifest,
+            peerContracts(classpath),
+            baseline.name,
+            current.name,
+        )
+        val allowed = Baseline.allowsBreaking(recorded.line, version)
+        report.writeText(result.render() + lineOf(recorded.line, version, allowed))
+        val within = result.breaking.takeUnless { allowed }.orEmpty()
+        // The unreadable changes last, so that what the update records them with is the failure's last word.
+        check(result.unreadable.isEmpty() && within.isEmpty()) {
+            within.takeIf { it.isNotEmpty() }?.let {
+                breaks("The Manifest of $owner has", it, recorded.line, version) +
+                    "Keep the contract (keep the field optional, keep a renamed command's old name as an alias and " +
+                    "an event's name, add a new event beside the old one); a break needs the service's next major " +
+                    "version, then run $update.\n"
+            }.orEmpty() + unreadableText("The Manifest of $owner has", result.unreadable, update)
+        }
+        check(recorded == built) {
+            "The Manifest baseline of $owner does not record the Manifest this build produces " +
+                "(${result.additive.size} additive change(s), ${result.breaking.size} breaking one(s) a new major or an " +
+                "open pre-release allows; recorded on the line ${recorded.line ?: "(none)"}, built on " +
+                "${built.line ?: "(none)"}; see ${report.name}): run $update, review the diff and commit it."
+        }
+        return result.additive.size
+    }
+
+    fun record(
+        manifest: File,
+        baseline: File,
+        allowBreaking: Boolean,
+        report: File,
+        owner: String,
+        classpath: List<File>,
+        discardHistory: Boolean,
+        warn: Consumer<String>,
+    ) {
+        report.parentFile.mkdirs()
+        val current = ManifestJson.read(manifest)
+        val version = current.service?.version
+        // An unreadable baseline compares nothing, so recording over it gives up what either flag guards.
+        val anew = allowBreaking && discardHistory
+        val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
+        val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
+        val peers = peerContracts(classpath)
+        val (result, malformedReason) = compareForRecord(existing, recorded, peers, baseline, manifest, anew)
+        val replacedUnreadable = unreadableReason ?: malformedReason
+        val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
+        val unreadable = result?.unreadable.orEmpty()
+        val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
+        val refusedUnreadable = unreadable.takeUnless { discardHistory }.orEmpty()
+        check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
+            refusedWithin.takeIf { it.isNotEmpty() }?.let {
+                breaks("$owner refuses to record", it, existing?.line, version) +
+                    "Keep the contract, raise the service's major version, or, for a pre-release, record it with " +
+                    "-P$ALLOW_BREAKING.\n"
+            }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
+        }
+        recorded.write(baseline)
+        val discarded = unreadable.map { "With -P$DISCARD_HISTORY: recorded ${it.path}: ${it.description}" }
+        discarded.forEach { warn.accept(it) }
+        report.writeText(
+            "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
+                result?.render().orEmpty() +
+                replacedUnreadable?.let {
+                    "With -P$ALLOW_BREAKING -P$DISCARD_HISTORY: replaced unreadable baseline ${baseline.name} ($it)\n"
+                }.orEmpty() +
+                within.orEmpty().takeIf { it.isNotEmpty() }
+                    ?.let { "With -P$ALLOW_BREAKING: recorded ${it.size} breaking change(s) within the line\n" }
+                    .orEmpty() +
+                discarded.joinToString("") { "$it\n" },
+        )
+    }
+
+    /**
+     * The peer contracts on [classpath], as the merge reads them ([ManifestJson.contract]); what one leaves out of a
+     * newer Wow's was told when the Manifest was merged, and is not told again.
+     */
+    private fun peerContracts(classpath: List<File>): List<Manifest> =
+        classpath.mapNotNull { entry -> ManifestJson.contract(entry) {}?.manifest }
+
+    private fun readExistingBaseline(
+        baseline: File,
+        anew: Boolean,
+        owner: String,
+    ): Pair<Baseline?, String?> {
+        if (!baseline.isFile) return null to null
+        return try {
+            Baseline.read(baseline) to null
+        } catch (unreadable: UnreadableBaselineException) {
+            if (!anew) {
+                throw IllegalStateException(
+                    "$owner cannot read its Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
+                        "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name}, or run " +
+                        "with -P$ALLOW_BREAKING -P$DISCARD_HISTORY to record anew over it, which compares nothing " +
+                        "with it.",
+                    unreadable,
+                )
+            }
+            null to unreadable.reason
+        }
+    }
+
+    private fun compareForRecord(
+        existing: Baseline?,
+        recorded: Baseline,
+        peers: List<Manifest>,
+        baseline: File,
+        manifest: File,
+        anew: Boolean,
+    ): Pair<CompatibilityReport?, String?> {
+        if (existing == null) return null to null
+        return try {
+            ManifestCompatibility.compare(existing.manifest, recorded.manifest, peers, baseline.name, manifest.name) to
+                null
+        } catch (malformed: MalformedSchemaException) {
+            if (malformed.source != baseline.name) throw malformed
+            if (!anew) {
+                throw IllegalStateException(
+                    "${malformed.message} Fix or delete ${baseline.name}, or run with -P$ALLOW_BREAKING " +
+                        "-P$DISCARD_HISTORY to record anew over it, which compares nothing with it.",
+                    malformed,
+                )
+            }
+            null to malformed.message
+        }
+    }
+
+    /**
+     * The failure's lines of the [unreadable] changes, none for none: each names what keeps the history readable, and
+     * the lead says no version allows them. [update], the task that records them, is named with [DISCARD_HISTORY] for
+     * a service that gives that history up; the refusal of the update itself names the flag alone.
+     */
+    private fun unreadableText(lead: String, unreadable: List<ManifestChange>, update: String?): String {
+        if (unreadable.isEmpty()) return ""
+        val record = if (update == null) "record it with -P$DISCARD_HISTORY" else "run $update with -P$DISCARD_HISTORY"
+        return "$lead ${unreadable.size} change(s) that leave the service's own stored history unreadable, which no " +
+            "version allows:\n" + unreadable.joinToString("") { "  - ${it.path}: ${it.description}\n" } +
+            "Keep the history readable: retire an event the aggregate no longer has, keep a former name as an @Alias, " +
+            "raise an event's @Revision with an @Upgrade instead of changing it in place, keep an aggregate's and a " +
+            "context's name. Only if this history is given up (no store holds it, as for a service never deployed, or " +
+            "an aggregate removed on purpose), $record.\n"
+    }
+
+    /** The failure's lines of the [breaking] changes within the compatibility [line] of a service at [version]. */
+    private fun breaks(lead: String, breaking: List<ManifestChange>, line: Int?, version: String?): String =
+        "$lead ${breaking.size} breaking change(s) within its compatibility line ${line ?: "(none)"} " +
+            "(version ${version ?: "(none)"}):\n" + breaking.joinToString("") { "  - ${it.path}: ${it.description}\n" }
+
+    /** The report's line of the compatibility [line] of a service at [version], and whether it [allowed] a break. */
+    private fun lineOf(line: Int?, version: String?, allowed: Boolean): String =
+        "Compatibility line ${line ?: "(none)"}, version ${version ?: "(none)"}: " +
+            (if (allowed) "breaking changes allowed (a later major, or an open pre-release)" else "breaking changes fail") +
+            "; unreadable changes fail on every line\n"
+
+    private const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
+}

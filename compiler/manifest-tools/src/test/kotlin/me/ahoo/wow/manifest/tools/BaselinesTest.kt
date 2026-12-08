@@ -178,9 +178,16 @@ class BaselinesTest {
                 ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
             }.message.assert().describedAs("recordBaseline on $kind")
                 .contains("baseline.json", "Expected", "delete baseline.json", "-Pwow.manifest.allowBreaking")
-            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
-            recordReport.readText().assert().describedAs("report on $kind")
-                .contains("With -Pwow.manifest.allowBreaking: replaced unreadable baseline baseline.json")
+            // Recording anew compares nothing, so it gives up what each flag guards: one alone does not (#8431).
+            assertThrows<IllegalStateException> {
+                ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+            }.message.assert().describedAs("recordBaseline with allowBreaking alone on $kind")
+                .contains("-Pwow.manifest.allowBreaking -Pwow.manifest.discardHistory to record anew over it")
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner, discardHistory = true)
+            recordReport.readText().assert().describedAs("report on $kind").contains(
+                "With -Pwow.manifest.allowBreaking -Pwow.manifest.discardHistory: replaced unreadable baseline " +
+                    "baseline.json",
+            )
             ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
         }
     }
@@ -212,7 +219,10 @@ class BaselinesTest {
         assertThrows<IllegalStateException> {
             ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
         }.message.assert().contains("baseline.json", "allOf", "-Pwow.manifest.allowBreaking")
-        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        }.message.assert().contains("-Pwow.manifest.allowBreaking -Pwow.manifest.discardHistory to record anew")
+        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner, discardHistory = true)
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
 
         val cyclic = BASELINE.copyWith(
@@ -225,7 +235,7 @@ class BaselinesTest {
         assertThrows<IllegalStateException> {
             ManifestTools.checkCompatibility(baseline, current, report, owner)
         }.message.assert().contains("baseline.json", "commands[AddItem].schema", "Cyclic \$ref", "non-cyclic")
-        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner, discardHistory = true)
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
 
         // A malformed schema in the current manifest (not the baseline) must never be bypassed by allowBreaking.

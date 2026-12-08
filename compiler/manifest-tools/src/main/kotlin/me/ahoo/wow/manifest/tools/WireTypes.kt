@@ -414,6 +414,18 @@ internal object WireTypes {
         BYTE to "kotlin.ByteArray",
     )
 
+    /**
+     * The platform class a string [schema] is parsed into when it is read, by its name: its `x-wow-class`, else the
+     * class its format reads back as ([TYPES]); null for a `String`, which reads any string, and an application's
+     * class.
+     */
+    fun parsedOf(schema: Map<*, *>): String? {
+        val parsed = schema[CLASS_KEYWORD] as? String ?: (schema[FORMAT] as? String)?.let { TYPES[it] }
+        return parsed?.takeIf { name -> name !in TEXT && PLATFORM_PACKAGES.any { name.startsWith(it) } }
+    }
+
+    private val TEXT = setOf("java.lang.String", "kotlin.String")
+
     /** The Kotlin types of the JVM's boxed classes, as `x-wow-class` names them, by their qualified names. */
     val KOTLIN_TYPES: Map<String, String> = mapOf(
         "java.lang.String" to "kotlin.String",

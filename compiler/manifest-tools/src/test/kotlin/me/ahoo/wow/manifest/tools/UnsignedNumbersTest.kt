@@ -110,19 +110,19 @@ class UnsignedNumbersTest {
         }
         mapOf(
             // The issue's: a narrowing in a command, a negative refused, a decimal rounded, and an output widened.
-            ("uShort" to "short") to listOf(BREAKING, BREAKING, BREAKING),
-            ("int" to "uInt") to listOf(BREAKING, BREAKING, BREAKING),
-            ("number" to "double") to listOf(BREAKING, BREAKING, BREAKING),
+            ("uShort" to "short") to listOf(BREAKING, UNREADABLE, BREAKING),
+            ("int" to "uInt") to listOf(BREAKING, UNREADABLE, BREAKING),
+            ("number" to "double") to listOf(BREAKING, UNREADABLE, BREAKING),
             ("uInt" to "long") to listOf(ADDITIVE, ADDITIVE, BREAKING),
-            ("long" to "uInt") to listOf(BREAKING, BREAKING, ADDITIVE),
+            ("long" to "uInt") to listOf(BREAKING, UNREADABLE, ADDITIVE),
             // And each unsigned range within the ranges that hold it, and out of those that do not.
             ("uByte" to "short") to listOf(ADDITIVE, ADDITIVE, BREAKING),
             ("uByte" to "uShort") to listOf(ADDITIVE, ADDITIVE, BREAKING),
             ("uShort" to "float") to listOf(ADDITIVE, ADDITIVE, BREAKING),
             ("uInt" to "double") to listOf(ADDITIVE, ADDITIVE, BREAKING),
-            ("uInt" to "float") to listOf(BREAKING, BREAKING, BREAKING),
+            ("uInt" to "float") to listOf(BREAKING, UNREADABLE, BREAKING),
             ("uLong" to "bigInteger") to listOf(ADDITIVE, ADDITIVE, BREAKING),
-            ("uLong" to "long") to listOf(BREAKING, BREAKING, BREAKING),
+            ("uLong" to "long") to listOf(BREAKING, UNREADABLE, BREAKING),
             ("uLong" to "bigDecimal") to listOf(ADDITIVE, ADDITIVE, BREAKING),
             ("int" to "number") to listOf(ADDITIVE, ADDITIVE, BREAKING),
         ).forEach { (pair, expected) ->
@@ -205,5 +205,6 @@ class UnsignedNumbersTest {
         val DIRECTIONS = listOf(SchemaDirection.INPUT, SchemaDirection.STORED, SchemaDirection.OUTPUT)
         const val ADDITIVE = "ADDITIVE"
         const val BREAKING = "BREAKING"
+        const val UNREADABLE = "UNREADABLE"
     }
 }

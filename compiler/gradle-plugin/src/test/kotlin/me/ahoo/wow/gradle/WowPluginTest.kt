@@ -126,7 +126,8 @@ class WowPluginTest {
         update.submit(queue)
         ManifestJson.read(File(directory, WowPlugin.BASELINE_FILE)).service.assert().isEqualTo(ServiceInfo("shop"))
         check.submit(queue)
-        check.report.get().asFile.readText().assert().startsWith("Manifest against its baseline: 0 breaking")
+        check.report.get().asFile.readText().assert()
+            .startsWith("Manifest against its baseline: 0 unreadable, 0 breaking")
 
         ManifestJson.write(
             Manifest(service = ServiceInfo("shop", "1.1.0"), contexts = listOf(cart.copyWith(errors = emptyList()))),

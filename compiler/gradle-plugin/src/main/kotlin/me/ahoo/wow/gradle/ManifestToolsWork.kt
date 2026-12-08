@@ -259,6 +259,7 @@ internal object ManifestToolsWork {
             val manifest: RegularFileProperty
             val baseline: RegularFileProperty
             val allowBreaking: Property<Boolean>
+            val discardHistory: Property<Boolean>
             val report: RegularFileProperty
             val owner: Property<String>
             val classpath: ConfigurableFileCollection
@@ -274,6 +275,8 @@ internal object ManifestToolsWork {
                 parameters.report.get().asFile,
                 parameters.owner.get(),
                 parameters.classpath.files.toList<File>(),
+                parameters.discardHistory.get(),
+                warnings(RecordBaseline::class.java),
             )
         }
     }
