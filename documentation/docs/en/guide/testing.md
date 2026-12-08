@@ -82,7 +82,7 @@ class AccountSpec {
 
 Time stands still at `start`, 2026-01-01T00:00:00Z by default, until `advanceTime` moves it: a decision reads it as `scope.now`, and its commit is recorded at it. Ids a decide function takes are sequential: `id-1`, `id-2`, and so on.
 
-A spec needs the aggregate's access policy whenever the service registers one for it: `aggregateSpec(model, caller = …, policy = documentAccess)`. The kernel then decides each command under the policy, on the claims of the command's caller, as a node's does: a command without a caller is the anonymous caller's, which holds no claim, and a service caller (`Caller.ofService(…)`) is trusted. A model that declares access attributes always has a policy, since a node does not start without one ([Ownership](./ownership#test-a-policy)). Without `policy`, the default scope rule decides, as on a node of a service that registers none.
+A spec needs the aggregate's access policy whenever the service registers one for it: `aggregateSpec(model, caller = …, policy = documentAccess)`. The kernel then decides each command under the policy, on the claims of the command's caller, as a node's does: a command without a caller is the anonymous caller's, which holds no claim, and a service caller (`Caller.ofService(…)`) is trusted. A model that declares access attributes always has a policy, since a node does not start without one ([Ownership](./ownership#test-a-policy)); omitting `policy` for such a model fails the spec with the node's own refusal, since nothing is granted by omission. Without `policy` on a model that declares no access attributes, the default scope rule decides, as on a node of a service that registers none.
 
 ### Expect
 
