@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -32,6 +33,7 @@ import me.ahoo.wow.api.read.CommittedEvent
 import me.ahoo.wow.api.read.EventStream
 import me.ahoo.wow.api.schedule.Schedules
 import tools.jackson.databind.JsonNode
+import java.lang.reflect.Modifier as JavaModifier
 
 /**
  * A decide function, in the form its signature has. The kernel calls a [Sync] one directly, with no
@@ -305,6 +307,18 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
                 "$fixed, so no function of it produces OwnerTransferred, which an after hook declares."
             }
         }
+        requireConcrete(
+            deciders.keys,
+            "declares a decide function for",
+            "the kernel finds a decide function by its command's class",
+            "Declare one for each command class.",
+        )
+        requireConcrete(
+            evolvers.keys + commitEvolvers.keys,
+            "declares an evolve function for",
+            "the kernel finds an evolve function by its event's class",
+            "Declare one for each event class.",
+        )
         require(KernelLifecycle.COMMANDS.containsAll(lifecycle)) {
             "Not lifecycle commands: ${lifecycle - KernelLifecycle.COMMANDS}"
         }
@@ -371,6 +385,29 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
     }
 
     private fun isSystemName(name: String): Boolean = KernelLifecycle.isSystemName(name)
+
+    /**
+     * Refuses a key of [keys] that no body is of exactly, which the kernel would look up in vain: an interface or an
+     * abstract class (a sealed one included), `Any`, or the admitted [Command] wrapper. The model [declares] a
+     * function for it, [lookup] says how the kernel finds one, and [fix] says what to declare instead.
+     */
+    private fun requireConcrete(keys: Collection<Class<*>>, declares: String, lookup: String, fix: String) {
+        keys.firstNotNullOfOrNull { key -> kindOf(key)?.let { key to it } }?.let { (key, kind) ->
+            throw IllegalArgumentException(
+                "$type $declares ${key.name}, $kind: $lookup, which is never $kind, so nothing would be handled " +
+                    "under it. $fix",
+            )
+        }
+    }
+
+    /** What [key] is, when no body is of that class exactly; null for a class a body can be of. */
+    private fun kindOf(key: Class<*>): String? = when {
+        key == Any::class.java -> "the class Any"
+        key == Command::class.java -> "the admitted Command"
+        key.isInterface -> "an interface"
+        JavaModifier.isAbstract(key.modifiers) -> "an abstract class"
+        else -> null
+    }
 
     private fun Set<Class<*>>?.transfersOwner(): Boolean = this != null && OwnerTransferred::class.java in this
 

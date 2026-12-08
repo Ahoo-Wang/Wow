@@ -29,7 +29,6 @@ import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.naming.TypeNames
 import me.ahoo.wow.api.read.EventStream
-import me.ahoo.wow.spi.SystemCommandGroups
 
 /** Builds an [AggregateModel] of state [S] for the aggregate [name] of bounded context [context]. */
 inline fun <reified S : Any> aggregate(
@@ -80,6 +79,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
     private val deciders = LinkedHashMap<Class<*>, DecideFunction<S>>()
     private val commandNames = LinkedHashMap<Class<*>, String>()
     private val afterFunctions = ArrayList<AfterFunction<S>>()
+    private val afterScopes = AfterHookScopes()
     private val evolvers = LinkedHashMap<Class<*>, (S, Any) -> S>()
     private val commitEvolvers = LinkedHashMap<Class<*>, (S, Any, EventStream) -> S>()
     private val eventNames = LinkedHashMap<Class<*>, Pair<String, Int>>()
@@ -254,7 +254,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         produces: Set<Class<*>>? = null,
         after: DecideScope.(S, Any) -> List<Any>,
     ) {
-        afterFunctions += AfterFunction.Sync(applies(include, exclude), produces, after)
+        afterFunctions += AfterFunction.Sync(afterScopes.applies(include, exclude), produces, after)
     }
 
     /** A suspending after hook; see [after]. */
@@ -264,7 +264,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         produces: Set<Class<*>>? = null,
         after: suspend DecideScope.(S, Any) -> List<Any>,
     ) {
-        afterFunctions += AfterFunction.Suspending(applies(include, exclude), false, produces, after)
+        afterFunctions += AfterFunction.Suspending(afterScopes.applies(include, exclude), false, produces, after)
     }
 
     /** An after hook that blocks its thread (`@Blocking`): it runs on a virtual thread; see [after]. */
@@ -274,7 +274,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         produces: Set<Class<*>>? = null,
         after: suspend DecideScope.(S, Any) -> List<Any>,
     ) {
-        afterFunctions += AfterFunction.Suspending(applies(include, exclude), true, produces, after)
+        afterFunctions += AfterFunction.Suspending(afterScopes.applies(include, exclude), true, produces, after)
     }
 
     /** Evolves the state by changing it in place: the default, concise form. */
@@ -497,6 +497,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         require(unknown.isEmpty()) {
             "$type gives aliases to ${unknown.map { it.name }}, which are none of its command or event types."
         }
+        afterScopes.requireCommands(type, deciders.keys)
         if (lifecycle.orEmpty().contains(TransferOwner::class.java)) {
             fixedOwnerOf(type, ownership, idSource)?.let { fixed ->
                 throw IllegalArgumentException("$fixed, so its lifecycle(...) names no TransferOwner.")
@@ -558,19 +559,6 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
             "$type names the $kind ${typeClass.name} $name, but its @Name names it $expected: leave the name out, " +
                 "or give the one its @Name gives."
         }
-    }
-
-    private fun applies(include: Set<Class<*>>, exclude: Set<Class<*>>): (Class<*>) -> Boolean = { command ->
-        val included = if (include.isEmpty()) command !in SYSTEM_COMMANDS else command in include
-        included && command !in exclude
-    }
-
-    private companion object {
-        /**
-         * The commands the kernel decides for every model ([SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE]), which an
-         * after hook runs after only when it names them.
-         */
-        val SYSTEM_COMMANDS: Set<Class<*>> = SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE.classes
     }
 }
 

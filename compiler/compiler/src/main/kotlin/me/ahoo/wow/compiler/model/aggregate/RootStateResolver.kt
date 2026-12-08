@@ -14,9 +14,12 @@
 package me.ahoo.wow.compiler.model.aggregate
 
 import com.google.devtools.ksp.getConstructors
+import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
+import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
+import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
@@ -57,25 +60,38 @@ internal object RootStateResolver {
     }
 
     /**
-     * The handler annotations on the wrong class of an aggregate whose root is built from its state:
-     * command functions and after hooks are the root's, sourcing functions the state's. The generated model would not
-     * see them.
+     * The handlers declared on the wrong class of an aggregate whose root is built from its state: command functions
+     * and after hooks are the root's, sourcing functions the state's, and the generated model would not see them. A
+     * handler is one annotated, or a non-private function named by the convention, as the compiler finds them on the
+     * right class; a private one so named is a helper. A function the right class has too, as a root that extends its
+     * state inherits the state's sourcing functions, is that class's, and is bound there.
      */
     fun misplacedProblems(root: KSClassDeclaration, state: KSClassDeclaration): List<String> {
-        fun annotated(type: KSClassDeclaration, annotation: String): List<String> =
-            type.getAllFunctions().filter { it.annotatedIn(annotation) != null }.map { it.simpleName.asString() }
-                .toList()
+        /** The handlers of [annotation] or [name] of [type] that [owner] does not have, each with whether annotated. */
+        fun misplaced(type: KSClassDeclaration, owner: KSClassDeclaration, name: String, annotation: String) =
+            owner.getAllFunctions().toSet().let { owned ->
+                type.getAllFunctions().filterNot { it in owned }.mapNotNull { function ->
+                    val annotated = function.annotatedIn(annotation) != null
+                    val named = function.simpleName.asString() == name && !function.isPrivate()
+                    (function to annotated).takeIf { annotated || named }
+                }.toList()
+            }
         val rootName = root.simpleName.asString()
         val stateName = state.simpleName.asString()
-        return annotated(state, ON_COMMAND_ANNOTATION).map {
-            "the state $stateName's function $it is annotated @OnCommand: command functions are the aggregate " +
+        fun marked(annotated: Boolean, annotation: String, name: String) =
+            if (annotated) "is annotated @${annotation.substringAfterLast('.')}" else "is named $name"
+        return misplaced(state, root, ON_COMMAND, ON_COMMAND_ANNOTATION).map { (function, annotated) ->
+            "the state $stateName's function ${function.simpleName.asString()} " +
+                "${marked(annotated, ON_COMMAND_ANNOTATION, ON_COMMAND)}: command functions are the aggregate " +
                 "root's, so move it to $rootName"
-        } + annotated(state, AFTER_COMMAND_ANNOTATION).map {
-            "the state $stateName's function $it is annotated @AfterCommand: after hooks are the aggregate root's, " +
-                "so move it to $rootName"
-        } + annotated(root, ON_SOURCING_ANNOTATION).map {
-            "the aggregate root $rootName's function $it is annotated @OnSourcing: sourcing functions are the " +
-                "state's, so move it to $stateName"
+        } + misplaced(state, root, AFTER_COMMAND, AFTER_COMMAND_ANNOTATION).map { (function, annotated) ->
+            "the state $stateName's function ${function.simpleName.asString()} " +
+                "${marked(annotated, AFTER_COMMAND_ANNOTATION, AFTER_COMMAND)}: after hooks are the aggregate " +
+                "root's, so move it to $rootName"
+        } + misplaced(root, state, ON_SOURCING, ON_SOURCING_ANNOTATION).map { (function, annotated) ->
+            "the aggregate root $rootName's function ${function.simpleName.asString()} " +
+                "${marked(annotated, ON_SOURCING_ANNOTATION, ON_SOURCING)}: sourcing functions are the state's, " +
+                "so move it to $stateName"
         }
     }
 }

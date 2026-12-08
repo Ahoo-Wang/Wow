@@ -48,6 +48,8 @@ internal object ModelNames {
      * `SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE`.
      */
     val SYSTEM_COMMANDS: Set<String> = LIFECYCLE_COMMANDS + Schedules.COMMANDS.values.map { it.canonicalName }
+    const val ON_COMMAND = "onCommand"
+    const val AFTER_COMMAND = "afterCommand"
     const val ON_SOURCING = "onSourcing"
     const val STRING = "kotlin.String"
     const val DECIDE_SCOPE = "me.ahoo.wow.api.decide.DecideScope"
