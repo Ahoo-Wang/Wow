@@ -1955,10 +1955,12 @@ public abstract interface class me/ahoo/wow/spi/subscription/LeaseStore {
 	public static final field Companion Lme/ahoo/wow/spi/subscription/LeaseStore$Companion;
 	public static final field EXPIRED_MEMBER_TTLS I
 	public abstract fun acquire-zkXUZaI (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun heartbeat-gwCluXo (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun heartbeat-gwCluXo$default (Lme/ahoo/wow/spi/subscription/LeaseStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public abstract fun leave (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun members (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun heartbeat-45ZY6uE (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun heartbeat-45ZY6uE$default (Lme/ahoo/wow/spi/subscription/LeaseStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun leave (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun leave$default (Lme/ahoo/wow/spi/subscription/LeaseStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun members (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun members$default (Lme/ahoo/wow/spi/subscription/LeaseStore;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun owners (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun release (Lme/ahoo/wow/spi/subscription/LeaseGroup;ILjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun renew-zkXUZaI (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/util/Collection;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1974,6 +1976,7 @@ public final class me/ahoo/wow/spi/subscription/Member {
 	public final fun getAddress ()Ljava/lang/String;
 	public final fun getExpiresAt ()J
 	public final fun getGroups ()Ljava/util/Set;
+	public final fun getMembership ()Ljava/lang/String;
 	public final fun getNode ()Ljava/lang/String;
 	public final fun getService ()Ljava/lang/String;
 	public final fun getWowVersion ()Ljava/lang/String;
@@ -1981,6 +1984,7 @@ public final class me/ahoo/wow/spi/subscription/Member {
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/Member;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;)Lme/ahoo/wow/spi/subscription/Member;
 	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
 	public fun toString ()Ljava/lang/String;
 }
 
@@ -1988,7 +1992,8 @@ public final class me/ahoo/wow/spi/subscription/Member$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/Member;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;)Lme/ahoo/wow/spi/subscription/Member;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/Member$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/Member;
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/Member$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/Member;
 }
 
 public final class me/ahoo/wow/spi/subscription/RecordedIncarnation {

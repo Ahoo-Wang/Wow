@@ -19,9 +19,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * What a service's name may be, on every host: letters, digits, `.`, `_` and `-`, starting with a letter or a digit, at
  * most [MAX_LENGTH] characters, a DNS name's. A node checks it as it is built ([NodeAssembly]); a request to the
  * internal port names its service with it (`Wow-Service`). The stores, the metrics, the failure ledger and the ops
- * routes take the name as it is, a column or a field of its own; the rule keeps `/` and `#` out of it, so the keys a
- * node builds from it ([me.ahoo.wow.runtime.cluster.memberKey]) never meet a service's, and keeps the empty name, which
- * marks a group a tool owns ([me.ahoo.wow.spi.subscription.LeaseGroup.service]), out of a node's reach.
+ * routes take the name as it is, a column or a field of its own; the rule keeps the empty name, which marks a group a
+ * tool owns ([me.ahoo.wow.spi.subscription.LeaseGroup.service]), out of a node's reach.
  */
 @InternalWowApi
 object ServiceName {

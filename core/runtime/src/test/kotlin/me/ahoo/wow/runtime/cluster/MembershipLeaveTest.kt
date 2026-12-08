@@ -170,14 +170,15 @@ class MembershipLeaveTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             broken?.takeIf { it.first == Loop.HEARTBEATS }?.let { throw it.second }
-            return delegate.heartbeat(service, node, address, ttl, groups)
+            return delegate.heartbeat(service, node, address, ttl, groups, membership)
         }
 
-        override suspend fun members(service: String): List<Member> {
+        override suspend fun members(service: String, membership: String): List<Member> {
             broken?.takeIf { it.first == Loop.READS }?.let { throw it.second }
-            return delegate.members(service)
+            return delegate.members(service, membership)
         }
     }
 
@@ -226,10 +227,10 @@ class MembershipLeaveTest {
         val inner = InMemoryLeaseStore()
         val enteredMembers = CompletableDeferred<Unit>()
         val cancellingStore = object : LeaseStore by inner {
-            override suspend fun members(service: String): List<Member> {
+            override suspend fun members(service: String, membership: String): List<Member> {
                 enteredMembers.complete(Unit)
                 CompletableDeferred<Unit>().await()
-                return inner.members(service)
+                return inner.members(service, membership)
             }
         }
         val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
@@ -252,12 +253,12 @@ class MembershipLeaveTest {
             var blockRefresh = false
             val enteredMembers = CompletableDeferred<Unit>()
             val cancellingStore = object : LeaseStore by inner {
-                override suspend fun members(service: String): List<Member> {
+                override suspend fun members(service: String, membership: String): List<Member> {
                     if (blockRefresh) {
                         enteredMembers.complete(Unit)
                         CompletableDeferred<Unit>().await()
                     }
-                    return inner.members(service)
+                    return inner.members(service, membership)
                 }
             }
             val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
@@ -282,8 +283,10 @@ class MembershipLeaveTest {
         val inner = InMemoryLeaseStore()
         val rollbackFailure = IllegalStateException("leave failed")
         val failingStore = object : LeaseStore by inner {
-            override suspend fun members(service: String): List<Member> = throw IllegalStateException("refresh failed")
-            override suspend fun leave(service: String, node: String) = throw rollbackFailure
+            override suspend fun members(service: String, membership: String): List<Member> =
+                throw IllegalStateException("refresh failed")
+
+            override suspend fun leave(service: String, node: String, membership: String) = throw rollbackFailure
         }
         val membership = membership(failingStore, UnconfinedTestDispatcher(testScheduler))
         val caught = runCatching { membership.join(GROUP) {} }.exceptionOrNull()

@@ -20,7 +20,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.runtime.cluster.memberKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -30,11 +29,11 @@ import kotlin.time.TimeSource
 
 /**
  * This node's membership in its state revision of each snapshotted type, [revisions]: [node], reachable at [address],
- * is a member of the lease group `<group>#snapshot/<aggregate>@<revision>` in [leases] for [ttl] after each heartbeat.
- * A node of another revision reads it ([noneLeft]) before it lowers a table's claim ([SnapshotMaintenance]), so it
- * means that the node is alive: once kept ([keep]), it is heartbeated on a timer of its own, every third of [ttl], until
- * the node leaves ([leave]), whatever its maintenance does meanwhile. A round, and a single store call in it, may take
- * longer than [ttl].
+ * is a member of the membership `<context>#snapshot/<aggregate>@<revision>` of its service in [leases] for [ttl] after
+ * each heartbeat. A node of another revision reads it ([noneLeft]) before it lowers a table's claim
+ * ([SnapshotMaintenance]), so it means that the node is alive: once kept ([keep]), it is heartbeated on a timer of its
+ * own, every third of [ttl], until the node leaves ([leave]), whatever its maintenance does meanwhile. A round, and a
+ * single store call in it, may take longer than [ttl].
  */
 internal class SnapshotMembership(
     private val group: LeaseGroup,
@@ -85,12 +84,7 @@ internal class SnapshotMembership(
         val asked = time.markNow()
         try {
             revisions.forEach { (type, revision) ->
-                leases.heartbeat(
-                    memberGroup(type, revision),
-                    node,
-                    address(),
-                    ttl
-                )
+                leases.heartbeat(group.service, node, address(), ttl, membership = membershipOf(type, revision))
             }
         } finally {
             heartbeated = asked
@@ -99,7 +93,7 @@ internal class SnapshotMembership(
 
     /** Whether no node of [revision] of [type] is a member any more. */
     suspend fun noneLeft(type: AggregateType, revision: Int): Boolean =
-        leases.members(memberGroup(type, revision)).isEmpty()
+        leases.members(group.service, membershipOf(type, revision)).isEmpty()
 
     /** Ends the heartbeats [keep] runs, the one under way included: the memberships then expire unless [leave] comes. */
     suspend fun endHeartbeats() {
@@ -113,11 +107,12 @@ internal class SnapshotMembership(
      */
     suspend fun leave() {
         endHeartbeats()
-        revisions.forEach { (type, revision) -> leases.leave(memberGroup(type, revision), node) }
+        revisions.forEach { (type, revision) -> leases.leave(group.service, node, membershipOf(type, revision)) }
     }
 
-    private fun memberGroup(type: AggregateType, revision: Int): String =
-        LeaseGroup.of(group.service, "${group.name}#snapshot/${type.name}@$revision").memberKey
+    /** The membership of the nodes of [revision] of [type] within the service. */
+    private fun membershipOf(type: AggregateType, revision: Int): String =
+        "${group.name}#snapshot/${type.name}@$revision"
 
     private companion object {
         /** How many heartbeats a membership's TTL holds: one may fail, and the next keeps it. */

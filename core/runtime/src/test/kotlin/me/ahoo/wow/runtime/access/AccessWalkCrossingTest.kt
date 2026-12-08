@@ -37,11 +37,11 @@ import kotlin.time.TestTimeSource
  */
 class AccessWalkCrossingTest : AccessWalkingFixtures() {
     private val schema = AccessSchema.of(model)
-    private val members = "service/office#access"
+    private val members = "office#access"
     private val older = "department:integer"
 
     private suspend fun InMemoryLeaseStore.olderNode() =
-        heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"))
+        heartbeat("service", "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"), members)
 
     private fun stampedCount() = observed.filterIsInstance<ObservedEvent.AccessStamped>().size
 
@@ -69,7 +69,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             log.walk(type)!!.walked.assert().isEqualTo(2L)
 
             // Once the older node leaves, the next run re-claims over the new heads and walks all 3 aggregates.
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
             walking.pending(type).assert().isFalse()
             log.walk(type)!!.let {
@@ -119,7 +119,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             leases.olderNode()
             unstamped(log, listOf("d-3"), "hr")
             walking.maintain().assert().isTrue()
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
 
             // W1 finishes its final page; pending() must STAY true (zero blink to false) because W1 was crossed.
             expireAfterPage = false
@@ -170,7 +170,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             first.pending(type).assert().isTrue()
             second.pending(type).assert().isTrue()
 
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             first.maintain().assert().isFalse()
             second.maintain().assert().isFalse()
             first.pending(type).assert().isFalse()
@@ -205,7 +205,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         walking.maintain().assert().isFalse()
         walking.pending(type).assert().isTrue()
 
-        leases.leave(members, "n-0")
+        leases.leave("service", "n-0", members)
         failClaim = true
         runCatching { walking.maintain() }.exceptionOrNull()
             .assert().isInstanceOf(StorageUnavailableException::class.java)
@@ -271,7 +271,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         second.maintain().assert().isFalse()
 
         // First claims W2 and stops after 1 page (W2 is in-flight, completed = false).
-        leases.leave(members, "n-0")
+        leases.leave("service", "n-0", members)
         expireAfterPage = true
         first.maintain().assert().isTrue()
         log.walk(type)!!.completed.assert().isFalse()
@@ -297,7 +297,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             walking.pending(type).assert().isTrue()
 
             // Before reclaim runs, another schema claims the walk in the log.
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             val newer = "department:text;tier:text"
             log.claim(type, AccessWalk(newer, mapOf(0 to 2L)), expected = schema).assert().isTrue()
 

@@ -360,18 +360,19 @@ class StepOutTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             if (heartbeats) {
                 throw LinkageError("The lease store's driver has no such method.")
             }
-            return delegate.heartbeat(service, node, address, ttl, groups)
+            return delegate.heartbeat(service, node, address, ttl, groups, membership)
         }
 
-        override suspend fun members(service: String): List<Member> {
+        override suspend fun members(service: String, membership: String): List<Member> {
             if (reads) {
                 throw LinkageError("The lease store's driver has no such method.")
             }
-            return delegate.members(service)
+            return delegate.members(service, membership)
         }
     }
 
@@ -385,9 +386,10 @@ class StepOutTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             release.await()
-            return delegate.heartbeat(service, node, address, ttl, groups)
+            return delegate.heartbeat(service, node, address, ttl, groups, membership)
         }
     }
 

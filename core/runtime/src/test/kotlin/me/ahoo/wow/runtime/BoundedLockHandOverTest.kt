@@ -212,11 +212,12 @@ class BoundedLockHandOverTest {
                 address: String,
                 ttl: Duration,
                 groups: Set<String>,
+                membership: String,
             ): Member {
                 if (entered.complete(Unit)) {
                     release.await()
                 }
-                return inner.heartbeat(service, node, address, ttl, groups)
+                return inner.heartbeat(service, node, address, ttl, groups, membership)
             }
         }
         val group = LeaseGroup(SHOP_SERVICE, SHOP)
@@ -258,11 +259,11 @@ class BoundedLockHandOverTest {
         val leaving = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val gatedLeases = object : LeaseStore by inner {
-            override suspend fun leave(service: String, node: String) {
+            override suspend fun leave(service: String, node: String, membership: String) {
                 if (leaving.complete(Unit)) {
                     release.await()
                 }
-                inner.leave(service, node)
+                inner.leave(service, node, membership)
             }
         }
         val topics = InMemoryTopics(partitions = 1)
@@ -314,11 +315,12 @@ class BoundedLockHandOverTest {
                         address: String,
                         ttl: Duration,
                         groups: Set<String>,
+                        membership: String,
                     ): Member {
                         if (entered.complete(Unit)) {
                             release.await()
                         }
-                        return inner.heartbeat(service, node, address, ttl, groups)
+                        return inner.heartbeat(service, node, address, ttl, groups, membership)
                     }
                 },
             )

@@ -113,7 +113,8 @@ class NodeLifecycleTest {
     fun `a step that fails does not stop the next ones, and the stop throws its failure`(): Unit = runBlocking {
         val inMemory = InMemoryBackends()
         val leaving = object : LeaseStore by InMemoryLeaseStore() {
-            override suspend fun leave(service: String, node: String): Unit = error("The lease store is down.")
+            override suspend fun leave(service: String, node: String, membership: String): Unit =
+                error("The lease store is down.")
         }
         val node = node({ context -> inMemory.backends(context).copyWith(leases = leaving) })
         node.start()
@@ -136,7 +137,9 @@ class NodeLifecycleTest {
                     address: String,
                     ttl: Duration,
                     groups: Set<String>,
-                ): Member = leases.heartbeat(service, node, address, ttl, groups).also { calls += "member $service" }
+                    membership: String,
+                ): Member = leases.heartbeat(service, node, address, ttl, groups, membership)
+                    .also { calls += "member $service $membership" }
 
                 override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                     leases.acquire(group, partition, owner, ttl).also { calls += "acquire $group" }

@@ -27,9 +27,11 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The names a node gives its groups, each within its service: `<context>` for a context's log, `<context>#<store>`
  * for its log in another store, `topic:<topic>` for a topic ([topicGroup]), `intake:<context>` for the checkpoints of
- * the context's command intake ([intakeGroup]), and its memberships' and maintenance's own, which add `#<what>` to the
- * context's (`#access`, `#access-walk/<aggregate>`, `#snapshot/<aggregate>@<revision>`,
- * `#snapshot-rebuild/<store>/<aggregate>`). A name is compared for equality only, never parsed.
+ * the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to the context's
+ * (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). Its memberships narrower than the service's
+ * are named the same way, a member record's membership within the service, not a group
+ * ([me.ahoo.wow.spi.subscription.Member.membership]): `<context>#access`, `<context>#snapshot/<aggregate>@<revision>`.
+ * A name is compared for equality only, never parsed.
  */
 @InternalWowApi
 fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(service, "topic:$topic")
@@ -42,16 +44,6 @@ fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(servi
  */
 @InternalWowApi
 fun intakeGroup(service: String, context: String): LeaseGroup = LeaseGroup.of(service, "intake:$context")
-
-/**
- * The key a lease store keeps the member records of a membership narrower than the service's under, in place of a
- * service ([me.ahoo.wow.spi.subscription.LeaseStore.heartbeat]): the nodes of one state revision, or of the access
- * walks of a context, each a group of its own. It is `<service>/<name>`, and no service's own: a service's name holds
- * no `/` ([me.ahoo.wow.runtime.node.ServiceName]), so these records never meet a service's. The key is matched whole,
- * and nothing parses it.
- */
-@InternalWowApi
-val LeaseGroup.memberKey: String get() = "$service/$name"
 
 /**
  * The tuning of partition ownership and the cluster channel on one node.

@@ -72,9 +72,10 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             during(heartbeats.incrementAndGet())
-            return leases.heartbeat(service, node, address, ttl, groups)
+            return leases.heartbeat(service, node, address, ttl, groups, membership)
         }
     }
 
@@ -85,7 +86,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             time = testScheduler.timeSource,
         )
 
-    private suspend fun LeaseStore.nodes() = members("service/office#access").map { it.node }
+    private suspend fun LeaseStore.nodes() = members("service", "office#access").map { it.node }
 
     @Test
     fun `the only node of the recorded schema keeps its walk through one store call longer than the membership's TTL`() =

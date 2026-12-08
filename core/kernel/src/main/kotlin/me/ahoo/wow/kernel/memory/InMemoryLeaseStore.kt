@@ -27,15 +27,15 @@ import kotlin.time.Duration
 
 /**
  * A [LeaseStore] in memory, for tests and single-process samples; its time comes from [clock]. One lock serializes
- * every operation, and a lease is keyed by its [LeaseGroup] (its service and name apart) and its partition. A released
- * lease is kept with expiry 0, so the next acquisition continues its epoch. A heartbeat
- * deletes the member records long expired ([LeaseStore.heartbeat]).
+ * every operation, a lease is keyed by its [LeaseGroup] (its service and name apart) and its partition, and a member
+ * record by its service, its membership and its node. A released lease is kept with expiry 0, so the next acquisition
+ * continues its epoch. A heartbeat deletes the member records of its membership long expired ([LeaseStore.heartbeat]).
  */
 @InternalWowApi
 class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseStore {
     private val lock = Mutex()
     private val leases = HashMap<Pair<LeaseGroup, Int>, Lease>()
-    private val members = HashMap<Pair<String, String>, Member>()
+    private val members = HashMap<Triple<String, String, String>, Member>()
     private val expired = ExpiredMembers(clock)
 
     override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
@@ -86,23 +86,28 @@ class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseSt
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member = lock.withLock {
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
-        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), WowVersion.CURRENT)
-        members[service to node] = member
-        expired.due(service, ttl)?.let { before ->
-            members.entries.removeIf { (key, record) -> key.first == service && record.expiresAt < before }
+        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), WowVersion.CURRENT, membership)
+        members[Triple(service, membership, node)] = member
+        expired.due(service, membership, ttl)?.let { before ->
+            members.entries.removeIf { (key, record) ->
+                key.first == service && key.second == membership && record.expiresAt < before
+            }
         }
         member
     }
 
-    override suspend fun members(service: String): List<Member> = lock.withLock {
+    override suspend fun members(service: String, membership: String): List<Member> = lock.withLock {
         val now = clock.millis()
-        members.values.filter { it.service == service && it.expiresAt > now }.sortedBy { it.node }
+        members.values
+            .filter { it.service == service && it.membership == membership && it.expiresAt > now }
+            .sortedBy { it.node }
     }
 
-    override suspend fun leave(service: String, node: String) {
-        lock.withLock { members.remove(service to node) }
+    override suspend fun leave(service: String, node: String, membership: String) {
+        lock.withLock { members.remove(Triple(service, membership, node)) }
     }
 
     private fun held(group: LeaseGroup, partition: Int, owner: String, now: Long): Lease? =

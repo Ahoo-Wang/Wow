@@ -290,7 +290,7 @@ class StoreActivityTest {
         activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
         val broken = trackedLeases(
             object : me.ahoo.wow.spi.subscription.LeaseStore by memory {
-                override suspend fun members(group: String) = throw IllegalStateException("refused")
+                override suspend fun members(group: String, membership: String) = throw IllegalStateException("refused")
             },
             activity,
         )

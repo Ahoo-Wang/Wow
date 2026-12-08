@@ -142,7 +142,16 @@ class MongoLeaseExpiryTest {
         val document = stored("wow_lease_member", Document("service", SERVICE))
         document.getLong("expires_at").assert().isEqualTo(start + TTL.inWholeMilliseconds)
         document.keys.assert()
-            .containsExactlyInAnyOrder("_id", "service", "node", "address", "expires_at", "groups", "wow_version")
+            .containsExactlyInAnyOrder(
+                "_id",
+                "service",
+                "membership",
+                "node",
+                "address",
+                "expires_at",
+                "groups",
+                "wow_version",
+            )
         members().countDocuments(Filters.eq("service", SERVICE)).assert().isEqualTo(1L)
         // Live after the wait: the members read it.
         store.members(SERVICE).map { it.node }.assert().containsExactly(ME)

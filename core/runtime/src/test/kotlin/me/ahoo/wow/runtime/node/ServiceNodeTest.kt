@@ -264,6 +264,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
                 address: String,
                 ttl: Duration,
                 groups: Set<String>,
+                membership: String,
             ): Member =
                 error("The lease store is down.")
         }

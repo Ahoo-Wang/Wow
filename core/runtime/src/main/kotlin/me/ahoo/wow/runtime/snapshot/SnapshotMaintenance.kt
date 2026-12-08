@@ -55,8 +55,8 @@ import kotlin.time.TimeSource
  * Keeps the snapshot targets of one bounded context in step with the log and the code, on every node,
  * every [SnapshotOptions.maintenanceInterval]:
  *
- * - **State revision claims**: each node is a member of its state revision of each snapshotted type (in the lease
- *   group `<group>#snapshot/<aggregate>@<revision>`), heartbeated on a timer of its own from [enter] until [stop],
+ * - **State revision claims**: each node is a member of its state revision of each snapshotted type (the membership
+ *   `<context>#snapshot/<aggregate>@<revision>`), heartbeated on a timer of its own from [enter] until [stop],
  *   whatever a round takes ([SnapshotMembership]), and claims each target's table ([SnapshotRebuildStore.claim]) at its
  *   revision: a higher revision at once (a new deployment, the start of a rolling upgrade), a lower one only once no
  *   member of the claimed revision is left (a rollback). Its snapshot subscriptions write at its revision whatever the

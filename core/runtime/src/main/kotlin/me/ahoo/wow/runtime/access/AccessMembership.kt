@@ -20,7 +20,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.runtime.cluster.memberKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -29,15 +28,15 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * This node's membership in the access walks of its context: [node], reachable at [address], is a member of the lease
- * group `<group>#access` in [leases] for [ttl] after each heartbeat, serving `<aggregate>@<schema hash>` for its access
- * schema of each type ([schemas]). A node of another schema reads it before it claims a type's walk ([AccessWalking]),
- * so it means that the node is alive: once kept ([keep]), it is heartbeated on a timer of its own, every third of [ttl],
- * until the node leaves ([leave]), whatever its runs do meanwhile. A run is bounded by the interval, a single store
- * call in it is not.
+ * This node's membership in the access walks of its context: [node], reachable at [address], is a member of the
+ * membership `<context>#access` of its service in [leases] for [ttl] after each heartbeat, serving
+ * `<aggregate>@<schema hash>` for its access schema of each type ([schemas]). A node of another schema reads it before
+ * it claims a type's walk ([AccessWalking]), so it means that the node is alive: once kept ([keep]), it is heartbeated
+ * on a timer of its own, every third of [ttl], until the node leaves ([leave]), whatever its runs do meanwhile. A run
+ * is bounded by the interval, a single store call in it is not.
  */
 internal class AccessMembership(
-    group: LeaseGroup,
+    private val group: LeaseGroup,
     private val node: String,
     private val schemas: Map<AggregateType, String>,
     private val leases: LeaseStore,
@@ -45,8 +44,8 @@ internal class AccessMembership(
     private val address: () -> String,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
-    /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
-    private val members = LeaseGroup.of(group.service, "${group.name}#access").memberKey
+    /** The membership of the nodes of the context, within its service, each serving its schema of each type. */
+    private val membership = "${group.name}#access"
     private val served: Set<String> = schemas.mapTo(LinkedHashSet()) { (type, schema) -> servedOf(type, schema) }
 
     @Volatile
@@ -92,7 +91,7 @@ internal class AccessMembership(
         if (schemas.isNotEmpty()) {
             val asked = time.markNow()
             try {
-                leases.heartbeat(members, node, address(), ttl, served)
+                leases.heartbeat(group.service, node, address(), ttl, served, membership)
             } finally {
                 heartbeated = asked
             }
@@ -101,10 +100,10 @@ internal class AccessMembership(
 
     /** Whether a member of the context's walks serves [type] under [schema]. */
     suspend fun has(type: AggregateType, schema: String): Boolean =
-        leases.members(members).any { servedOf(type, schema) in it.groups }
+        leases.members(group.service, membership).any { servedOf(type, schema) in it.groups }
 
     /** What the members of the context's walks serve, all of them, read once. */
-    suspend fun served(): Set<String> = leases.members(members).flatMapTo(HashSet()) { it.groups }
+    suspend fun served(): Set<String> = leases.members(group.service, membership).flatMapTo(HashSet()) { it.groups }
 
     /**
      * Leaves the context's walks at once, once the heartbeats [keep] runs have ended: none comes after the leave and
@@ -113,7 +112,7 @@ internal class AccessMembership(
     suspend fun leave() {
         endHeartbeats()
         if (schemas.isNotEmpty()) {
-            leases.leave(members, node)
+            leases.leave(group.service, node, membership)
         }
     }
 

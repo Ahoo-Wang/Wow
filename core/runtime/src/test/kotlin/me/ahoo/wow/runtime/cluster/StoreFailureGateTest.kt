@@ -300,7 +300,8 @@ class StoreFailureGateTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
-        ): Member = write { delegate.heartbeat(service, node, address, ttl, groups) }
+            membership: String,
+        ): Member = write { delegate.heartbeat(service, node, address, ttl, groups, membership) }
     }
 
     private companion object {

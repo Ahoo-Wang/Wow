@@ -333,19 +333,20 @@ abstract class NodeHealthFixtures {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             check()
-            return leases.heartbeat(group, node, address, ttl, groups)
+            return leases.heartbeat(group, node, address, ttl, groups, membership)
         }
 
-        override suspend fun members(group: String): List<Member> {
+        override suspend fun members(group: String, membership: String): List<Member> {
             check()
-            return leases.members(group)
+            return leases.members(group, membership)
         }
 
-        override suspend fun leave(group: String, node: String) {
+        override suspend fun leave(group: String, node: String, membership: String) {
             check()
-            leases.leave(group, node)
+            leases.leave(group, node, membership)
         }
     }
 

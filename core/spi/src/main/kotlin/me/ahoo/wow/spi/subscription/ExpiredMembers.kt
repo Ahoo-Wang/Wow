@@ -20,24 +20,24 @@ import kotlin.time.Duration
 
 /**
  * When a store's heartbeat deletes the member records it finds expired for [LeaseStore.EXPIRED_MEMBER_TTLS] TTLs
- * (#6703): at most once per TTL for each key the store heartbeats, the time read from [clock]. It keeps, in memory, the
- * time of the last delete of each key: one entry per key the store instance heartbeats, a handful, dropped with the
- * store. A store opened again (a node restarted) deletes once at its first heartbeat of each key.
+ * (#6703): at most once per TTL for each membership of a service the store heartbeats, the time read from [clock]. It
+ * keeps, in memory, the time of the last delete of each: one entry per membership the store instance heartbeats, a
+ * handful, dropped with the store. A store opened again (a node restarted) deletes once at its first heartbeat of each.
  */
 @InternalWowApi
 class ExpiredMembers(private val clock: Clock) {
-    private val deleted = ConcurrentHashMap<String, Long>()
+    private val deleted = ConcurrentHashMap<Pair<String, String>, Long>()
 
     /**
-     * The expiry before which the records of [service] are to be deleted now, by a heartbeat of [ttl]; null when they
-     * were deleted less than [ttl] ago. A clock moved back holds the next delete until it passes the last one's time
-     * plus [ttl] again.
+     * The expiry before which the records of [membership] of [service] are to be deleted now, by a heartbeat of [ttl];
+     * null when they were deleted less than [ttl] ago. A clock moved back holds the next delete until it passes the
+     * last one's time plus [ttl] again.
      */
-    fun due(service: String, ttl: Duration): Long? {
+    fun due(service: String, membership: String, ttl: Duration): Long? {
         val now = clock.millis()
         val ttlMillis = ttl.inWholeMilliseconds
         var due = false
-        deleted.compute(service) { _, last ->
+        deleted.compute(service to membership) { _, last ->
             if (last == null || now - last >= ttlMillis) {
                 due = true
                 now
