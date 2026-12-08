@@ -47,7 +47,8 @@ fun intakeGroup(service: String, context: String): LeaseGroup = LeaseGroup.of(se
  * The key a lease store keeps the member records of a membership narrower than the service's under, in place of a
  * service ([me.ahoo.wow.spi.subscription.LeaseStore.heartbeat]): the nodes of one state revision, or of the access
  * walks of a context, each a group of its own. It is `<service>/<name>`, and no service's own: a service's name holds
- * no `/` ([ServiceName]), so these records never meet a service's, and the first `/` ends the service.
+ * no `/` ([me.ahoo.wow.runtime.node.ServiceName]), so these records never meet a service's. The key is matched whole,
+ * and nothing parses it.
  */
 @InternalWowApi
 val LeaseGroup.memberKey: String get() = "$service/$name"

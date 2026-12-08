@@ -145,7 +145,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `classpath` | 工具自己的类路径 | 服务的 V10 领域模块，每项是一个 jar，或者一个包含类或 jar 的目录，例如服务发行包的 `lib`。`compare` 和 `snapshot` 用它们的模型重建状态，`check --decode` 用它们读取 9.x 事件，不写 `manifests` 时 Manifest 也来自它们。工具不运行任何决定函数，所以模型需要的依赖中，接口用替身代替，`java.time.Clock` 或 `java.time.ZoneId` 给系统的 UTC 时钟或时区。模型需要其他类的依赖时失败并给出类名：在模型中改为接收接口。 |
 | `compensation.database` | | 9.x 补偿服务的数据库。不配置 `compensation` 时，不读取补偿服务的任何内容。 |
 | `compensation.uri` | 与来源相同 | 该数据库所在的服务器。 |
-| `compensation.service` | | 接收未解决执行的 V10 服务，其失败台账会收到它们：填它的 `wow.service` 或 `spring.application.name`。 |
+| `compensation.service` | | 接收未解决执行的 V10 服务，其失败台账会收到它们：填它的 `wow.service` 或 `spring.application.name`，须是节点能用的名字（字母、数字、`.`、`_` 与 `-`，以字母或数字开头，至多 253 个字符），否则被拒绝。 |
 | `pageSize` | `500` | 两个检查点之间导入的实例数，这些实例连同它们的流在一次扫描中读出，每页最多按每个实例十条流计：实例较大时一页的实例更少。也是追尾一次读取的流数。 |
 | `streamBatch` | `200` | 一页只读到一部分的实例，其余的流每次从 9.x 存储读取的条数。 |
 | `concurrency` | `8` | 全量导入的一页同时分成多少组追加：每组由完整的实例组成，是对日志的一次调用（组提交），最多 1000 条流。也是追尾同时导入的实例数。组数更多需要更大的 `target.poolSize`，但在 50 万订单的基准中，16 组和 32 组都比 8 组慢：每次组提交在 PostgreSQL 上等得更久。 |

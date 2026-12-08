@@ -51,7 +51,7 @@ spring:
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
 
-**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_topic_incarnation` 以（`service`、`lease_group`、`incarnation`）为主题的代的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一列，只按相等比较。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的成员关系与维护所用的名字则在上下文的名字后加 `#<用途>`。工具自己的组（`migrate-data` 的）`service` 为 `''`。
+**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_topic_incarnation` 以（`service`、`lease_group`、`incarnation`）为主题的代的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一列，只按相等比较。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的维护租约所用的名字则在上下文的名字后加 `#<用途>`（`<context>#access-walk/<aggregate>`、`<context>#snapshot-rebuild/<store>/<aggregate>`）。工具自己的组（`migrate-data` 的）`service` 为 `''`。两种比服务更窄的成员关系也在 `wow_lease_member` 中有行，以它们所属的组代替服务作键：`<service>/<context>#access`（上下文访问遍历的节点）与 `<service>/<context>#snapshot/<aggregate>@<revision>`（某个状态修订号的节点）；它们的 `groups` 是节点所服务的访问模式，修订号的则没有，这个键整体匹配，从不拆开。
 
 **在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
 

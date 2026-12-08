@@ -63,14 +63,15 @@ class Lease @InternalWowApi constructor(
 }
 
 /**
- * [node] is a live member of [service] until [expiresAt] (epoch milliseconds, exclusive), serving the lease [groups]:
- * a node records its membership once per service, not once per lease group, and the groups it takes
- * part in are a field of that one record, each by its [name][LeaseGroup.name] within [service]. [address] is the node's internal address (`host:port` of its internal port,
- * never the public one): where the cluster channel reaches it, so commands can be routed to the owners
- * of partitions.
+ * [node] is a live member of [service] until [expiresAt] (epoch milliseconds, exclusive), serving the lease [groups]: a
+ * node records its membership once per service, not once per lease group, and the groups it takes part in are a field
+ * of that one record, each by its [name][LeaseGroup.name] within [service] for a service's record. [address] is the
+ * node's internal address (`host:port` of its internal port, never the public one): where the cluster channel reaches
+ * it, so commands can be routed to the owners of partitions.
  *
- * [service] keys the record: a service's node membership, or a narrower set keyed the same way, such as the nodes of
- * one state revision, whose records list no groups.
+ * [service] keys the record: a service's node membership, whose [groups] are the names of its lease groups, or a
+ * narrower set keyed the same way in place of a service, such as the nodes of one state revision, whose records list no
+ * groups, or the nodes of a context's access walks, whose groups are the access schemas they serve.
  *
  * [wowVersion] is the version of Wow the node runs, as its store records it ([WowVersion.CURRENT]), null when the
  * store records none or the node runs from classes no release built: what a newer node reads to know which nodes it
