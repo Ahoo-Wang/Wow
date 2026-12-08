@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.tck.ledger.FailureLedgerContextsSpec
 import me.ahoo.wow.tck.ledger.FailureLedgerSpec
 import me.ahoo.wow.tck.log.EventLogSpec
+import me.ahoo.wow.tck.reservation.ReservationHoldsSpec
 import me.ahoo.wow.tck.reservation.ReservationStoreSpec
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
@@ -63,7 +64,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   snapshots too;
  * - [SnapshotStoreSpec] when it holds snapshots ([Store.holdsSnapshots]);
  * - the control plane when it holds logs, its home: [TimerStoreSpec], [CheckpointStoreSpec], [LeaseStoreSpec],
- *   [FailureLedgerSpec] (with [FailureLedgerContextsSpec]) and [ReservationStoreSpec]. A store that holds no log must
+ *   [FailureLedgerSpec] (with [FailureLedgerContextsSpec]) and [ReservationStoreSpec] (with [ReservationHoldsSpec]). A store that holds no log must
  *   refuse each of those ports, and its log, with an error that says so ([UnsupportedOperationException]).
  *
  * A spec that does not apply to the store skips with the reason. Each test opens one store from [config], as the host
@@ -298,6 +299,14 @@ abstract class StoreTck {
 
     @Nested
     inner class Reservations : ReservationStoreSpec() {
+        @BeforeEach
+        fun holdsLogs() = assumeHolds(Store::holdsLogs, NO_LOG)
+
+        override fun createStore(clock: Clock): ReservationStore = logPort(openStore(clock)) { it.reservations }
+    }
+
+    @Nested
+    inner class ReservationHolds : ReservationHoldsSpec() {
         @BeforeEach
         fun holdsLogs() = assumeHolds(Store::holdsLogs, NO_LOG)
 

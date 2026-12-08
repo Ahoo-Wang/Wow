@@ -119,7 +119,7 @@ A tool that cannot take the api jar, such as a console or a gateway, reads the p
 
 ## The compatibility check
 
-Each service commits its merged Manifest as a baseline, `manifest/baseline.json`. The baseline records the service's compatibility line, the major of its version (`"line": 10`), not the version, which moves with every release. `checkWowManifest`, part of `check`, compares every build's merged Manifest with it and sorts each difference:
+Each service commits its merged Manifest as a baseline, `manifest/baseline.json`. The baseline records the service's compatibility line, the major of its version (`"line": 10`), and the schema generator revision (`"generatorRevision": 1`) that produced it — not the service's version, which moves with every release. `checkWowManifest`, part of `check`, checks the generator revision first: if a Wow upgrade changes how schemas are generated, `checkWowManifest` reports the generator-revision mismatch and names `updateWowManifestBaseline` rather than reporting false breaking changes, and `updateWowManifestBaseline` re-records the baseline with the new revision without requiring breaking-change flags (review the diff to confirm only generator changes moved). On the same generator revision, `checkWowManifest` compares every build's merged Manifest with the baseline and sorts each difference:
 
 | Kind | Examples | In `check` |
 | --- | --- | --- |

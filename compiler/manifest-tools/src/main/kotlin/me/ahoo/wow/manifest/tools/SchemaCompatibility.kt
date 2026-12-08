@@ -373,9 +373,10 @@ internal class SchemaCompatibility(
          * A property's write-only mark, resolved through its references and parts ([SensitiveSchemas.writeOnly]), to its
          * readers ([SchemaDirection.OUTPUT]): no node answers or publishes a write-only property (#7711), so the mark
          * added removes the property for them, and removed adds it. A client sends it either way, and the service reads
-         * its own records back with it, so an input and a stored record see no change. A baseline recorded before the
-         * generator wrote the mark (#7596) reads as the mark added: the schemas do not tell the two apart. Whether the
-         * property is write-only on both sides, its readers then comparing nothing below it.
+         * its own records back with it, so an input and a stored record see no change. A generator change that alters
+         * how the mark is emitted bumps [SchemaIntrospector.REVISION], which [BaselineGate] reports as a generator
+         * revision mismatch instead of comparing across revisions (#8551). Whether the property is write-only on both
+         * sides, its readers then comparing nothing below it.
          */
         private fun compareWriteOnly(path: String, old: Any?, new: Any?): Boolean {
             if (direction != SchemaDirection.OUTPUT) return false

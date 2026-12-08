@@ -147,7 +147,8 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val subscriptions = start("node-1")
             topics.publish(orderRecord("o-1", 1))
             eventually { handled.versionsOf("o-1") == listOf(1) }
-            topics.send(ORDER_TOPIC, TopicMessage.of(order("o-1").toString(), BAD.toByteArray()))
+            val bad = TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partitionOf("o-1"))
+            topics.send(ORDER_TOPIC, bad)
             topics.publish(orderRecord("o-1", 2))
             eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
@@ -179,7 +180,8 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             val event = envelope.path("payload").path("events").path(0) as ObjectNode
             event.set("payload", event.remove("body"))
             val written = WowJson.mapper.writeValueAsBytes(envelope)
-            topics.send(ORDER_TOPIC, TopicMessage.of(order(parkedId).toString(), written))
+            val renamed = TopicMessage.of(order(parkedId).toString(), written, partition = partitionOf(parkedId))
+            topics.send(ORDER_TOPIC, renamed)
             topics.publish(orderRecord(otherId, 1), orderRecord(parkedId, 3))
 
             // The partition's next record, another aggregate's, is handled; the parked one waits.
@@ -199,7 +201,8 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             failing = "o-1" to 2
             topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 2))
             eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 2 }
-            topics.send(ORDER_TOPIC, TopicMessage.of(order("o-1").toString(), BAD.toByteArray()))
+            val bad = TopicMessage.of(order("o-1").toString(), BAD.toByteArray(), partition = partitionOf("o-1"))
+            topics.send(ORDER_TOPIC, bad)
             topics.publish(orderRecord("o-1", 4))
             eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 4L }
             failing = null

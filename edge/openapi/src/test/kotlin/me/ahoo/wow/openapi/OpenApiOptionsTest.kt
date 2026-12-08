@@ -86,6 +86,7 @@ class OpenApiOptionsTest {
             requestFacts = setOf("X-Region"),
             requestIdHeaders = listOf("CoSec-Request-Id"),
             filterCodes = listOf("wow.request.rate-limited"),
+            spaceHeader = "CoSec-Space-Id",
         )
         built.assert().isEqualTo(
             OpenApiOptions(
@@ -99,8 +100,72 @@ class OpenApiOptionsTest {
                 requestFacts = setOf("X-Region"),
                 requestIdHeaders = listOf("CoSec-Request-Id"),
                 filterCodes = listOf("wow.request.rate-limited"),
+                spaceHeader = "CoSec-Space-Id",
             ),
         )
+    }
+
+    @Test
+    fun `the host's space header should replace Wow-Space on every operation and in components`() {
+        val catalog = EShopOpenApiSnapshotTest.manifest("catalog")
+        val options = OpenApiOptions(
+            spaceHeader = "CoSec-Space-Id",
+            requestFacts = setOf("cosec-space-id", "X-Region"),
+            requestIdHeaders = listOf("CoSec-Space-Id", "CoSec-Request-Id"),
+        )
+        valueSemantics(
+            options,
+            OpenApiOptions(
+                spaceHeader = "CoSec-Space-Id",
+                requestFacts = setOf("cosec-space-id", "X-Region"),
+                requestIdHeaders = listOf("CoSec-Space-Id", "CoSec-Request-Id"),
+            ),
+            OpenApiOptions(),
+        )
+        options.withSecuritySchemes(emptyMap()).spaceHeader.assert().isEqualTo("CoSec-Space-Id")
+        OpenApiParameters.host(options).map { it.key }.assert().containsExactly("CoSec-Request-Id", "X-Region")
+
+        val document = ManifestOpenApi.write(catalog, options)
+        OpenApiChecks.check(document)
+        val parameters = (document["components"] as Map<*, *>)["parameters"] as Map<*, *>
+        parameters.keys.assert().contains("CoSec-Space-Id").doesNotContain(WowHttpContract.SPACE_HEADER)
+        val paths = document["paths"] as Map<*, *>
+        paths.forEach { (path, item) ->
+            (item as Map<*, *>).forEach { (method, rawOperation) ->
+                val operation = rawOperation as Map<*, *>
+                val names = (operation["parameters"] as List<*>).map { parameter ->
+                    val map = parameter as Map<*, *>
+                    val resolved = map["\$ref"]?.let { OpenApiChecks.resolve(document, it.toString()) as Map<*, *> } ?: map
+                    resolved["name"]
+                }
+                names.assert().describedAs("$method $path").contains("CoSec-Space-Id")
+                    .doesNotContain(WowHttpContract.SPACE_HEADER)
+            }
+        }
+    }
+
+    @Test
+    fun `a space header that is no component key or collides with a fixed key should be written inline without Wow-Space`() {
+        val catalog = EShopOpenApiSnapshotTest.manifest("catalog")
+        val options = OpenApiOptions(spaceHeader = "X~Space", requestFacts = setOf("x~space"))
+        val document = ManifestOpenApi.write(catalog, options)
+        OpenApiChecks.check(document)
+        val parameters = (document["components"] as Map<*, *>)["parameters"] as Map<*, *>
+        parameters.keys.assert().doesNotContain(WowHttpContract.SPACE_HEADER, "X~Space")
+        OpenApiParameters.host(options).assert().isEmpty()
+        // A header whose name collides with a path parameter's component key ("id") stays inline too.
+        val collided = ManifestOpenApi.write(catalog, OpenApiOptions(spaceHeader = OpenApiParameters.ID))
+        OpenApiChecks.check(collided)
+        val collidedParams = (collided["components"] as Map<*, *>)["parameters"] as Map<*, *>
+        (collidedParams[OpenApiParameters.ID] as Map<*, *>)["in"].assert().isEqualTo("path")
+        collidedParams.keys.assert().doesNotContain(WowHttpContract.SPACE_HEADER)
+    }
+
+    @Test
+    fun `a blank or reserved space header should be refused`() {
+        listOf("", " ", "X Space", "Wow-Wait", "If-Match", "traceparent").forEach { header ->
+            assertThrows<IllegalArgumentException> { OpenApiOptions(spaceHeader = header) }
+        }
     }
 
     @Test

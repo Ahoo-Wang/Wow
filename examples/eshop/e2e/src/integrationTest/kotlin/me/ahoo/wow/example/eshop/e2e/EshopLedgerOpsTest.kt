@@ -172,7 +172,7 @@ class EshopLedgerOpsTest {
     private fun listed(filter: String): List<String> {
         val answer = ops.post("/ops/parked/snapshot/query", """{"kind":"list","filter":$filter}""", OPERATOR)
         check(answer.status == OK) { "The ops query answered ${answer.status}: ${answer.body}" }
-        return json.readTree(answer.body).values().map { it["aggregateId"].asString() }
+        return json.readTree(answer.body)["list"].values().map { it["aggregateId"].asString() }
     }
 
     /** The ops view of the entry [id], or null while ops has none. */

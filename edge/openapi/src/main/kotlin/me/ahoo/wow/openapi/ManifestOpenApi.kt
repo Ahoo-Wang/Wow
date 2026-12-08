@@ -22,7 +22,8 @@ import me.ahoo.wow.manifest.withoutClassNames
  *
  * - Every route of every command (`CommandManifest.routes`): with the aggregate id in the
  *   path and, for a creation or a mounted command, without it; the Wow headers (`Wow-Request-Id`,
- *   `Wow-Wait`, `Wow-Wait-Timeout`, `Wow-Scope`, `Wow-Space`, `If-Match`), the command's schema as the body, the
+ *   `Wow-Wait`, `Wow-Wait-Timeout`, `Wow-Scope`, the host's [space header][OpenApiOptions.spaceHeader], `If-Match`),
+ *   the command's schema as the body, the
  *   [command result][WowSchemas.COMMAND_RESULT] as JSON or as server-sent events, one per hop. An internal command
  *   (`@InternalCommand`) is left out, with the schemas only it reaches ([PublicCommands]): the public port does not
  *   serve it.
@@ -88,7 +89,7 @@ object ManifestOpenApi {
             "components" to Json.obj(
                 Json.SCHEMAS to framework + schemas.schemas,
                 ErrorResponses.RESPONSES to routes.responses,
-                Json.PARAMETERS to OpenApiParameters.all() +
+                Json.PARAMETERS to OpenApiParameters.all(options) +
                     OpenApiParameters.host(options).mapNotNull { host -> host.key?.let { it to host.parameter } },
                 Json.HEADERS to OpenApiParameters.headers(),
                 SECURITY_SCHEMES to options.securitySchemes.mapValues { it.value.write() }.takeIf { it.isNotEmpty() },

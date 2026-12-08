@@ -26,6 +26,7 @@ type  CreateCommandOptions
 type  Creation
 value DatasetClient
 type  DatasetEntry
+type  DatasetList
 type  DevelopmentCaller
 value DevelopmentCallerHeaders
 type  ErrorInfo
@@ -70,7 +71,6 @@ value SNAPSHOT_SUBSCRIPTION
 type  ScheduleCancelled
 type  ScheduleRule
 type  ScheduleSet
-type  Scope
 type  ServiceManifest
 type  ServiceRouteManifest
 type  Snapshot

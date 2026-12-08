@@ -24,8 +24,8 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
 /** A read of the view store needs an application; which application's it reads is the access policies'. */
@@ -42,16 +42,16 @@ class ViewStoreAppsTest {
         runBlocking {
             val apps = ViewStoreApps()
             apps.authorize(Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("console"))), read)
-                .assert().isEqualTo(ReadAuthorization.Allowed)
+                .assert().isEqualTo(Authorization.Allowed)
             apps.authorize(Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf(" console "))), read)
-                .assert().isEqualTo(ReadAuthorization.Allowed)
+                .assert().isEqualTo(Authorization.Allowed)
             listOf(
                 Caller.of(subject = "alice"),
                 Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf(""))),
                 Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("   "))),
                 Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("\t\n"))),
             ).forEach { caller ->
-                val refused = apps.authorize(caller, read) as ReadAuthorization.Denied
+                val refused = apps.authorize(caller, read) as Authorization.Denied
                 refused.code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
                 refused.message.assert().contains("no application")
             }

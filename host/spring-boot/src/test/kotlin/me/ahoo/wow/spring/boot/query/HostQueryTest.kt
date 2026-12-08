@@ -170,7 +170,8 @@ class HostQueryTest {
                 """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"state.owner","direction":"asc"}]}""",
             )
             listed.status.assert().isEqualTo(200)
-            listed.body!!.values().map { it["state"]["owner"].asString() }.assert().containsExactly("lisa", "mona")
+            listed.body!!["list"].values().map { it["state"]["owner"].asString() }
+                .assert().containsExactly("lisa", "mona")
             val counted = host.post("/bank/account/snapshot/query", """{"kind":"count","filter":{"op":"match-all"}}""")
             counted.body!!["count"].asLong().assert().isEqualTo(3)
             counted.body!!["exact"].asBoolean().assert().isTrue()
@@ -199,7 +200,7 @@ class HostQueryTest {
             // In process, the same gateway answers without the HTTP budget.
             runBlocking {
                 queries.events(ACCOUNT)!!.list(
-                    ListQuery(AggregateIdFilter(listed.body!![0]["aggregateId"].asString()), limit = 10),
+                    ListQuery(AggregateIdFilter(listed.body!!["list"][0]["aggregateId"].asString()), limit = 10),
                     QueryCaller.IN_PROCESS.copy(caller = Caller()),
                 ).toList()
             }.assert().hasSize(1)
@@ -217,7 +218,8 @@ class HostQueryTest {
                 """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"state.owner","direction":"asc"}]}""",
             )
             listed.status.assert().isEqualTo(200)
-            listed.body!!.values().map { it["state"]["owner"].asString() }.assert().containsExactly("lisa", "mona")
+            listed.body!!["list"].values().map { it["state"]["owner"].asString() }
+                .assert().containsExactly("lisa", "mona")
 
             // Its log is scanned in memory for the events model (review R3.4-1).
             host.post("/bank/account/$id/deposit", """{"amount":3}""").status.assert().isEqualTo(200)
@@ -226,8 +228,8 @@ class HostQueryTest {
                 """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
             )
             events.status.assert().isEqualTo(200)
-            events.body!!.values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
-            events.body!![1]["events"][0]["body"]["amount"].asLong().assert().isEqualTo(3)
+            events.body!!["list"].values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
+            events.body!!["list"][1]["events"][0]["body"]["amount"].asLong().assert().isEqualTo(3)
             host.get("/bank/account/events/query").status.assert().isEqualTo(200)
         }
     }

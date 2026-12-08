@@ -65,7 +65,7 @@ class HostUnknownEventsTest {
             )
             answer.status.assert().isEqualTo(200)
             answer.body.toString().assert().doesNotContain(SECRET)
-            val events = answer.body!![1]["events"]
+            val events = answer.body!!["list"][1]["events"]
             events.values().map { it["name"].asString() }.assert()
                 .containsExactly("bank.account.Frozen", "bank.account.Deposited", Schedules.SCHEDULE_SET)
             events[0]["body"].isNull.assert().isTrue()
@@ -74,7 +74,7 @@ class HostUnknownEventsTest {
             events[2]["body"]["key"].asString().assert().isEqualTo("k")
             events[2]["body"]["command"].isNull.assert().isTrue()
             // The event this node knows, at its revision, is answered as it is.
-            answer.body!![0]["events"][0]["body"]["owner"].asString().assert().isEqualTo("mona")
+            answer.body!!["list"][0]["events"][0]["body"]["owner"].asString().assert().isEqualTo("mona")
         }
     }
 
@@ -106,7 +106,7 @@ class HostUnknownEventsTest {
             )
             answer.status.assert().isEqualTo(200)
             answer.body.toString().assert().doesNotContain(SECRET)
-            answer.body!![1]["events"].values().map { it["name"].asString() }.assert()
+            answer.body!!["list"][1]["events"].values().map { it["name"].asString() }.assert()
                 .containsExactly("bank.account.Deposited")
             val trace = host.get("/bank/account/$id/state/trace")
             trace.status.assert().isEqualTo(200)
@@ -147,7 +147,7 @@ class HostUnknownEventsTest {
             )
             groups.status.assert().describedAs("${groups.body}").isEqualTo(200)
             groups.body.toString().assert().doesNotContain(SECRET)
-            groups.body!!.values().map { it["owner"].asString() to it["n"].asLong() }.assert()
+            groups.body!!["rows"].values().map { it["owner"].asString() to it["n"].asLong() }.assert()
                 .containsExactly("mona" to 1L)
         }
     }

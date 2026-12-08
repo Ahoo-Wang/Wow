@@ -55,6 +55,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.recordConfig
 import me.ahoo.wow.viewstore.domain.ViewFixtures.reserved
 import me.ahoo.wow.viewstore.domain.ViewFixtures.system
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
+import me.ahoo.wow.viewstore.domain.ViewFixtures.viewAccess
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.Test
 
@@ -81,6 +82,7 @@ class ViewSpec {
         id = ID,
         caller = caller,
         tenantId = tenantId,
+        policy = viewAccess,
     ) {
         // The view store's reserved targets, which its callers name without acting across scopes (#7333).
         @OptIn(ExperimentalWowApi::class)
@@ -181,6 +183,7 @@ class ViewSpec {
         viewModel(sharedBoardReferences = references),
         id = "system:x",
         caller = user(ALICE),
+        policy = viewAccess,
     ) {
         whenCommand(CreateView("orders", "Open", recordConfig())) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("system:") }

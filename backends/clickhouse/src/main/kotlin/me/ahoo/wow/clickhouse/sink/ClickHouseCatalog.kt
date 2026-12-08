@@ -121,7 +121,7 @@ object ClickHouseCatalog {
      */
     const val ACCESS_DEFAULT: String = "default"
 
-    /** The column of declared schema sub-paths inside JSON document columns (#7829), added within [FORMAT]. */
+    /** The column of declared schema sub-paths inside JSON document columns (#7829). */
     const val DECLARED_PATHS: String = "declared_paths"
 
     /** The columns of `wow_catalog`, in order, with their ClickHouse types. */
@@ -157,13 +157,6 @@ object ClickHouseCatalog {
         "CREATE TABLE IF NOT EXISTS ${identifier(database)}.${identifier(TABLE)}\n(\n" +
             COLUMNS.joinToString(",\n") { "    ${identifier(it.name)} ${it.type}" } +
             "\n)\nENGINE = ReplacingMergeTree(written_at)\nORDER BY (`database`, `table`, fingerprint)"
-
-    /** `ALTER TABLE` statements for columns added to `wow_catalog` within [FORMAT] that [actual] lacks. */
-    fun addedColumns(database: String, actual: Set<String>): List<String> =
-        COLUMNS.filter { it.name == DECLARED_PATHS && it.name !in actual }.map { column ->
-            "ALTER TABLE ${identifier(database)}.${identifier(TABLE)} " +
-                "ADD COLUMN IF NOT EXISTS ${identifier(column.name)} ${column.type}"
-        }
 
     /**
      * The digest of [columns] the catalog compares with the table's own: SHA-256, in lower-case

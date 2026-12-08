@@ -105,7 +105,7 @@ function orders(): FakeDataset {
     source: {
       paged: vi.fn(async () => ({ total: 2, list: ROWS })),
       cursor: vi.fn(async () => ({ list: ROWS, nextCursor: null })),
-      aggregate: vi.fn(async () => [{ total: 3 }]),
+      aggregate: vi.fn(async () => ({ rows: [{ total: 3 }] })),
       describe: vi.fn(async () => ({
         notModified: false,
         descriptor: DESCRIPTOR,
@@ -143,9 +143,9 @@ describe('the V10 data sources', () => {
       list: ROWS,
       nextCursor: null,
     });
-    expect(await source.aggregate({ metrics: [] } as never)).toEqual([
-      { total: 3 },
-    ]);
+    expect(await source.aggregate({ metrics: [] } as never)).toEqual({
+      rows: [{ total: 3 }],
+    });
     expect(await source.describe!()).toMatchObject({
       notModified: false,
       descriptor: DESCRIPTOR,

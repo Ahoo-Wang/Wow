@@ -182,10 +182,12 @@ describe('sorting an analysis from its header', () => {
   function open(config: Partial<AnalysisViewConfig> = {}) {
     const source = testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([
-          { warehouse: 'CN', orders: 2 },
-          { warehouse: 'JP', orders: 1 },
-        ]),
+        Promise.resolve({
+          rows: [
+            { warehouse: 'CN', orders: 2 },
+            { warehouse: 'JP', orders: 1 },
+          ],
+        }),
       ),
     });
     const engine = new ViewEngine({

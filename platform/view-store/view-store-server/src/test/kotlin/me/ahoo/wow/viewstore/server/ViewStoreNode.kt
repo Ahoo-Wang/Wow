@@ -53,7 +53,7 @@ fun Answer.assertOk(): Answer {
 val Answer.id: String get() = json["ref"]["id"].asString()
 
 /** The ids of the snapshots of a list, in their order. */
-val Answer.ids: List<String> get() = json.values().map { it["aggregateId"].asString() }
+val Answer.ids: List<String> get() = json["list"].values().map { it["aggregateId"].asString() }
 
 /** Who sends a request: its headers, those the host's development callers read and the application. */
 data class Who(val headers: Map<String, String>) {

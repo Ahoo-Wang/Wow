@@ -98,7 +98,7 @@ class ServiceRootKindsTest {
             WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
             contracts = contractOf(BOX, DeliverItems::class.java),
         ).queries as HttpQueryApi
-        peer.reply(Reply.json(emptyList<Any>()))
+        peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
         runBlocking {
             queries.of(Caller.ofService(SERVICE, "t1"), TargetScope.of("t2", Scope("bob")))
                 .snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()

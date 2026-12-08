@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -51,19 +52,24 @@ internal class KeyReservations(
     private val observer: Observer,
 ) {
     /**
-     * Reserves [key] in [scope] for [owner]'s attempt [hold]: the reservation [owner] now holds, or null when the key
+     * Reserves [key] in [scope] for [owner]'s [attempt]: the reservation [owner] now holds, or null when the key
      * is another owner's. A takeover or renewal whose reservation changed in between reserves again,
      * [TAKEOVER_ATTEMPTS] times at most before it fails as a busy store.
      */
-    suspend fun reserve(scope: ReservationScope, key: ReservationKey, owner: AggregateRef, hold: String): Reservation? {
+    suspend fun reserve(
+        scope: ReservationScope,
+        key: ReservationKey,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Reservation? {
         repeat(TAKEOVER_ATTEMPTS) {
-            when (val outcome = store.reserve(scope, key.key, owner, hold, ttl)) {
+            when (val outcome = store.reserve(scope, key.key, owner, attempt, ttl)) {
                 is ReserveOutcome.Reserved -> return outcome.reservation
                 is ReserveOutcome.Expired -> {
                     val expired = outcome.by
                     val committed = committedWith(expired, key)
                     if (committed == null) {
-                        store.takeOver(scope, key.key, owner, hold, ttl, expired)?.let { return it }
+                        store.takeOver(scope, key.key, owner, attempt, ttl, expired)?.let { return it }
                     } else if (store.takeOver(scope, key.key, expired.owner, committed, ttl, expired) != null) {
                         return null
                     }
@@ -76,28 +82,28 @@ internal class KeyReservations(
     }
 
     /**
-     * The hold of [expired] whose request committed a stream with [key], or null when none did: a hold whose request
+     * The attempt of [expired] whose request committed a stream with [key], or null when none did: a hold whose request
      * has no stream of [expired]'s owner never committed it yet, one whose request committed without the key never
-     * will, a request committing once, and one whose request was voided never commits. A stream found but not read back fails the lookup: it is never taken for
-     * one without the key.
+     * will, a request committing once, and one whose request was voided never commits. A stream found but not read
+     * back fails the lookup: it is never taken for one without the key.
      */
-    private suspend fun committedWith(expired: Reservation, key: ReservationKey): String? {
+    private suspend fun committedWith(expired: Reservation, key: ReservationKey): ReservationAttempt? {
         for (hold in expired.holds) {
-            val stream = (log.findByRequestId(expired.owner, Holds.requestOf(hold)) as? EventStreamRecord)
+            val stream = (log.findByRequestId(expired.owner, hold.attempt.requestId) as? EventStreamRecord)
                 ?.takeIf { it.ref == expired.owner } ?: continue
             val entry = checkNotNull(log.readEntries(stream.ref, stream.version, stream.version).firstOrNull()) {
                 "${stream.ref}@${stream.version} is committed, but its entry could not be read."
             }
             if (entry.decodedTransport?.reservations?.contains(key) == true) {
-                return hold
+                return hold.attempt
             }
         }
         return null
     }
 
-    /** Gives up [owner]'s attempt [hold] on [key]: its events are surely not appended. */
-    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String) {
-        store.abandon(scope, key, owner, hold)
+    /** Gives up [owner]'s [attempt] on [key]: its events are surely not appended. */
+    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, attempt: ReservationAttempt) {
+        store.abandon(scope, key, owner, attempt)
     }
 
     /**
@@ -123,20 +129,11 @@ internal class KeyReservations(
     }
 }
 
-/**
- * An attempt's hold of a pending reservation: a random UUID, then the attempt's request id. The UUID makes the hold the
- * attempt's own among its request's attempts (a handover, a retry), so its compensation gives up only its own; the
- * request id lets a taker look the attempt's commit up. The UUID's text is always [UUID_LENGTH] characters, so the
- * request id is what follows them, whatever characters it holds.
- */
+/** The attempts that reserve keys: each its own among its request's attempts (a handover, a retry). */
 internal object Holds {
-    private const val UUID_LENGTH = 36
-
-    /** A new hold of an attempt of [requestId]. */
-    fun of(requestId: String): String = UUID.randomUUID().toString() + requestId
-
-    /** The request id of [hold]. */
-    fun requestOf(hold: String): String = hold.substring(UUID_LENGTH)
+    /** A new attempt of [requestId] whose stream commits at [version], if at all. */
+    fun of(requestId: String, version: Int): ReservationAttempt =
+        ReservationAttempt(UUID.randomUUID().toString(), requestId, version)
 }
 
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

@@ -38,7 +38,6 @@ import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.utils.Utils
-import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
@@ -57,15 +56,6 @@ import kotlin.time.toJavaDuration
  *   read run a consumer of their own for as long as their flow is collected: assigned the one partition, it seeks to
  *   `from` and polls, each poll at most [pollTimeout] on a virtual thread, emitting what it got; the consumer closes
  *   when the flow ends or is cancelled, without waiting for a fetch still in flight.
- * - [readAt] runs one consumer of its own for the call, whatever the number of offsets: it seeks to each offset still
- *   wanted, in ascending order, and takes every wanted one a poll returns before it seeks again. Offsets the partition
- *   does not hold are left out before it seeks, so they are no gap. It closes the consumer without waiting for a
- *   fetch still in flight. On a broker that stops answering after the offsets, its polls come back empty and it ends
- *   only when its caller is cancelled, between two polls; the offsets requests themselves fail after the client's
- *   `default.api.timeout.ms`. Its callers in the runtime have no bound of their own: a run's start
- *   (`ParkedAtStart`) and the retry scan read in the run's scope, which the run's stop cancels, and a reconcile stuck
- *   on the start fences the group after `wow.cluster.reconcile-timeout` and fails the node's liveness after
- *   `wow.health.liveness.stall-timeout`.
  *
  * Either way, an offset before the partition's earliest retained offset is a gap: the read never steps over it
  * silently, but logs an error, counts it in [offsetGaps] and does what [offsetGap] says, by default failing with an
@@ -206,23 +196,6 @@ class KafkaPartitionedSource(
         }
     }
 
-    override suspend fun readAt(topic: String, partition: Int, offsets: Collection<Long>): Map<Long, SourceMessage> {
-        if (offsets.isEmpty()) {
-            return emptyMap()
-        }
-        check(!closed) { CLOSED }
-        val target = TopicPartition(topic, partition)
-        return withConsumer(topic, partition) { consumer ->
-            val wanted = withContext(dispatcher) {
-                consumer.assign(listOf(target))
-                val start = consumer.beginningOffsets(listOf(target)).values.single()
-                val end = consumer.endOffsets(listOf(target)).values.single()
-                offsets.filterTo(TreeSet()) { it in start until end }
-            }
-            readAt(consumer, target, wanted)
-        }
-    }
-
     /**
      * Opens a dedicated consumer for [topic]/[partition] inside the translated try/finally lifecycle, recording it
      * before [withContext] returns so cancellation during resume still closes it.
@@ -254,43 +227,6 @@ class KafkaPartitionedSource(
      */
     private fun closeAtOnce(consumer: Consumer<String, ByteArray>) =
         consumer.close(CloseOptions.timeout(Duration.ZERO.toJavaDuration()))
-
-    /**
-     * The messages at [wanted], polled by [consumer]. Each poll is a step of its own on the [dispatcher], so a cancel
-     * of the caller ends the read between two polls, at most a [pollTimeout] after it.
-     */
-    private suspend fun readAt(
-        consumer: Consumer<String, ByteArray>,
-        target: TopicPartition,
-        wanted: TreeSet<Long>,
-    ): Map<Long, SourceMessage> {
-        val found = HashMap<Long, SourceMessage>()
-        val timeout = pollTimeout.toJavaDuration()
-        while (wanted.isNotEmpty()) {
-            val next = wanted.first()
-            var position: Long? = next
-            withContext(dispatcher) { consumer.seek(target, next) }
-            while (position != null && position <= next) {
-                position = withContext(dispatcher) {
-                    try {
-                        for (record in consumer.poll(timeout).records(target)) {
-                            if (wanted.remove(record.offset())) {
-                                found[record.offset()] = sourceMessageOf(record)
-                            }
-                        }
-                        consumer.position(target)
-                    } catch (_: OffsetOutOfRangeException) {
-                        // The retention deleted what was still wanted, while it was being read: no longer held.
-                        wanted.headSet(consumer.beginningOffsets(listOf(target)).values.single()).clear()
-                        null
-                    }
-                }
-            }
-            // Passed without a record of their own: a gap in the partition's offsets.
-            position?.let { wanted.headSet(it).clear() }
-        }
-        return found
-    }
 
     /** Seeks [consumer] to [from] in [target], or where [offsetGap] says when the partition does not hold it. */
     private fun place(consumer: Consumer<String, ByteArray>, target: TopicPartition, from: Long): Long {

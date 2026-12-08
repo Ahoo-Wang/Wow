@@ -72,10 +72,12 @@ describe('projected records (review R4-Q, Q-14)', () => {
           include: ['aggregateId', 'state.name', 'state.lines.sku'],
         },
       });
-    expectTypeOf(listed).returns.resolves.items.toEqualTypeOf<{
-      readonly aggregateId: string;
-      readonly state: { name: string; lines: { sku: string }[] };
-    }>();
+    expectTypeOf(listed)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<{
+        readonly aggregateId: string;
+        readonly state: { name: string; lines: { sku: string }[] };
+      }>();
     // A query written where the client takes it narrows by its literal include.
     const inline = () =>
       client.paged({
@@ -101,7 +103,9 @@ describe('projected records (review R4-Q, Q-14)', () => {
       client.list(
         listQuery({ projection: projection({ include: ['state.name'] }) }),
       );
-    expectTypeOf(built).returns.resolves.items.toEqualTypeOf<Snapshot<Cart>>();
+    expectTypeOf(built)
+      .returns.resolves.toHaveProperty('list')
+      .items.toEqualTypeOf<Snapshot<Cart>>();
     type Whole = Awaited<ReturnType<typeof client.single>>;
     expectTypeOf<Whole>().toEqualTypeOf<Snapshot<Cart> | undefined>();
   });

@@ -60,6 +60,8 @@ internal class PublicRequests(
     listed: Collection<String> = emptyList(),
     /** Which query parameters each route reads; every route reads none without it. */
     private val parameters: RouteParameters = RouteParameters(),
+    /** The host's own-space header: when not `Wow-Space`, `Wow-Space` is refused instead of dropped. */
+    private val spaceHeader: String = WowHeaders.SPACE,
 ) : HandlerFilterFunction<ServerResponse, ServerResponse> {
     private val known: Set<String> = (KNOWN + listed).toCollection(TreeSet(String.CASE_INSENSITIVE_ORDER))
     private val matrix = MatrixParameters(statuses)
@@ -104,6 +106,9 @@ internal class PublicRequests(
             "${WowHeaders.REVEAL} is a service's read of its peer on the internal port: a read on the public port is " +
                 "a caller's, whose DISPLAY values are masked.",
         )
+
+        name.equals(WowHeaders.SPACE, ignoreCase = true) && !spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true) ->
+            malformed("${WowHeaders.SPACE} is not read on this host: send $spaceHeader instead.")
 
         name !in known -> malformed(
             "$name is not a header of Wow's: the public port takes ${KNOWN.joinToString()} under the prefix $PREFIX.",

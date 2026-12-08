@@ -24,11 +24,11 @@ import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.concurrent.CopyOnWriteArrayList
@@ -47,9 +47,9 @@ class PeerReadVouchedTest {
             readAuthorizer = ReadAuthorizer { caller, read ->
                 asked += caller to read
                 if (refuseVouched && read.vouched) {
-                    ReadAuthorization.Denied.of("${caller.subject} is vouched for by a calling service.")
+                    Authorization.Denied.of("${caller.subject} is vouched for by a calling service.")
                 } else {
-                    ReadAuthorization.Allowed
+                    Authorization.Allowed
                 }
             },
         )

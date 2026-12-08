@@ -31,6 +31,7 @@ import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
@@ -122,7 +123,13 @@ class PostgresCollationTest {
         PostgresSnapshotStore(icu, context).save(
             SnapshotRecord(owner, 1, "fingerprint", "{}", firstEventTime = 1L, lastEventTime = 1L),
         )
-        PostgresReservationStore(icu).reserve(ReservationScope.of(type, "t", "name"), "k", owner, "h", 1.minutes)
+        PostgresReservationStore(icu).reserve(
+            ReservationScope.of(type, "t", "name"),
+            "k",
+            owner,
+            ReservationAttempt.of("h", "r-h", 1),
+            1.minutes,
+        )
         PostgresTimerStore(icu, context).also { it.createSchema() }.put(
             Timer(
                 id = "$owner#k@1",

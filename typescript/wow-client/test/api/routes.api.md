@@ -375,6 +375,7 @@ interface WowClientOptions {
     readonly basePath?: string;
     readonly defaultWaitMs?: number;
     readonly fetcher?: Fetcher;
+    readonly spaceHeader?: string;
 }
 
 // (No @packageDocumentation comment for this package)

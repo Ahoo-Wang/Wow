@@ -16,8 +16,8 @@ package me.ahoo.wow.viewstore.server
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.viewstore.domain.ViewApps
 
 /**
@@ -29,11 +29,11 @@ import me.ahoo.wow.viewstore.domain.ViewApps
  * in-process code, which reads with no caller, is not asked.
  */
 class ViewStoreApps : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization =
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
         if (ViewApps.appOf(caller) != null) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of(
+            Authorization.Denied.of(
                 "The request's CoSec scope has no application.",
                 FrameworkCodes.QUERY_MALFORMED
             )

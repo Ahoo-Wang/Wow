@@ -38,8 +38,8 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.HostQueryFixtures.ACCOUNT
 import me.ahoo.wow.spring.boot.HostQueryFixtures.eventually
@@ -64,9 +64,9 @@ class ReadersOnly {
     @Bean
     fun readerRole(): ReadAuthorizer = ReadAuthorizer { caller, read ->
         if ("reader" in caller.attributes["roles"].orEmpty()) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of("${caller.subject} may not read ${read.type}: it needs the reader role.")
+            Authorization.Denied.of("${caller.subject} may not read ${read.type}: it needs the reader role.")
         }
     }
 }
@@ -139,9 +139,9 @@ class HostQueryAccessTest {
             host.get("/bank/account/$id/state").status.assert().isEqualTo(404)
             // Its events alike, by a query that names no aggregate: each stream records the account's attributes.
             val all = """{"kind":"list","filter":{"op":"match-all"}}"""
-            host.post("/bank/account/events/query", all, teller).body!!.values()
+            host.post("/bank/account/events/query", all, teller).body!!["list"].values()
                 .map { it["aggregateId"].asString() }.toSet().assert().containsExactly(id)
-            host.post("/bank/account/events/query", all).body!!.size().assert().isZero()
+            host.post("/bank/account/events/query", all).body!!["list"].size().assert().isZero()
         }
         val refused = assertThrows<Exception> {
             startHost(sources = listOf(HostTestApp::class.java, StrayAccessPolicy::class.java)).close()
@@ -205,7 +205,7 @@ class HostQueryAccessTest {
                 "/bank/account/events/query",
                 all,
                 mapOf(DevelopmentHeaders.USER to owner, DevelopmentHeaders.OWNER to owner),
-            ).body!!.values().map { it["version"].asInt() }
+            ).body!!["list"].values().map { it["version"].asInt() }
             versions("tom").assert().containsExactly(1, 2)
             versions("ann").assert().isEmpty()
             runBlocking { commands.wait(CommandRequest.to(ref, TransferOwner.of("ann"))) }.status.assert()
@@ -227,7 +227,7 @@ class HostQueryAccessTest {
             queries.visibility(ACCOUNT).assert().isNull()
             val events = host.post("/bank/account/events/query", """{"kind":"list","filter":{"op":"match-all"}}""")
             events.status.assert().isEqualTo(200)
-            events.body!!.values().map { it["aggregateId"].asString() }.assert().containsExactly(id)
+            events.body!!["list"].values().map { it["aggregateId"].asString() }.assert().containsExactly(id)
         }
     }
 
@@ -240,7 +240,7 @@ class HostQueryAccessTest {
             val id = host.openAccount("mona")
             val reader = mapOf(DevelopmentHeaders.USER to "rita", DevelopmentHeaders.ROLES to "reader")
             val all = """{"kind":"list","filter":{"op":"match-all"}}"""
-            eventually { host.post("/bank/account/snapshot/query", all, reader).body!!.size() == 1 }
+            eventually { host.post("/bank/account/snapshot/query", all, reader).body!!["list"].size() == 1 }
             host.get("/bank/account/$id/state", reader).status.assert().isEqualTo(200)
             host.get("/bank/account/snapshot/query", reader).body!!.has("fields").assert().isTrue()
             // Refused alike whatever is asked: a query, a state that exists or not, a trace, the events, and a model's

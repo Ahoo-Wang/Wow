@@ -27,6 +27,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /**
@@ -206,7 +207,7 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `a legacy wow_catalog without declared_paths should read with empty declaredPaths`(): Unit = runBlocking {
+    fun `a pre-release wow_catalog without declared_paths should not be read around it`(): Unit = runBlocking {
         val legacyDb = "legacy_catalog_it"
         execute("DROP DATABASE IF EXISTS $legacyDb")
         execute("CREATE DATABASE $legacyDb")
@@ -236,9 +237,8 @@ class ClickHouseCatalogIntegrationTest {
                 "'${table.uuid}', 'state', 'shop-service', 'shop', 'order', 'tenant', 'tenant_id', '', '', " +
                 "[], [], {}, 'f-legacy', '$hash', 'default')",
         )
-        val row = legacyCatalog.catalogRows(legacyDb, STATE).single()
-        row.fingerprint.assert().isEqualTo("f-legacy")
-        row.declaredPaths.assert().isEmpty()
+        assertThrows<Exception> { runBlocking { legacyCatalog.catalogRows(legacyDb, STATE) } }
+            .message.assert().contains("declared_paths")
         execute("DROP DATABASE $legacyDb")
     }
 

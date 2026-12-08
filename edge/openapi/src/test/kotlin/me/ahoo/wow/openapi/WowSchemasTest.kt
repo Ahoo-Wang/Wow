@@ -80,10 +80,16 @@ class WowSchemasTest {
             .assert().isNotEmpty()
         OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, """{"ref":$REF,"commits":[],"next":0}""")
             .assert().isNotEmpty()
+        OpenApiChecks.validate(document, WowSchemas.STATE_TRACE, LEGACY_TRACE).assert().isNotEmpty()
         OpenApiChecks.validate(document, WowSchemas.EVENT_STREAM, STREAM).assert().isEmpty()
         OpenApiChecks.validate(document, WowSchemas.EVENT_STREAM, STREAM.replace(STREAM_ACCESS, "null")).assert()
             .isEmpty()
         OpenApiChecks.validate(document, "wow.lifecycle.TransferOwner", "{}").assert().isNotEmpty()
+        val schemas = document.components("schemas")
+        schemas.assert().doesNotContainKey("wow.Scope")
+        @Suppress("UNCHECKED_CAST")
+        (schemas["wow.CommitView"] as Map<String, Any?>)["\$ref"].assert()
+            .isEqualTo("#/components/schemas/wow.EventStream")
     }
 
     @Test
@@ -124,27 +130,33 @@ class WowSchemasTest {
         )
         schema(responses(paths.getValue("/shop/cart/{id}/state").getValue("get"))["200"]).assert().isEqualTo(snapshot)
         kinds(paths.getValue("/shop/cart/snapshot/query").getValue("post"))[3].assert().isEqualTo(snapshot)
+        val builtIn = mapOf(
+            "owner" to mapOf("type" to listOf("string", "null")),
+            "space" to mapOf("type" to listOf("string", "null")),
+        )
+        val streamAccess = access + ("properties" to builtIn + declared)
         schema(responses(paths.getValue("/shop/cart/{id}/state/trace").getValue("get"))["200"]).assert().isEqualTo(
             mapOf(
                 "\$ref" to "#/components/schemas/wow.StateTrace",
                 "properties" to mapOf(
                     "commits" to mapOf(
                         "type" to "array",
-                        "items" to mapOf("properties" to snapshot["properties"]),
+                        "items" to mapOf(
+                            "properties" to mapOf(
+                                "state" to ref("schemas", "sample.Cart_State"),
+                                "access" to streamAccess,
+                            ),
+                        ),
                     ),
                 ),
             ),
-        )
-        val builtIn = mapOf(
-            "owner" to mapOf("type" to listOf("string", "null")),
-            "space" to mapOf("type" to listOf("string", "null")),
         )
         kinds(paths.getValue("/shop/cart/events/query").getValue("post"))[3].assert().isEqualTo(
             mapOf(
                 "\$ref" to "#/components/schemas/wow.EventStream",
                 "properties" to mapOf(
                     "access" to mapOf(
-                        "anyOf" to listOf(access + ("properties" to builtIn + declared), mapOf("type" to "null")),
+                        "anyOf" to listOf(streamAccess, mapOf("type" to "null")),
                     ),
                 ),
             ),
@@ -186,7 +198,11 @@ class WowSchemasTest {
             "deleted":false,"access":{"region":"east","teams":["a","b"]},"firstEventTime":1,"lastEventTime":2,
             "operator":{"id":"o","tenantId":"t","actedElsewhere":false},"firstOperator":null,
             "schedules":{"remind":{"type":"at","epochMillis":5}},"state":{}}"""
-        private const val TRACE = """{"ref":$REF,"commits":[{"version":1,"commitTime":2,"commandId":"c",
+        private const val TRACE = """{"ref":$REF,"commits":[{"aggregateId":"i","tenantId":"t","version":1,
+            "commitTime":2,"commandId":"c","requestId":"r","commandType":"t","ownerId":null,"spaceId":null,
+            "operator":{"id":"o","tenantId":"t","actedElsewhere":false},"access":{"owner":null,"space":null},
+            "events":[{"name":"e","revision":1,"body":{}}],"deleted":false,"state":{}}],"next":null}"""
+        private const val LEGACY_TRACE = """{"ref":$REF,"commits":[{"version":1,"commitTime":2,"commandId":"c",
             "requestId":"r","commandType":"t","events":[{"name":"e","revision":1,"body":{}}],
             "scope":{"ownerId":null,"spaceId":null},"deleted":false,"access":{},"state":{},
             "operator":{"id":"o","tenantId":"t","actedElsewhere":false}}],"next":null}"""

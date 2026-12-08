@@ -82,7 +82,7 @@ class AccountSpec {
 
 Time stands still at `start`, 2026-01-01T00:00:00Z by default, until `advanceTime` moves it: a decision reads it as `scope.now`, and its commit is recorded at it. Ids a decide function takes are sequential: `id-1`, `id-2`, and so on.
 
-A spec needs the aggregate's access policy whenever the service registers one for it: `aggregateSpec(model, caller = …, policy = documentAccess)`. The kernel then decides each command under the policy, on the claims of the command's caller, as a node's does: a command without a caller is the anonymous caller's, which holds no claim, and a service caller (`Caller.ofService(…)`) is trusted. A model that declares access attributes always has a policy, since a node does not start without one ([Ownership](./ownership#test-a-policy)). Without `policy`, the default scope rule decides, as on a node of a service that registers none.
+A spec needs the aggregate's access policy whenever the service registers one for it: `aggregateSpec(model, caller = …, policy = documentAccess)`. The kernel then decides each command under the policy, on the claims of the command's caller, as a node's does: a command without a caller is the anonymous caller's, which holds no claim, and a service caller (`Caller.ofService(…)`) is trusted. A model that declares access attributes always has a policy, since a node does not start without one ([Ownership](./ownership#test-a-policy)); omitting `policy` for such a model fails the spec with the node's own refusal, since nothing is granted by omission. Without `policy` on a model that declares no access attributes, the default scope rule decides, as on a node of a service that registers none.
 
 ### Expect
 
@@ -446,7 +446,7 @@ A saga's `@OnSchedule` handlers are tested with `scheduleSpec(handlers, start)`,
 
 | Step | Does |
 | --- | --- |
-| `enable(job, tenantId, rule)`, `reschedule(job, tenantId, rule)`, `disable(job, tenantId)` | Enables an instance of a job by its default rule, or another, as `wow.schedule.EnableJob` does; overrides its rule; disables it. A `SHARDED` job's instance also takes its `partition`. |
+| `enable(job, tenantId, rule)`, `reschedule(job, tenantId, rule)`, `disable(job, tenantId)` | Enables a job by its default rule, or another, as `wow.schedule.EnableJob` does; overrides its rule; disables it. For a `SHARDED` job, acts on every partition by default, with an optional `partition` to target one. |
 | `advanceTime(duration) { … }` | Moves the time on: each instance runs the slots then due, and its job's handlers get each tick. The block checks what they did with all of them together, with a saga's expectations, and fails when no slot was due; without a block, it fails only when a handler or a job command throws. |
 | `whenTick(tick) { … }` | Hands a tick to its job's handlers directly, without the job aggregate. |
 | `ticks`, `now`, `instanceOf(job, tenantId)` | The ticks handed over so far, the time, and an instance's state. |

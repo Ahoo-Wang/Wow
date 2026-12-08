@@ -14,9 +14,9 @@
 package me.ahoo.wow.runtime.source
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.sink.TopicSink
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -27,7 +27,6 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -36,8 +35,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * A state topic whose records the publisher placed by its log's partition (`wow-partitions`, #6783): a subscriber
- * routes a parked aggregate by where it read it, which no growth of the topic moves, and warns once per partition of
- * a record placed otherwise.
+ * routes a parked aggregate by where it read it, which no growth of the topic moves, parks the aggregate of a record
+ * that names no placement as undecodable (#8547), and warns once per partition of a record placed otherwise.
  */
 class TopicPlacementTest : TopicSubscriptionsFixtures() {
     private val warnings = LoggedEvents.of<TopicEntries>()
@@ -50,11 +49,15 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
     private fun placementWarnings(topic: String): List<String> =
         warnings.messages.filter { "of $topic holds a record" in it }
 
-    private suspend fun reading(topic: String, spec: ParkedRetrySpec = ParkedRetrySpec()) = TopicSubscriptions(
+    private suspend fun reading(
+        topic: String,
+        spec: ParkedRetrySpec = ParkedRetrySpec(),
+        node: String = "node-1",
+    ) = TopicSubscriptions(
         service = SERVICE,
         topic = topic,
-        node = "node-1",
-        addressOf = { "node-1.internal:9090" },
+        node = node,
+        addressOf = { "$node.internal:9090" },
         source = topics,
         checkpoints = checkpoints,
         leases = leases,
@@ -129,68 +132,75 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a record placed by its key's hash should be warned of once per partition, not once per record`(): Unit =
+    fun `a state record without the wow-partitions header should park its aggregate as undecodable`(): Unit =
         runBlocking {
-            val topic = "wow.sales.hashed.state"
-            topics.create(topic, PARTITIONS)
+            val topic = "wow.sales.unplaced.state"
+            topics.create(topic, LOG)
             reading(topic)
-            // Five records of one aggregate, placed by the key's hash, as an earlier publisher placed them.
-            topics.publish(*(1..5).map { orderRecord("h-1", it) }.toTypedArray(), topic = topic)
-            eventually { handled.versionsOf("h-1") == (1..5).toList() }
-            val hashed = topics.partitionOf(topic, order("h-1").toString())
-            placementWarnings(topic).assert().hasSize(1)
-            placementWarnings(topic).single().assert().contains("Partition $hashed of $topic")
-                .contains("names no log partition (${EnvelopeHeaders.PARTITIONS})")
-            // A record whose header names a count it is not placed by is warned of too, once for its partition.
-            val misplaced = generateSequence(0) { it + 1 }.map { "m-$it" }.first {
-                Partitioner.partitionOf(order(it), LOG) != hashed
-            }
+            val (unplaced, other) = generateSequence(0) { it + 1 }.map { "h-$it" }
+                .filter { Partitioner.partitionOf(order(it), LOG) == 0 }.take(2).toList()
+            // A state event as Wow writes it, but with no `wow-partitions`: no placement this version reads.
+            val record = EnvelopeCodec.message(orderRecord(unplaced, 1))
+            topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, 0))
+            topics.publish(orderRecord(other, 1), topic = topic)
+
+            eventually { handled.versionsOf(other) == listOf(1) }
+            eventually { ledger.parked(BOARD_ID, order(unplaced)) != null }
+            ledger.parked(BOARD_ID, order(unplaced))!!.reason.assert().isEqualTo(
+                "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                    "caused by me.ahoo.wow.runtime.source.UnplacedRecordException",
+            )
+            handled.versionsOf(unplaced).assert().isEmpty()
+        }
+
+    @Test
+    fun `a record not in the partition its header gives should be warned of once per partition`(): Unit =
+        runBlocking {
+            val topic = "wow.sales.misplaced.state"
+            topics.create(topic, LOG)
+            reading(topic)
+            val misplaced = "m-1"
             val wrong = (Partitioner.partitionOf(order(misplaced), LOG) + 1) % LOG
             repeat(2) { version ->
-                val record = EnvelopeCodec.message(orderRecord(misplaced, version + 1))
-                val headers = record.headers + (EnvelopeHeaders.PARTITIONS to "$LOG")
-                topics.send(topic, TopicMessage.of(record.key, record.value, headers, wrong))
+                val record = EnvelopeCodec.placed(orderRecord(misplaced, version + 1), LOG)
+                topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, wrong))
             }
             eventually { handled.versionsOf(misplaced) == listOf(1, 2) }
-            val warned = placementWarnings(topic)
-            if (wrong == hashed) {
-                warned.assert().hasSize(1)
-            } else {
-                warned.assert().hasSize(2)
-                warned.last().assert().contains("Partition $wrong of $topic")
-                    .contains("is not in partition ${Partitioner.partitionOf(order(misplaced), LOG)} of the $LOG")
-            }
+            placementWarnings(topic).assert().hasSize(1)
+            placementWarnings(topic).single().assert().contains("Partition $wrong of $topic")
+                .contains("is not in partition ${Partitioner.partitionOf(order(misplaced), LOG)} of the $LOG")
         }
 
     @Test
-    fun `a subscriber caught up before the publisher's upgrade should read an aggregate in order across it`(): Unit =
-        runBlocking {
-            val topic = "wow.sales.upgraded.state"
-            topics.create(topic, PARTITIONS)
-            reading(topic)
-            // An order the earlier publisher placed by its key's hash, in another partition than its log's.
-            val id = generateSequence(0) { it + 1 }.map { "u-$it" }.first {
-                topics.partitionOf(topic, order(it).toString()) != Partitioner.partitionOf(order(it), PARTITIONS)
-            }
-            topics.publish(orderRecord(id, 1), topic = topic)
-            // The procedure: the subscriber is caught up (v1 handled) before the publisher is upgraded.
-            eventually { handled.versionsOf(id) == listOf(1) }
-            TopicSink(topics, topic, PARTITIONS).write(listOf(orderRecord(id, 2), orderRecord(id, 3)))
-            eventually { handled.versionsOf(id).size == 3 }
-            handled.versionsOf(id).assert().containsExactly(1, 2, 3)
-        }
-
-    @Test
-    fun `an entry parked at an offset its partition does not hold should count as placed by its key`(): Unit =
+    fun `a parked entry's later records should be where it was read, its offset held there or not`(): Unit =
         runBlocking {
             // A topic created again: the partition the entry was read from holds nothing at its offset, nor after it.
             val topic = "wow.sales.recreated.state"
             topics.create(topic, LOG)
+            // Parked where its key does not map: the broker's hash of its key places nothing on a state topic.
             val ref = order("r-1")
-            val byKey = topics.partitionOf(topic, ref.toString())
-            val parked = ParkedAggregate(BOARD_ID, ref, 1 - byKey, 1, "failed", 0, fromPosition = 7)
-            val partition = withTimeout(5.seconds) { TopicEntries(topic, topics, LOG).partitionOf(parked) }
-            partition.assert().isEqualTo(byKey)
+            val read = 1 - topics.partitionOf(topic, ref.toString())
+            val parked = ParkedAggregate(BOARD_ID, ref, read, 1, "failed", 0, fromPosition = 7)
+            TopicEntries(topic, topics, LOG).partitionOf(parked).assert().isEqualTo(read)
+        }
+
+    @Test
+    fun `an operator's action on an aggregate not parked should answer not parked, whatever its key's hash`(): Unit =
+        runBlocking {
+            // On a state topic the broker's hash of the key places nothing: asked of a node not owning that partition.
+            val topic = "wow.sales.unparked.state"
+            topics.create(topic, LOG)
+            val ref = order("n-1")
+            val hashed = topics.partitionOf(topic, ref.toString())
+            val other = "node-2"
+            val here = generateSequence(1) { it + 1 }.map { "node-a$it" }.first {
+                Hrw.owner(hashed, listOf(it, other)) == other && Hrw.owner(1 - hashed, listOf(it, other)) == it
+            }
+            val asked = reading(topic, node = here)
+            reading(topic, node = other)
+            eventually { asked.ownership?.owned == setOf(1 - hashed) }
+            asked.retry(BOARD, ref).assert().isEqualTo(RetryOutcome.NOT_PARKED)
+            asked.skip(BOARD, ref).assert().isFalse()
         }
 
     @Test
@@ -201,7 +211,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             topics.create(topic, LOG)
             reading(topic)
             val ref = order("e-1")
-            ledger.park(ParkedAggregate(BOARD_ID, ref, topics.partitionOf(topic, ref.toString()), 1, "failed", 0, 7))
+            ledger.park(ParkedAggregate(BOARD_ID, ref, Partitioner.partitionOf(ref, LOG), 1, "failed", 0, 7))
             // Routed where its later entries are, then retried: nothing from its offset on, so it resolves.
             eventually { ledger.parked(BOARD_ID, ref) == null }
         }

@@ -40,12 +40,11 @@ import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryModel
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spring.boot.security.CoSecAuthorizersAutoConfiguration
 import me.ahoo.wow.spring.boot.security.CoSecAutoConfiguration
 import org.junit.jupiter.api.Test
@@ -113,8 +112,8 @@ class OpsConfigurationTest {
             val authorizers = context.getBeanProvider(ReadAuthorizer::class.java).orderedStream().toList()
             runBlocking {
                 when (val decision = ReadAuthorizer.allOf(authorizers).authorize(caller, entriesRead)) {
-                    ReadAuthorization.Allowed -> true
-                    is ReadAuthorization.Denied -> {
+                    Authorization.Allowed -> true
+                    is Authorization.Denied -> {
                         decision.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
                         false
                     }
@@ -198,7 +197,7 @@ class OpsConfigurationTest {
             val authorizer = context.getBean(ReadAuthorizer::class.java)
             authorizer.assert().isInstanceOf(ReaderRole::class.java)
             runBlocking {
-                authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(ReadAuthorization.Denied::class.java)
+                authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(Authorization.Denied::class.java)
             }
         }
         configured(null, authorizerEnabled = true) { context ->
@@ -206,7 +205,7 @@ class OpsConfigurationTest {
             val authorizer = context.getBean(ReadAuthorizer::class.java)
             authorizer.assert().isInstanceOf(ReaderRole::class.java)
             runBlocking {
-                authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(ReadAuthorization.Denied::class.java)
+                authorizer.authorize(nobody, entriesRead).assert().isInstanceOf(Authorization.Denied::class.java)
             }
         }
     }

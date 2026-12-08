@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.example.eshop.inventory.server
 
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 

@@ -541,10 +541,12 @@ describe('a funnel is offered where it draws', () => {
   const twoWarehouses = () =>
     testSource({
       aggregate: vi.fn(() =>
-        Promise.resolve([
-          { warehouse: 'CN', orders: 5, amount_sum: 30 },
-          { warehouse: 'JP', orders: 2, amount_sum: 10 },
-        ]),
+        Promise.resolve({
+          rows: [
+            { warehouse: 'CN', orders: 5, amount_sum: 30 },
+            { warehouse: 'JP', orders: 2, amount_sum: 10 },
+          ],
+        }),
       ),
     });
 

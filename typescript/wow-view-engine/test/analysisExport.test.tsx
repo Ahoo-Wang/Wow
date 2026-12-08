@@ -245,11 +245,12 @@ function stubObjectUrls(fail = false) {
 function source(groups: RecordData[] = GROUPS): ViewSource {
   return testSource({
     aggregate: vi.fn((query: { groupBy?: unknown; limit?: number }) =>
-      Promise.resolve(
-        query.groupBy === undefined
-          ? [WHOLE]
-          : groups.slice(0, query.limit ?? groups.length),
-      ),
+      Promise.resolve({
+        rows:
+          query.groupBy === undefined
+            ? [WHOLE]
+            : groups.slice(0, query.limit ?? groups.length),
+      }),
     ),
   });
 }

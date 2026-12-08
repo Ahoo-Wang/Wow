@@ -296,7 +296,7 @@ abstract class OpsContract {
                 """{"type":"terms","field":"state.subscription","alias":"subscription"}],""" +
                 """"metrics":[{"type":"count","alias":"count"}],"sort":[{"field":"count","direction":"desc"}]}""",
             Who.OPERATOR,
-        ).assertOk().json.values().map {
+        ).assertOk().json["rows"].values().map {
             Triple(it["errorType"].asString(), it["subscription"].asString(), it["count"].asLong())
         }
         clusters.assert().containsExactly(
@@ -310,7 +310,7 @@ abstract class OpsContract {
             "/ops/parked/events/query",
             """{"kind":"list","filter":${eq("aggregateId", first)}}""",
             Who.OPERATOR,
-        ).assertOk().json.values().map { stream -> stream["events"].values().single()["name"].asString() }
+        ).assertOk().json["list"].values().map { stream -> stream["events"].values().single()["name"].asString() }
         history.assert().containsExactly("ops.parked.ParkedRecorded", "ops.parked.RetryRequested")
     }
 

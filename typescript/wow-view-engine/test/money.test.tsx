@@ -702,41 +702,47 @@ describe('the analysis workbench over mixed currencies', () => {
   function source() {
     return testSource({
       aggregate: vi.fn(
-        (query: { groupBy?: { field?: string }[] }): Promise<RecordData[]> => {
+        (query: {
+          groupBy?: { field?: string }[];
+        }): Promise<{ rows: RecordData[] }> => {
           const byCurrency = query.groupBy?.some(
             group => group.field === 'currency',
           );
           if (byCurrency)
-            return Promise.resolve([
+            return Promise.resolve({
+              rows: [
+                {
+                  warehouse: 'A',
+                  currency: 'JPY',
+                  total: 100,
+                  total__currencies: 1,
+                  total__currency: 'JPY',
+                },
+                {
+                  warehouse: 'A',
+                  currency: 'USD',
+                  total: 5,
+                  total__currencies: 1,
+                  total__currency: 'USD',
+                },
+              ],
+            });
+          return Promise.resolve({
+            rows: [
               {
                 warehouse: 'A',
-                currency: 'JPY',
-                total: 100,
-                total__currencies: 1,
+                total: 105,
+                total__currencies: 2,
                 total__currency: 'JPY',
               },
               {
-                warehouse: 'A',
-                currency: 'USD',
-                total: 5,
+                warehouse: 'B',
+                total: 7,
                 total__currencies: 1,
                 total__currency: 'USD',
               },
-            ]);
-          return Promise.resolve([
-            {
-              warehouse: 'A',
-              total: 105,
-              total__currencies: 2,
-              total__currency: 'JPY',
-            },
-            {
-              warehouse: 'B',
-              total: 7,
-              total__currencies: 1,
-              total__currency: 'USD',
-            },
-          ]);
+            ],
+          });
         },
       ),
     });

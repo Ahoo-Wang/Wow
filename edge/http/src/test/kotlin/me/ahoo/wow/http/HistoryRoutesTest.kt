@@ -15,12 +15,20 @@ package me.ahoo.wow.http
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.read.StateHandler
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
 
 /** `GET …/{id}/state?at=` and `GET …/{id}/state/trace` (decision D40). */
@@ -121,6 +129,8 @@ class HistoryRoutesTest {
         body.has("next").assert().isTrue()
         body["next"].isNull.assert().isTrue()
         val second = commits[1]
+        second["aggregateId"].asString().assert().isEqualTo("c-1")
+        second["tenantId"].asString().assert().isEqualTo(TENANT)
         second["version"].asInt().assert().isEqualTo(2)
         second["commitTime"].asLong().assert().isEqualTo(2000L)
         second["commandType"].asString().assert().isEqualTo("shop.cart.AddItem")
@@ -128,9 +138,129 @@ class HistoryRoutesTest {
         second["events"][0]["revision"].asInt().assert().isEqualTo(1)
         second["events"][0]["body"]["sku"].asString().assert().isEqualTo("pear")
         second["state"]["items"].asInt().assert().isEqualTo(3)
-        second["scope"]["ownerId"].asString().assert().isEqualTo("alice")
+        second["ownerId"].asString().assert().isEqualTo("alice")
+        second["spaceId"].isNull.assert().isTrue()
+        second.has("scope").assert().isFalse()
+        second["access"]["owner"].asString().assert().isEqualTo("alice")
+        second["access"]["space"].isNull.assert().isTrue()
         second["deleted"].asBoolean().assert().isFalse()
         commits[2]["state"]["items"].asInt().assert().isEqualTo(6)
+    }
+
+    private fun assertTraceMatchesEvents(traceCommits: tools.jackson.databind.JsonNode, queriedStreams: tools.jackson.databind.JsonNode) {
+        traceCommits.size().assert().isEqualTo(2)
+        queriedStreams.size().assert().isEqualTo(2)
+        for (index in 0 until 2) {
+            val traced = traceCommits[index]
+            val stream = queriedStreams[index]
+            val streamNames = stream.propertyNames().asSequence().toSet()
+            val traceNames = traced.propertyNames().asSequence().toSet()
+            traceNames.assert().isEqualTo(streamNames + setOf("deleted", "state"))
+            streamNames.forEach { name ->
+                traced[name].assert().describedAs("commit[$index].$name").isEqualTo(stream[name])
+            }
+            traced["deleted"].asBoolean().assert().isFalse()
+            traced["state"]["items"].asInt().assert().isEqualTo(if (index == 0) 1 else 3)
+        }
+    }
+
+    private fun governedTraceNode(): HttpNode {
+        val tier = AccessAttribute.single<Cart, String>("tier", String::class.java)
+        val base = queryManifest()
+        val governedManifest = base.copyWith(
+            contexts = base.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            access = listOf(AccessAttributeManifest("tier", AccessAttributeManifest.Type.STRING)),
+                        )
+                    },
+                )
+            },
+        )
+        return HttpNode(
+            manifest = governedManifest,
+            cart = { commands ->
+                aggregate<Cart>(CONTEXT, "cart") {
+                    ownership(Ownership.OWNER)
+                    lifecycle(*cartLifecycle(Ownership.OWNER).mapNotNull(Lifecycle.COMMANDS::get).toTypedArray())
+                    initial { Cart() }
+                    access(tier) { if (it.items > 1) "gold" else "silver" }
+                    decide<OpenCart>(Creation.REQUIRED) { _, body ->
+                        commands += command
+                        Decision.events(CartOpened(body.note))
+                    }
+                    decide<AddItem>(Creation.ALLOWED) { _, body ->
+                        commands += command
+                        Decision.events(ItemAdded(body.sku, body.quantity))
+                    }
+                    decide<Checkout> { _, _ ->
+                        commands += command
+                        Decision.NoOp
+                    }
+                    alias<Checkout>("$CONTEXT.cart.CloseCart")
+                    evolve<CartOpened> { note = it.note }
+                    evolve<ItemAdded> { items += it.quantity }
+                }
+            },
+            queries = { log ->
+                HttpQueries(
+                    events = listOf(cartEvents(log, manifest = governedManifest)),
+                    displayShared = true,
+                )
+            },
+        )
+    }
+
+    @Test
+    fun `a trace commit matches the events query record on every shared member (#8557)`() {
+        val queried = QueryNode()
+        queried.http.now = { 1000L }
+        queried.http.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""", "alice").status.assert().isEqualTo(200)
+        queried.http.now = { 2000L }
+        queried.http.post("/shop/cart/c-1/add-item", """{"sku":"pear","quantity":2}""", "alice")
+            .status.assert().isEqualTo(200)
+
+        val traceAnswer = queried.http.get("/shop/cart/c-1/state/trace", "alice")
+        traceAnswer.status.assert().isEqualTo(200)
+        val eventsAnswer = queried.http.post(
+            "/shop/cart/events/query",
+            """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"version","direction":"asc"}]}""",
+            "alice",
+        )
+        eventsAnswer.status.assert().isEqualTo(200)
+        assertTraceMatchesEvents(traceAnswer.body!!["commits"], eventsAnswer.body!!["list"])
+    }
+
+    @Test
+    fun `a trace commit matches the events query record with declared access attributes and a space (#8557)`() {
+        val governed = governedTraceNode()
+        val headers = mapOf("X-Spaces" to "s-1", "Wow-Space" to "s-1")
+        governed.now = { 1000L }
+        governed.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""", "alice", headers).status.assert().isEqualTo(200)
+        governed.now = { 2000L }
+        governed.post("/shop/cart/c-1/add-item", """{"sku":"pear","quantity":2}""", "alice", headers)
+            .status.assert().isEqualTo(200)
+
+        val traceAnswer = governed.get("/shop/cart/c-1/state/trace", "alice", headers)
+        traceAnswer.status.assert().isEqualTo(200)
+        val eventsAnswer = governed.post(
+            "/shop/cart/events/query",
+            """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"version","direction":"asc"}]}""",
+            "alice",
+            headers,
+        )
+        eventsAnswer.status.assert().isEqualTo(200)
+        val traceCommits = traceAnswer.body!!["commits"]
+        assertTraceMatchesEvents(traceCommits, eventsAnswer.body!!["list"])
+        for (index in 0 until 2) {
+            val traced = traceCommits[index]
+            traced["ownerId"].asString().assert().isEqualTo("alice")
+            traced["spaceId"].asString().assert().isEqualTo("s-1")
+            traced["access"]["owner"].asString().assert().isEqualTo("alice")
+            traced["access"]["space"].asString().assert().isEqualTo("s-1")
+            traced["access"]["tier"].asString().assert().isEqualTo(if (index == 0) "silver" else "gold")
+        }
     }
 
     @Test

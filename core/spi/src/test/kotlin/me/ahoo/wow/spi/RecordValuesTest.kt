@@ -39,6 +39,8 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -143,7 +145,13 @@ class RecordValuesTest {
     )
 
     private fun reservation(key: String = "a@b.c") =
-        Reservation.of(ReservationScope.of(ref.type, "tenant", "email"), key, ref, 9L, setOf("c-1"))
+        Reservation.of(
+            ReservationScope.of(ref.type, "tenant", "email"),
+            key,
+            ref,
+            9L,
+            listOf(ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L)),
+        )
 
     @Test
     fun `the log records are values`() {
@@ -257,8 +265,19 @@ class RecordValuesTest {
         valueSemantics({ ReserveOutcome.Held.of(reservation()) }, ReserveOutcome.Held.of(reservation("d@e.f")))
         valueSemantics({ ReserveOutcome.Expired.of(reservation()) }, ReserveOutcome.Expired.of(reservation("d@e.f")))
         // Only a pending reservation expires.
-        val confirmed = reservation().copyWith(expiresAt = null, holds = emptySet())
+        val confirmed = reservation().copyWith(expiresAt = null, holds = emptyList())
         assertThrownBy<IllegalArgumentException> { ReserveOutcome.Expired.of(confirmed) }
+        valueSemantics({ ReservationAttempt.of("c-1", "r-1", 1) }, ReservationAttempt.of("c-1", "r-1", 2))
+        valueSemantics(
+            { ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L) },
+            ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 10L),
+        )
+        // A hold names its attempt once, and an attempt commits at version 1 or later.
+        val hold = ReservationHold.of(ReservationAttempt.of("c-1", "r-1", 1), 9L)
+        assertThrownBy<IllegalArgumentException> { reservation().copyWith(holds = listOf(hold, hold)) }
+        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of("c-1", "r-1", 0) }
+        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of(" ", "r-1", 1) }
+        assertThrownBy<IllegalArgumentException> { ReservationAttempt.of("c-1", " ", 1) }
         valueSemantics({ parked() }, parked(1))
         parked().copyWith(retries = 1).assert().isEqualTo(parked(1))
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))

@@ -64,7 +64,7 @@ A request the service refuses rejects with a `WowProblemError`: 401 `wow.auth.un
 
 ## Spaces and scopes
 
-A caller that belongs to several spaces picks one per request with `space` (`Wow-Space`); without it, it acts in its only space, or in none. A CoSec service reads the space from `CoSec-Space-Id` instead, which the `CoSecConfigurer`'s `spaceIdProvider` sends. A caller allowed to act across scopes names another tenant, owner or space with `scope` (`Wow-Scope`); a command names it with `targetScope` ([Send Commands](./commands#lifecycle-commands-scope-and-space)). Both are request options of every client method:
+A caller that belongs to several spaces picks one per request with `space` (`Wow-Space` by default); without it, it acts in its only space, or in none. A CoSec service reads the space from `CoSec-Space-Id` instead: set `spaceHeader: 'CoSec-Space-Id'` on the client options so `space` sends `CoSec-Space-Id`, or let `CoSecConfigurer`'s `spaceIdProvider` send it across every request. A caller allowed to act across scopes names another tenant, owner or space with `scope` (`Wow-Scope`); a command names it with `targetScope` ([Send Commands](./commands#lifecycle-commands-scope-and-space)). Both are request options of every client method:
 
 <!-- typecheck-generated: examples/eshop/web/src/generated -->
 

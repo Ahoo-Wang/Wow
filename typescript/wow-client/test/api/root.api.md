@@ -229,6 +229,12 @@ interface AggregationQuery<ROOT_FIELDS extends string = string, AGGREGATION_FIEL
 }
 
 // @public
+interface AggregationResult<ROW = Record<string, unknown>> {
+    // (undocumented)
+    readonly rows: readonly ROW[];
+}
+
+// @public
 interface AnalysisDescriptor {
     approximate: (AggregationMetricType | (string & {}))[];
     dateDiffUnits: (DateDiffUnit | (string & {}))[];
@@ -432,27 +438,16 @@ export interface CommittedEvent<N extends string = string, B = unknown> {
 }
 
 // @public
-export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> {
-    readonly access: A;
-    // (undocumented)
-    readonly commandId: string;
-    // (undocumented)
-    readonly commandType: string;
-    readonly commitTime: number;
+export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> extends EventStream<E, A> {
+    readonly access: StreamAccess<A>;
     // (undocumented)
     readonly deleted: boolean;
+    readonly operator: Operator | null;
+    readonly ownerId: string | null;
     // (undocumented)
-    readonly events: readonly E[];
-    // (undocumented)
-    readonly operator?: Operator | null;
-    // (undocumented)
-    readonly requestId: string;
-    // (undocumented)
-    readonly scope: Scope;
+    readonly spaceId: string | null;
     // (undocumented)
     readonly state: S;
-    // (undocumented)
-    readonly version: number;
 }
 
 // @public
@@ -557,7 +552,7 @@ interface CursorQuery<FIELDS extends string = string> {
 export class DatasetClient {
     constructor(options?: WowClientOptions);
     dataset<R = Record<string, unknown>, FIELDS extends string = string>(context: string, dataset: string, textNumbers?: TextNumbers): QueryModelClient<R, FIELDS>;
-    list(options?: RequestOptions): Promise<DatasetEntry[]>;
+    list(options?: RequestOptions): Promise<DatasetList>;
 }
 
 // @public
@@ -570,6 +565,12 @@ export interface DatasetEntry {
     readonly path: string;
     // (undocumented)
     readonly title?: string | null;
+}
+
+// @public
+export interface DatasetList {
+    // (undocumented)
+    readonly datasets: readonly DatasetEntry[];
 }
 
 // @public
@@ -1080,6 +1081,7 @@ export const FrameworkErrorCodes: {
     readonly SUBSCRIPTION_PARKED: "wow.subscription.parked";
     readonly WAIT_TIMEOUT: "wow.wait.timeout";
     readonly ROUTE_MALFORMED: "wow.route.malformed";
+    readonly ROUTE_NOT_FOUND: "wow.route.not-found";
     readonly QUERY_MALFORMED: "wow.query.malformed";
     readonly QUERY_INVALID: "wow.query.invalid";
     readonly QUERY_FAILED: "wow.query.failed";
@@ -1249,6 +1251,14 @@ interface LimitsDescriptor {
 // @public
 interface ListQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
     limit?: number;
+}
+
+// @public
+interface ListResult<T> {
+    // (undocumented)
+    readonly limited: boolean;
+    // (undocumented)
+    readonly list: readonly T[];
 }
 
 // @public
@@ -1537,15 +1547,15 @@ type QueryModel = (typeof QueryModels)[keyof typeof QueryModels] | (string & {})
 // @public
 export class QueryModelClient<R, FIELDS extends string = string> {
     constructor(path: string, options?: WowClientOptions, textNumbers?: TextNumbers | undefined);
-    aggregate<ROW = Record<string, unknown>>(query: AggregationQuery<FIELDS, string>, options?: RequestOptions): Promise<ROW[]>;
+    aggregate<ROW = Record<string, unknown>>(query: AggregationQuery<FIELDS, string>, options?: RequestOptions): Promise<AggregationResult<ROW>>;
     count(query: CountQuery<FIELDS>, options?: RequestOptions): Promise<CountResult>;
     cursor<const INCLUDE extends FIELDS>(query: Including<CursorQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<CursorPage<Projected<R, INCLUDE>>>;
     // (undocumented)
     cursor(query: CursorQuery<FIELDS>, options?: RequestOptions): Promise<CursorPage<R>>;
     describe(version?: string, options?: RequestOptions): Promise<DescriptorResult>;
-    list<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE>[]>;
+    list<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<ListResult<Projected<R, INCLUDE>>>;
     // (undocumented)
-    list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
+    list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<ListResult<R>>;
     paged<const INCLUDE extends FIELDS>(query: Including<PagedQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<PagedList<Projected<R, INCLUDE>>>;
     // (undocumented)
     paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<PagedList<R>>;
@@ -1770,14 +1780,6 @@ export interface ScheduleSet {
     readonly rule: ScheduleRule;
     // (undocumented)
     readonly target: CommandRef;
-}
-
-// @public
-export interface Scope {
-    // (undocumented)
-    readonly ownerId?: string | null;
-    // (undocumented)
-    readonly spaceId?: string | null;
 }
 
 // @public
@@ -2221,6 +2223,7 @@ export interface WowClientOptions {
     readonly basePath?: string;
     readonly defaultWaitMs?: number;
     readonly fetcher?: Fetcher;
+    readonly spaceHeader?: string;
 }
 
 // @public

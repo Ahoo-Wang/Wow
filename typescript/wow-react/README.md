@@ -150,7 +150,7 @@ retries that page; a new query and `execute()` start again from the first
 page, and `reset()` empties the rows.
 
 `useAggregateQuery` runs an aggregation, typically `client.aggregate`, and
-keeps its rows as `result`, one per group.
+keeps its `{ rows }` result as `result`, one row per group.
 
 ## Streaming a list
 
@@ -295,10 +295,10 @@ export function OrderCount({
 | Hook                | Query                         | Result                                               |
 | ------------------- | ----------------------------- | ---------------------------------------------------- |
 | `useSingleQuery`    | `singleQuery(…)`              | `result`: one item                                   |
-| `useListQuery`      | `listQuery(…)`                | `result`: the rows                                   |
+| `useListQuery`      | `listQuery(…)`                | `result`: `{ list, limited }`                        |
 | `usePagedQuery`     | `pagedQuery(…)`               | `result`: `{ total, exact, list }`                   |
 | `useCountQuery`     | `{ filter, limit? }`          | `result`: `{ count, exact }`                         |
-| `useAggregateQuery` | `{ groupBy?, metrics, … }`    | `result`: the rows, one per group                    |
+| `useAggregateQuery` | `{ groupBy?, metrics, … }`    | `result`: `{ rows }`, one per group                  |
 | `useCursorQuery`    | `{ filter, sort?, size? }`    | `items` of every page read, `hasMore`, `fetchNext()` |
 | `useStreamQuery`    | `listQuery(…)`, as SSE events | `items` as they arrive, `position`, then `done`      |
 

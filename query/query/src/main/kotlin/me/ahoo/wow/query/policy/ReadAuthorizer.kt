@@ -16,13 +16,12 @@ package me.ahoo.wow.query.policy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * Decides whether a caller may read a model at all, before anything of it is read: a query of any model and any
@@ -39,22 +38,22 @@ import me.ahoo.wow.query.schema.QueryModel
  * reading as a caller (`QueryApi.of(caller)`); a [service][Caller.service] is asked as any caller, and the authorizer
  * decides. A peer's read for a caller's request is asked as the caller the calling service vouches for, and says so
  * ([ReadAction.vouched]). Trusted in-process code, which reads with no caller, is not asked. A node's authorizers are
- * all asked ([allOf]): [ReadAuthorization.Allowed] means this authorizer has no objection, not that the read is allowed
+ * all asked ([allOf]): [Authorization.Allowed] means this authorizer has no objection, not that the read is allowed
  * whatever the others say. The host asks every bean of this type, in their order.
  *
- * A refusal is answered by its [code][ReadAuthorization.Denied.code], `403 wow.auth.forbidden` unless it says
+ * A refusal is answered by its [code][Authorization.Denied.code], `403 wow.auth.forbidden` unless it says
  * otherwise: over HTTP as that problem, in process as the problem thrown.
  */
 fun interface ReadAuthorizer {
-    suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization
+    suspend fun authorize(caller: Caller, read: ReadAction): Authorization
 
     companion object {
         /** Allows every read. */
         @JvmField
-        val ALLOW_ALL: ReadAuthorizer = ReadAuthorizer { _, _ -> ReadAuthorization.Allowed }
+        val ALLOW_ALL: ReadAuthorizer = ReadAuthorizer { _, _ -> Authorization.Allowed }
 
         /**
-         * [authorizers] as one: asked in their order, the first [ReadAuthorization.Denied] is the answer and the rest
+         * [authorizers] as one: asked in their order, the first [Authorization.Denied] is the answer and the rest
          * are not asked; a read every one allows is allowed. [ALLOW_ALL] for none, the authorizer itself for one.
          */
         @JvmStatic
@@ -66,12 +65,12 @@ fun interface ReadAuthorizer {
     }
 
     private class AllOf(private val authorizers: List<ReadAuthorizer>) : ReadAuthorizer {
-        override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization {
+        override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
             authorizers.forEach { authorizer ->
                 val decision = authorizer.authorize(caller, read)
-                if (decision is ReadAuthorization.Denied) return decision
+                if (decision is Authorization.Denied) return decision
             }
-            return ReadAuthorization.Allowed
+            return Authorization.Allowed
         }
 
         override fun toString(): String = "ReadAuthorizer.allOf($authorizers)"
@@ -124,47 +123,6 @@ class ReadAction @InternalWowApi constructor(
 }
 
 /**
- * A read authorizer's answer: [Allowed], or [Denied] with its [Denied.message] and [Denied.code].
- *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
- */
-sealed interface ReadAuthorization {
-    data object Allowed : ReadAuthorization
-
-    /**
-     * A refusal of the caller, answered with [code]: `wow.auth.forbidden` (403) unless the caller is refused for
-     * something the error code table names otherwise, such as a request without an application
-     * (`wow.query.malformed`, 400). The code is one of that table's ([FrameworkErrors]), each with its status.
-     */
-    class Denied @InternalWowApi constructor(
-        val message: String,
-        val code: String = FrameworkCodes.AUTH_FORBIDDEN,
-    ) : ReadAuthorization {
-        init {
-            require(FrameworkErrors.ALL.any { it.code == code }) {
-                "A read is refused with one of the framework's error codes, not $code."
-            }
-        }
-
-        override fun equals(other: Any?): Boolean =
-            this === other || other is Denied && valueFields() == other.valueFields()
-
-        override fun hashCode(): Int = valueFields().hashCode()
-
-        override fun toString(): String = "Denied(message=$message, code=$code)"
-
-        private fun valueFields(): List<Any?> = listOf(message, code)
-
-        companion object {
-            /** A Denied of the given fields; parameters added later come last, with a default. */
-            @JvmStatic
-            @JvmOverloads
-            fun of(message: String, code: String = FrameworkCodes.AUTH_FORBIDDEN): Denied = Denied(message, code)
-        }
-    }
-}
-
-/**
  * A read a [ReadAuthorizer] refused: the problem of the authorizer's [errorCode] with its [message], and no violation,
  * since a refusal is about who reads, never about what the request asks (#7029).
  */
@@ -179,7 +137,7 @@ internal suspend fun ReadAuthorizer.authorizeOrThrow(caller: QueryCaller, read: 
     if (this === ReadAuthorizer.ALLOW_ALL) return
     val who = caller.caller ?: return
     val decision = authorize(who, read())
-    if (decision is ReadAuthorization.Denied) {
+    if (decision is Authorization.Denied) {
         throw ReadDeniedException(decision.code, decision.message)
     }
 }

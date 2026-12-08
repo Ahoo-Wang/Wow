@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.viewstore.api.SystemView
+import me.ahoo.wow.viewstore.api.SystemViewList
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewEntry
 import me.ahoo.wow.viewstore.api.ViewStoreContext
@@ -36,8 +37,8 @@ class ViewStoreRoutes(private val reads: ViewReads) {
         path = "system-views",
         errors = [ViewStoreRejections.APP_REQUIRED],
     )
-    suspend fun systemViews(call: RouteCall, @RouteQuery definitionId: String?): List<SystemView> =
-        reads.systemViews(call.tenantId, call.appId(), definitionId?.ifBlank { null })
+    suspend fun systemViews(call: RouteCall, @RouteQuery definitionId: String?): SystemViewList =
+        SystemViewList.of(reads.systemViews(call.tenantId, call.appId(), definitionId?.ifBlank { null }))
 
     /**
      * The view [id] as the caller reads it: its own personal view, else a shared view of its tenant, else a system

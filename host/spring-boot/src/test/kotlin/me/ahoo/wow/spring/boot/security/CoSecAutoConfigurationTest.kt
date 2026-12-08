@@ -30,6 +30,7 @@ import me.ahoo.wow.cosec.CoSecFilterCodes
 import me.ahoo.wow.cosec.CoSecProblemRenderer
 import me.ahoo.wow.cosec.CoSecRequestIds
 import me.ahoo.wow.cosec.CoSecServiceRouteAuthorizer
+import me.ahoo.wow.cosec.CoSecSpaceHeader
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.manifest.AggregateManifest
@@ -209,13 +210,14 @@ class CoSecAutoConfigurationTest {
     }
 
     @Test
-    fun `CoSec's request id joins the edge's options, only with CoSec, and no request fact of CoSec's does`() {
+    fun `CoSec's request id and space header join the edge's options, only with CoSec, and no request fact of CoSec's does`() {
         runner.withUserConfiguration(CoSec::class.java).run { context ->
             val options = context.getBean(WowHttpOptions::class.java)
             // The device id is recorded only when the application lists it (#7076).
             options.requestFacts.assert().containsExactly("X-Trace")
             options.requestIdHeaders.assert().containsExactly(WowHeaders.REQUEST_ID, CoSecRequestIds.HEADER)
             options.filterCodes.assert().containsExactlyElementsOf(CoSecFilterCodes.CODES)
+            options.spaceHeader.assert().isEqualTo(CoSecSpaceHeader.HEADER)
         }
         // CoSec's modules on the class path, CoSec off (wow.cosec.mode: disabled): no header of CoSec's is read.
         runner.withUserConfiguration(CoSec::class.java).withPropertyValues("cosec.enabled=false").run { context ->
@@ -223,9 +225,12 @@ class CoSecAutoConfigurationTest {
             options.requestFacts.assert().containsExactly("X-Trace")
             options.requestIdHeaders.assert().containsExactly(WowHeaders.REQUEST_ID)
             options.filterCodes.assert().isEmpty()
+            options.spaceHeader.assert().isEqualTo(WowHeaders.SPACE)
         }
         ApplicationContextRunner().withUserConfiguration(CoSec::class.java).run { context ->
-            context.getBean(WowHttpOptions::class.java).requestIdHeaders.assert().containsExactly(WowHeaders.REQUEST_ID)
+            val options = context.getBean(WowHttpOptions::class.java)
+            options.requestIdHeaders.assert().containsExactly(WowHeaders.REQUEST_ID)
+            options.spaceHeader.assert().isEqualTo(WowHeaders.SPACE)
         }
     }
 

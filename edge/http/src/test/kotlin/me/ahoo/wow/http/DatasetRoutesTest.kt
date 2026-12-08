@@ -45,7 +45,6 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
@@ -55,6 +54,7 @@ import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
@@ -155,7 +155,8 @@ class DatasetRoutesTest {
                 .header("Content-Type", "application/json")
                 .bodyValue("""{"kind":"list","filter":{"op":"match-all"}}""")
                 .answer()
-            listed(crossScope = true).body!!.values().map { it["id"].asString() }.assert().containsExactly("s-3")
+            listed(crossScope = true).body!!["list"].values().map { it["id"].asString() }.assert()
+                .containsExactly("s-3")
             listed(crossScope = false).body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         }
     }
@@ -201,8 +202,7 @@ class DatasetRoutesTest {
 
     private fun ids(answer: Answer): List<String> {
         answer.status.assert().isEqualTo(200)
-        val rows = if (answer.body!!.isArray) answer.body!! else answer.body!!["list"]
-        return rows.values().map { it["id"].asString() }
+        return answer.body!!["list"].values().map { it["id"].asString() }
     }
 
     @Test
@@ -211,7 +211,8 @@ class DatasetRoutesTest {
         val listed = node.query(all)
         listed.contentType.assert().isEqualTo("application/json")
         ids(listed).assert().containsExactly("s-1", "s-2", "s-5")
-        listed.body!![0]["amount"].asLong().assert().isEqualTo(10)
+        listed.body!!["limited"].asBoolean().assert().isFalse()
+        listed.body!!["list"][0]["amount"].asLong().assert().isEqualTo(10)
         ids(node.query(all, user = "bob")).assert().containsExactly("s-3")
         // A tenant with no owner and no space, across scopes: every owner of that tenant, never another tenant's.
         val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\", owner=?0, space=?0", "X-Admin" to "yes")
@@ -233,7 +234,7 @@ class DatasetRoutesTest {
             """{"kind":"aggregate","filter":{"op":"match-all"},"groupBy":[{"type":"terms","field":"region","alias":"region"}],"metrics":[{"type":"numeric","function":"sum","expression":{"type":"field","field":"amount"},"alias":"total"},{"type":"count","alias":"sales"}]}""",
         )
         answer.status.assert().isEqualTo(200)
-        val groups = answer.body!!.values().associate {
+        val groups = answer.body!!["rows"].values().associate {
             it["region"].asString() to (it["total"].asLong() to it["sales"].asLong())
         }
         groups.assert().isEqualTo(mapOf("east" to (13L to 2L), "west" to (5L to 1L)))
@@ -285,9 +286,9 @@ class DatasetRoutesTest {
         val authorizer = ReadAuthorizer { caller, read ->
             asked += caller.subject to read
             if (caller.subject == "alice") {
-                ReadAuthorization.Allowed
+                Authorization.Allowed
             } else {
-                ReadAuthorization.Denied.of("${caller.subject} reads no sales.")
+                Authorization.Denied.of("${caller.subject} reads no sales.")
             }
         }
         val guarded = datasetNode(datasets, authorizer = authorizer)
@@ -308,8 +309,8 @@ class DatasetRoutesTest {
         val listed = node.get("/wow/dataset", "alice")
         listed.status.assert().isEqualTo(200)
         // The tenantless dataset is the default tenant's only.
-        listed.body!!.values().map { it["name"].asString() }.assert().containsExactly("shop.sales")
-        val entry = listed.body!![0]
+        listed.body!!["datasets"].values().map { it["name"].asString() }.assert().containsExactly("shop.sales")
+        val entry = listed.body!!["datasets"][0]
         entry["context"].asString().assert().isEqualTo("shop")
         entry["dataset"].asString().assert().isEqualTo("sales")
         entry["title"].asString().assert().isEqualTo("Sales")
@@ -319,7 +320,7 @@ class DatasetRoutesTest {
             "alice",
             mapOf(WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0, space=?0", "X-Admin" to "yes"),
         )
-        platform.body!!.values().map { it["name"].asString() }.assert().containsExactly(
+        platform.body!!["datasets"].values().map { it["name"].asString() }.assert().containsExactly(
             "platform.regions",
             "shop.sales"
         )
@@ -370,14 +371,14 @@ class DatasetRoutesTest {
             },
         )
         node.query(count, path = path, headers = tenant).body!!["count"].asLong().assert().isEqualTo(4)
-        node.get("/wow/dataset", "alice", tenant).body!!.values().map { it["name"].asString() }.assert()
+        node.get("/wow/dataset", "alice", tenant).body!!["datasets"].values().map { it["name"].asString() }.assert()
             .containsExactly("shop.more", "shop.sales")
         // A caller whose principal sets an owner does not see a dataset without an owner column.
-        node.get("/wow/dataset", "alice").body!!.values().map { it["name"].asString() }.assert()
+        node.get("/wow/dataset", "alice").body!!["datasets"].values().map { it["name"].asString() }.assert()
             .containsExactly("shop.sales")
         node.query(count, path = path).status.assert().isEqualTo(404)
         datasets.replace(salesDataset(title = "Revenue"))
-        node.get("/wow/dataset", "alice").body!![0]["title"].asString().assert().isEqualTo("Revenue")
+        node.get("/wow/dataset", "alice").body!!["datasets"][0]["title"].asString().assert().isEqualTo("Revenue")
         datasets.remove(more).assert().isTrue()
         node.query(count, path = path, headers = tenant).status.assert().isEqualTo(404)
     }

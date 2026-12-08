@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { SystemView } from '../src/generated/view-store/types.js';
+import type { SystemView } from '../src/views.js';
 import {
   preferencesInput,
   systemSummary,

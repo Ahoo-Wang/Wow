@@ -125,7 +125,9 @@ async function harness(
   timeZone = 'UTC',
 ) {
   const clock = testEnvironment();
-  const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+  const source = testSource({
+    aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+  });
   const store = new MemoryViewStore();
   const engine = new ViewEngine({
     resources: resourcesOf([orders(), overviewDefinition()], () => source),
@@ -351,7 +353,9 @@ describe('a board owning an incomplete analysis', () => {
 describe('a ratio of sums on a board card (D38 on a board)', () => {
   it('runs as a trend card anchored to the day', async () => {
     const clock = testEnvironment();
-    const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+    });
     const store = new MemoryViewStore();
     const engine = new ViewEngine({
       resources: resourcesOf([orders(), overviewDefinition()], () => source),
