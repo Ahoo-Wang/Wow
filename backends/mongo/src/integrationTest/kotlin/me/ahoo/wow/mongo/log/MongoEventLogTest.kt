@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -44,6 +45,14 @@ class MongoEventLogTest : EventLogSpec() {
     override fun createLog(context: String, partitions: Int): EventLog = MongoLogFixture.log(partitions, context)
 
     override val opensOneStorePerContext: Boolean = true
+
+    @Test
+    fun `the log keeps no voids yet and refuses to void a request rather than answer as if it had`() {
+        val log = createLog("void_refused", 1)
+        assertThrows<IllegalStateException> {
+            runBlocking { log.voidRequest(AggregateType("void_refused", "account").ref("t", "a"), "r-1") }
+        }.message.assert().contains("MongoDB's log keeps no voids yet")
+    }
 
     /**
      * Another node's log whose inserts of streams (a document with a `version`, not a placeholder) are held before they

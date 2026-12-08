@@ -105,20 +105,28 @@ class KernelVoidedRequestTest {
 
     @Test
     fun `a conflict whose request was voided is answered COMMAND_REQUEST_VOIDED, not decided again`() = runTest {
-        // Another writer commits the version, and the request is voided, before this append lands.
+        val cart = cartModel.type.ref("tenant", "cart-1")
+        // Another writer commits the version, and the request is voided, before this append lands, on a backend that
+        // compares the version first: the append answers the conflict, and the request key holds the void. A pure
+        // decide with recent requests looks nothing up before it decides again: only the conflict's lookup tells.
+        var appends = 0
         val racing = object : EventLog by memory {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-                memory.append(stream.copyWith(commandId = "other", requestId = "other"))
+                if (stream.requestId != "voided") return memory.append(stream, transport)
+                appends++
+                memory.append(stream.copyWith(commandId = "other-$appends", requestId = "other-$appends"))
                 memory.voidRequest(stream.ref, stream.requestId)
-                return memory.append(stream, transport)
+                return AppendOutcome.Conflict.of(stream.version)
             }
         }
-        val kernel = Kernel(racing, reservations = reservations)
+        val kernel = Kernel(racing, options = KernelOptions(recentRequests = 256))
+        kernel.execute(cartModel, Command("create", "create", cart, CreateCart("alice")))
 
-        kernel.execute(model, register("r-1")).code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        kernel.execute(cartModel, Command("add", "voided", cart, AddItem("a", 1)))
+            .code().assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
 
-        decided.assert().isEqualTo(1)
-        memory.findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+        appends.assert().isEqualTo(1)
+        memory.findByRequestId(cart, "voided").assert().isEqualTo(RequestLookup.Voided)
     }
 
     @Test

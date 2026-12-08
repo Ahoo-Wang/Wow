@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.simulation
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.simulation.BlockStore.Rules
@@ -57,6 +58,14 @@ class BlockLogTest {
 
         /** A wrong log's tail never gives what it skipped: the case need not wait long to see it. */
         override val tailTimeout: Duration = 3.seconds
+    }
+
+    @Test
+    fun `the block log, as MongoDB's it models, keeps no voids yet and refuses to void a request`() {
+        val log = BlockLog(BlockStore(Rules()), 1, 1)
+        assertThrows<IllegalStateException> {
+            runBlocking { log.voidRequest(AggregateType("bank", "account").ref("t", "a"), "r-1") }
+        }.message.assert().contains("no voids")
     }
 
     @Test

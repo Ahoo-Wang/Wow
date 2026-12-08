@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.readSnapshotTailApart
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -149,6 +150,22 @@ class StoreActivityTest {
             activity,
         )
         behind.frontier(0).assert().isEqualTo(7L)
+        activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+    }
+
+    @Test
+    fun `a tracked log's void is its store's own, recorded as a call of the store`(): Unit = runBlocking {
+        val memory = InMemoryEventLog(2)
+        val activity = activityOf(
+            NodeStores.track(
+                "bank",
+                ContextBackends(memory, InMemoryCheckpointStore(), InMemoryLeaseStore(), InMemoryFailureLedger()),
+            ).log,
+        )!!
+        val tracked = trackedLog(memory, activity)
+        val ref = AggregateType("bank", "account").ref("t", "a-1")
+        tracked.voidRequest(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
+        memory.findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
         activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
     }
 
