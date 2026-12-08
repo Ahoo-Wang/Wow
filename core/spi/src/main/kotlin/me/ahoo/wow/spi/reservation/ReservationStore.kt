@@ -32,10 +32,11 @@ import kotlin.time.Duration
  * pending reservation that expires, never a key held for good. A confirmed reservation never expires; it ends only
  * when its owner releases it.
  *
- * Several attempts of one owner may reserve one key at once (a handover, a forward that timed out): a pending
- * reservation records each attempt that reserved it, its **holds**, and an attempt whose events are surely not
- * appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a confirmed
- * key is never abandoned.
+ * Several attempts of one owner may reserve one key at once (a handover, a forward that timed out, a later command
+ * that reserves the key again): a reservation records each attempt that reserved it, its **holds**
+ * ([ReservationHold]), each with the version its stream commits at and its own expiry, and an attempt whose events are
+ * surely not appended [abandon]s only its own hold. The key stays reserved while another attempt still holds it, and a
+ * confirmed key is never freed by an abandon.
  *
  * A pending reservation that expired is not free for the taking: its attempt may have committed while nothing confirmed
  * it yet (a crash after the append, an append answered unknown that did commit), and a committed fact never loses its
@@ -48,7 +49,10 @@ import kotlin.time.Duration
  *
  * A confirmed reservation records the [version] of its owner's fact that last confirmed it, and a release names the
  * version of the fact that gave the key up: a release frees only a key no later fact confirmed, so a subscription
- * replaying an old rename (`A→B`, then `B→A`) never frees the key a later fact of the owner confirmed again.
+ * replaying an old rename (`A→B`, then `B→A`) never frees the key a later fact of the owner confirmed again. Neither
+ * a confirm nor a release by a fact at a version gives up the hold of an attempt at a later version (#8497): that
+ * attempt reserved the key again after the fact, and may commit with it, so the key stays its own until it confirms or
+ * gives it up.
  *
  * Every operation that changes a reservation names its owner and does nothing for anyone else. Expiry is judged by
  * the implementation's clock, so the nodes sharing a store need clocks that agree within a small fraction of the
@@ -57,11 +61,12 @@ import kotlin.time.Duration
 @WowSpi
 interface ReservationStore {
     /**
-     * Reserves [key] in [scope] for [owner]'s attempt [hold], pending for [ttl]. A key held by no one is taken:
-     * pending, its only hold [hold]. When [owner] holds the key pending, live or expired, [hold] joins its holds and
-     * the later expiry is kept: an earlier attempt's hold stays, as that attempt may have committed with the key. When
-     * [owner] holds it confirmed, it stays as it is. Another owner's reservation is left as it is, live or expired: an expired pending one is only
-     * reported, never taken, since its attempt may have committed ([takeOver]).
+     * Reserves [key] in [scope] for [owner]'s [attempt], its hold expiring after [ttl]. A key held by no one is taken:
+     * pending, its only hold the attempt's. When [owner] holds the key pending, live or expired, the attempt's hold
+     * joins its holds and the later expiry is kept: an earlier attempt's hold stays, as that attempt may have committed
+     * with the key. When [owner] holds it confirmed, it stays confirmed and the attempt's hold joins its holds, so that a
+     * release by an earlier fact leaves the key to this attempt. Another owner's reservation is left as it is, live or
+     * expired: an expired pending one is only reported, never taken, since its attempt may have committed ([takeOver]).
      *
      * @return [ReserveOutcome.Reserved] with the reservation [owner] now holds; [ReserveOutcome.Held] when another
      *   owner's live reservation holds the key; [ReserveOutcome.Expired] when another owner's expired pending
@@ -71,44 +76,46 @@ interface ReservationStore {
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
     ): ReserveOutcome
 
     /**
      * Takes [key] in [scope] over from [expired], a pending reservation that [reserve] reported expired, for [owner]'s
-     * attempt [hold], pending for [ttl]: only while the key is still held by that reservation, the same owner with the
+     * [attempt], pending for [ttl]: only while the key is still held by that reservation, the same owner with the
      * same expiry, and still expired. A key that changed in between (renewed, confirmed, given up, taken by someone
      * else) is left as it is. The caller takes over only a key whose holds it found surely not committed with it;
-     * [owner] may be [expired]'s own, renewing it for the hold whose attempt committed.
+     * [owner] may be [expired]'s own, renewing it for the attempt that committed.
      *
-     * @return the reservation [owner] now holds, its only hold [hold]; null when the key is no longer held by
+     * @return the reservation [owner] now holds, its only hold the attempt's; null when the key is no longer held by
      *   [expired], to be reserved again.
      */
     suspend fun takeOver(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
     ): Reservation?
 
     /**
-     * Abandons [owner]'s attempt [hold] on [key]: an attempt whose events are surely not appended. Removes [hold] from
-     * a pending reservation of [owner] that has it, and frees the key once no hold is left. A confirmed reservation,
-     * another owner's or one without [hold] is left as it is.
+     * Abandons [owner]'s [attempt] on [key]: an attempt whose events are surely not appended. Removes its hold from
+     * [owner]'s reservation, pending or confirmed, and frees a pending one once no hold is left. A confirmed reservation
+     * stays confirmed; another owner's, or one without the attempt's hold, is left as it is.
      *
-     * @return true when [hold] was removed.
+     * @return true when the attempt's hold was removed.
      */
-    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean
+    suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, attempt: ReservationAttempt): Boolean
 
     /**
-     * Confirms [owner]'s reservation of [key] for its fact committed at [version], making it permanent and clearing
-     * its holds. A pending reservation of [owner] is confirmed even if it expired; a key held by no one, or only by
-     * another owner's expired pending reservation, is taken confirmed: the fact committed, so it gets its key back.
-     * The reservation keeps the greater of its version and [version], so confirming again, or a replay of an older
-     * fact, changes nothing. [version] is the fact's stream version, [UNVERSIONED] when there is none (a key imported
+     * Confirms [owner]'s reservation of [key] for its fact committed at [version], making it permanent. Its holds of
+     * attempts at [version] or before go (this fact's own, or attempts that never commit at a version it took); those
+     * at later versions stay, so that a release by this or an earlier fact leaves the key to them. A pending
+     * reservation of [owner] is confirmed even if it expired; a key held by no one, or only by another owner's expired
+     * pending reservation, is taken confirmed, without holds: the fact committed, so it gets its key back. The
+     * reservation keeps the greater of its version and [version], so confirming again, or a replay of an older fact,
+     * changes nothing of its version. [version] is the fact's stream version, [UNVERSIONED] when there is none (a key imported
      * from 9.x).
      *
      * @return [ConfirmOutcome.Confirmed], or [ConfirmOutcome.Taken] when another owner's live reservation holds the key.
@@ -116,12 +123,14 @@ interface ReservationStore {
     suspend fun confirm(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): ConfirmOutcome
 
     /**
-     * Releases [owner]'s reservation of [key], whatever its holds, for the owner's fact committed at [version] that
-     * gave the key up (a rename): a pending one, or one confirmed at [version] or below. A key a later fact
-     * confirmed is kept: the release is an old fact's, replayed. [ANY_VERSION] frees the key
-     * whichever fact confirmed it.
+     * Releases [owner]'s reservation of [key] for the owner's fact committed at [version] that gave the key up (a
+     * rename). A key a later fact confirmed is kept: the release is an old fact's, replayed. Otherwise the
+     * confirmation and the holds of attempts at [version] or before go, and the key is freed unless holds of attempts
+     * at later versions are left: a later command of the owner reserved the key again and may commit with it, so the
+     * reservation stays pending for them, expiring when the latest of them does. [ANY_VERSION] frees the key
+     * whichever fact confirmed it and whatever attempts hold it.
      *
-     * @return true when [owner] held the key and released it.
+     * @return true when [owner] held the key and gave its confirmation or a hold up.
      */
     suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean
 
@@ -199,10 +208,11 @@ class ReservationScope @InternalWowApi constructor(
 }
 
 /**
- * [owner]'s reservation of [key] in [scope]. A pending reservation expires at [expiresAt] (epoch milliseconds) and is
- * held by the attempts in [holds]; a confirmed one has no expiry and no holds, and [version] is the version of the
- * owner's fact that last confirmed it ([ReservationStore.UNVERSIONED] for a pending one). Its owner is an aggregate of
- * the scope's type.
+ * [owner]'s reservation of [key] in [scope]. A pending reservation expires at [expiresAt] (epoch milliseconds), the
+ * latest expiry its holds were given, and is held by the attempts in [holds]; a confirmed one has no expiry, [version]
+ * is the version of the owner's fact that last confirmed it ([ReservationStore.UNVERSIONED] for a pending one), and
+ * its [holds] are those of the owner's attempts at later versions, which reserved the key again after it. Its owner is
+ * an aggregate of the scope's type.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -212,7 +222,7 @@ class Reservation @InternalWowApi constructor(
     val key: String,
     val owner: AggregateRef,
     val expiresAt: Long?,
-    val holds: Set<String> = emptySet(),
+    val holds: List<ReservationHold> = emptyList(),
     val version: Int = ReservationStore.UNVERSIONED,
 ) {
     init {
@@ -220,7 +230,7 @@ class Reservation @InternalWowApi constructor(
         require(owner.type == scope.type) {
             "A key of ${scope.type} is reserved by an aggregate of that type, not $owner."
         }
-        require(expiresAt != null || holds.isEmpty()) { "A confirmed reservation has no holds." }
+        require(holds.distinctBy { it.attempt.id }.size == holds.size) { "A reservation holds each attempt once." }
         require(
             expiresAt == null || version == ReservationStore.UNVERSIONED
         ) { "A pending reservation has no version." }
@@ -239,7 +249,7 @@ class Reservation @InternalWowApi constructor(
         key: String = this.key,
         owner: AggregateRef = this.owner,
         expiresAt: Long? = this.expiresAt,
-        holds: Set<String> = this.holds,
+        holds: List<ReservationHold> = this.holds,
         version: Int = this.version,
     ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
 
@@ -263,7 +273,7 @@ class Reservation @InternalWowApi constructor(
             key: String,
             owner: AggregateRef,
             expiresAt: Long?,
-            holds: Set<String> = emptySet(),
+            holds: List<ReservationHold> = emptyList(),
             version: Int = ReservationStore.UNVERSIONED,
         ): Reservation = Reservation(scope, key, owner, expiresAt, holds, version)
     }

@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
@@ -36,16 +37,37 @@ class ReservationRouterTest {
         val order = ReservationScope.of(ORDER, "t", "number")
         val i1 = INVOICE.ref("t", "i-1")
         val o1 = ORDER.ref("t", "o-1")
-        val held = (router.reserve(invoice, "n-1", i1, "h", 1.minutes) as ReserveOutcome.Reserved).reservation
-        router.reserve(order, "n-1", o1, "h", 1.minutes).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        val held = (
+            router.reserve(
+                invoice,
+                "n-1",
+                i1,
+                ReservationAttempt.of("h", "r-h", 1),
+                1.minutes
+            ) as ReserveOutcome.Reserved
+            ).reservation
+        router.reserve(
+            order,
+            "n-1",
+            o1,
+            ReservationAttempt.of("h", "r-h", 1),
+            1.minutes
+        ).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
         // A live reservation is never taken over: the call reached the invoices' store, which refused it.
-        router.takeOver(invoice, "n-1", INVOICE.ref("t", "i-2"), "h2", 1.minutes, held).assert().isNull()
+        router.takeOver(
+            invoice,
+            "n-1",
+            INVOICE.ref("t", "i-2"),
+            ReservationAttempt.of("h2", "r-h2", 1),
+            1.minutes,
+            held
+        ).assert().isNull()
         invoices.find(invoice, "n-1")?.owner.assert().isEqualTo(i1)
         default.find(invoice, "n-1").assert().isNull()
         default.find(order, "n-1")?.owner.assert().isEqualTo(o1)
         router.confirm(invoice, "n-1", i1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         router.find(invoice, "n-1")?.confirmed.assert().isEqualTo(true)
-        router.abandon(order, "n-1", o1, "h").assert().isTrue()
+        router.abandon(order, "n-1", o1, ReservationAttempt.of("h", "r-h", 1)).assert().isTrue()
         router.release(invoice, "n-1", i1, 1).assert().isTrue()
         router.find(invoice, "n-1").assert().isNull()
         router.toString().assert().contains("ReservationRouter")

@@ -258,11 +258,14 @@ public abstract class me/ahoo/wow/tck/log/EventLogWriterCases : me/ahoo/wow/tck/
 public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/reservation/ReservationStoreSpec$Companion;
 	public fun <init> ()V
+	public final fun a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it ()V
 	public final fun a confirmed reservation never expires ()V
 	public final fun a key is unique within its aggregate type, however many owners of it ask ()V
 	public final fun a key re-reserved while held confirmed and confirmed again outlives the release of an older fact ()V
+	public final fun a later attempt's hold of a confirmed key keeps it from a release by an earlier fact ()V
 	public final fun a live reservation keeps the key from another owner ()V
 	public final fun a pending key is released by any fact, and any version frees a confirmed one ()V
+	public final fun a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it ()V
 	public final fun a release frees only a key no later fact confirmed ()V
 	public final fun a reservation is pending until its time to live passes ()V
 	public final fun a reservation is refused a time to live that is not positive and an owner of another type ()V
@@ -291,6 +294,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public final fun reserving again adds the hold, keeps the later expiry and keeps a confirmed reservation ()V
 	public final fun reserving an own expired pending reservation again keeps its earlier holds, with the later expiry ()V
 	public final fun tenants are separate ()V
+	public final fun the later attempt's own fact, or any version, gives its hold up ()V
 }
 
 protected final class me/ahoo/wow/tck/reservation/ReservationStoreSpec$Companion {

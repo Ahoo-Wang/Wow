@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
@@ -551,7 +552,13 @@ class CommandTransformerTest {
         val scope = ReservationScope(TYPE, TENANT, USERNAMES)
         // Another aggregate type's key of the same namespace is its own (decision D307): not found.
         val other = AggregateType(CONTEXT, "other")
-        reservations.reserve(scope.copyWith(type = other), "frank", other.ref(TENANT, "x"), "h", 10.seconds)
+        reservations.reserve(
+            scope.copyWith(type = other),
+            "frank",
+            other.ref(TENANT, "x"),
+            ReservationAttempt.of("h", "r-h", 1),
+            10.seconds
+        )
         val input = CommandInput(changePassword, ChangePassword("frank", "x"), null, emptyMap(), "r", alice)
         input.tenantId.assert().isEqualTo(TENANT)
         byUsername.transform(input).aggregateId.assert().isNull()
@@ -560,11 +567,17 @@ class CommandTransformerTest {
             scope.copyWith(tenantId = "elsewhere"),
             "grace",
             TYPE.ref("elsewhere", "acc-9"),
-            "h",
+            ReservationAttempt.of("h", "r-h", 1),
             10.seconds
         )
         byUsername.transform(input.copyWith(body = ChangePassword("grace", "x"))).aggregateId.assert().isNull()
-        reservations.reserve(scope, "heidi", TYPE.ref(TENANT, "acc/1"), "h", 10.seconds).assert().isNotNull()
+        reservations.reserve(
+            scope,
+            "heidi",
+            TYPE.ref(TENANT, "acc/1"),
+            ReservationAttempt.of("h", "r-h", 1),
+            10.seconds
+        ).assert().isNotNull()
         byUsername.transform(
             input.copyWith(body = ChangePassword("heidi", "x"))
         ).aggregateId.assert().isEqualTo("acc/1")
@@ -585,8 +598,20 @@ class CommandTransformerTest {
         ) {
             (it.body as ChangePassword).username
         }
-        reservations.reserve(system, "ivan", TYPE.ref(TENANT, "acc-2"), "h", 10.seconds)
-        reservations.reserve(system, "judy", TYPE.ref("elsewhere", "acc-3"), "h", 10.seconds)
+        reservations.reserve(
+            system,
+            "ivan",
+            TYPE.ref(TENANT, "acc-2"),
+            ReservationAttempt.of("h", "r-h", 1),
+            10.seconds
+        )
+        reservations.reserve(
+            system,
+            "judy",
+            TYPE.ref("elsewhere", "acc-3"),
+            ReservationAttempt.of("h", "r-h", 1),
+            10.seconds
+        )
         val input = CommandInput(changePassword, ChangePassword("ivan", "x"), null, emptyMap(), "r", alice)
         bySystemName.transform(input).aggregateId.assert().isEqualTo("acc-2")
         bySystemName.transform(input.copyWith(body = ChangePassword("judy", "x"))).aggregateId.assert().isNull()

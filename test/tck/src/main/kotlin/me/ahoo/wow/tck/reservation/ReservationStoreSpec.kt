@@ -25,6 +25,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -55,13 +57,18 @@ abstract class ReservationStoreSpec {
 
     private val store: ReservationStore by lazy { createStore(clock) }
 
-    private fun pending(owner: AggregateRef, vararg holds: String, at: Long = clock.millis()) =
-        Reservation(scope, "alice", owner, at + TTL.inWholeMilliseconds, holds.toSet())
+    /** [attempt]'s hold, reserved at [at] for [TTL]. */
+    private fun hold(attempt: ReservationAttempt, at: Long = clock.millis()) =
+        ReservationHold(attempt, at + TTL.inWholeMilliseconds)
+
+    /** [owner]'s pending reservation of `alice` by [holds], expiring when the latest of them does. */
+    private fun pending(owner: AggregateRef, vararg holds: ReservationHold) =
+        Reservation(scope, "alice", owner, holds.maxOf { it.expiresAt }, holds.toList())
 
     @Test
     fun `a reservation is pending until its time to live passes`(): Unit = runBlocking {
         val reserved = store.reserve(scope, "alice", user1, H1, TTL).reserved()
-        reserved.assert().isEqualTo(pending(user1, H1))
+        reserved.assert().isEqualTo(pending(user1, hold(H1)))
         reserved!!.confirmed.assert().isFalse()
         store.find(scope, "alice").assert().isEqualTo(reserved)
         store.find(scope, "bob").assert().isNull()
@@ -108,7 +115,7 @@ abstract class ReservationStoreSpec {
         val expired = (store.reserve(scope, "alice", user2, H2, TTL) as ReserveOutcome.Expired).by
         expired.assert().isEqualTo(held)
         val taken = store.takeOver(scope, "alice", user2, H2, TTL, expired)
-        taken.assert().isEqualTo(pending(user2, H2))
+        taken.assert().isEqualTo(pending(user2, hold(H2)))
         store.find(scope, "alice").assert().isEqualTo(taken)
         store.takeOver(scope, "alice", owner("user-3"), H3, TTL, expired).assert().isNull()
         store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Taken(taken!!))
@@ -221,14 +228,14 @@ abstract class ReservationStoreSpec {
     @Test
     fun `abandoning removes only the attempt's own hold`(): Unit = runBlocking {
         store.reserve(scope, "alice", user1, H1, TTL)
-        store.reserve(scope, "alice", user1, H2, TTL).reserved().assert().isEqualTo(pending(user1, H1, H2))
+        store.reserve(scope, "alice", user1, H2, TTL).reserved().assert().isEqualTo(pending(user1, hold(H1), hold(H2)))
         store.abandon(scope, "alice", user1, H2).assert().isTrue()
         store.abandon(scope, "alice", user1, H2).assert().isFalse()
-        store.find(scope, "alice").assert().isEqualTo(pending(user1, H1))
+        store.find(scope, "alice").assert().isEqualTo(pending(user1, hold(H1)))
         store.reserve(scope, "alice", user2, H3, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
         store.abandon(scope, "alice", user1, H1).assert().isTrue()
         store.find(scope, "alice").assert().isNull()
-        store.reserve(scope, "alice", user2, H3, TTL).reserved().assert().isEqualTo(pending(user2, H3))
+        store.reserve(scope, "alice", user2, H3, TTL).reserved().assert().isEqualTo(pending(user2, hold(H3)))
     }
 
     @Test
@@ -239,14 +246,11 @@ abstract class ReservationStoreSpec {
         store.abandon(scope, "alice", user1, H2).assert().isFalse()
         store.abandon(scope, "alice", user1, H1).assert().isFalse()
         store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 1))
-        store.reserve(
-            scope,
-            "alice",
-            user1,
-            H3,
-            TTL
-        ).reserved().assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 1))
-        store.abandon(scope, "alice", user1, H3).assert().isFalse()
+        // A later attempt's hold joins the confirmed reservation; given up, the key stays confirmed.
+        store.reserve(scope, "alice", user1, LATER, TTL).reserved()
+            .assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(hold(LATER)), version = 1))
+        store.abandon(scope, "alice", user1, LATER).assert().isTrue()
+        store.abandon(scope, "alice", user1, LATER).assert().isFalse()
         store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 1))
     }
 
@@ -254,7 +258,7 @@ abstract class ReservationStoreSpec {
     fun `an unknown hold abandons nothing`(): Unit = runBlocking {
         store.reserve(scope, "alice", user1, H1, TTL)
         store.abandon(scope, "alice", user1, H3).assert().isFalse()
-        store.find(scope, "alice").assert().isEqualTo(pending(user1, H1))
+        store.find(scope, "alice").assert().isEqualTo(pending(user1, hold(H1)))
     }
 
     @Test
@@ -274,34 +278,38 @@ abstract class ReservationStoreSpec {
     @Test
     fun `reserving again adds the hold, keeps the later expiry and keeps a confirmed reservation`(): Unit =
         runBlocking {
+            val first = hold(H1)
             store.reserve(scope, "alice", user1, H1, TTL)
             clock.advance(TTL - 1.seconds)
             val renewed = store.reserve(scope, "alice", user1, H2, TTL).reserved()
-            renewed.assert().isEqualTo(pending(user1, H1, H2))
-            store.reserve(scope, "alice", user1, H1, 2.seconds).reserved().assert().isEqualTo(renewed)
+            renewed.assert().isEqualTo(pending(user1, first, hold(H2)))
+            // The same attempt again keeps one hold, with the later of its expiries; the reservation keeps its own.
+            store.reserve(scope, "alice", user1, H1, 1.seconds).reserved().assert().isEqualTo(renewed)
+            val extended = pending(user1, ReservationHold(H1, clock.millis() + 2.seconds.inWholeMilliseconds), hold(H2))
+            store.reserve(scope, "alice", user1, H1, 2.seconds).reserved().assert().isEqualTo(extended)
             clock.advance(TTL - 1.seconds)
-            store.find(scope, "alice").assert().isEqualTo(renewed)
+            store.find(scope, "alice").assert().isEqualTo(extended)
             store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
-            store.reserve(
-                scope,
-                "alice",
-                user1,
-                H3,
-                TTL
-            ).reserved().assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 1))
+            store.reserve(scope, "alice", user1, LATER, TTL).reserved()
+                .assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(hold(LATER)), version = 1))
             store.find(scope, "alice")?.confirmed.assert().isEqualTo(true)
         }
 
     @Test
     fun `reserving an own expired pending reservation again keeps its earlier holds, with the later expiry`(): Unit =
         runBlocking {
+            val earlier = listOf(hold(H1), hold(H2))
             store.reserve(scope, "alice", user1, H1, TTL)
             store.reserve(scope, "alice", user1, H2, TTL)
             clock.advance(TTL)
             // An earlier attempt may have committed with the key: its hold stays.
-            store.reserve(scope, "alice", user1, H3, TTL).reserved().assert().isEqualTo(pending(user1, H1, H2, H3))
+            val later = hold(H3)
+            store.reserve(scope, "alice", user1, H3, TTL).reserved()
+                .assert().isEqualTo(pending(user1, earlier[0], earlier[1], later))
             store.abandon(scope, "alice", user1, H3).assert().isTrue()
-            store.find(scope, "alice").assert().isEqualTo(pending(user1, H1, H2))
+            // The latest expiry its holds were given stays the reservation's.
+            store.reserve(scope, "alice", user2, H1, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
+            store.find(scope, "alice")?.holds.assert().isEqualTo(earlier)
             store.abandon(scope, "alice", user1, H1).assert().isTrue()
             store.abandon(scope, "alice", user1, H2).assert().isTrue()
             store.find(scope, "alice").assert().isNull()
@@ -309,19 +317,19 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `concurrent reservations and abandons of one owner keep the holds still in flight`(): Unit = runBlocking {
-        store.reserve(scope, "alice", user1, "kept", TTL)
+        store.reserve(scope, "alice", user1, attempt("kept"), TTL)
         coroutineScope {
             (1..CONTENDERS).map { attempt ->
                 async(Dispatchers.Default) {
-                    store.reserve(scope, "alice", user1, "h$attempt", TTL).reserved().assert().isNotNull()
+                    store.reserve(scope, "alice", user1, attempt("h$attempt"), TTL).reserved().assert().isNotNull()
                     if (attempt % 2 == 0) {
-                        store.abandon(scope, "alice", user1, "h$attempt").assert().isTrue()
+                        store.abandon(scope, "alice", user1, attempt("h$attempt")).assert().isTrue()
                     }
                 }
             }.awaitAll()
         }
         val expected = (1..CONTENDERS).filter { it % 2 == 1 }.map { "h$it" }.toSet() + "kept"
-        store.find(scope, "alice")?.holds.assert().isEqualTo(expected)
+        store.find(scope, "alice")?.holds.orEmpty().map { it.attempt.id }.toSet().assert().isEqualTo(expected)
     }
 
     @Test
@@ -339,7 +347,7 @@ abstract class ReservationStoreSpec {
         val elsewhere = owner("user-1", tenant = "tenant-b")
         val mine = store.reserve(scope, "alice", user1, H1, TTL).reserved()
         val theirs = store.reserve(otherTenant, "alice", elsewhere, H1, TTL).reserved()
-        theirs.assert().isEqualTo(Reservation(otherTenant, "alice", elsewhere, mine!!.expiresAt, setOf(H1)))
+        theirs.assert().isEqualTo(Reservation(otherTenant, "alice", elsewhere, mine!!.expiresAt, listOf(hold(H1))))
         store.confirm(otherTenant, "alice", elsewhere, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         store.find(scope, "alice").assert().isEqualTo(mine)
         store.release(otherTenant, "alice", elsewhere, 2).assert().isTrue()
@@ -393,7 +401,7 @@ abstract class ReservationStoreSpec {
         store.release(scope, "alice", tenantSlashed, 2).assert().isFalse()
         store.abandon(scope, "alice", tenantSlashed, H1).assert().isFalse()
         store.find(scope, "alice").assert().isEqualTo(reserved)
-        store.reserve(scope, "bob", dotted, "\$hold.x", TTL).reserved().owner.assert().isEqualTo(dotted)
+        store.reserve(scope, "bob", dotted, attempt("\$hold.x"), TTL).reserved().owner.assert().isEqualTo(dotted)
         store.confirm(scope, "bob", dotted, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         store.find(scope, "bob").assert().isEqualTo(Reservation(scope, "bob", dotted, null, version = 1))
     }
@@ -426,8 +434,8 @@ abstract class ReservationStoreSpec {
         runBlocking {
             store.confirm(scope, "alice", user1, 1)
             // The owner's fact 3 reserves the key it still holds, as its fact 2's release was not applied yet.
-            store.reserve(scope, "alice", user1, H1, TTL).reserved()
-                .assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 1))
+            store.reserve(scope, "alice", user1, LATER, TTL).reserved()
+                .assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(hold(LATER)), version = 1))
             store.confirm(scope, "alice", user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
             store.release(scope, "alice", user1, 2).assert().isFalse()
             store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 3))
@@ -461,12 +469,75 @@ abstract class ReservationStoreSpec {
     }
 
     @Test
+    fun `a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it`(): Unit =
+        runBlocking {
+            store.reserve(scope, "alice", user1, H1, TTL)
+            store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            // Fact 2 renames the key away, and fact 3's attempt reserves it again.
+            store.release(scope, "alice", user1, 2).assert().isTrue()
+            val later = hold(LATER)
+            store.reserve(scope, "alice", user1, LATER, TTL).reserved().assert().isEqualTo(pending(user1, later))
+            clock.advance(1.seconds)
+            // Fact 2's release again (the subscription replaying it, or its fast path beside the later attempt).
+            store.release(scope, "alice", user1, 2).assert().isFalse()
+            store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
+            store.reserve(scope, "alice", user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
+            store.confirm(scope, "alice", user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 3))
+        }
+
+    @Test
+    fun `a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it`(): Unit =
+        runBlocking {
+            val later = hold(LATER)
+            store.reserve(scope, "alice", user1, LATER, TTL)
+            // Fact 1's confirmation, replayed while fact 3's attempt holds the key.
+            store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(later), 1))
+            store.release(scope, "alice", user1, 2).assert().isTrue()
+            store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
+            store.reserve(scope, "alice", user2, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
+            // It expires when the later attempt's hold does, as that attempt reserved it.
+            clock.advance(TTL)
+            store.reserve(
+                scope,
+                "alice",
+                user2,
+                H2,
+                TTL
+            ).assert().isEqualTo(ReserveOutcome.Expired(pending(user1, later)))
+        }
+
+    @Test
+    fun `a later attempt's hold of a confirmed key keeps it from a release by an earlier fact`(): Unit = runBlocking {
+        store.confirm(scope, "alice", user1, 1)
+        val later = hold(LATER)
+        store.reserve(scope, "alice", user1, LATER, TTL).reserved()
+            .assert().isEqualTo(Reservation(scope, "alice", user1, null, listOf(later), version = 1))
+        store.release(scope, "alice", user1, 2).assert().isTrue()
+        store.find(scope, "alice").assert().isEqualTo(pending(user1, later))
+        store.abandon(scope, "alice", user1, LATER).assert().isTrue()
+        store.find(scope, "alice").assert().isNull()
+    }
+
+    @Test
+    fun `the later attempt's own fact, or any version, gives its hold up`(): Unit = runBlocking {
+        store.reserve(scope, "alice", user1, LATER, TTL)
+        store.release(scope, "alice", user1, 3).assert().isTrue()
+        store.find(scope, "alice").assert().isNull()
+        store.reserve(scope, "alice", user1, LATER, TTL)
+        store.confirm(scope, "alice", user1, 3).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        store.find(scope, "alice").assert().isEqualTo(Reservation(scope, "alice", user1, null, version = 3))
+        store.confirm(scope, "bob", user1, 1)
+        store.reserve(scope, "bob", user1, LATER, TTL)
+        store.release(scope, "bob", user1, ReservationStore.ANY_VERSION).assert().isTrue()
+        store.find(scope, "bob").assert().isNull()
+    }
+
+    @Test
     fun `a reservation is refused a time to live that is not positive and an owner of another type`() {
         assertThrownBy<IllegalArgumentException> {
             runBlocking { store.reserve(scope, "alice", user1, H1, Duration.ZERO) }
-        }
-        assertThrownBy<IllegalArgumentException> {
-            runBlocking { store.reserve(scope, "alice", user1, " ", TTL) }
         }
         assertThrownBy<IllegalArgumentException> {
             runBlocking { store.reserve(scope, "alice", AggregateType("elsewhere", "user").ref(TENANT, "u"), H1, TTL) }
@@ -483,7 +554,6 @@ abstract class ReservationStoreSpec {
         val account = AggregateType(CONTEXT, "account").ref(TENANT, "u")
         listOf<suspend () -> Unit>(
             { store.takeOver(scope, "alice", user2, H2, Duration.ZERO, held) },
-            { store.takeOver(scope, "alice", user2, " ", TTL, held) },
             { store.takeOver(scope, "alice", account, H2, TTL, held) },
         ).forEach { takeOver ->
             assertThrownBy<IllegalArgumentException> { runBlocking { takeOver() } }
@@ -505,8 +575,14 @@ abstract class ReservationStoreSpec {
         /** The aggregate type whose keys most cases reserve. */
         val USER = AggregateType(CONTEXT, "user")
         private const val TENANT = "tenant-a"
-        private const val H1 = "hold-1"
-        private const val H2 = "hold-2"
-        private const val H3 = "hold-3"
+        private val H1 = attempt("hold-1")
+        private val H2 = attempt("hold-2")
+        private val H3 = attempt("hold-3")
+
+        /** An attempt of the owner's fact 3, which reserves a key after its facts 1 and 2. */
+        private val LATER = attempt("hold-later", version = 3)
+
+        /** An attempt [id] of a request of its own, committing at [version]. */
+        private fun attempt(id: String, version: Int = 1) = ReservationAttempt.of(id, "request-$id", version)
     }
 }

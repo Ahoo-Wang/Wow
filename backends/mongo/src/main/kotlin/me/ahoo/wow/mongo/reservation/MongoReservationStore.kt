@@ -35,6 +35,8 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -117,11 +119,10 @@ class MongoReservationStore(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
@@ -129,7 +130,7 @@ class MongoReservationStore(
             // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
             repeat(WRITE_ATTEMPTS) {
                 val now = clock.millis()
-                val take = takePipeline(owner, hold, now + ttl.inWholeMilliseconds)
+                val take = takePipeline(owner, ReservationHold(attempt, now + ttl.inWholeMilliseconds))
                 val taken = conditionalUpsert { upsert ->
                     reservations.findOneAndUpdate(
                         Filters.and(keyFilter(scope, key), ownerFilter(owner)),
@@ -153,12 +154,11 @@ class MongoReservationStore(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
     ): Reservation? {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         val expiresAt = expired.expiresAt ?: return null
         return dispatcher.mongo {
@@ -171,10 +171,11 @@ class MongoReservationStore(
                 ownerFilter(expired.owner),
                 Filters.eq(EXPIRES_AT, expiresAt)
             )
+            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
             val take = Updates.combine(
                 Updates.set(OWNER, Document(TENANT_ID, owner.tenantId).append(ID, owner.id)),
-                Updates.set(EXPIRES_AT, now + ttl.inWholeMilliseconds),
-                Updates.set(HOLDS, listOf(hold)),
+                Updates.set(EXPIRES_AT, hold.expiresAt),
+                Updates.set(HOLDS, listOf(holdDocument(hold))),
             )
             reservationsOf(scope.type).findOneAndUpdate(
                 stillExpired,
@@ -184,17 +185,35 @@ class MongoReservationStore(
         }
     }
 
-    private fun takePipeline(owner: AggregateRef, hold: String, expiresAt: Long): List<Document> {
-        val sameOwner = Document(
-            "\$and",
-            listOf(
-                Document("\$eq", listOf("$$OWNER_TENANT_ID", literal(owner.tenantId))),
-                Document("\$eq", listOf("$$OWNER_ID", literal(owner.id))),
+    private fun takePipeline(owner: AggregateRef, hold: ReservationHold): List<Document> {
+        val sameOwner = sameOwner(owner)
+        val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
+        val earlierHolds = Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>()))
+        val attemptId = literal(hold.attempt.id)
+        val holding =
+            Document(
+                "\$in",
+                listOf(attemptId, Document("\$map", Document("input", earlierHolds).append("in", "\$\$this.$ATTEMPT")))
+            )
+        // An attempt that holds the key already keeps its place, with the later of its expiries.
+        val renewed = Document(
+            "\$map",
+            Document("input", earlierHolds).append(
+                "in",
+                cond(
+                    Document("\$eq", listOf("\$\$this.$ATTEMPT", attemptId)),
+                    Document(
+                        "\$mergeObjects",
+                        listOf(
+                            "\$\$this",
+                            Document(EXPIRES_AT, Document("\$max", listOf("\$\$this.$EXPIRES_AT", hold.expiresAt)))
+                        ),
+                    ),
+                    "\$\$this",
+                ),
             ),
         )
-        val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
-        val onlyHold = listOf(literal(hold))
-        val earlierHolds = Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>()))
+        val added = Document("\$concatArrays", listOf(earlierHolds, listOf(holdLiteral(hold))))
         return listOf(
             Document(
                 "\$set",
@@ -205,32 +224,33 @@ class MongoReservationStore(
                             confirmedBySame,
                             null,
                             // The owner's pending one, live or expired, keeps the later expiry; a new one has none.
-                            Document("\$max", listOf("$$EXPIRES_AT", expiresAt)),
+                            Document("\$max", listOf("$$EXPIRES_AT", hold.expiresAt)),
                         ),
                     )
-                    .append(
-                        HOLDS,
-                        cond(
-                            confirmedBySame,
-                            "$$HOLDS",
-                            // Its earlier holds kept, as one may have committed with the key; a new one has none.
-                            Document("\$setUnion", listOf(earlierHolds, onlyHold)),
-                        ),
-                    ),
+                    // The owner's reservation, confirmed or pending, keeps its earlier holds and gains this one: an
+                    // earlier attempt may have committed with the key, and a release by an earlier fact leaves the key
+                    // to a later attempt; a new one has none.
+                    .append(HOLDS, cond(holding, renewed, added)),
             ),
         )
     }
 
-    override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
+    override suspend fun abandon(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean =
         dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
-            val pendingOfOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner), Filters.ne(EXPIRES_AT, null))
+            val ofOwner = Filters.and(keyFilter(scope, key), ownerFilter(owner))
             val pulled = reservations.updateOne(
-                Filters.and(pendingOfOwner, Filters.eq(HOLDS, hold)),
-                Updates.pull(HOLDS, hold),
+                Filters.and(ofOwner, Filters.eq(HOLD_ATTEMPT, attempt.id)),
+                Updates.pull(HOLDS, Filters.eq(ATTEMPT, attempt.id)),
             ).modifiedCount == 1L
             if (pulled) {
-                reservations.deleteOne(Filters.and(pendingOfOwner, Filters.size(HOLDS, 0)))
+                // A pending reservation left without holds is freed; a confirmed one stays.
+                reservations.deleteOne(Filters.and(ofOwner, Filters.ne(EXPIRES_AT, null), Filters.size(HOLDS, 0)))
             }
             pulled
         }
@@ -244,13 +264,7 @@ class MongoReservationStore(
         requireOwnType(scope, owner)
         return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
-            val confirm = Updates.combine(
-                Updates.set(OWNER, Document(TENANT_ID, owner.tenantId).append(ID, owner.id)),
-                Updates.set(EXPIRES_AT, null),
-                Updates.set(HOLDS, emptyList<String>()),
-                // A pending reservation has none, so only the owner's own confirmed one keeps a greater version.
-                Updates.max(VERSION, version),
-            )
+            val confirm = confirmPipeline(owner, version)
             // A holder that went away between the upsert and the read is retried: the next upsert takes the key.
             repeat(WRITE_ATTEMPTS) {
                 val now = clock.millis()
@@ -272,12 +286,64 @@ class MongoReservationStore(
         }
     }
 
+    /**
+     * The owner's reservation confirmed at the greater of its version and [version]: of the owner's own, the holds of
+     * attempts at later versions stay; another owner's expired pending one is taken without holds.
+     */
+    private fun confirmPipeline(owner: AggregateRef, version: Int): List<Document> {
+        val later = Document(
+            "\$filter",
+            Document("input", Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>())))
+                .append("cond", Document("\$gt", listOf("\$\$this.$VERSION", version))),
+        )
+        return listOf(
+            Document(
+                "\$set",
+                Document(OWNER, ownerDocument(owner))
+                    .append(EXPIRES_AT, null)
+                    .append(HOLDS, cond(sameOwner(owner), later, emptyList<Any>()))
+                    // A pending reservation has none, so only the owner's own confirmed one keeps a greater version.
+                    .append(VERSION, Document("\$max", listOf(Document("\$ifNull", listOf("$$VERSION", 0)), version))),
+            ),
+        )
+    }
+
     override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
         dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
-            val releasable = Filters.or(Filters.ne(EXPIRES_AT, null), Filters.lte(VERSION, version))
-            reservations.deleteOne(Filters.and(keyFilter(scope, key), ownerFilter(owner), releasable))
-                .deletedCount == 1L
+            val releasable = Filters.and(
+                keyFilter(scope, key),
+                ownerFilter(owner),
+                Filters.or(Filters.ne(EXPIRES_AT, null), Filters.lte(VERSION, version)),
+            )
+            val laterHold = Filters.elemMatch(HOLDS, Filters.gt(VERSION, version))
+            // No hold of a later attempt: the key is freed.
+            if (reservations.deleteOne(Filters.and(releasable, Filters.not(laterHold))).deletedCount == 1L) {
+                return@mongo true
+            }
+            // A later attempt of the owner reserved the key again: it stays pending for the later attempts, a
+            // confirmed one expiring when the latest of them does.
+            val later = Document(
+                "\$filter",
+                Document("input", "$$HOLDS").append("cond", Document("\$gt", listOf("\$\$this.$VERSION", version))),
+            )
+            val keep = listOf(
+                Document("\$set", Document(HOLDS, later)),
+                Document(
+                    "\$set",
+                    Document(
+                        EXPIRES_AT,
+                        Document("\$ifNull", listOf("$$EXPIRES_AT", Document("\$max", "$$HOLDS.$EXPIRES_AT")))
+                    )
+                        .append(VERSION, ReservationStore.UNVERSIONED),
+                ),
+            )
+            // Only a reservation this release gives something up of: its confirmation, or a hold of an earlier attempt.
+            val givesUp = Filters.or(
+                Filters.eq(EXPIRES_AT, null),
+                Filters.elemMatch(HOLDS, Filters.lte(VERSION, version))
+            )
+            reservations.updateOne(Filters.and(releasable, laterHold, givesUp), keep).modifiedCount == 1L
         }
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = dispatcher.mongo {
@@ -311,7 +377,7 @@ class MongoReservationStore(
             key = key,
             owner = scope.type.ref(owner.getString(TENANT_ID), owner.getString(ID)),
             expiresAt = document.getLong(EXPIRES_AT),
-            holds = document.getList(HOLDS, String::class.java).orEmpty().toSet(),
+            holds = document.getList(HOLDS, Document::class.java).orEmpty().map(::holdOf),
             version = document.getInteger(VERSION) ?: ReservationStore.UNVERSIONED,
         )
     }
@@ -335,6 +401,9 @@ class MongoReservationStore(
         const val OWNER_ID = "$OWNER.$ID"
         const val EXPIRES_AT = "expires_at"
         const val HOLDS = "holds"
+        const val ATTEMPT = "attempt"
+        const val REQUEST_ID = "request_id"
+        const val HOLD_ATTEMPT = "$HOLDS.$ATTEMPT"
         const val VERSION = "version"
 
         fun requireOwnType(scope: ReservationScope, owner: AggregateRef) =
@@ -348,5 +417,35 @@ class MongoReservationStore(
             .append(ID, literal(owner.id))
 
         fun cond(condition: Any, then: Any?, otherwise: Any?) = Document("\$cond", listOf(condition, then, otherwise))
+
+        /** Whether the document is [owner]'s, in a pipeline. */
+        fun sameOwner(owner: AggregateRef) = Document(
+            "\$and",
+            listOf(
+                Document("\$eq", listOf("$$OWNER_TENANT_ID", literal(owner.tenantId))),
+                Document("\$eq", listOf("$$OWNER_ID", literal(owner.id))),
+            ),
+        )
+
+        /** [hold] as its subdocument, each field its own. */
+        fun holdDocument(hold: ReservationHold) = Document(ATTEMPT, hold.attempt.id)
+            .append(REQUEST_ID, hold.attempt.requestId)
+            .append(VERSION, hold.attempt.version)
+            .append(EXPIRES_AT, hold.expiresAt)
+
+        /** [hold]'s subdocument in a pipeline, its strings literal whatever they start with. */
+        fun holdLiteral(hold: ReservationHold) = Document(ATTEMPT, literal(hold.attempt.id))
+            .append(REQUEST_ID, literal(hold.attempt.requestId))
+            .append(VERSION, hold.attempt.version)
+            .append(EXPIRES_AT, hold.expiresAt)
+
+        fun holdOf(document: Document) = ReservationHold(
+            ReservationAttempt(
+                document.getString(ATTEMPT),
+                document.getString(REQUEST_ID),
+                document.getInteger(VERSION)
+            ),
+            document.getLong(EXPIRES_AT),
+        )
     }
 }

@@ -19,6 +19,8 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -38,23 +40,26 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
         return lock.withLock {
             val now = clock.millis()
-            val expiresAt = now + ttl.inWholeMilliseconds
+            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
             val held = reservations[scope to key]
             when {
-                held == null -> Reservation(scope, key, owner, expiresAt, setOf(hold))
+                held == null -> Reservation(scope, key, owner, hold.expiresAt, listOf(hold))
                 held.owner != owner ->
                     return@withLock if (held.isLive(now)) ReserveOutcome.Held(held) else ReserveOutcome.Expired(held)
-                held.confirmed -> return@withLock ReserveOutcome.Reserved(held)
+                // Confirmed, it stays so, and keeps the hold: a release by an earlier fact leaves the key to it.
+                held.confirmed -> held.copyWith(holds = held.holds.with(hold))
                 // Live or expired, the earlier holds stay: one of them may have committed with the key.
-                else -> held.copyWith(expiresAt = maxOf(held.expiresAt!!, expiresAt), holds = held.holds + hold)
+                else -> held.copyWith(
+                    expiresAt = maxOf(held.expiresAt!!, hold.expiresAt),
+                    holds = held.holds.with(hold),
+                )
             }.also { reservations[scope to key] = it }.let(ReserveOutcome::Reserved)
         }
     }
@@ -63,12 +68,11 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
     ): Reservation? {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
         return lock.withLock {
             val now = clock.millis()
@@ -76,25 +80,29 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             if (held?.isStill(expired, now) != true) {
                 return@withLock null
             }
-            Reservation(scope, key, owner, now + ttl.inWholeMilliseconds, setOf(hold))
-                .also { reservations[scope to key] = it }
+            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+            Reservation(scope, key, owner, hold.expiresAt, listOf(hold)).also { reservations[scope to key] = it }
         }
     }
 
-    override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
-        lock.withLock {
-            val held = reservations[scope to key]?.takeIf { it.owner == owner && !it.confirmed }
-            if (held == null || hold !in held.holds) {
-                return@withLock false
-            }
-            val left = held.holds - hold
-            if (left.isEmpty()) {
-                reservations.remove(scope to key)
-            } else {
-                reservations[scope to key] = held.copyWith(holds = left)
-            }
-            true
+    override suspend fun abandon(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean = lock.withLock {
+        val held = reservations[scope to key]?.takeIf { it.owner == owner }
+        if (held == null || held.holds.none { it.attempt.id == attempt.id }) {
+            return@withLock false
         }
+        val left = held.holds.without(attempt)
+        if (left.isEmpty() && !held.confirmed) {
+            reservations.remove(scope to key)
+        } else {
+            reservations[scope to key] = held.copyWith(holds = left)
+        }
+        true
+    }
 
     override suspend fun confirm(
         scope: ReservationScope,
@@ -106,8 +114,11 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
         if (held != null && held.owner != owner && held.isLive(clock.millis())) {
             return@withLock ConfirmOutcome.Taken(held)
         }
-        val confirmed = maxOf(version, held?.takeIf { it.owner == owner }?.version ?: version)
-        reservations[scope to key] = Reservation(scope, key, owner, null, version = confirmed)
+        val own = held?.takeIf { it.owner == owner }
+        val confirmed = maxOf(version, own?.version ?: version)
+        // The holds of the owner's attempts at later versions stay: a release by this fact leaves the key to them.
+        val later = own?.holds.orEmpty().filter { it.attempt.version > version }
+        reservations[scope to key] = Reservation(scope, key, owner, null, later, version = confirmed)
         ConfirmOutcome.Confirmed
     }
 
@@ -117,7 +128,18 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
             if (held?.owner != owner || held.confirmed && held.version > version) {
                 return@withLock false
             }
-            reservations.remove(scope to key)
+            // A later attempt of the owner reserved the key again: it stays pending for it, as it reserved it.
+            val later = held.holds.filter { it.attempt.version > version }
+            if (!held.confirmed && later.size == held.holds.size) {
+                return@withLock false
+            }
+            if (later.isEmpty()) {
+                reservations.remove(scope to key)
+            } else {
+                // A pending one keeps its expiry; a confirmed one expires when the latest of them does.
+                reservations[scope to key] =
+                    Reservation(scope, key, owner, held.expiresAt ?: later.maxOf { it.expiresAt }, later)
+            }
             true
         }
 
@@ -128,4 +150,25 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = lock.withLock {
         reservations[scope to key]?.takeIf { it.isLive(clock.millis()) }
     }
+
+    /** These holds with [hold]: in its attempt's place, with the later of its expiries, or last. */
+    private fun List<ReservationHold>.with(hold: ReservationHold): List<ReservationHold> =
+        if (none { it.attempt.id == hold.attempt.id }) {
+            this + hold
+        } else {
+            map {
+                if (it.attempt.id == hold.attempt.id) {
+                    ReservationHold(
+                        it.attempt,
+                        maxOf(it.expiresAt, hold.expiresAt)
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+
+    /** These holds without [attempt]'s. */
+    private fun List<ReservationHold>.without(attempt: ReservationAttempt): List<ReservationHold> =
+        filterNot { it.attempt.id == attempt.id }
 }
