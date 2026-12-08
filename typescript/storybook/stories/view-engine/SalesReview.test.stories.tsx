@@ -156,7 +156,7 @@ export const MonthlyTableHoldsItsBands: Story = {
     body.style.maxHeight = '240px';
     for (const density of ['compact', 'default', 'comfortable']) {
       canvasElement.dataset.fveDensity = density;
-      await densitySettled();
+      await densitySettled(canvasElement);
       await expectBandsHeld(body, port);
     }
     delete canvasElement.dataset.fveDensity;

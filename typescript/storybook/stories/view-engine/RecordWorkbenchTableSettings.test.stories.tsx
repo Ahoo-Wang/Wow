@@ -27,6 +27,7 @@ import {
   PENDING_BY_AMOUNT,
   confirmSharedSave,
   headerOf,
+  nextFrame,
   positionOf,
   say,
 } from './recordWorkbenchTest.js';
@@ -727,6 +728,17 @@ async function readColumnSettings(canvasElement: HTMLElement) {
     expect(node).not.toBeNull();
     return node!;
   });
+  // `PopoverContent` enters with `animate-in` / `slide-in-from-top-2` /
+  // `zoom-in-95` (`duration-100`). Measure geometry only once the entrance
+  // animation has settled so `searchTop` does not drift mid-slide.
+  await waitFor(() =>
+    expect(
+      popup
+        .getAnimations()
+        .filter(animation => animation.playState === 'running'),
+    ).toHaveLength(0),
+  );
+  await nextFrame();
   const list = popup.querySelector<HTMLElement>('[data-slot="column-list"]')!;
   const search = popup.querySelector<HTMLInputElement>(
     '[data-slot="column-search"]',

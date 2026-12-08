@@ -36,22 +36,41 @@ export const nextFrame = () =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
   );
 
+/** Running CSS transitions whose targets are still connected to the document. */
+function runningTransitions(root?: Element): CSSTransition[] {
+  const all = root
+    ? root.getAnimations({ subtree: true })
+    : document.getAnimations();
+  return all.filter((animation): animation is CSSTransition => {
+    if (!(animation instanceof CSSTransition)) return false;
+    if (animation.playState !== 'running') return false;
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    return target === null || target === undefined || target.isConnected;
+  });
+}
+
 /**
  * A density change laid out and settled. The next frame is not enough: the
  * header's sort buttons are the registry's `Button`, whose `transition-all`
  * eases the margins and the width a density sets (`HEAD_BUTTON`), so a
  * column sized by its header grows for 150ms after the change — scrolled to
  * the end inside that window, the table ends a pixel or two past the
- * body's edge (the ±2 of `expectTableBleeds`, 2.45 measured). So this waits
- * for every running transition to finish, then for a frame.
+ * body's edge (the ±2 of `expectTableBleeds`, 2.45 measured). Polling active
+ * running transitions on connected elements instead of awaiting every
+ * `CSSTransition.finished` promise avoids WebKit hanging on a detached or
+ * retargeted transition whose `finished` promise never settles.
  */
-export async function densitySettled() {
+export async function densitySettled(root?: Element) {
   await nextFrame();
-  await Promise.all(
-    document
-      .getAnimations()
-      .filter(animation => animation instanceof CSSTransition)
-      .map(animation => animation.finished.catch(() => undefined)),
+  await waitFor(
+    () => {
+      const moving = runningTransitions(root);
+      if (moving.length > 0)
+        throw new Error(
+          `Waiting for ${moving.length} CSS transition(s) to finish (${moving.map(animation => animation.transitionProperty).join(', ')}).`,
+        );
+    },
+    { timeout: 3_000 },
   );
   await nextFrame();
 }

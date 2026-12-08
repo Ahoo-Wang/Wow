@@ -135,7 +135,7 @@ const focusMarks = (preset: keyof typeof FOCUS_MARKS): Story => ({
     const row = canvas.getByTestId('row');
     await focus(row);
     const cell = row.querySelector('td')!;
-    await settled(() => getComputedStyle(cell).boxShadow);
+    await settled(() => getComputedStyle(cell).boxShadow, cell);
     await expect(getComputedStyle(cell).boxShadow).toContain(
       `0px ${wide} 0px 0px inset`,
     );

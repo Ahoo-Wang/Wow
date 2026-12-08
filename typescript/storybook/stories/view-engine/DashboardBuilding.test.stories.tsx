@@ -74,12 +74,24 @@ function titles(canvasElement: HTMLElement): string[] {
 
 /** 「＋ 添加」 on the edit bar, then one of its entries. */
 async function addFromBar(canvasElement: HTMLElement, entry: string) {
+  // Wait for any previous dropdown exit animation to finish before opening the
+  // next menu (same guard as `fromPanelMenu`).
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="dropdown-menu-content"]'),
+    ).toBeNull(),
+  );
   await userEvent.click(
     within(canvasElement).getByRole('button', {
       name: zhCN['label.dashboard.add'],
     }),
   );
-  await userEvent.click(await screen.findByRole('menuitem', { name: entry }));
+  const menu = await waitFor(() => {
+    const found = screen.getByRole('menu');
+    expect(found).toHaveAttribute('data-open');
+    return found;
+  });
+  await userEvent.click(within(menu).getByRole('menuitem', { name: entry }));
 }
 
 /** A saved view picked from the picker, which then closes. */
@@ -190,7 +202,7 @@ export const BuildFromEmpty: Story = {
     const heading = await canvas.findByRole('textbox', {
       name: zhCN['label.panel.heading-input'],
     });
-    await expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
     await userEvent.clear(heading);
     await userEvent.type(heading, '出库{Enter}');
     await waitFor(() => expect(titles(canvasElement)).toContain('出库'));
@@ -241,9 +253,12 @@ export const BuildFromEmpty: Story = {
       canvasElement.querySelector('[data-slot="panel-grip"]'),
     ).toBeNull();
     await expect(canvas.queryByText(zhCN['label.header.unsaved'])).toBeNull();
-    await expect(
-      canvas.getByRole('button', { name: zhCN['label.dashboard.edit'] }),
-    ).toHaveFocus();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() =>
+      expect(
+        canvas.getByRole('button', { name: zhCN['label.dashboard.edit'] }),
+      ).toHaveFocus(),
+    );
     await expectTitleBarCommits(canvasElement, true);
   },
 };

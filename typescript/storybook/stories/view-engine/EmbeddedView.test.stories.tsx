@@ -30,6 +30,7 @@ import displayMeta, {
   ReferenceNamesAnalysis as DisplayReferenceNamesAnalysis,
 } from './EmbeddedView.stories.js';
 import { amountOf, readColumn, readPage, readTotal } from './readTable.js';
+import { releaseCustomerResolve } from './fixtures.js';
 import { chartsDrawn, drawnMarks } from './chartDom.js';
 
 const meta = {
@@ -555,16 +556,21 @@ const resolves = (canvasElement: HTMLElement) =>
  */
 export const ReferenceNames: Story = {
   ...DisplayReferenceNames,
+  args: { ...DisplayReferenceNames.args, holdResolve: true },
   play: async ({ canvasElement }) => {
     const table = await within(canvasElement).findByRole('table');
-    await waitFor(() =>
-      expect(
-        table.querySelector(
-          '[data-slot="cell-reference"][data-label="pending"]',
-        ),
-      ).not.toBeNull(),
-    );
-    await expect(readColumn(table, '客户')).toContain('c-03');
+    try {
+      await waitFor(() =>
+        expect(
+          table.querySelector(
+            '[data-slot="cell-reference"][data-label="pending"]',
+          ),
+        ).not.toBeNull(),
+      );
+      await expect(readColumn(table, '客户')).toContain('c-03');
+    } finally {
+      releaseCustomerResolve();
+    }
 
     await waitFor(() =>
       expect(readColumn(table, '客户')).toEqual(

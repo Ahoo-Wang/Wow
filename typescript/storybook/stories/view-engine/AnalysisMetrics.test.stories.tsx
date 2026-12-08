@@ -18,6 +18,7 @@ import displayMeta, {
   TableWithTotals as DisplayTableWithTotals,
 } from './AnalysisWorkbench.stories.js';
 import { findDataTable, readColumn, readHeaders } from './readTable.js';
+import { holdAggregate } from './fixtures.js';
 import {
   AggregationFunction,
   ComparisonOperator,
@@ -407,53 +408,28 @@ function autoRunSwitch(canvasElement: HTMLElement): HTMLElement {
   ).getByRole('checkbox');
 }
 
-/** 结果淡着的那一下，被真的画出来了没有。 */
-interface Fade {
-  /** 那个时刻的属性在不在。 */
-  marked: boolean;
-  /** 那个时刻这块东西画得有多淡；1 就是根本没淡。 */
-  opacity: number;
-  /** 这块东西有没有自己的盒子——没有盒子，`opacity` 就只是个计算值。 */
-  painted: boolean;
-}
-
 /**
- * Watches for the result being drawn faded from this moment on.
- *
- * The fade lasts as long as one auto-run takes, so it is sampled every frame
- * rather than looked at twice. What it records is not the attribute but **what the
- * browser did with it**: the element's own box, and the least opacity it was
- * ever painted at — the fade eases in, so the frame the attribute lands on
- * still reads 1. Only a real browser answers this, and it is the one thing
- * jsdom cannot: a wrapper that generates no box (`display: contents`)
- * computes the very same 0.6 and paints nothing at all.
+ * Watches `[data-slot="analysis-result"]` for any transient `data-stale`
+ * attribute via `MutationObserver` so even a single-microtask flash is caught.
  */
-function watchFading(canvasElement: HTMLElement): {
-  read(): Fade;
+function watchStaleAttribute(canvasElement: HTMLElement): {
+  seen(): boolean;
   stop(): void;
 } {
-  const fade: Fade = { marked: false, opacity: 1, painted: false };
-  let running = true;
-  const look = () => {
-    const stale = canvasElement.querySelector<HTMLElement>(
-      '[data-slot="analysis-result"][data-stale]',
-    );
-    if (stale) {
-      fade.marked = true;
-      fade.opacity = Math.min(
-        fade.opacity,
-        Number(getComputedStyle(stale).opacity),
-      );
-      if (stale.getBoundingClientRect().height > 0) fade.painted = true;
-    }
-    if (running) requestAnimationFrame(look);
-  };
-  look();
+  const selector = '[data-slot="analysis-result"][data-stale]';
+  let marked = canvasElement.querySelector(selector) !== null;
+  const observer = new MutationObserver(() => {
+    if (canvasElement.querySelector(selector) !== null) marked = true;
+  });
+  observer.observe(canvasElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['data-stale'],
+  });
   return {
-    read: () => ({ ...fade }),
-    stop: () => {
-      running = false;
-    },
+    seen: () => marked,
+    stop: () => observer.disconnect(),
   };
 }
 
@@ -468,30 +444,44 @@ export const RunsAsEdited: Story = {
     const opened = await openTray(canvasElement);
     await expect(autoRunSwitch(canvasElement)).toBeChecked();
 
-    // 加一个维度，然后什么也不按。
-    const faded = watchFading(canvasElement);
-    await userEvent.click(
-      within(opened).getByRole('button', {
-        name: zhCN['label.analysis.add-group'],
-      }),
-    );
-    await userEvent.click(
-      await screen.findByRole('menuitem', { name: '状态' }),
-    );
+    // 加一个维度，然后什么也不按；把自动发出的查询扣住一拍，让浏览器把淡出画出来，
+    // 而不必把 300ms 去抖窗口和动画帧抢跑。
+    const held = holdAggregate();
+    try {
+      await userEvent.click(
+        within(opened).getByRole('button', {
+          name: zhCN['label.analysis.add-group'],
+        }),
+      );
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: '状态' }),
+      );
+
+      // 自动运行确实自己发出了查询，并且等的那一下，上一份答案留在屏幕上、
+      // **真的**淡着——不只是带了个属性，而是浏览器为它画了一个盒子、并把那个盒子画淡了。
+      await held.called;
+      const stale = await waitFor(() => {
+        const found = canvasElement.querySelector<HTMLElement>(
+          '[data-slot="analysis-result"][data-stale]',
+        );
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      await expect(stale.getBoundingClientRect().height).toBeGreaterThan(0);
+      await waitFor(() =>
+        expect(Number(getComputedStyle(stale).opacity)).toBeLessThan(1),
+      );
+    } finally {
+      held.release();
+    }
 
     await waitFor(async () =>
       expect(readHeaders(await findDataTable(canvasElement))).toContain('状态'),
     );
-    // 四个仓库按状态再切一刀，组比原来多。
+    // 四个仓库按状态再切一刀，组比原来多；跑完就不淡了，点也没了。
     await expect(groupRows(await findDataTable(canvasElement))).toBeGreaterThan(
       4,
     );
-    // 等的那一下，上一份答案留在屏幕上、**真的**淡着——不只是带了个属性，
-    // 而是浏览器为它画了一个盒子、并把那个盒子画淡了；跑完就不淡了，点也没了。
-    faded.stop();
-    await expect(faded.read().marked).toBe(true);
-    await expect(faded.read().painted).toBe(true);
-    await expect(faded.read().opacity).toBeLessThan(1);
     await waitFor(() =>
       expect(
         canvasElement.querySelector(
@@ -507,25 +497,28 @@ export const RunsAsEdited: Story = {
     await userEvent.click(autoRunSwitch(canvasElement));
     await waitFor(() => expect(autoRunSwitch(canvasElement)).not.toBeChecked());
 
-    const stillFading = watchFading(canvasElement);
-    await userEvent.click(
-      canvas.getByRole('button', { name: zhCN['label.analysis.add-metric'] }),
-    );
-    await userEvent.click(
-      await screen.findByRole('menuitem', { name: '成本' }),
-    );
+    const stillFading = watchStaleAttribute(canvasElement);
+    try {
+      await userEvent.click(
+        canvas.getByRole('button', { name: zhCN['label.analysis.add-metric'] }),
+      );
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: '成本' }),
+      );
 
-    // 编辑落进了托盘——卡片在那儿——而结果一次也没淡过：没有哪一次自动运行
-    // 在路上，那一列因此也还没有。
-    await waitFor(() =>
-      expect(
-        [...canvasElement.querySelectorAll('[data-slot="card-name"]')].map(
-          name => name.textContent,
-        ),
-      ).toContain('成本'),
-    );
-    stillFading.stop();
-    await expect(stillFading.read().marked).toBe(false);
+      // 编辑落进了托盘——卡片在那儿——而结果一次也没淡过：没有哪一次自动运行
+      // 在路上，那一列因此也还没有。
+      await waitFor(() =>
+        expect(
+          [...canvasElement.querySelectorAll('[data-slot="card-name"]')].map(
+            name => name.textContent,
+          ),
+        ).toContain('成本'),
+      );
+      await expect(stillFading.seen()).toBe(false);
+    } finally {
+      stillFading.stop();
+    }
     await expect(readHeaders(await findDataTable(canvasElement))).not.toContain(
       COST_HEADER,
     );

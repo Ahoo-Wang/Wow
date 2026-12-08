@@ -50,10 +50,15 @@ export const TableRunsToThePanelEdges: Story = {
   name: '明细表贴到面板两边',
   play: async ({ canvasElement }) => {
     await noPanelOut(canvasElement);
+    // Wait for the table and drawings to mount before stepping density so
+    // initial loading skeletons do not unmount mid-transition.
+    await expectTableBleeds('付款超过 48 小时仍未发货', 'record-table');
+    await expectDrawingKeepsGutter('今日与昨日的逐时 GMV', 'chart');
+    await expectDrawingKeepsGutter('GMV', 'metric-card');
     const gutters: number[] = [];
     for (const density of ['compact', 'default', 'comfortable']) {
       canvasElement.dataset.fveDensity = density;
-      await densitySettled();
+      await densitySettled(canvasElement);
       gutters.push(panelEdges('GMV').gutter);
       await expectTableBleeds('付款超过 48 小时仍未发货', 'record-table');
       await expectDrawingKeepsGutter('今日与昨日的逐时 GMV', 'chart');
