@@ -31,13 +31,13 @@ class PostgresKeysTest {
     @Test
     fun `a log table's keys should be its position, its version and its request`() {
         val table = PostgresEventLogTables("shop").aggregate("order")
-        columnsOf(table.ddl()).assert().containsExactly(
+        columnsOf(listOf(table.ddl())).assert().containsExactly(
             setOf("partition", "sequence"),
             setOf("tenant_id", "aggregate_id", "version"),
             setOf("tenant_id", "request_id"),
         )
-        PostgresKeys.keys(table.ddl())[1].declared.assert().contains(table.versionKey)
-        PostgresKeys.indexes(table.ddl()).assert().isEmpty()
+        PostgresKeys.keys(listOf(table.ddl()))[1].declared.assert().contains(table.versionKey)
+        PostgresKeys.indexes(listOf(table.ddl())).assert().isEmpty()
     }
 
     @Test
@@ -78,7 +78,7 @@ class PostgresKeysTest {
     fun `each store's keys found in its real DDL should be pinned`() {
         val stores: Map<String, List<String>> = mapOf(
             "log registry and counters" to PostgresEventLogTables("shop").ddl(),
-            "log table" to PostgresEventLogTables("shop").aggregate("order").ddl(),
+            "log table" to listOf(PostgresEventLogTables("shop").aggregate("order").ddl()),
             "snapshots" to PostgresSnapshotTables("shop", "order").ddl(),
             "timer registry" to PostgresTimerTables("shop").ddl(),
             "timers" to PostgresTimerTables("shop").aggregate("order").ddl(),

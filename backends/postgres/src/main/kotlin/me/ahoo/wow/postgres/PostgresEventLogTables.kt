@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
  *   `parent` (null) and `epoch` (0) for every partition the log is created with, reserved for the
  *   online splits of 10.x;
  * - `wow_log__<context>__<aggregate>`: the streams of one aggregate type, and the voids of its requests
- *   ([AggregateLogTable]), with `wow_void__<context>__<aggregate>`, the sequence of the voids' positions;
+ *   ([AggregateLogTable]);
  * - [REGISTRY], shared by every context: which aggregate tables each context's log has, so that a tail finds them all,
  *   and the access walk of each one's type (`access_walk`, a nullable `jsonb` column:
  *   `{schema, heads: {partition: head}, cursor, walked, completed}`, null before the first claim).
@@ -333,8 +333,8 @@ internal class PostgresEventLogTables(val context: String) {
  * no aggregate name column: the table is the aggregate type. Its keys are the position `(partition, sequence)`, the
  * version `(tenant_id, aggregate_id, version)` and the request `(tenant_id, request_id)`, all within the type, the
  * text ones compared by code point (`COLLATE "C"`, as the snapshots' are), whatever the database's default. A void of
- * a request ([void]) is a row of the request key alone, in partition [VOID_PARTITION] at a position of [voids], every
- * stream column `NULL`; [shape] allows a row to be either, and the events queries read the streams alone.
+ * a request ([void]) is a row of the request key alone, in partition [VOID_PARTITION] at the position after the last
+ * void's, every stream column `NULL`; [shape] allows a row to be either, and the events queries read the streams alone.
  */
 internal class AggregateLogTable(val aggregate: String, val base: String, private val partitions: String) {
     val log = "\"$base\""
@@ -345,19 +345,12 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val shape = PostgresIdentifiers.limited("${base}_shape")
 
     /**
-     * The sequence the voids' positions are drawn from: theirs alone, no partition's. Named `wow_void__…` after the
-     * table, a prefix no log table's name can take, whatever its aggregate is called.
+     * The table. A void ([AggregateLogTable.void]) is a row of the request key alone: its partition [VOID_PARTITION],
+     * its sequence the one after the table's last void's, every column of a stream's NULL; [shape] keeps a row from
+     * being half of each. A read by aggregate or by partition never meets one, and a query of the streams scopes them
+     * out by `version IS NOT NULL`. The rows are all a void is, so a copy of them carries the voids whole.
      */
-    val voids = "\"${PostgresIdentifiers.limited(VOID_PREFIX + base.removePrefix(PostgresEventLogTables.PREFIX))}\""
-
-    /**
-     * The table, and the sequence of its voids. A void ([AggregateLogTable.void]) is a row of the request key alone:
-     * its partition [VOID_PARTITION], its sequence drawn from [voids], every column of a stream's NULL; [shape] keeps
-     * a row from being half of each. A read by aggregate or by partition never meets one, and a query of the streams
-     * scopes them out by `version IS NOT NULL`.
-     */
-    fun ddl(): List<String> = listOf(
-        """
+    fun ddl(): String = """
         CREATE TABLE IF NOT EXISTS $log (
             partition integer NOT NULL,
             sequence bigint NOT NULL,
@@ -388,9 +381,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
                 OR (partition >= 0 AND ${STREAM_FACTS.joinToString(" AND ") { "$it IS NOT NULL" }})
             )
         )
-        """.trimIndent(),
-        "CREATE SEQUENCE IF NOT EXISTS $voids",
-    )
+    """.trimIndent()
 
     /**
      * The whole append as one autocommitted statement, so it costs one round trip and holds the partition row's lock
@@ -503,12 +494,15 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
     val byRequest = "SELECT $FACTS FROM $log WHERE tenant_id = ? AND request_id = ?"
 
     /**
-     * Writes a void of a request where no row holds its key yet; returns a row only when it wrote one. On a conflict,
-     * [byRequest], a statement of its own, reads what holds the key: a snapshot taken before the conflicting row
-     * committed would not see it. Parameters: the tenant, the request id.
+     * Writes a void of a request where no row holds its key yet, at the position after the table's last void's (the
+     * primary key's last entry in [VOID_PARTITION]: one index probe); returns a row only when it wrote one. Two voids
+     * of the table at once may take one position: the position key refuses the later (`23505`), which runs this again.
+     * On a conflict on the request key, [byRequest], a statement of its own, reads what holds the key: a snapshot
+     * taken before the conflicting row committed would not see it. Parameters: the tenant, the request id.
      */
     val void = "INSERT INTO $log (partition, sequence, tenant_id, request_id) " +
-        "VALUES ($VOID_PARTITION, nextval('$voids'), ?, ?) ON CONFLICT (${REQUEST_KEY.joinToString()}) DO NOTHING RETURNING 1"
+        "SELECT $VOID_PARTITION, coalesce(max(sequence), 0) + 1, ?, ? FROM $log WHERE partition = $VOID_PARTITION " +
+        "ON CONFLICT (${REQUEST_KEY.joinToString()}) DO NOTHING RETURNING 1"
 
     companion object {
         /** The version key's columns, led by the tenant: one commit an aggregate and version. */
@@ -516,9 +510,6 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
         /** The request key's columns, led by the tenant: one commit a request. */
         val REQUEST_KEY: List<String> = listOf("tenant_id", "request_id")
-
-        /** The prefix of the voids' sequences, beside the log tables' own ([PostgresEventLogTables.PREFIX]). */
-        const val VOID_PREFIX = "wow_void"
 
         /** The partition of a void: no partition of the log, so that no tail, head or append addresses it. */
         const val VOID_PARTITION = -1

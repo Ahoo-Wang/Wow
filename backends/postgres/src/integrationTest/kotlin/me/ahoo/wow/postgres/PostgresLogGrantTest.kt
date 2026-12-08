@@ -115,7 +115,7 @@ class PostgresLogGrantTest {
             // Operator created cart's table without granting UPDATE (and before any append registered it).
             schemaPool(schema, WowContainers.postgres.username, WowContainers.postgres.password).use { adminPool ->
                 adminPool.connection.use { connection ->
-                    connection.createStatement().use { statement -> cart.ddl().forEach { statement.execute(it) } }
+                    connection.createStatement().use { it.execute(cart.ddl()) }
                 }
             }
             executeAsAdmin("GRANT SELECT, INSERT ON TABLE $schema.${cart.log} TO ${account.role}")
