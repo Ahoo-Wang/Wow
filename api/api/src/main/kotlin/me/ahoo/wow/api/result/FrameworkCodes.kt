@@ -91,6 +91,12 @@ object FrameworkCodes {
 
     /** A computed value of the query went beyond a double's range on its backend, which refused the query. */
     const val QUERY_OUT_OF_RANGE: String = "wow.query.out-of-range"
+
+    /**
+     * The operator's drop of an aggregate type's unplanned query indexes found the calling node's plan not wholly
+     * standing: a planned index is missing, invalid or building. A later identical call may pass once it stands.
+     */
+    const val QUERY_INDEXES_UNSETTLED: String = "wow.query.indexes-unsettled"
     const val CALL_COMMAND_FORBIDDEN: String = "wow.call.command-forbidden"
 
     /** A client reached no node of the peer, or lost a query's connection before its answer; it may be sent again. */
@@ -147,6 +153,7 @@ object FrameworkCodes {
         QUERY_DATASET_NOT_FOUND,
         QUERY_TOO_MANY_GROUPS,
         QUERY_OUT_OF_RANGE,
+        QUERY_INDEXES_UNSETTLED,
         CALL_COMMAND_FORBIDDEN,
         PEER_UNAVAILABLE,
     )

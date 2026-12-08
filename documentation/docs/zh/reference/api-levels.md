@@ -27,6 +27,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | 声明 | 种类 | 模块 |
 | --- | --- | --- |
 | `me.ahoo.wow.api.caller.ReservedTargets` | class | `wow-api` |
+| `me.ahoo.wow.api.index.QueryIndexes` | object | `wow-api` |
 | `me.ahoo.wow.api.read.DatasetName` | class | `wow-api` |
 | `me.ahoo.wow.api.read.QueryModels.datasets` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.RowQueries.aggregate` | fun | `wow-api` |

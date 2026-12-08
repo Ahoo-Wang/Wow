@@ -395,7 +395,7 @@ The host gives the node's health to Spring Boot Actuator's readiness and livenes
 ```yaml
 startupProbe:
   httpGet:
-    path: /actuator/health/readiness
+    path: /actuator/health/liveness
     port: http
   periodSeconds: {{ .Values.probes.startup.periodSeconds }}
   failureThreshold: {{ .Values.probes.startup.failureThreshold }}

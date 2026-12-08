@@ -107,6 +107,8 @@ export const FrameworkErrorCodes = {
   QUERY_BUSY: 'wow.query.busy',
   /** 409 Dataset unavailable: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store. */
   QUERY_DATASET_UNAVAILABLE: 'wow.query.dataset-unavailable',
+  /** 409 Query indexes unsettled: The calling node's planned query indexes do not all stand yet: the problem names what is missing, invalid or building; drop the unplanned ones once they stand. */
+  QUERY_INDEXES_UNSETTLED: 'wow.query.indexes-unsettled',
   /** 403 Call forbidden: The calling service may not call this command: its wow.callers.<service>.commands do not list it. */
   CALL_COMMAND_FORBIDDEN: 'wow.call.command-forbidden',
   /** 503 Peer unavailable: A client reached no node of the peer, or lost the connection before a query's answer; nothing was changed, so the request may be sent again. */
@@ -151,6 +153,7 @@ export const FRAMEWORK_RETRIES: ReadonlyMap<string, FrameworkRetry> = new Map<
     { retry: 'new-request', retryAfterMs: 1000 },
   ],
   ['wow.query.busy', { retry: 'new-request', retryAfterMs: 1000 }],
+  ['wow.query.indexes-unsettled', { retry: 'new-request', retryAfterMs: 1000 }],
   ['wow.peer.unavailable', { retry: 'new-request', retryAfterMs: 1000 }],
 ]);
 

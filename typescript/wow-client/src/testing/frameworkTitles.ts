@@ -56,6 +56,7 @@ export const FRAMEWORK_TITLES: ReadonlyMap<string, string> = new Map<
   ['wow.query.min-version-not-reached', 'Version not reached'],
   ['wow.query.busy', 'Query busy'],
   ['wow.query.dataset-unavailable', 'Dataset unavailable'],
+  ['wow.query.indexes-unsettled', 'Query indexes unsettled'],
   ['wow.call.command-forbidden', 'Call forbidden'],
   ['wow.peer.unavailable', 'Peer unavailable'],
 ]);

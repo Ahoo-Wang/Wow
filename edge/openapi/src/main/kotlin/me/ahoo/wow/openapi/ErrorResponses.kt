@@ -259,6 +259,9 @@ internal class ErrorResponses(
             FrameworkCodes.QUERY_DATASET_NOT_FOUND,
         )
 
+        /** The query codes only an operator's route answers, which no public document lists: the drop's. */
+        private val OPS_ONLY = setOf(FrameworkCodes.QUERY_INDEXES_UNSETTLED)
+
         /**
          * The codes a state read answers: a [STATE] code, or a minimum version not reached within its wait.
          */
@@ -270,7 +273,8 @@ internal class ErrorResponses(
          */
         val QUERY: List<String> = listOf(FrameworkCodes.AUTH_UNAUTHENTICATED, FrameworkCodes.AUTH_FORBIDDEN) +
             FrameworkErrors.ALL.map { it.code }.filter {
-                it.startsWith(QUERY_PREFIX) && it !in DATASET_ONLY && it != FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED
+                it.startsWith(QUERY_PREFIX) && it !in DATASET_ONLY && it !in OPS_ONLY &&
+                    it != FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED
             } +
             FrameworkCodes.STORAGE_UNAVAILABLE +
             // A streamed `list` while the node stops (QueryHandler's stream, #7317): one operation takes every kind.

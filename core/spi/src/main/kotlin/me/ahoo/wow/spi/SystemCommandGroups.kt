@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.schedule.ScheduleJobs
@@ -86,20 +87,26 @@ object SystemCommandGroups {
 
     /**
      * Every system command: each is decided by the framework somewhere, so none needs a user's context to decide it;
-     * and the read of the failure ledger's entries ([Ledger.READ]), an action authorized as a system command is.
+     * and the actions authorized as a system command is, of which no command runs: the read of the failure ledger's
+     * entries ([Ledger.READ]) and the drop of an aggregate type's unplanned query indexes
+     * ([QueryIndexes.DROP_UNPLANNED]).
      */
     @JvmField
-    val ALL: SystemCommandSet = of(*Group.entries.toTypedArray(), actions = setOf(Ledger.READ))
+    val ALL: SystemCommandSet = of(*Group.entries.toTypedArray(), actions = ACTIONS)
 
     /**
      * The commands that run a service rather than its domain, and that Wow allows no caller by default: a node without
      * a command authorizer refuses them to every caller, on the public port (a context's schedule jobs, an aggregate
      * type's snapshot rebuild) and on the operator's routes (the failure ledger's actions and the read of its entries,
-     * [Ledger.READ]). This is the one list of them: whatever refuses them, and an authorizer's
-     * `CommandAction.isOperational`, reads it.
+     * [Ledger.READ], and the drop of an aggregate type's unplanned query indexes, [QueryIndexes.DROP_UNPLANNED]). This
+     * is the one list of them: whatever refuses them, and an authorizer's `CommandAction.isOperational`, reads it.
      */
     @JvmField
-    val OPERATIONAL: SystemCommandSet = of(Group.JOB, Group.REBUILD, Group.LEDGER, actions = setOf(Ledger.READ))
+    val OPERATIONAL: SystemCommandSet = of(Group.JOB, Group.REBUILD, Group.LEDGER, actions = ACTIONS)
+
+    /** The system actions, each authorized as a system command is: no command of theirs runs. */
+    private val ACTIONS: Set<String>
+        get() = setOf(Ledger.READ, QueryIndexes.DROP_UNPLANNED)
 
     private fun of(vararg groups: Group, actions: Set<String> = emptySet()): SystemCommandSet =
         SystemCommandSet(groups.toSet(), actions)
