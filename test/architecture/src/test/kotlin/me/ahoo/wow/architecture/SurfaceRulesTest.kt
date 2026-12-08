@@ -88,6 +88,31 @@ class SurfaceRulesTest {
     fun `an SPI value should be built with of, and every SPI type should say what it is`() {
         SurfaceRules.spiPublicConstructors(repositoryRoot).assert().isEmpty()
         SurfaceRules.unmarkedDeclarations(repositoryRoot).assert().isEmpty()
+        SurfaceRules.doublyMarkedDeclarations(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `doubly marked rule should catch @InternalWowApi alongside @ExperimentalWowApi or @WowSpi`(
+        @TempDir root: File
+    ) {
+        val http = ArchitectureRules.HTTP
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt").writeText(
+            """
+            package me.ahoo.wow.http
+
+            @ExperimentalWowApi
+            @InternalWowApi
+            fun hiddenExperimental() = Unit
+
+            @WowSpi
+            class PublicWithInternalCtor @InternalWowApi constructor(val x: Int)
+            """.trimIndent(),
+        )
+        SurfaceRules.doublyMarkedDeclarations(root).assert()
+            .containsExactly(
+                "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt:5: fun hiddenExperimental() = Unit"
+            )
     }
 
     @Test

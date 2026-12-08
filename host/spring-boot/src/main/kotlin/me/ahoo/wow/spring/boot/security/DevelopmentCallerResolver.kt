@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.security
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.DevelopmentHeaders.APP
@@ -42,8 +43,13 @@ import org.springframework.web.reactive.function.server.ServerRequest
  *
  * A client writes a caller as these headers with its development credential (`UserCredential.DEVELOPMENT` of
  * `wow-client`), as a test server's typed clients do.
+ *
+ * The constructor is internal to Wow: only the host wires it under an active development profile, so an application
+ * cannot register it in production by mistake.
  */
-class DevelopmentCallerResolver(private val defaultTenant: String = Caller.DEFAULT_TENANT) : CallerResolver {
+class DevelopmentCallerResolver @InternalWowApi constructor(
+    private val defaultTenant: String = Caller.DEFAULT_TENANT,
+) : CallerResolver {
     private val anonymous = if (defaultTenant == Caller.DEFAULT_TENANT) Caller.ANONYMOUS else Caller(defaultTenant)
 
     override suspend fun resolve(request: ServerRequest): Caller {

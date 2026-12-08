@@ -63,7 +63,7 @@ object ManifestOpenApi {
      * carry no `x-wow-class` keyword ([withoutClassNames]); they are keyed, as the Manifest's `$defs` are, by the
      * types' binary names.
      */
-    fun write(served: Manifest, options: OpenApiOptions = OpenApiOptions()): Map<String, Any?> {
+    fun write(served: Manifest, options: OpenApiOptions = OpenApiOptions.of()): Map<String, Any?> {
         val manifest = PublicCommands.of(served.withoutClassNames())
         // A lifecycle command's body the Manifest holds (keyed by its name) is the Manifest's, in place of the
         // framework's; the framework's describes the other system commands' bodies, with their bounds.

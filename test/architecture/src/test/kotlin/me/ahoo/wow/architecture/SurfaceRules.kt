@@ -339,4 +339,35 @@ object SurfaceRules {
             SPI_REFERENCE.findAll(line).map { "$path: $owner: ${it.value}" }.toList()
         }.distinct()
     }
+
+    private val PUBLIC_LEVELS = listOf("@ExperimentalWowApi", "@WowSpi")
+
+    /**
+     * Declarations in [MODULES]'s production sources that carry `@InternalWowApi` alongside `@ExperimentalWowApi` or
+     * `@WowSpi` on the same declaration (as `file:line: declaration`): an internal declaration is never a public
+     * experimental or SPI surface. A public `@ExperimentalWowApi` or `@WowSpi` class whose *constructor* alone carries
+     * `@InternalWowApi constructor(...)` is allowed.
+     */
+    fun doublyMarkedDeclarations(repositoryRoot: File): List<String> = MODULES.flatMap { module ->
+        val root = File(repositoryRoot, "${module.dir}/src/main/kotlin")
+        if (!root.isDirectory) return@flatMap emptyList()
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.flatMap { file ->
+            val path = file.relativeTo(repositoryRoot).invariantSeparatorsPath
+            val lines = file.readLines()
+            lines.mapIndexedNotNull { index, line ->
+                val trimmed = line.trim()
+                val match = TOP_LEVEL.find(trimmed) ?: return@mapIndexedNotNull null
+                val prefix = trimmed.substring(0, match.groups[1]!!.range.first)
+                val annotations = lines.subList(0, index).asReversed()
+                    .map(String::trim)
+                    .takeWhile { it.startsWith("@") || it.startsWith("*") || it.startsWith("/**") }
+                    .filter { it.startsWith("@") }
+                val hasInternal = "@InternalWowApi" in prefix || annotations.any { it.startsWith("@InternalWowApi") }
+                val hasPublicLevel = PUBLIC_LEVELS.any { level ->
+                    level in prefix || annotations.any { it.startsWith(level) }
+                }
+                if (hasInternal && hasPublicLevel) "$path:${index + 1}: $trimmed" else null
+            }
+        }.toList()
+    }
 }

@@ -331,6 +331,7 @@ object ScheduleJobs {
     const val JOB_TICKED: String = "wow.schedule.JobTicked"
 
     /** The job system commands, by their names. */
+    @InternalWowApi
     @JvmField
     val COMMANDS: Map<String, Class<*>> = mapOf(
         ENABLE_JOB to EnableJob::class.java,
@@ -340,6 +341,7 @@ object ScheduleJobs {
     )
 
     /** The job system events, by their names. */
+    @InternalWowApi
     @JvmField
     val EVENTS: Map<String, Class<*>> = mapOf(
         JOB_ENABLED to JobEnabled::class.java,
@@ -351,6 +353,7 @@ object ScheduleJobs {
     private val NAMES: Map<Class<*>, String> = (COMMANDS + EVENTS).entries.associate { (name, type) -> type to name }
 
     /** The system name of [type], a job command or event, or null when it is neither. */
+    @InternalWowApi
     @JvmStatic
     fun nameOf(type: Class<*>): String? = NAMES[type]
 
@@ -359,6 +362,7 @@ object ScheduleJobs {
     fun typeOf(context: String): AggregateType = AggregateType(context, AGGREGATE)
 
     /** Whether [name] is a job's: letters, digits, `_` and `-`. */
+    @InternalWowApi
     @JvmStatic
     fun isJobName(name: String): Boolean = JOB_NAME.matches(name)
 

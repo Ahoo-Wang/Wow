@@ -71,7 +71,7 @@ import kotlin.time.Duration.Companion.seconds
  * a storage grants a sort it can run correctly, indexed or not.
  */
 @WowSpi
-class QueryBudget(
+class QueryBudget @InternalWowApi constructor(
     val label: String,
     val maxListSize: Int = 1000,
     val maxPageSize: Int = 100,
@@ -100,19 +100,20 @@ class QueryBudget(
      * The list size applied to a list query that sends none, from the configured [default]: at most [maxListSize],
      * and `null` (none applied: the list reads every match) when either is `0`.
      */
+    @InternalWowApi
     fun listDefault(default: Int): Int? =
         if (default <= 0 || maxListSize == 0) null else default.coerceAtMost(maxListSize)
 
-    fun check(query: SingleQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: SingleQuery, scope: FilterExpression = MatchAllFilter) {
         checkFilter(query.filter, scope, counting = false)
     }
 
-    fun check(query: ListQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: ListQuery, scope: FilterExpression = MatchAllFilter) {
         checkResultSize(query.limit, "list")
         checkFilter(query.filter, scope, counting = false)
     }
 
-    fun check(query: PagedQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: PagedQuery, scope: FilterExpression = MatchAllFilter) {
         checkPage(query)
         requireValid(query.total != TotalMode.EXACT || allowExactCount || countLimit == 0) {
             QueryViolation.ExactCountDisabled(label)
@@ -120,7 +121,7 @@ class QueryBudget(
         checkFilter(query.filter, scope, counting = query.total != TotalMode.NONE)
     }
 
-    fun check(query: CursorQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: CursorQuery, scope: FilterExpression = MatchAllFilter) {
         query.size?.let { size ->
             requireValid(maxPageSize == 0 || size <= maxPageSize) {
                 QueryViolation.SizeOutOfRange(label, "cursor size", size.toLong(), 1, maxPageSize.toLong(), "size")
@@ -134,6 +135,7 @@ class QueryBudget(
      * names no limit takes ([listDefault]): at most [maxPageSize]; [maxPageSize] when [default] is `0`; `null` when
      * both are `0`, so the gateway pages by its own size ([me.ahoo.wow.query.QueryGateway.DEFAULT_STREAM_CHUNK_SIZE]).
      */
+    @InternalWowApi
     fun cursorDefault(default: Int): Int? = when {
         default > 0 -> if (maxPageSize == 0) default else default.coerceAtMost(maxPageSize)
         maxPageSize > 0 -> maxPageSize
@@ -145,11 +147,11 @@ class QueryBudget(
      * bulkhead permits, not by rows, so neither its limit nor its chunk size is checked, only
      * its filter.
      */
-    fun checkStream(query: CursorQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun checkStream(query: CursorQuery, scope: FilterExpression = MatchAllFilter) {
         checkFilter(query.filter, scope, counting = false)
     }
 
-    fun check(query: AggregationQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: AggregationQuery, scope: FilterExpression = MatchAllFilter) {
         checkResultSize(query.limit, "aggregation")
         val filterNodes = checkFilters(
             listOf(query.filter) +
@@ -196,7 +198,7 @@ class QueryBudget(
         throw QueryViolation.ExpensiveOperatorDisabled(label, construct, plural, "groupBy").rejection()
     }
 
-    fun check(query: CountQuery, scope: FilterExpression = MatchAllFilter) {
+    internal fun check(query: CountQuery, scope: FilterExpression = MatchAllFilter) {
         query.limit?.let { limit ->
             requireValid(countLimit == 0 || limit <= countLimit) {
                 QueryViolation.SizeOutOfRange(label, "count limit", limit.toLong(), 1, countLimit.toLong(), "limit")
@@ -209,7 +211,7 @@ class QueryBudget(
      * The limit a count of [query] runs with under this budget: the query's own, else [countLimit];
      * `null` counts exactly.
      */
-    fun countLimit(query: CountQuery): Int? = query.limit ?: totalLimit
+    internal fun countLimit(query: CountQuery): Int? = query.limit ?: totalLimit
 
     /** The bound of a paged query's [BOUNDED][TotalMode.BOUNDED] total: [countLimit], `null` when it is `0`. */
     val totalLimit: Int?
