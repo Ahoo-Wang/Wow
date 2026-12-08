@@ -50,8 +50,11 @@ export function emitServiceRoutes(
   if (context.routes.length === 0) return;
   const module = modules.module(`${context.directory}/routes.ts`);
   const name = `${context.typeName}Routes`;
-  module.imports.add(WOW_CLIENT, ['RequestOptions', 'WowClientOptions']);
-  module.imports.add(WOW_CLIENT_ROUTES, ['ServiceRoutes']);
+  module.imports.add(WOW_CLIENT, ['WowClientOptions']);
+  module.imports.add(WOW_CLIENT_ROUTES, [
+    'ServiceRouteOptions',
+    'ServiceRoutes',
+  ]);
   module.imports.add('./manifest.js', [`${context.typeName}Manifest`]);
   importTypes(
     module,
@@ -106,7 +109,7 @@ function routeMethod(
     const required = queries.some(p => p.required);
     parameters.push(`query${required ? '' : '?'}: { ${members} }`);
   }
-  parameters.push('options?: RequestOptions');
+  parameters.push('options?: ServiceRouteOptions');
   const answer = route.responseType ?? 'void';
   const call = [
     ...(variables.length === 0
