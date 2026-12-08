@@ -16,22 +16,28 @@ import { canWrite, workflowJobs } from './test-support/workflow-jobs.mjs';
 // Renovate's own), and the images of the manifests, compose files and scripts
 // the workflows apply and run. A tag alone is whatever its owner last pushed.
 
-/** The tracked files that can name an image a workflow pulls. */
-const FILES = execFileSync('git', ['ls-files', '.github', 'test', 'deploy'], {
+/** The tracked files that can name an image a workflow pulls: its manifests, compose files, scripts and Dockerfiles. */
+const TRACKED = execFileSync('git', ['ls-files'], {
   cwd: ROOT,
   encoding: 'utf8',
 })
   .split('\n')
-  .filter(file => /\.(ya?ml|sh|env)$/.test(file))
   // Logs and reports a run left, not what a run pulls.
-  .filter(file => !file.startsWith('test/benchmarks/results/'))
-  .sort();
+  .filter(file => file && !file.startsWith('test/benchmarks/results/'));
+const DOCKERFILE = /(^|\/)(?:[Dd]ocker|[Cc]ontainer)file[^/]*$/;
+const FILES = TRACKED.filter(
+  file =>
+    DOCKERFILE.test(file) ||
+    (/^(?:\.github|test|deploy)\//.test(file) &&
+      /\.(ya?ml|sh|env)$/.test(file)),
+).sort();
 
 /**
  * An image reference: an optional registry and path, a name, a tag, and an
- * optional digest (a digest without a tag is caught too). A reference to an
- * image the run builds itself (its tag `local` or `ci`, or a placeholder a
- * script fills) is on no registry.
+ * optional digest (a digest without a tag, and a name with neither, are
+ * caught too). A reference to an image the run builds itself (its tag `local`
+ * or `ci`, or a placeholder a script fills) or to an example registry is on no
+ * registry a run reaches.
  */
 const REFERENCE =
   /^(?<name>(?:[a-z0-9][a-z0-9.-]*(?::\d+)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::(?<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))?(?<digest>@sha256:[0-9a-f]{64})?$/;
@@ -43,13 +49,22 @@ const REFERENCE =
  */
 const VERSION = /^(?:[a-z]+-)?v?\d+\.\d+(?:\.\d+)*(?:-[a-z0-9.]+)?$/;
 const BUILT = /^(?:local|ci|baseline|DRILL_[A-Z_]+)$/;
+const EXAMPLE = /(?:^|\.)example\.com\//;
 
-/** Where a line names an image: a key `image:`, an `image=` option, or a variable `…IMAGE=`. */
+/** Where a line names an image. */
 const IMAGE_SITES = [
-  /^\s*-?\s*image:\s*["']?(?<ref>[^\s"'#]+)/,
+  // A manifest's or compose file's `image:`, a workflow's `container:` in its string form, an action's `renovate-image:`.
+  /^\s*-?\s*(?:image|container|renovate-image):\s*["']?(?<ref>[^\s"'#]+)/,
+  // An `image=` option (setup-buildx's driver-opts).
   /(?:^|\s)(?:driver-opts:\s*)?image=(?<ref>[^\s"',]+)/,
-  /^\s*(?:export\s+)?[A-Z_]*IMAGE=["']?(?<ref>[^\s"'$]+)/,
-  /^\s*renovate-image:\s*["']?(?<ref>[^\s"'#]+)/,
+  // A Docker action by image.
+  /^\s*-?\s*uses:\s*["']?docker:\/\/(?<ref>[^\s"'#]+)/,
+  // A variable or a workflow's env key naming an image, in a script, a workflow or a Dockerfile's ARG.
+  /^\s*(?:export\s+|local\s+|ARG\s+)?[A-Za-z_]*IMAGE[A-Za-z_]*[=:]\s*["']?(?<ref>[^\s"'$]+)/,
+  // Any variable whose value has a registry path and a tag.
+  /^\s*(?:export\s+|local\s+)?[A-Za-z_][A-Za-z0-9_]*=["']?(?<ref>[a-z0-9][a-z0-9.-]*\/[^\s"'$]*:[^\s"'$]+)/,
+  // A Dockerfile's base.
+  /^FROM\s+(?:--platform=\S+\s+)?(?<ref>[^\s$]+)/,
 ];
 
 /** The image a `docker run`, `docker pull` or `docker create` names inline, its continuation lines joined. */
@@ -74,42 +89,110 @@ function logicalLines(text) {
   return lines;
 }
 
+/** A kustomization's `images:` overrides, each as the reference the overlay runs: [{ref, line}]. */
+function kustomizeImages(raw) {
+  const images = [];
+  let inImages = false;
+  let entry = null;
+  const flush = () => {
+    if (!entry) return;
+    const name = entry.newName ?? entry.name;
+    const ref = entry.newTag
+      ? `${name}:${entry.newTag}`
+      : entry.digest
+        ? `${name}@${entry.digest}`
+        : null;
+    if (ref && (entry.newTag || entry.digest))
+      images.push({ ref, line: entry.line });
+    entry = null;
+  };
+  raw.forEach((line, index) => {
+    if (/^images:\s*$/.test(line)) {
+      inImages = true;
+      return;
+    }
+    if (inImages && /^\S/.test(line)) {
+      flush();
+      inImages = false;
+    }
+    if (!inImages) return;
+    const field =
+      /^\s*(-\s+)?(name|newName|newTag|digest):\s*["']?([^\s"'#]+)/.exec(line);
+    if (!field) return;
+    if (field[1]) flush();
+    entry ??= { line: index + 1 };
+    entry[field[2]] = field[3];
+    if (field[2] !== 'name') entry.line = index + 1;
+  });
+  flush();
+  return images;
+}
+
 /** Every image reference of a file a registry holds: [{ref, name, tag, digest, line, marked}]. */
 function referencesOf(file) {
   const raw = readFileSync(`${ROOT}/${file}`, 'utf8').split('\n');
-  const references = [];
-  for (const { text, number } of logicalLines(raw.join('\n'))) {
-    if (/^\s*#/.test(text) || text.includes('{{') || text.includes('${{')) {
+  const found = [];
+  const dockerfile = DOCKERFILE.test(file);
+  // A Dockerfile's own stages are not images.
+  const stages = new Set(
+    raw.flatMap(line => /^FROM\s.*\sAS\s+(\S+)/i.exec(line)?.[1] ?? []),
+  );
+  for (const { text: line, number } of logicalLines(raw.join('\n'))) {
+    if (/^\s*#/.test(line) || line.includes('{{') || line.includes('${{')) {
       continue;
     }
-    const found = new Set();
+    // A default of a shell or compose variable, `${VAR:-<image>}`, is what runs when nothing sets it.
+    const text = line.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]+)\}/g, '$1');
+    const refs = new Set();
     for (const site of IMAGE_SITES) {
+      if (site.source.startsWith('^FROM') !== dockerfile) continue;
       const ref = text.match(site)?.groups.ref;
-      if (ref) found.add(ref);
+      if (ref && !stages.has(ref)) refs.add(ref);
     }
-    if (file.endsWith('.sh') && DOCKER_COMMAND.test(text)) {
-      for (const match of text.matchAll(INLINE_REFERENCE)) {
-        found.add(match.groups.ref);
-      }
+    if (!dockerfile && DOCKER_COMMAND.test(text)) {
+      for (const match of text.matchAll(INLINE_REFERENCE))
+        refs.add(match.groups.ref);
     }
-    for (const ref of found) {
-      const parts = ref.match(REFERENCE)?.groups;
-      if (
-        !parts ||
-        (!parts.tag && !parts.digest) ||
-        BUILT.test(parts.tag ?? '')
-      ) {
-        continue;
-      }
-      references.push({
-        ref,
-        ...parts,
-        line: number,
-        marked: /^\s*# renovate: datasource=docker\s*$/.test(
-          raw[number - 2] ?? '',
-        ),
-      });
+    for (const ref of refs) found.push({ ref, line: number });
+  }
+  if (/(^|\/)kustomization\.ya?ml$/.test(file)) {
+    found.push(
+      ...kustomizeImages(raw).map(image => ({ ...image, kustomize: true })),
+    );
+  }
+  const references = [];
+  for (const { ref, line, kustomize } of found) {
+    const parts = ref.match(REFERENCE)?.groups;
+    // The repository's own images (wow-*, on no registry until a release pushes them) are built, not pulled.
+    if (
+      !parts ||
+      EXAMPLE.test(ref) ||
+      BUILT.test(parts.tag ?? '') ||
+      /^wow-[a-z0-9-]+$/.test(parts.name)
+    ) {
+      continue;
     }
+    // A bare word with neither tag nor digest is an image only where the line can only name one (a Dockerfile's FROM,
+    // its stages aside, an `image:` or a `container:`).
+    if (
+      !parts.tag &&
+      !parts.digest &&
+      !parts.name.includes('/') &&
+      !dockerfile &&
+      !/^\s*-?\s*(?:image|container):/.test(raw[line - 1])
+    ) {
+      continue;
+    }
+    references.push({
+      ref,
+      ...parts,
+      line,
+      dockerfile,
+      kustomize: Boolean(kustomize),
+      marker: /^\s*# renovate: datasource=docker\s*$/.test(raw[line - 2] ?? '')
+        ? `${raw[line - 2]}\n${raw[line - 1]}`
+        : null,
+    });
   }
   return references;
 }
@@ -136,28 +219,58 @@ function notIgnored(file) {
 }
 
 const DOCKER_COMPOSE = /(^|\/)(?:docker-)?compose[^/]*\.ya?ml$/;
+const KUSTOMIZATION = /(^|\/)kustomization\.ya?ml$/;
 const KUBERNETES = (RENOVATE.kubernetes?.managerFilePatterns ?? []).map(
   patternOf,
 );
+/** The custom managers that read a marked image: their file patterns and their own regex, as Renovate runs it. */
 const MARKED = RENOVATE.customManagers
   .filter(manager =>
     manager.matchStrings.some(s =>
       s.startsWith('# renovate: datasource=docker'),
     ),
   )
-  .flatMap(manager => manager.managerFilePatterns.map(patternOf));
+  .map(manager => ({
+    files: manager.managerFilePatterns.map(patternOf),
+    regexes: manager.matchStrings.map(s => new RegExp(s)),
+  }));
 
-/** The Renovate manager that keeps a reference's digest current, or why none does. */
+/**
+ * The Dockerfiles Renovate leaves alone, as it did before #8474: under `test/`, which config:recommended ignored and
+ * the `test/**` rules keep off for the dockerfile manager. Each names its base by digest all the same.
+ */
+const UNMANAGED_DOCKERFILES = new Set([
+  'test/migration-rehearsal/rehearsal/kind/Dockerfile',
+]);
+
+/** The Renovate manager that keeps a reference's digest current, or null. */
 function managerOf(file, reference) {
   if (!notIgnored(file)) return null;
-  const workflow = file.startsWith('.github/workflows/');
-  if (reference.marked) {
-    return MARKED.some(pattern => pattern.test(file)) ? 'custom.regex' : null;
+  if (reference.marker) {
+    // Credited only where Renovate's own regex reads the very reference: a quoted value, an `export`, a list item
+    // would be read wrong or not at all.
+    const read = MARKED.some(
+      ({ files, regexes }) =>
+        files.some(pattern => pattern.test(file)) &&
+        regexes.some(regex => {
+          const groups = regex.exec(reference.marker)?.groups;
+          return (
+            groups?.depName === reference.name &&
+            groups.currentValue === reference.tag &&
+            `@${groups.currentDigest}` === reference.digest
+          );
+        }),
+    );
+    return read ? 'custom.regex' : null;
   }
-  if (workflow) {
+  if (reference.dockerfile) {
+    return UNMANAGED_DOCKERFILES.has(file) ? 'none, as before' : 'dockerfile';
+  }
+  if (file.startsWith('.github/workflows/')) {
     // github-actions reads jobs' services and containers, and renovatebot/github-action's renovate-image; nothing else.
     return githubActionsReads(file, reference.line) ? 'github-actions' : null;
   }
+  if (reference.kustomize) return KUSTOMIZATION.test(file) ? 'kustomize' : null;
   if (DOCKER_COMPOSE.test(file)) return 'docker-compose';
   const text = readFileSync(`${ROOT}/${file}`, 'utf8');
   if (
@@ -201,6 +314,8 @@ test('the scan finds the images it holds to the rule', () => {
     'test/benchmarks/harness/compose.yml',
     'test/benchmarks/harness/lease-storm/lease-storm.sh',
     'test/mongo-cluster/cluster.sh',
+    '.github/ga-e2e/backends/mongodb/kustomization.yaml',
+    'platform/ops/ops-server/Dockerfile',
   ]) {
     assert.ok(
       where.has(file),
@@ -221,9 +336,11 @@ test('every image a workflow job pulls is named by digest', () => {
 });
 
 test('every image keeps its tag, a version, beside its digest', () => {
-  const misnamed = REFERENCES.filter(({ tag }) => !VERSION.test(tag ?? '')).map(
-    ({ file, line, ref }) => `${file}:${line}: ${ref}`,
-  );
+  // The Dockerfiles keep their tags as they were (the platform's JDK line, `25-ubuntu`), their digest moved by the
+  // dockerfile manager as before.
+  const misnamed = REFERENCES.filter(
+    ({ tag, dockerfile }) => !dockerfile && !VERSION.test(tag ?? ''),
+  ).map(({ file, line, ref }) => `${file}:${line}: ${ref}`);
   assert.deepEqual(
     misnamed,
     [],
@@ -243,10 +360,13 @@ test('every pinned image has a Renovate manager that keeps its digest current', 
 });
 
 test("the actions that run an image name it: setup-qemu's binfmt, setup-buildx's BuildKit and Renovate's", () => {
+  // Each names it literally, by tag and digest: an expression is whatever its source says on the day.
   const steps = {
-    'docker/setup-qemu-action': /^\s*image:/,
-    'docker/setup-buildx-action': /^\s*driver-opts:\s*image=/,
-    'renovatebot/github-action': /^\s*renovate-image:/,
+    'docker/setup-qemu-action': /^\s*image:\s*\S+:\S+@sha256:[0-9a-f]{64}\s*$/,
+    'docker/setup-buildx-action':
+      /^\s*driver-opts:\s*image=\S+:\S+@sha256:[0-9a-f]{64}\s*$/,
+    'renovatebot/github-action':
+      /^\s*renovate-image:\s*\S+:\S+@sha256:[0-9a-f]{64}\s*$/,
   };
   const missing = [];
   for (const file of FILES.filter(file =>
@@ -269,7 +389,7 @@ test("the actions that run an image name it: setup-qemu's binfmt, setup-buildx's
       }
       if (!step.some(text => steps[action].test(text))) {
         missing.push(
-          `${file}:${index + 1}: ${action} runs its default, floating image`,
+          `${file}:${index + 1}: ${action} names no image by tag and digest, so it runs its default, floating one`,
         );
       }
     });
@@ -279,6 +399,13 @@ test("the actions that run an image name it: setup-qemu's binfmt, setup-buildx's
 
 test('Renovate moves the service images by digest only, the tooling images by version, in one weekly group', () => {
   const rules = RENOVATE.packageRules;
+  const MANAGERS = [
+    'github-actions',
+    'docker-compose',
+    'kubernetes',
+    'kustomize',
+    'custom.regex',
+  ];
   const pin = rules.findIndex(rule => rule.pinDigests === true);
   const digestOnly = rules.findIndex(
     rule =>
@@ -294,10 +421,16 @@ test('Renovate moves the service images by digest only, the tooling images by ve
       rule.enabled === true &&
       rule.matchPackageNames?.includes('docker.io/tonistiigi/binfmt'),
   );
-  const testOnly = rules.findIndex(
+  const testOff = rules.findIndex(
+    rule =>
+      rule.enabled === false &&
+      rule.matchFileNames?.includes('**/test/**') &&
+      !rule.matchDatasources,
+  );
+  const testOn = rules.findIndex(
     rule =>
       rule.enabled === true &&
-      rule.matchFileNames?.includes('test/**') &&
+      rule.matchFileNames?.includes('**/test/**') &&
       rule.matchDatasources?.includes('docker'),
   );
   const npmGroup = rules.find(rule => rule.groupName === 'npm non-major');
@@ -306,11 +439,17 @@ test('Renovate moves the service images by digest only, the tooling images by ve
   // dockerfile manager as before.
   assert.equal(rules[pin].groupName, 'container images');
   assert.deepEqual(rules[pin].schedule, npmGroup.schedule);
-  assert.ok(!rules[pin].matchManagers.includes('dockerfile'));
-  assert.ok(!rules[testOnly]?.matchManagers?.includes('dockerfile'));
+  assert.deepEqual(rules[pin].matchManagers, MANAGERS);
+  // Docker Hub alone gives a release time: without this, minimumReleaseAge holds every other registry's update.
+  assert.equal(rules[pin].minimumReleaseAgeBehaviour, 'timestamp-optional');
   assert.ok(
     digestOnly >= 0,
     "a packageRule keeps the service images' tags, moving their digest only",
+  );
+  assert.deepEqual(rules[digestOnly].matchManagers, MANAGERS);
+  assert.deepEqual(
+    rules[testOn]?.matchManagers,
+    MANAGERS.filter(manager => manager !== 'github-actions'),
   );
   assert.deepEqual(rules[tooling]?.matchPackageNames, [
     'docker.io/tonistiigi/binfmt',
@@ -322,9 +461,20 @@ test('Renovate moves the service images by digest only, the tooling images by ve
     undefined,
     'the tooling images stay in the one group',
   );
-  // A later rule wins: test/'s re-enabling comes before the digest-only rule, which comes before the tooling one.
   assert.ok(
-    pin < testOnly && testOnly < digestOnly && digestOnly < tooling,
+    rules.some(
+      rule =>
+        rule.enabled === false &&
+        rule.matchPackageNames?.includes('kindest/node'),
+    ),
+    'the kind node moves with kind, by hand',
+  );
+  // A later rule wins: test/ off, then its images on, then the digest-only rule, then the tooling images' versions.
+  assert.ok(
+    pin < testOff &&
+      testOff < testOn &&
+      testOn < digestOnly &&
+      digestOnly < tooling,
     'the rules are in the order that makes each hold',
   );
 });
