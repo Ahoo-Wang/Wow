@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.CsUnwrapped" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "own" : {

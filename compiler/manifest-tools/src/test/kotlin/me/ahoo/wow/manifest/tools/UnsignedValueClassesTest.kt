@@ -235,8 +235,8 @@ class UnsignedValueClassesTest {
     @Test
     fun `the unsigned number itself, a value class over a signed one and an ignored property should pass`() {
         listOf(PlainUInt::class.java, OfCents::class.java, Ignored::class.java).forEach { type ->
-            SchemaIntrospector(javaClass.classLoader).complete(fragment(command = type)).defs.assert()
-                .describedAs(type.name).containsKey(type.name)
+            val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment(command = type))
+            SchemaIntrospectorFixtures.defOf(completed, type).assert().describedAs(type.name).isNotEmpty()
         }
     }
 }

@@ -113,10 +113,9 @@ class QueryKeywordsTest {
 
     @Test
     fun `the state schema should carry each query keyword`() {
-        val snapshot = javaClass.getResourceAsStream("/query-keywords/order-state.defs.json")!!.use {
-            mapper.readValue(it, Map::class.java)
-        }
-        complete(OrderState::class.java).defs.assert().isEqualTo(snapshot)
+        val defs = complete(OrderState::class.java).defs
+        val snapshot = queryKeywordsSnapshot("order-state.defs.json", defs)
+        defs.assert().isEqualTo(snapshot)
     }
 
     enum class ItemType { A, B }
@@ -147,10 +146,8 @@ class QueryKeywordsTest {
             ItemMapState::class.java,
             ItemListAndMapState::class.java,
             TwoItemListsState::class.java,
-        ).associate { it.name to complete(it).defs }
-        val snapshot = javaClass.getResourceAsStream("/query-keywords/item-states.defs.json")!!.use {
-            mapper.readValue(it, Map::class.java)
-        }
+        ).associate { "shop.${it.simpleName}" to introspector.complete(fragment(it, aggregate = it.simpleName)).defs }
+        val snapshot = queryKeywordsSnapshot("item-states.defs.json", defs)
         defs.assert().isEqualTo(snapshot)
         defs.forEach { (state, stateDefs) ->
             ((stateDefs.getValue(state) as Map<*, *>)["properties"] as Map<*, *>).values.forEach { property ->
@@ -191,12 +188,14 @@ class QueryKeywordsTest {
 
     @Test
     fun `a semantic keyword on a map should sit on the map`() {
-        val defs = complete(SemanticMapsState::class.java).defs
-        val snapshot = javaClass.getResourceAsStream("/query-keywords/semantic-maps.defs.json")!!.use {
-            mapper.readValue(it, Map::class.java)
-        }
+        val completed = complete(SemanticMapsState::class.java)
+        val defs = completed.defs
+        val snapshot = queryKeywordsSnapshot("semantic-maps.defs.json", defs)
         defs.assert().isEqualTo(snapshot)
-        val properties = (defs.getValue(SemanticMapsState::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+        val properties = SchemaIntrospectorFixtures.defOf(
+            completed,
+            SemanticMapsState::class.java
+        )["properties"] as Map<*, *>
         val temporal = "x-wow-temporal" to mapOf("unit" to "milliseconds")
         val duration = "x-wow-duration" to mapOf("unit" to "seconds")
         val long = mapOf("type" to "integer", "format" to "int64")
@@ -239,7 +238,7 @@ class QueryKeywordsTest {
                 )
             manifest.copyWith(contexts = listOf(context.copyWith(aggregates = listOf(aggregate))))
         }
-        val placeOrder = introspector.complete(fragment).defs[PlaceOrder::class.java.name] as Map<*, *>
+        val placeOrder = SchemaIntrospectorFixtures.defOf(introspector.complete(fragment), PlaceOrder::class.java)
         (placeOrder["properties"] as Map<*, *>)["buyer"].assert()
             .isEqualTo(mapOf("type" to "string", "x-wow-alias" to listOf("state.customer")))
     }
@@ -395,8 +394,10 @@ class QueryKeywordsTest {
             javaClass.classLoader,
             mapOf(IdCard::class.java.name to """{"type":"string"}""")
         )
-        val properties = overridden.complete(fragment(IdCards::class.java)).defs[IdCards::class.java.name]
-            .let { (it as Map<*, *>)["properties"] as Map<*, *> }
+        val properties = SchemaIntrospectorFixtures.defOf(
+            overridden.complete(fragment(IdCards::class.java)),
+            IdCards::class.java
+        )["properties"] as Map<*, *>
         listOf("idCards", "byName").forEach { property ->
             (properties[property] as Map<*, *>)["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
         }
@@ -413,8 +414,10 @@ class QueryKeywordsTest {
             javaClass.classLoader,
             mapOf(Iban::class.java.name to """{"type":"string"}""")
         )
-        val properties = overridden.complete(fragment(Account::class.java)).defs[Account::class.java.name]
-            .let { (it as Map<*, *>)["properties"] as Map<*, *> }
+        val properties = SchemaIntrospectorFixtures.defOf(
+            overridden.complete(fragment(Account::class.java)),
+            Account::class.java
+        )["properties"] as Map<*, *>
         (properties["iban"] as Map<*, *>)["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
     }
 
@@ -630,9 +633,17 @@ class QueryKeywordsTest {
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
+    private fun queryKeywordsSnapshot(name: String, actual: Map<String, Any?>): Map<*, *> {
+        val file = java.nio.file.Path.of("src", "test", "resources", "query-keywords", name).toFile()
+        if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
+            file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(actual) + "\n")
+        }
+        return mapper.readValue(file, Map::class.java)
+    }
+
     private fun complete(state: Class<*>): Manifest = introspector.complete(fragment(state))
 
-    private fun state(state: Class<*>): Map<*, *> = complete(state).defs[state.name] as Map<*, *>
+    private fun state(state: Class<*>): Map<*, *> = SchemaIntrospectorFixtures.defOf(complete(state), state)
 
     private fun sensitive(state: Class<*>, property: String): Any? =
         ((state(state)["properties"] as Map<*, *>)[property] as Map<*, *>)["x-wow-sensitive"]

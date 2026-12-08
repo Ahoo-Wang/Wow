@@ -45,5 +45,11 @@ class RepositoryDefsKeysTest {
         keys.map { it.first }.distinct().assert()
             .contains("examples/eshop/inventory/inventory-server/manifest/baseline.json")
         keys.filterNot { DefsKeys.isKey(it.second) }.assert().isEmpty()
+        // #8552 (D349 ⑦): no committed baseline's $defs key carries a JVM package name or inner-class '$'.
+        val baselineKeys = keys.filter { it.first.endsWith("/manifest/baseline.json") }
+        baselineKeys.assert().isNotEmpty()
+        baselineKeys.filter { (_, key) ->
+            '$' in key || listOf("me.ahoo.", "java.", "kotlin.", "org.", "com.", "io.", "tools.").any { it in key }
+        }.assert().isEmpty()
     }
 }

@@ -14,6 +14,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -62,7 +63,10 @@ class PeerContractGateTest {
                     ),
                 ),
             ),
-            defs = mapOf("inventory.api.StockState" to emptyMap<String, Any?>(), "inventory.api.Reserve" to emptyMap()),
+            defs = mapOf(
+                "inventory.api.StockState" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.StockState"),
+                "inventory.api.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Reserve"),
+            ),
         )
         File(directory, "inventory-api").also { ManifestJson.write(contract, File(it, PeerContracts.RESOURCE)) }
     }
@@ -112,10 +116,17 @@ class PeerContractGateTest {
     @Test
     fun `a baseline that names a peer's command by its class should be recorded within a stable line`() {
         renamedBy(Manifest.schemaRef("inventory.api.Reserve"))
+        val recordedWithDef = Baseline.read(baseline).manifest.let {
+            it.copyWith(
+                defs = it.defs + ("inventory.api.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Reserve"))
+            )
+        }
+        Baseline.of(recordedWithDef, 10).write(baseline)
         record(inventoryApi)
         gate(inventoryApi).assert().isZero()
         // Without the contract the class is one name removed and another added.
         renamedBy(Manifest.schemaRef("inventory.api.Reserve"))
+        Baseline.of(recordedWithDef, 10).write(baseline)
         assertThrows<IllegalStateException> { record() }.message.assert().contains("refuses to record")
     }
 }

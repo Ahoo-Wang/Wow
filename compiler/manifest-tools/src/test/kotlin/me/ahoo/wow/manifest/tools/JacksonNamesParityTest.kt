@@ -18,6 +18,7 @@ import com.tschuchort.compiletesting.SourceFile
 import com.tschuchort.compiletesting.configureKsp
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.StateJson
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
@@ -48,8 +49,11 @@ class JacksonNamesParityTest {
             return completed
         }
 
-        fun schemaPaths(completed: Manifest, state: String): List<String> =
-            StateFields.of(Manifest.schemaRef("sample.$state"), completed.defs).map { it.path }
+        fun schemaPaths(completed: Manifest, state: String): List<String> {
+            val stateKey = completed.defs.entries
+                .first { (_, v) -> (v as? Map<*, *>)?.get(CLASS_KEYWORD) == "sample.$state" }.key
+            return StateFields.of(Manifest.schemaRef(stateKey), completed.defs).map { it.path }
+        }
 
         fun writtenPaths(state: String, vararg args: Any): Set<String> {
             val type = loader.loadClass("sample.$state")

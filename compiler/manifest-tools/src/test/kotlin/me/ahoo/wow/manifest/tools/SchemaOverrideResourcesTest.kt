@@ -143,7 +143,7 @@ class SchemaOverrideResourcesTest {
         )
         URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
             val completed = SchemaIntrospector(loader).complete(fragment())
-            completed.defs[SharedMoney::class.java.name].assert().isEqualTo(
+            SchemaIntrospectorFixtures.defOf(completed, SharedMoney::class.java).assert().isEqualTo(
                 mapOf("type" to "string", "pattern" to "^[0-9]+$", "x-wow-class" to SharedMoney::class.java.name),
             )
         }
@@ -172,7 +172,7 @@ class SchemaOverrideResourcesTest {
                 loader,
                 mapOf(SharedMoney::class.java.name to """{"type":"string","minLength":1}"""),
             ).complete(fragment())
-            completed.defs[SharedMoney::class.java.name].assert().isEqualTo(
+            SchemaIntrospectorFixtures.defOf(completed, SharedMoney::class.java).assert().isEqualTo(
                 mapOf("type" to "string", "minLength" to 1, "x-wow-class" to SharedMoney::class.java.name),
             )
         }
@@ -237,7 +237,7 @@ class SchemaOverrideResourcesTest {
                 loader,
                 mapOf(SharedMoney::class.java.name to """{"type":"string","format":"decimal"}"""),
             ).complete(fragment())
-            completed.defs[SharedMoney::class.java.name].assert().isEqualTo(
+            SchemaIntrospectorFixtures.defOf(completed, SharedMoney::class.java).assert().isEqualTo(
                 mapOf("type" to "string", "format" to "decimal", "x-wow-class" to SharedMoney::class.java.name),
             )
         }

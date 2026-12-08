@@ -1,11 +1,11 @@
 {
-  "me.ahoo.wow.manifest.tools.PlainBranch" : {
+  "shop.plan" : {
     "type" : "object",
     "properties" : {
       "children" : {
         "type" : "array",
         "items" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.PlainBranch"
+          "$ref" : "#/$defs/shop.plan"
         }
       },
       "label" : {
@@ -15,7 +15,7 @@
         "anyOf" : [ {
           "type" : "null"
         }, {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.PlainBranch"
+          "$ref" : "#/$defs/shop.plan"
         } ]
       }
     },

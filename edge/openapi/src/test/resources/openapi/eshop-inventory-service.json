@@ -412,7 +412,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation"
+                "$ref" : "#/components/schemas/eshop-inventory.stock.CommitReservation"
               }
             }
           }
@@ -519,7 +519,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock"
+                "$ref" : "#/components/schemas/eshop-inventory.stock.ReceiveStock"
               }
             }
           }
@@ -624,7 +624,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock"
+                "$ref" : "#/components/schemas/eshop-inventory.stock.ReceiveStock"
               }
             }
           }
@@ -731,7 +731,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation"
+                "$ref" : "#/components/schemas/eshop-inventory.stock.ReleaseReservation"
               }
             }
           }
@@ -838,7 +838,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock"
+                "$ref" : "#/components/schemas/eshop-inventory.stock.ReserveStock"
               }
             }
           }
@@ -1344,7 +1344,7 @@
                   "$ref" : "#/components/schemas/wow.Snapshot",
                   "properties" : {
                     "state" : {
-                      "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                      "$ref" : "#/components/schemas/eshop-inventory.stock"
                     }
                   }
                 }
@@ -1433,7 +1433,7 @@
                       "items" : {
                         "properties" : {
                           "state" : {
-                            "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                            "$ref" : "#/components/schemas/eshop-inventory.stock"
                           }
                         }
                       }
@@ -1522,7 +1522,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                              "$ref" : "#/components/schemas/eshop-inventory.stock"
                             }
                           }
                         }
@@ -1537,7 +1537,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                              "$ref" : "#/components/schemas/eshop-inventory.stock"
                             }
                           }
                         }
@@ -1552,7 +1552,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                              "$ref" : "#/components/schemas/eshop-inventory.stock"
                             }
                           }
                         }
@@ -1562,7 +1562,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                        "$ref" : "#/components/schemas/eshop-inventory.stock"
                       }
                     }
                   }, {
@@ -1583,7 +1583,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.inventory.domain.stock.StockState"
+                        "$ref" : "#/components/schemas/eshop-inventory.stock"
                       }
                     }
                   },
@@ -3698,126 +3698,7 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.api.schedule.JobRule" : {
-        "type" : "object",
-        "properties" : {
-          "cron" : {
-            "type" : [ "string", "null" ]
-          },
-          "misfire" : {
-            "anyOf" : [ {
-              "type" : "null"
-            }, {
-              "type" : "string",
-              "enum" : [ "coalesce", "catch-up" ]
-            } ]
-          },
-          "timeZone" : {
-            "type" : [ "string", "null" ]
-          }
-        }
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "orderId" ],
-        "title" : "Commit an order's reservation"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock" : {
-        "type" : "object",
-        "properties" : {
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32",
-            "exclusiveMinimum" : 0
-          }
-        },
-        "required" : [ "quantity" ],
-        "title" : "Receive stock"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "orderId" ],
-        "title" : "Release an order's reservation"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationCommitted" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "orderId", "quantity" ],
-        "title" : "An order's reservation was committed"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReservationReleased" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "orderId", "quantity" ],
-        "title" : "An order's reservation was released"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32",
-            "exclusiveMinimum" : 0
-          }
-        },
-        "required" : [ "orderId", "quantity" ],
-        "title" : "Reserve stock for an order"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.StockReceived" : {
-        "type" : "object",
-        "properties" : {
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "quantity" ],
-        "title" : "Stock was received"
-      },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.StockReserved" : {
-        "type" : "object",
-        "properties" : {
-          "orderId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "orderId", "quantity" ],
-        "title" : "Stock was reserved for an order"
-      },
-      "me.ahoo.wow.example.eshop.inventory.domain.stock.StockState" : {
+      "eshop-inventory.stock" : {
         "type" : "object",
         "properties" : {
           "available" : {
@@ -3838,6 +3719,106 @@
         },
         "required" : [ "available", "onHand", "reservations" ]
       },
+      "eshop-inventory.stock.CommitReservation" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "orderId" ],
+        "title" : "Commit an order's reservation"
+      },
+      "eshop-inventory.stock.ReceiveStock" : {
+        "type" : "object",
+        "properties" : {
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "quantity" ],
+        "title" : "Receive stock"
+      },
+      "eshop-inventory.stock.ReleaseReservation" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "orderId" ],
+        "title" : "Release an order's reservation"
+      },
+      "eshop-inventory.stock.ReservationCommitted" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "orderId", "quantity" ],
+        "title" : "An order's reservation was committed"
+      },
+      "eshop-inventory.stock.ReservationReleased" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "orderId", "quantity" ],
+        "title" : "An order's reservation was released"
+      },
+      "eshop-inventory.stock.ReserveStock" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "orderId", "quantity" ],
+        "title" : "Reserve stock for an order"
+      },
+      "eshop-inventory.stock.StockReceived" : {
+        "type" : "object",
+        "properties" : {
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "quantity" ],
+        "title" : "Stock was received"
+      },
+      "eshop-inventory.stock.StockReserved" : {
+        "type" : "object",
+        "properties" : {
+          "orderId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "orderId", "quantity" ],
+        "title" : "Stock was reserved for an order"
+      },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
         "description" : "Marks the aggregate deleted; its events stay in the log."
@@ -3855,6 +3836,25 @@
         },
         "required" : [ "spaceId" ],
         "description" : "Moves the aggregate to the space spaceId."
+      },
+      "wow.schedule.JobRule" : {
+        "type" : "object",
+        "properties" : {
+          "cron" : {
+            "type" : [ "string", "null" ]
+          },
+          "misfire" : {
+            "anyOf" : [ {
+              "type" : "null"
+            }, {
+              "type" : "string",
+              "enum" : [ "coalesce", "catch-up" ]
+            } ]
+          },
+          "timeZone" : {
+            "type" : [ "string", "null" ]
+          }
+        }
       }
     },
     "responses" : {

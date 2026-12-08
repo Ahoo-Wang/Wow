@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.CsEnum" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "letter" : {

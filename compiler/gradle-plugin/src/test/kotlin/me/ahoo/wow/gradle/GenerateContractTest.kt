@@ -15,6 +15,7 @@ package me.ahoo.wow.gradle
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -80,14 +81,17 @@ class GenerateContractTest {
         val fragment = File(directory, "fragments/${Manifest.FRAGMENT_DIRECTORY}/shop.json")
         val aggregate = AggregateManifest(
             name = "cart",
-            state = StateManifest(Manifest.schemaRef("sample.CartState")),
-            commands = listOf(CommandManifest("AddItem", schema = Manifest.schemaRef("sample.AddItem"))),
+            state = StateManifest(Manifest.schemaRef("shop.cart")),
+            commands = listOf(CommandManifest("AddItem", schema = Manifest.schemaRef("shop.cart.AddItem"))),
         )
         ManifestJson.write(
             Manifest(
                 contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate))),
                 // A completed fragment holds the schema of every class it refers to.
-                defs = listOf("sample.CartState", "sample.AddItem").associateWith { mapOf("type" to "object") },
+                defs = mapOf(
+                    "shop.cart" to mapOf("type" to "object", CLASS_KEYWORD to "sample.CartState"),
+                    "shop.cart.AddItem" to mapOf("type" to "object", CLASS_KEYWORD to "sample.AddItem"),
+                ),
             ),
             fragment,
         )

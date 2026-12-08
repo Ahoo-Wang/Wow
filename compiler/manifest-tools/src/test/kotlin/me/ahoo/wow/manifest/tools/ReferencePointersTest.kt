@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -92,23 +93,47 @@ class ReferencePointersTest {
     private val completed = SchemaIntrospector(javaClass.classLoader).complete(fragment)
 
     /** The inventory's contract, which decides [ReserveStock] and lists [StockReserved], and [more] commands. */
-    private fun inventory(vararg more: Class<*>) = Manifest(
-        contexts = listOf(
-            ContextManifest(
-                "inventory",
-                aggregates = listOf(
-                    AggregateManifest(
-                        "stock",
-                        state = StateManifest(Manifest.schemaRef("inventory.StockState")),
-                        commands = (listOf(ReserveStock::class.java) + more).map {
-                            CommandManifest(it.simpleName, schema = ref(it))
-                        },
-                        events = listOf(EventManifest("StockReserved", schema = ref(StockReserved::class.java))),
+    private fun inventory(vararg more: Class<*>): Manifest {
+        val commands = listOf(ReserveStock::class.java) + more
+        return Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "inventory",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "stock",
+                            state = StateManifest(Manifest.schemaRef("inventory.stock")),
+                            commands = commands.map {
+                                CommandManifest(
+                                    it.simpleName,
+                                    schema = Manifest.schemaRef("inventory.stock.${it.simpleName}")
+                                )
+                            },
+                            events = listOf(
+                                EventManifest(
+                                    "StockReserved",
+                                    schema = Manifest.schemaRef("inventory.stock.StockReserved")
+                                )
+                            ),
+                        ),
                     ),
                 ),
             ),
-        ),
-    )
+            defs = buildMap {
+                put("inventory.stock", mapOf("type" to "object", CLASS_KEYWORD to "inventory.StockState"))
+                commands.forEach {
+                    put(
+                        "inventory.stock.${it.simpleName}",
+                        mapOf("type" to "object", CLASS_KEYWORD to it.name)
+                    )
+                }
+                put(
+                    "inventory.stock.StockReserved",
+                    mapOf("type" to "object", CLASS_KEYWORD to StockReserved::class.java.name)
+                )
+            },
+        )
+    }
 
     private fun assembled(contract: Manifest): Manifest = ManifestAssembly.assemble(
         listOf(ManifestFragment("ordering.json", completed)),
@@ -135,17 +160,17 @@ class ReferencePointersTest {
     fun `a completed fragment and the context's contract should keep the schema of every class they refer to`() {
         dangling(completed).assert().isEmpty()
         completed.defs.keys.assert().contains(
-            StockReserved::class.java.name,
-            ReserveStock::class.java.name,
-            ExpireReservation::class.java.name,
-            RecountStock::class.java.name,
+            "ordering.StockReserved",
+            "ordering.ReserveStock",
+            "ordering.ExpireReservation",
+            "ordering.order.RecountStock",
         )
         // The contract keeps its fragment's references by class, by decision: it is assembled with no peer at hand.
         val contract = PeerContracts.contractOf(listOf(completed))
         dangling(contract).assert().isEmpty()
         val saga = contract.contexts.single().subscriptions.single()
-        saga.derives.assert().containsExactly(ref(ReserveStock::class.java))
-        saga.source.eventSchemas.assert().containsExactly(ref(StockReserved::class.java))
+        saga.derives.assert().containsExactly(Manifest.schemaRef("ordering.ReserveStock"))
+        saga.source.eventSchemas.assert().containsExactly(Manifest.schemaRef("ordering.StockReserved"))
     }
 
     @Test
@@ -157,12 +182,13 @@ class ReferencePointersTest {
         saga.source.context.assert().isEqualTo("inventory")
         saga.source.eventSchemas.assert().isEmpty()
         // No contract decides them: they stay the references of their classes, with their schemas.
-        saga.schedules.assert().containsExactly(ref(ExpireReservation::class.java))
-        service.contexts.single().aggregates.single().schedules.assert().containsExactly(ref(RecountStock::class.java))
+        saga.schedules.assert().containsExactly(Manifest.schemaRef("ordering.ExpireReservation"))
+        service.contexts.single().aggregates.single().schedules.assert()
+            .containsExactly(Manifest.schemaRef("ordering.order.RecountStock"))
         service.defs.keys.assert()
-            .contains(ExpireReservation::class.java.name, RecountStock::class.java.name)
+            .contains("ordering.ExpireReservation", "ordering.order.RecountStock")
             // The peer's own schemas are its contract's to publish.
-            .doesNotContain(ReserveStock::class.java.name, StockReserved::class.java.name)
+            .doesNotContain("ordering.ReserveStock", "ordering.StockReserved")
     }
 
     @Test
@@ -172,6 +198,6 @@ class ReferencePointersTest {
         service.contexts.single().subscriptions.single().schedules.assert()
             .containsExactly("inventory.stock.ExpireReservation")
         service.contexts.single().aggregates.single().schedules.assert().containsExactly("inventory.stock.RecountStock")
-        service.defs.keys.assert().doesNotContain(ExpireReservation::class.java.name, RecountStock::class.java.name)
+        service.defs.keys.assert().doesNotContain("ordering.ExpireReservation", "ordering.order.RecountStock")
     }
 }

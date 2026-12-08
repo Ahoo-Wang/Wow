@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryFieldNames
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
@@ -77,7 +78,7 @@ internal object StateQueryFields {
      */
     fun problems(manifest: Manifest, classLoader: ClassLoader): List<Unqueryable> =
         manifest.contexts.flatMap { it.aggregates }.map { it.state.schema }.distinct().flatMap { schema ->
-            val state = Manifest.schemaKey(schema)
+            val state = schemaClassName(schema, manifest.defs) ?: return@flatMap emptyList()
             val constants = constantsOf(state, classLoader) ?: return@flatMap emptyList()
             val paths = StateFields.of(schema, manifest.defs).mapTo(HashSet()) { it.path }
             constants.filterNot { (_, path) -> path in paths }.map { (constant, path) ->

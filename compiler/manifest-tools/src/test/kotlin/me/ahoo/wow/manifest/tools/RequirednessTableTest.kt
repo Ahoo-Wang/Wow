@@ -93,8 +93,10 @@ class RequirednessTableTest {
     private val requests = JsonReadFailures(WowJson.mapper).requestReader
 
     private fun schemaOf(type: Class<*>): Map<*, *> =
-        SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)).defs
-            .getValue(type.name) as Map<*, *>
+        SchemaIntrospectorFixtures.defOf(
+            SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)),
+            type,
+        )
 
     private fun Map<*, *>.requires(name: String): Boolean = (this["required"] as? List<*>).orEmpty().contains(name)
 

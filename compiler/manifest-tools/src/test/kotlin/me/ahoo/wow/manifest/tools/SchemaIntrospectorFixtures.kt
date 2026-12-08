@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
@@ -27,8 +28,21 @@ internal object SchemaIntrospectorFixtures {
     @Suppress("UNCHECKED_CAST")
     fun defOf(
         manifest: Manifest,
-        type: Class<*>
-    ): Map<String, Any?> = manifest.defs[type.name] as Map<String, Any?>
+        type: Class<*>,
+    ): Map<String, Any?> = defOf(manifest, type.name)
+
+    @Suppress("UNCHECKED_CAST")
+    fun defOf(
+        manifest: Manifest,
+        className: String,
+    ): Map<String, Any?> = manifest.defs.values.filterIsInstance<Map<String, Any?>>()
+        .firstOrNull { it[CLASS_KEYWORD] == className }
+        ?: manifest.defs[className] as Map<String, Any?>
+
+    fun keyOf(
+        manifest: Manifest,
+        type: Class<*>,
+    ): String = manifest.defs.entries.first { (_, v) -> (v as? Map<*, *>)?.get(CLASS_KEYWORD) == type.name }.key
 
     /** A fragment of the one aggregate `plan` of [state]. */
     fun stateFragment(state: Class<*>): Manifest = Manifest(

@@ -101,7 +101,7 @@ class ComputedPropertiesTest {
             mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "null")), "readOnly" to true),
         )
         // A computed container is read-only; its items are the class's, plain, not a property of their own.
-        val entryRef = mapOf("\$ref" to schemaRef(Entry::class.java.name))
+        val entryRef = mapOf("\$ref" to schemaRef("shop.plan.Entry"))
         properties["multiples"].assert()
             .isEqualTo(mapOf("type" to "array", "items" to entryRef, "readOnly" to true))
         properties["bySku"].assert()
@@ -214,7 +214,7 @@ class ComputedPropertiesTest {
     fun `a getter Wow's JSON does not write should be no computed property`() {
         val completed = introspector.complete(stateFragment(RoutedState::class.java))
         // Wow writes a ref with a serializer of its own, its derived isAssigned left out.
-        val ref = completed.defs[AggregateRef::class.java.name] as Map<*, *>
+        val ref = defOf(completed, AggregateRef::class.java)
         (ref["properties"] as Map<*, *>).keys.assert().containsExactlyInAnyOrder("id", "tenantId", "type")
     }
 }

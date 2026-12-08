@@ -135,7 +135,7 @@ class WrapperIncludesTest {
     @Test
     fun `a WRAPPER_OBJECT type id no query path takes, over nothing sensitive, is generated`() {
         val defs = complete(stateFragment(PlainObjectShapes::class.java)).defs
-        defs.keys.assert().contains(PlainObjectShapes::class.java.name)
+        defs.keys.assert().contains("shop.plan")
     }
 
     @Test

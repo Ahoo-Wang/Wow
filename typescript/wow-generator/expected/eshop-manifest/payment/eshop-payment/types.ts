@@ -3,7 +3,7 @@
 
 /**
  * The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it.
- * - key: `me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified`
+ * - key: `eshop-payment.payment.ChargebackNotified`
  */
 export interface ChargebackNotified {
   disputeId: string;
@@ -14,7 +14,7 @@ export interface ChargebackNotified {
 
 /**
  * The gateway declined a payment
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed`
+ * - key: `eshop-payment.payment.PaymentFailed`
  */
 export interface PaymentFailed {
   reason: string;
@@ -23,7 +23,7 @@ export interface PaymentFailed {
 
 /**
  * A payment was refunded
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded`
+ * - key: `eshop-payment.payment.PaymentRefunded`
  */
 export interface PaymentRefunded {
   reason: string;
@@ -32,7 +32,7 @@ export interface PaymentRefunded {
 
 /**
  * A payment was requested
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested`
+ * - key: `eshop-payment.payment.PaymentRequested`
  */
 export interface PaymentRequested {
   amount: string;
@@ -40,7 +40,7 @@ export interface PaymentRequested {
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState` */
+/** - key: `eshop-payment.payment` */
 export interface PaymentState {
   amount: string;
   orderId: string;
@@ -52,7 +52,7 @@ export interface PaymentState {
 
 /**
  * The gateway approved a payment
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded`
+ * - key: `eshop-payment.payment.PaymentSucceeded`
  */
 export interface PaymentSucceeded {
   transactionId: string;
@@ -61,7 +61,7 @@ export interface PaymentSucceeded {
 
 /**
  * Refund a payment
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment`
+ * - key: `eshop-payment.payment.RefundPayment`
  */
 export interface RefundPayment {
   reason: string;
@@ -70,7 +70,7 @@ export interface RefundPayment {
 
 /**
  * Request a payment
- * - key: `me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment`
+ * - key: `eshop-payment.payment.RequestPayment`
  */
 export interface RequestPayment {
   amount: string;

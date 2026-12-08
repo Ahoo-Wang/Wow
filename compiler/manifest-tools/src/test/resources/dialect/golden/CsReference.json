@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.CsReference" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "atomic" : {

@@ -1,25 +1,12 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InMap" : {
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
-        },
-        "shape" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
-        }
-      },
-      "required" : [ "name", "shape" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
-    },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$InMap" : {
+  "shop.InMap" : {
+    "shop.InMap" : {
       "type" : "object",
       "properties" : {
         "holder" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+            "$ref" : "#/$defs/shop.InMap.Holder"
           }
         },
         "nullable" : {
@@ -28,57 +15,70 @@
             "anyOf" : [ {
               "type" : "null"
             }, {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+              "$ref" : "#/$defs/shop.InMap.Plain"
             } ]
           }
         },
         "plain" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+            "$ref" : "#/$defs/shop.InMap.Plain"
           }
         },
         "secret" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+            "$ref" : "#/$defs/shop.InMap.Secret"
           }
         },
         "shape" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+            "$ref" : "#/$defs/shop.InMap.Shape"
           }
         },
         "sku" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+            "$ref" : "#/$defs/shop.InMap.Sku"
           }
         },
         "switch" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+            "$ref" : "#/$defs/shop.InMap.Switch"
           }
         },
         "tagged" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+            "$ref" : "#/$defs/shop.InMap.Tagged"
           }
         },
         "timed" : {
           "type" : "object",
           "additionalProperties" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+            "$ref" : "#/$defs/shop.InMap.Timed"
           }
         }
       },
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InMap"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain" : {
+    "shop.InMap.Holder" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "shape" : {
+          "$ref" : "#/$defs/shop.InMap.Shape"
+        }
+      },
+      "required" : [ "name", "shape" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+    },
+    "shop.InMap.Plain" : {
       "type" : "object",
       "properties" : {
         "count" : {
@@ -92,7 +92,7 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret" : {
+    "shop.InMap.Secret" : {
       "type" : "object",
       "properties" : {
         "label" : {
@@ -112,7 +112,7 @@
       "required" : [ "label", "token" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape" : {
+    "shop.InMap.Shape" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -164,11 +164,11 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku" : {
+    "shop.InMap.Sku" : {
       "type" : "string",
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch" : {
+    "shop.InMap.Switch" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -207,7 +207,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged" : {
+    "shop.InMap.Tagged" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -253,7 +253,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed" : {
+    "shop.InMap.Timed" : {
       "type" : "object",
       "properties" : {
         "at" : {
@@ -268,8 +268,8 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InList" : {
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$InList" : {
+  "shop.InList" : {
+    "shop.InList" : {
       "type" : "object",
       "properties" : {
         "holder" : {
@@ -281,7 +281,7 @@
                 "type" : "string"
               },
               "shape" : {
-                "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+                "$ref" : "#/$defs/shop.InList.Shape"
               }
             },
             "required" : [ "name", "shape" ],
@@ -294,14 +294,14 @@
             "anyOf" : [ {
               "type" : "null"
             }, {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+              "$ref" : "#/$defs/shop.InList.Plain"
             } ]
           }
         },
         "plain" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+            "$ref" : "#/$defs/shop.InList.Plain"
           }
         },
         "secret" : {
@@ -330,7 +330,7 @@
         "shape" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+            "$ref" : "#/$defs/shop.InList.Shape"
           }
         },
         "sku" : {
@@ -452,7 +452,7 @@
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InList"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain" : {
+    "shop.InList.Plain" : {
       "type" : "object",
       "properties" : {
         "count" : {
@@ -466,7 +466,7 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape" : {
+    "shop.InList.Shape" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -519,79 +519,8 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InNestedMap" : {
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Holder)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Plain)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Plain?)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "anyOf" : [ {
-          "type" : "null"
-        }, {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
-        } ]
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Secret)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Shape)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Sku)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Switch)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
-      }
-    },
-    "java.util.Map(java.lang.String,me.ahoo.wow.manifest.tools.QueryShapesTest$Timed)" : {
-      "type" : "object",
-      "additionalProperties" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
-      }
-    },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
-        },
-        "shape" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
-        }
-      },
-      "required" : [ "name", "shape" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
-    },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$InNestedMap" : {
+  "shop.InNestedMap" : {
+    "shop.InNestedMap" : {
       "type" : "object",
       "properties" : {
         "holder" : {
@@ -599,7 +528,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+              "$ref" : "#/$defs/shop.InNestedMap.Holder"
             }
           }
         },
@@ -611,7 +540,7 @@
               "anyOf" : [ {
                 "type" : "null"
               }, {
-                "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+                "$ref" : "#/$defs/shop.InNestedMap.Plain"
               } ]
             }
           }
@@ -621,7 +550,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+              "$ref" : "#/$defs/shop.InNestedMap.Plain"
             }
           }
         },
@@ -630,7 +559,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+              "$ref" : "#/$defs/shop.InNestedMap.Secret"
             }
           }
         },
@@ -639,7 +568,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+              "$ref" : "#/$defs/shop.InNestedMap.Shape"
             }
           }
         },
@@ -648,7 +577,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+              "$ref" : "#/$defs/shop.InNestedMap.Sku"
             }
           }
         },
@@ -657,7 +586,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+              "$ref" : "#/$defs/shop.InNestedMap.Switch"
             }
           }
         },
@@ -666,7 +595,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+              "$ref" : "#/$defs/shop.InNestedMap.Tagged"
             }
           }
         },
@@ -675,7 +604,7 @@
           "additionalProperties" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+              "$ref" : "#/$defs/shop.InNestedMap.Timed"
             }
           }
         }
@@ -683,7 +612,20 @@
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InNestedMap"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain" : {
+    "shop.InNestedMap.Holder" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "shape" : {
+          "$ref" : "#/$defs/shop.InNestedMap.Shape"
+        }
+      },
+      "required" : [ "name", "shape" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+    },
+    "shop.InNestedMap.Plain" : {
       "type" : "object",
       "properties" : {
         "count" : {
@@ -697,7 +639,7 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret" : {
+    "shop.InNestedMap.Secret" : {
       "type" : "object",
       "properties" : {
         "label" : {
@@ -717,7 +659,7 @@
       "required" : [ "label", "token" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape" : {
+    "shop.InNestedMap.Shape" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -769,11 +711,11 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku" : {
+    "shop.InNestedMap.Sku" : {
       "type" : "string",
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch" : {
+    "shop.InNestedMap.Switch" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -812,7 +754,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged" : {
+    "shop.InNestedMap.Tagged" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -858,7 +800,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed" : {
+    "shop.InNestedMap.Timed" : {
       "type" : "object",
       "properties" : {
         "at" : {
@@ -871,23 +813,68 @@
       },
       "required" : [ "at" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+    },
+    "shop.Map(String,shop.InNestedMap.Holder)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Holder"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Plain)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Plain"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Plain?)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "anyOf" : [ {
+          "type" : "null"
+        }, {
+          "$ref" : "#/$defs/shop.InNestedMap.Plain"
+        } ]
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Secret)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Secret"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Shape)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Shape"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Sku)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Sku"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Switch)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Switch"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Tagged)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Tagged"
+      }
+    },
+    "shop.Map(String,shop.InNestedMap.Timed)" : {
+      "type" : "object",
+      "additionalProperties" : {
+        "$ref" : "#/$defs/shop.InNestedMap.Timed"
+      }
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InMapOfList" : {
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
-        },
-        "shape" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
-        }
-      },
-      "required" : [ "name", "shape" ],
-      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
-    },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$InMapOfList" : {
+  "shop.InMapOfList" : {
+    "shop.InMapOfList" : {
       "type" : "object",
       "properties" : {
         "holder" : {
@@ -895,7 +882,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+              "$ref" : "#/$defs/shop.InMapOfList.Holder"
             }
           }
         },
@@ -907,7 +894,7 @@
               "anyOf" : [ {
                 "type" : "null"
               }, {
-                "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+                "$ref" : "#/$defs/shop.InMapOfList.Plain"
               } ]
             }
           }
@@ -917,7 +904,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+              "$ref" : "#/$defs/shop.InMapOfList.Plain"
             }
           }
         },
@@ -926,7 +913,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
+              "$ref" : "#/$defs/shop.InMapOfList.Secret"
             }
           }
         },
@@ -935,7 +922,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+              "$ref" : "#/$defs/shop.InMapOfList.Shape"
             }
           }
         },
@@ -944,7 +931,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
+              "$ref" : "#/$defs/shop.InMapOfList.Sku"
             }
           }
         },
@@ -953,7 +940,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
+              "$ref" : "#/$defs/shop.InMapOfList.Switch"
             }
           }
         },
@@ -962,7 +949,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
+              "$ref" : "#/$defs/shop.InMapOfList.Tagged"
             }
           }
         },
@@ -971,7 +958,7 @@
           "additionalProperties" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
+              "$ref" : "#/$defs/shop.InMapOfList.Timed"
             }
           }
         }
@@ -979,7 +966,20 @@
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InMapOfList"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain" : {
+    "shop.InMapOfList.Holder" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "shape" : {
+          "$ref" : "#/$defs/shop.InMapOfList.Shape"
+        }
+      },
+      "required" : [ "name", "shape" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Holder"
+    },
+    "shop.InMapOfList.Plain" : {
       "type" : "object",
       "properties" : {
         "count" : {
@@ -993,7 +993,7 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret" : {
+    "shop.InMapOfList.Secret" : {
       "type" : "object",
       "properties" : {
         "label" : {
@@ -1013,7 +1013,7 @@
       "required" : [ "label", "token" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Secret"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape" : {
+    "shop.InMapOfList.Shape" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -1065,11 +1065,11 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku" : {
+    "shop.InMapOfList.Sku" : {
       "type" : "string",
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Sku"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch" : {
+    "shop.InMapOfList.Switch" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -1108,7 +1108,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Switch"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged" : {
+    "shop.InMapOfList.Tagged" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
@@ -1154,7 +1154,7 @@
       } ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Tagged"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed" : {
+    "shop.InMapOfList.Timed" : {
       "type" : "object",
       "properties" : {
         "at" : {
@@ -1169,8 +1169,8 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Timed"
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InListOfMap" : {
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$InListOfMap" : {
+  "shop.InListOfMap" : {
+    "shop.InListOfMap" : {
       "type" : "object",
       "properties" : {
         "holder" : {
@@ -1184,7 +1184,7 @@
                   "type" : "string"
                 },
                 "shape" : {
-                  "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+                  "$ref" : "#/$defs/shop.InListOfMap.Shape"
                 }
               },
               "required" : [ "name", "shape" ],
@@ -1200,7 +1200,7 @@
               "anyOf" : [ {
                 "type" : "null"
               }, {
-                "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+                "$ref" : "#/$defs/shop.InListOfMap.Plain"
               } ]
             }
           }
@@ -1210,7 +1210,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
+              "$ref" : "#/$defs/shop.InListOfMap.Plain"
             }
           }
         },
@@ -1245,7 +1245,7 @@
           "items" : {
             "type" : "object",
             "additionalProperties" : {
-              "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryShapesTest$Shape"
+              "$ref" : "#/$defs/shop.InListOfMap.Shape"
             }
           }
         },
@@ -1380,7 +1380,7 @@
       "required" : [ "holder", "nullable", "plain", "secret", "shape", "sku", "switch", "tagged", "timed" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$InListOfMap"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain" : {
+    "shop.InListOfMap.Plain" : {
       "type" : "object",
       "properties" : {
         "count" : {
@@ -1394,7 +1394,7 @@
       "required" : [ "count", "name" ],
       "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryShapesTest$Plain"
     },
-    "me.ahoo.wow.manifest.tools.QueryShapesTest$Shape" : {
+    "shop.InListOfMap.Shape" : {
       "anyOf" : [ {
         "allOf" : [ {
           "type" : "object",
