@@ -21,11 +21,9 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONST
 import me.ahoo.wow.manifest.tools.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.SchemaShapes.FALSE
-import me.ahoo.wow.manifest.tools.SchemaShapes.FORMAT
 import me.ahoo.wow.manifest.tools.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.SchemaShapes.NULL
-import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
@@ -35,8 +33,6 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.UPPER_BOUNDS
 import me.ahoo.wow.manifest.tools.SchemaShapes.additionalPairOf
 import me.ahoo.wow.manifest.tools.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
-import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
-import me.ahoo.wow.manifest.tools.SchemaShapes.effectiveTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.hasUnwrappedMember
 import me.ahoo.wow.manifest.tools.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.SchemaShapes.objectProperties
@@ -128,25 +124,11 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
 /** A property's write-only mark removed, to its readers: recorded beside their breaks (`AggregateCompatibility`). */
 internal const val WRITE_ONLY_REMOVED = "field no longer write-only: its readers get it"
 
-/**
- * Which way a schema's values flow: an [INPUT] is what old clients send, such as a command or a
- * route's request, so it may only accept more; an [OUTPUT] is what old clients read, such as a route's response, so it
- * may only produce less: a type widened, an enum value added, a field made optional or an alternative added breaks
- * it, and a required field added or an optional one removed does not. A [STORED] schema is what the service's own
- * records were written with, an event's or a state's, which it reads back: an input for the structure, but no stored
- * record is checked against a constraint (a bound, a `pattern`, a `multipleOf`), so a constraint changed either way
- * is additive there; whether it breaks is its readers' to say, an [OUTPUT]'s. What it refuses of a stored record is
- * [ChangeKind.UNREADABLE], what its caller decides for a state (a cache, replayed) and an event's raised revision (read
- * through its upgrades). An [INPUT] and a [STORED] schema are read,
- * so neither requires a `readOnly` property; an [OUTPUT] requires what `required` lists.
- */
-enum class SchemaDirection { INPUT, OUTPUT, STORED }
-
 internal class SchemaCompatibility(
     val baselineDefs: Map<String, Any?>,
     val currentDefs: Map<String, Any?>,
-    private val baselineSource: String = "baseline",
-    private val currentSource: String = "current",
+    val baselineSource: String = "baseline",
+    val currentSource: String = "current",
 ) {
     /**
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
@@ -190,10 +172,10 @@ internal class SchemaCompatibility(
      * bare one), so a recursive type ends the comparison instead of looping; a trial of one alternative starts with the
      * pairs its enclosing comparison holds.
      */
-    private inner class Comparison(
-        private val direction: SchemaDirection,
-        private val commandBody: Boolean,
-        private val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
+    inner class Comparison(
+        val direction: SchemaDirection,
+        val commandBody: Boolean,
+        val comparing: MutableSet<Pair<Any?, Any?>> = mutableSetOf(),
     ) {
         val changes = mutableListOf<ManifestChange>()
 
@@ -209,11 +191,14 @@ internal class SchemaCompatibility(
         /** Whether this comparison found nothing. */
         val unchanged: Boolean get() = changes.isEmpty() && rollouts.isEmpty()
 
+        /** The schemas this comparison compares: their definitions and sources, read by its other files. */
+        val schemas: SchemaCompatibility get() = this@SchemaCompatibility
+
         /**
          * A change that accepts fewer values: breaking for an input, which old clients send; additive for an output, and
          * for stored records when it is a [constraint], which no stored record is checked against; else [refused].
          */
-        private fun narrowed(path: String, description: String, constraint: Boolean = false) =
+        fun narrowed(path: String, description: String, constraint: Boolean = false) =
             if (direction == SchemaDirection.OUTPUT || constraint && direction == SchemaDirection.STORED) {
                 additive(path, description)
             } else {
@@ -227,18 +212,18 @@ internal class SchemaCompatibility(
          * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), so a field removed
          * or an object closed is its readers' break alone.
          */
-        private fun refused(path: String, description: String) =
+        fun refused(path: String, description: String) =
             if (direction == SchemaDirection.STORED) unreadable(path, description) else breaking(path, description)
 
         /** A change that accepts more values: additive for an input; breaking for an output, which old clients read. */
-        private fun widened(path: String, description: String) =
+        fun widened(path: String, description: String) =
             if (direction == SchemaDirection.OUTPUT) breaking(path, description) else additive(path, description)
 
-        private fun breaking(path: String, description: String) {
+        fun breaking(path: String, description: String) {
             changes += ManifestChange(ChangeKind.BREAKING, path, description)
         }
 
-        private fun additive(path: String, description: String) {
+        fun additive(path: String, description: String) {
             changes += ManifestChange(ChangeKind.ADDITIVE, path, description)
         }
 
@@ -491,174 +476,6 @@ internal class SchemaCompatibility(
             }
         }
 
-        /**
-         * `anyOf` / `oneOf`: each baseline alternative needs a current one that accepts it without a breaking change;
-         * a current alternative that none of the baseline's matches is added. A schema without the keyword is a single
-         * alternative accepting anything.
-         */
-        private fun compareAlternatives(path: String, old: Map<String, Any?>, new: Map<String, Any?>, keyword: String) {
-            if (keyword !in old && keyword !in new) return
-            val oldAlternatives = requireList(old, keyword, baselineSource, path) ?: listOf(true)
-            val newAlternatives = requireList(new, keyword, currentSource, path) ?: listOf(true)
-            // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
-            // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
-            // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
-            val attempt = { at: String, old: Any?, new: Any? ->
-                Comparison(direction, commandBody, comparing.toMutableSet()).also { it.compare(at, old, new, null) }
-            }
-            val trial = { at: String, old: Any?, new: Any? ->
-                attempt(at, old, new).takeIf { trial -> trial.changes.all { it.kind == ChangeKind.ADDITIVE } }
-            }
-            if (direction == SchemaDirection.OUTPUT) {
-                compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
-                    trial(at, old, new)?.changes
-                }
-                return
-            }
-            // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
-            val matched = mutableMapOf<Int, Boolean>()
-            oldAlternatives.forEachIndexed { index, alternative ->
-                // An unchanged alternative first, then the first that still accepts its values: of `[number, integer]`,
-                // `integer` is matched with `integer`, not with `number`, which accepts it too (#6880).
-                val matches = newAlternatives.indices.mapNotNull { candidate ->
-                    val at = "$path.$keyword[$candidate]"
-                    trial(at, alternative, newAlternatives[candidate])?.let { candidate to it }
-                }
-                val match = matches.firstOrNull { it.second.unchanged } ?: matches.firstOrNull()
-                if (match == null) {
-                    // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
-                    val read = direction == SchemaDirection.STORED && newAlternatives.indices.any { candidate ->
-                        attempt("$path.$keyword[$candidate]", alternative, newAlternatives[candidate]).changes
-                            .none { it.kind == ChangeKind.UNREADABLE }
-                    }
-                    val at = "$path.$keyword[$index]"
-                    val description = "alternative no longer accepted"
-                    if (read) breaking(at, description) else refused(at, description)
-                } else {
-                    // Unchanged only when every old alternative it matched is.
-                    matched.merge(match.first, match.second.unchanged, Boolean::and)
-                    changes += match.second.changes.filterNot { it in changes }
-                    rollouts += match.second.rollouts
-                }
-            }
-            (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", "alternative added") }
-            if (keyword == ONE_OF) {
-                compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
-            }
-        }
-
-        /**
-         * An output's alternatives at [path]: each value a current alternative produces needs an old alternative that
-         * accepts it, an unchanged one taken first. Of a `oneOf` ([exclusive]) old clients refuse a value two old
-         * alternatives accept (#6285), so the current alternative also needs each other old one it may share a value
-         * with ([overlap]) to be [taken] whole by another current alternative, which the current `oneOf` then gives
-         * that shared value to instead: removing or narrowing an alternative another overlaps breaks.
-         */
-        private fun compareProduced(
-            path: String,
-            exclusive: Boolean,
-            oldAlternatives: List<*>,
-            newAlternatives: List<*>,
-            trial: (String, Any?, Any?) -> List<ManifestChange>?,
-        ) {
-            val matched = mutableSetOf<Int>()
-            newAlternatives.forEachIndexed { index, alternative ->
-                val at = "$path[$index]"
-                val candidates = oldAlternatives.indices.mapNotNull { old ->
-                    trial(at, oldAlternatives[old], alternative)?.let { old to it }
-                }
-                val match = candidates.firstOrNull { (_, found) -> found.isEmpty() } ?: candidates.firstOrNull()
-                if (match == null) {
-                    breaking(at, "alternative added")
-                    return@forEachIndexed
-                }
-                val (matchedOld, matchedChanges) = match
-                matched += matchedOld
-                changes += matchedChanges
-                if (!exclusive) return@forEachIndexed
-                oldAlternatives.indices.filter { old ->
-                    old != matchedOld && overlap(
-                        oldAlternatives[old],
-                        baselineDefs,
-                        baselineSource,
-                        "$path[$old]",
-                        alternative,
-                        currentDefs,
-                        currentSource,
-                        at,
-                    ) &&
-                        newAlternatives.indices.none { it != index && taken(path, oldAlternatives[old], newAlternatives[it]) }
-                }.forEach { old ->
-                    breaking(at, "alternative produces a value old alternative $old accepts too: refused")
-                }
-            }
-            (oldAlternatives.indices - matched).forEach { additive("$path[$it]", "alternative no longer produced") }
-        }
-
-        /** Whether [new] accepts every value [old] accepts: compared as an input, nothing breaks. */
-        private fun taken(path: String, old: Any?, new: Any?): Boolean {
-            val trial = Comparison(SchemaDirection.INPUT, commandBody = false, comparing.toMutableSet())
-            trial.compare(path, old, new, null)
-            return trial.changes.none { it.kind == ChangeKind.BREAKING }
-        }
-
-        /**
-         * A value of `oneOf` matches exactly one of its [alternatives]: each one [grown] (added, or accepting more) that
-         * may accept a value another one accepts breaks a value old clients sent, which now matches both. Two
-         * alternatives are told apart by their JSON types, or by a property both require whose values cannot coincide
-         * (a subtype's discriminator, `kind: {"const": "card"}` against `"bank"`); any other difference is not proven.
-         */
-        private fun compareExclusive(path: String, alternatives: List<*>, grown: List<Int>) {
-            grown.forEach { index ->
-                alternatives.indices.filter { it != index && (it !in grown || it > index) }
-                    .filter {
-                        overlap(
-                            alternatives[index],
-                            currentDefs,
-                            currentSource,
-                            "$path.$ONE_OF[$index]",
-                            alternatives[it],
-                            currentDefs,
-                            currentSource,
-                            "$path.$ONE_OF[$it]",
-                        )
-                    }
-                    .forEach {
-                        breaking(
-                            "$path.$ONE_OF[$index]",
-                            "alternative overlaps alternative $it: a value both accept is refused"
-                        )
-                    }
-            }
-        }
-
-        /**
-         * Whether two alternatives may accept one value: no property both require has values that cannot coincide
-         * ([discriminators]), and they share an allowed JSON type across their `allOf` members ([effectiveTypes]; an
-         * `integer` is a `number`).
-         */
-        private fun overlap(
-            left: Any?,
-            leftDefs: Map<String, Any?>,
-            leftSource: String,
-            leftPath: String,
-            right: Any?,
-            rightDefs: Map<String, Any?>,
-            rightSource: String,
-            rightPath: String,
-        ): Boolean {
-            val rightValues = discriminators(right, rightDefs, rightSource, rightPath)
-            val apart = discriminators(left, leftDefs, leftSource, leftPath).any { (name, values) ->
-                rightValues[name]?.let { values.intersect(it).isEmpty() } == true
-            }
-            if (apart) return false
-            val leftTypes = effectiveTypes(left, leftDefs, leftSource, leftPath)
-            val rightTypes = effectiveTypes(right, rightDefs, rightSource, rightPath)
-            if (leftTypes?.isEmpty() == true || rightTypes?.isEmpty() == true) return false
-            if (leftTypes == null || rightTypes == null) return true
-            return leftTypes.any { covers(rightTypes, it) } || rightTypes.any { covers(leftTypes, it) }
-        }
-
         /** Non-property `allOf` constraints compared member by member (object properties are merged in [compareProperties]). */
         private fun compareMembers(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
             if (ALL_OF !in old && ALL_OF !in new) return
@@ -669,82 +486,6 @@ internal class SchemaCompatibility(
             }
             newMembers.indices.drop(oldMembers.size).forEach { narrowed("$path.$ALL_OF[$it]", "member added") }
             oldMembers.indices.drop(newMembers.size).forEach { widened("$path.$ALL_OF[$it]", "member removed") }
-        }
-
-        /** The keywords no other rule reads: query semantics must not change; a validation keyword may only go. */
-        private fun compareKeywords(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            (old.keys + new.keys).filter { it !in HANDLED && it !in IGNORED }.sorted().forEach { keyword ->
-                val oldValue = old[keyword]
-                val newValue = new[keyword]
-                when {
-                    oldValue == newValue -> Unit
-                    // A number's range, which its format is part of, where [compareNumbers] compares one.
-                    keyword == FORMAT && comparesRange(old, new) &&
-                        listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
-                    keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
-                    newValue == null -> widened(path, "$keyword $oldValue lifted")
-                    oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
-                    else -> compareBound(path, keyword, oldValue, newValue)
-                }
-            }
-        }
-
-        /**
-         * The range of the numbers of [old] and [new], when either describes numbers and the other numbers too or any
-         * value ([WireTypes.rangeOf]: the class each reads back as, its format, its type); one range under two
-         * spellings is no change. It breaks when its reader does not hold every value its writer writes
-         * ([WireTypes.holds]), and says what the reader loses ([WireTypes.lossOf]): an input's and a stored record's
-         * reader is the new schema, reading what the old one took; an output's readers are the old schema's.
-         */
-        private fun compareNumbers(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            if (!comparesRange(old, new)) return
-            val oldRange = WireTypes.rangeOf(old)
-            val newRange = WireTypes.rangeOf(new)
-            if (oldRange == newRange) return
-            val description = "range changed from ${WireTypes.describe(old)} to ${WireTypes.describe(new)}"
-            val (reader, writer) = if (direction == SchemaDirection.OUTPUT) oldRange to newRange else newRange to oldRange
-            if (WireTypes.holds(reader, writer)) {
-                additive(path, description)
-            } else {
-                refused(path, "$description: ${WireTypes.lossOf(reader, writer)}")
-            }
-        }
-
-        /**
-         * Whether [compareNumbers] compares the range of [old] and [new]: one describes numbers, and the other numbers
-         * too or any value. A numeric format on another value, a string's `int64`, is a validation keyword as any other.
-         */
-        private fun comparesRange(old: Map<String, Any?>, new: Map<String, Any?>): Boolean =
-            listOf(old, new).any(WireTypes::isNumber) &&
-                listOf(old, new).all { WireTypes.isNumber(it) || isAnyValue(it) }
-
-        /** Whether [schema] takes any value: it says nothing of a value's shape (a type, a reference, an enum…). */
-        private fun isAnyValue(schema: Map<String, Any?>): Boolean = SHAPES.none { it in schema }
-
-        /**
-         * A bound moved: a lower one raised, or an upper one lowered, accepts fewer values (the Jakarta constraints of a
-         * command's field, which old clients send); the other way, more. Any other keyword changed is breaking.
-         */
-        private fun compareBound(path: String, keyword: String, oldValue: Any, newValue: Any) {
-            val old = (oldValue as? Number)?.toString()?.toBigDecimalOrNull()
-            val new = (newValue as? Number)?.toString()?.toBigDecimalOrNull()
-            val lower = keyword in LOWER_BOUNDS
-            val bound = lower || keyword in UPPER_BOUNDS
-            if (!bound || old == null || new == null) {
-                val description = "$keyword changed from $oldValue to $newValue"
-                if (direction == SchemaDirection.STORED && keyword in CONSTRAINTS) {
-                    additive(path, description)
-                } else {
-                    refused(path, description)
-                }
-            } else if (old.compareTo(new) == 0) {
-                // The same bound, written as another number (1 and 1.0).
-                return
-            } else if ((new > old) == lower) {
-                narrowed(path, "$keyword ${if (lower) "raised" else "lowered"} from $oldValue to $newValue", true)
-            } else {
-                widened(path, "$keyword ${if (lower) "lowered" else "raised"} from $oldValue to $newValue")
-            }
         }
     }
 
