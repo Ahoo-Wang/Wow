@@ -355,7 +355,7 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
     }
 
     @Test
-    fun `a void of a request is no record to a list, a page or a count`() = blocking {
+    fun `a void of a request is no record to a list, a page, a cursor, a count or an aggregation`() = blocking {
         val fixture = given()
         if (!void(type.ref(TENANT, "o1"), "voided-request")) return@blocking
         fixture.list(ListQuery(MatchAllFilter, limit = MAX_LIST)).map { it.key() }.assert().hasSize(7)
@@ -367,6 +367,24 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
             ),
         )
         page.total.assert().isEqualTo(7L)
+        if (fixture.schema.storage.paging.keyset != SupportMode.NONE) {
+            val seen = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val admitted = QueryAdmission.Trusted.cursor(
+                    CursorQuery(MatchAllFilter, size = 2, cursor = cursor),
+                    fixture.schema,
+                )
+                val next = fixture.backend.cursor(admitted)
+                seen += next.list.map { it.key() }
+                cursor = next.nextCursor
+            } while (cursor != null)
+            seen.assert().containsExactly("o3@1", "o1@1", "o1@2", "o1@3", "o1@4", "o2@1", "o2@2")
+        }
+        fixture.aggregate(AggregationQuery(MatchAllFilter, metrics = listOf(AggregationMetric.Count("c"))))
+            .single().path("c").longValue().assert().isEqualTo(7L)
+        fixture.aggregate(AggregationQuery(TenantIdFilter(TENANT), metrics = listOf(AggregationMetric.Count("c"))))
+            .single().path("c").longValue().assert().isEqualTo(6L)
         Unit
     }
 

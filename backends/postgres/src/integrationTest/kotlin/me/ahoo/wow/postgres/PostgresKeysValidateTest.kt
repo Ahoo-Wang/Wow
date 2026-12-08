@@ -69,6 +69,22 @@ class PostgresKeysValidateTest {
     }
 
     @Test
+    fun `a log table without its void sequence should be refused by validate, and have it made by auto`() {
+        val context = PostgresFixture.newContext("keys")
+        log(context).also {
+            it.createSchema()
+            it.createTable("order")
+        }
+        val table = PostgresEventLogTables(context).aggregate("order")
+        execute("DROP SEQUENCE ${table.voids}")
+
+        assertThrows<IllegalStateException> { log(context, Ddl.VALIDATE).createTable("order") }.message.assert()
+            .contains(table.voids.removeSurrounding("\""), "does not exist", "CREATE SEQUENCE IF NOT EXISTS")
+        log(context).createTable("order")
+        log(context, Ddl.VALIDATE).createTable("order")
+    }
+
+    @Test
     fun `a snapshot table without its owner index should be refused by validate, and have it made by auto`() {
         val context = PostgresFixture.newContext("keys")
         PostgresSnapshotStore(dataSource, context).createTable("order")
