@@ -143,3 +143,48 @@ tests:
           value:
             - port: http
               protocol: TCP
+
+  - it: admits the gateway's pods in gatewayNamespace when using the default from
+    documentSelector:
+      path: metadata.name
+      value: eshop-basket-service-public
+    set:
+      networkPolicy.public.gatewayNamespace: edge-gw
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ""
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: edge-gw
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: gateway
+
+  - it: omits namespaceSelector when sameNamespace is true with the default from
+    documentSelector:
+      path: metadata.name
+      value: eshop-basket-service-public
+    set:
+      networkPolicy.public.sameNamespace: true
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ""
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: gateway
