@@ -2171,7 +2171,7 @@ public final class me/ahoo/wow/query/store/QueryIndexNames {
 	public static final field MARK Ljava/lang/String;
 	public static final field MAX_STEM I
 	public final fun isManaged (Ljava/lang/String;)Z
-	public final fun managed (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun managed (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/store/QueryIndexReport {

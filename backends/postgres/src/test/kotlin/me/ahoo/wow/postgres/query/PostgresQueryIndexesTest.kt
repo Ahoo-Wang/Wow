@@ -60,7 +60,7 @@ class PostgresQueryIndexesTest {
         ).single()
         // Pinned: a change here means an edit of the definition's text, which builds every declared index of every
         // deployment again, under a new name, beside the one it replaces.
-        index.name.assert().isEqualTo("wow_snapshot__shop__order_ix_order_state_n__wq_353b5dd7a1e16483")
+        index.name.assert().isEqualTo("wow_snapshot__shop__or_ix_order_state_name__wq_353b5dd7a1e16483")
         val name = PostgresSnapshotQueryExpressions.value(QueryField("state.name"), PostgresQueryType.TEXT)
         val amount = PostgresSnapshotQueryExpressions.value(QueryField("state.amount"), PostgresQueryType.NUMERIC)
         index.ddl.assert().isEqualTo(
@@ -206,8 +206,8 @@ class PostgresQueryIndexesTest {
             "order",
             QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("Access_SharedWith", listOf("state.name")))),
         ).single()
-        // The stem is cut to 42 characters, lower case as PostgresIdentifiers.part makes it.
-        index.name.assert().startsWith("wow_snapshot__shop__order_access_sharedwit" + QueryIndexNames.MARK)
+        // The declared name whole, lower case as PostgresIdentifiers.part makes it, after as much of the table as fits.
+        index.name.assert().startsWith("wow_snapshot__shop__orde_access_sharedwith" + QueryIndexNames.MARK)
         index.ddl.assert().contains("IF NOT EXISTS \"${index.name}\"")
         PostgresQueryIndexes.quoteIdentifier("ix\"quoted").assert().isEqualTo("\"ix\"\"quoted\"")
 

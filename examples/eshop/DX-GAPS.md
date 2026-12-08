@@ -222,7 +222,7 @@ Each entry gets a heading `### G<n>. <short title>`, followed by these fields:
   - **Implicit keys.** Every index starts with the tenant and the aggregate.
   - **Dependency.** The domain module needs `wow-query-api` (`:query-api` in the repository) beside the kernel. Neither the quick start's dependency lists nor `v10-service.md` mentions it.
   - **Other annotations.** The same package holds `@QueryDecimal`, `@QueryMoney`, `@QueryTemporal`, `@QueryReference`, `@QueryAlias` and `@Sensitive`, which the guide does not mention at all.
-  - **Index names.** The completed fragment names each index (`ix_product_state_brand_id_state_status_state_price`), but PostgreSQL's index is named `wow_snapshot__eshop_catalog__product_ix_product_state_<hash>`. So an operator cannot match a Manifest index to the database by name.
+  - **Index names.** The completed fragment names each index (`ix_product_state_brand_id_state_status_state_price`). PostgreSQL's index name keeps the declared name, after as much of the table's name as fits in 42 characters, then `__wq_` and a fingerprint (`wow_snapshot__eshop_ix_product_state_price__wq_<16 hex>`). A declared name longer than 42 characters is still cut, so the longest two names match a Manifest index only by their first 42 characters.
 - **Where they looked**: `guide/v10/http-api` (Queries); `guide/v10/configuration` (`wow.query.index.ddl`); `v10-service.md`; the KDoc of `QueryIndex` and `QueryDecimal`.
 - **Workaround**: Follow the KDoc. `CatalogPostgresTest` checks the PostgreSQL indexes by their definitions.
 - **Proposed fix**: Add a "Query model" section to the programming model page: the query annotations with an example on a state, the `wow-query-api` dependency, what the backends build, and how the index names map.

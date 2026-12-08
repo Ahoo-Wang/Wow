@@ -75,7 +75,7 @@ data class MongoQueryIndex(
             sparse: Boolean = false,
         ): MongoQueryIndex {
             val spec = MongoQueryIndex(context, aggregate, declared, keys, collection, partial, sparse)
-            val name = QueryIndexNames.managed(declared, "$collection ${spec.definition()}", declared)
+            val name = QueryIndexNames.managed("", declared, "$collection ${spec.definition()}", declared)
             return spec.copy(name = name)
         }
     }

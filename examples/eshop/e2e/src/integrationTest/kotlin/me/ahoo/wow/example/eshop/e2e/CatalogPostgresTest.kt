@@ -130,16 +130,19 @@ class CatalogPostgresTest {
 
     @Test
     fun `the snapshot table should carry the storefront's indexes`() {
-        // The backend prefixes each index with its table and shortens a long name with a hash, so the definitions,
-        // not the Manifest's index names, say which keys each index leads with.
+        // Each index is named by its declared name (cut only past 42 characters), then the managed suffix: the
+        // definitions say which keys each one leads with.
         val definitions = DriverManager.getConnection(
             postgres.jdbcUrl,
             postgres.username,
             postgres.password
         ).use { db ->
-            db.prepareStatement("SELECT indexdef FROM pg_indexes WHERE tablename = ? AND indexname LIKE ?").use {
+            db.prepareStatement(
+                "SELECT indexdef FROM pg_indexes WHERE tablename = ? AND indexname LIKE ? AND indexname ~ ?",
+            ).use {
                 it.setString(1, "wow_snapshot__eshop_catalog__product")
                 it.setString(2, "%ix_product_state%")
+                it.setString(3, "__wq_[0-9a-f]{16}$")
                 it.executeQuery().use { rows ->
                     generateSequence {
                         if (rows.next()) {

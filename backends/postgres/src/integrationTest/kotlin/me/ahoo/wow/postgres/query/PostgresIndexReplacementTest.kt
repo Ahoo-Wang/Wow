@@ -147,7 +147,7 @@ class PostgresIndexReplacementTest {
     fun `a node's first append should not wait for a build on its log table`(): Unit = runBlocking {
         PostgresFixture.log(PARTITIONS, type.context, listOf(type.name))
         val log = PostgresQueryIndexes.logTable(type.context, type.name)
-        val name = QueryIndexNames.managed("wow_log_by_tenant", "$log (tenant_id)", "by_tenant")
+        val name = QueryIndexNames.managed("wow_log", "by_tenant", "$log (tenant_id)", "by_tenant")
         val index =
             PostgresQueryIndex(name, log, "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"$name\" ON $log (tenant_id)")
         val holder = hold(log)
