@@ -71,14 +71,18 @@ internal class AccessWalkWriters(
     /**
      * Whether every writer subscription of [type] has checkpointed at or past the barrier of [walk] ([required]) in each
      * partition where it is above 0; true immediately when no [LogProgress] is wired (hand-wired tests without
-     * checkpoints) or all of [walk]'s heads are 0.
+     * checkpoints) or the barrier is 0 in every partition (an empty log). Not when the walk's heads alone are 0: they
+     * are frontiers, at 0 while a first sequence is in flight with streams committed above it (#8429).
      */
     suspend fun ready(type: AggregateType, walk: AccessWalk): Boolean {
         val progress = progressOf(type) ?: return true
-        if (walk.heads.values.all { it == 0L } || passed[type] == walk.heads) {
+        if (passed[type] == walk.heads) {
             return true
         }
         val required = required(type, walk, progress)
+        if (required.isEmpty()) {
+            return true
+        }
         val writers = buildList {
             add(AccessStamping.NAME)
             targets[type]?.let(::addAll)

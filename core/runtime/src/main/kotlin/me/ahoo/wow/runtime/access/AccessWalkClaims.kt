@@ -14,6 +14,11 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
@@ -223,14 +228,24 @@ internal class AccessWalkClaims(
         logger.info { "The access walk of $type is claimed for the schema [$schema], up to the frontiers $heads." }
     }
 
-    /** The frontier of each partition of [log]: a round trip each, once a claim. */
-    private suspend fun frontiersOf(log: EventLog): Map<Int, Long> =
-        (0 until log.partitions).associateWith { log.frontier(it) }
+    /**
+     * The frontier of each partition of [log], once a claim: a few round trips each on MongoDB, so at most
+     * [FRONTIER_READS] at once rather than one after another.
+     */
+    private suspend fun frontiersOf(log: EventLog): Map<Int, Long> = coroutineScope {
+        val permits = Semaphore(FRONTIER_READS)
+        (0 until log.partitions).map { partition ->
+            async { permits.withPermit { partition to log.frontier(partition) } }
+        }.awaitAll().toMap()
+    }
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
 
     private companion object {
         /** The walks' own: an operator's filter names it. */
         val logger = KotlinLogging.logger(AccessWalking::class.java.name)
+
+        /** The partitions' frontiers a claim reads at once. */
+        const val FRONTIER_READS = 8
     }
 }

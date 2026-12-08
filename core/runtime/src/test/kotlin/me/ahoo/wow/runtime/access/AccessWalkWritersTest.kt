@@ -438,6 +438,22 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `a walk claimed at frontiers all at 0 waits for the writers to pass the heads above them`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            unstamped(log, listOf("d-1"), "a", "b")
+            val head = checkNotNull(log.head(0))
+            val checkpoints = CountingCheckpoints()
+            val writers = AccessWalkWriters { LogProgress("service/office", log, checkpoints, InMemoryFailureLedger()) }
+            // The first sequence still in flight with streams committed above it (MongoDB, #8429): not completed, and
+            // its history reads hold those streams.
+            val walk = AccessWalk("s", mapOf(0 to 0L))
+            writers.ready(type, walk).assert().isFalse()
+            checkpoints.save("service/office", AccessStamping.NAME, 0, head)
+            writers.ready(type, walk).assert().isTrue()
+        }
+
+    @Test
     fun `a lagging type does not block another ready type in the same context`(): Unit = runBlocking {
         class Memo(val id: String) {
             var label: String? = null
