@@ -359,6 +359,36 @@ describe('a command stream', () => {
       await expect(answerOf(response)).resolves.toEqual(expected);
     });
 
+    it('includes structural mismatch details and fixture hint without leaking values when a non-stream 2xx JSON body is not result-shaped', async () => {
+      const secret = 'sk-stream-secret-value';
+      stubFetch(
+        () =>
+          new Response(JSON.stringify({ status: 'ok', hop: secret }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      );
+      const failure = await new CommandClient(client(), {
+        manifest: TEST_MANIFEST,
+      })
+        .stream({ command: 'c.a.X', aggregateId: '1', requestId: 'req-stream' })
+        .then(readAll)
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      const problem = failure as WowProblemError;
+      expect(problem.code).toBe('wow.command.unknown');
+      expect(problem.problem.detail).toContain(
+        "The command's answer, no event stream, is no result: whether it committed is unknown.",
+      );
+      expect(problem.problem.detail).toContain(
+        'Missing required fields: commandId, requestId, correlationId, ref, function, signalTime; wrong-type field: hop (expected object, got string).',
+      );
+      expect(problem.problem.detail).toContain(
+        'commandResultOf from @ahoo-wang/wow-client/testing',
+      );
+      expect(problem.message).not.toContain(secret);
+    });
+
     describe('an event stream whose content type did not reach the client (accepted worse than main)', () => {
       // main parsed its events and answered them; the head reads it whole, as
       // Kotlin's client does: its text is no JSON, so the outcome is unknown.

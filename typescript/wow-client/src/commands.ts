@@ -49,7 +49,7 @@ import {
 import {
   commandResults,
   type CommandResultStream,
-  isResultShaped,
+  describeInvalidResultShape,
 } from './streams.js';
 import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
 
@@ -538,9 +538,10 @@ export class CommandClient {
       } finally {
         bound.clear();
       }
-      if (!isResultShaped(result)) {
+      const shapeIssue = describeInvalidResultShape(result);
+      if (shapeIssue !== undefined) {
         throw unknownOutcome(
-          "The command's answer is no result: whether it committed is unknown.",
+          `The command's answer is no result: whether it committed is unknown. ${shapeIssue}`,
           requestId,
         );
       }
