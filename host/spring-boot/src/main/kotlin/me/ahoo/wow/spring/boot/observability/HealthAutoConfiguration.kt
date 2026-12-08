@@ -264,4 +264,3 @@ internal const val HEALTH_INDICATOR = "org.springframework.boot.health.contribut
 fun interface NodeReadinessPart {
     fun health(): ComponentHealth
 }
-

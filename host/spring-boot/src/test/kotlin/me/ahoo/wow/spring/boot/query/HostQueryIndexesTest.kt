@@ -41,7 +41,6 @@ import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.facet
@@ -51,8 +50,6 @@ import me.ahoo.wow.spring.boot.store.MemoryStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /** The query plane's settings and the indexes and schemas it prepares for the stores before the host starts. */
 class HostQueryIndexesTest {
@@ -120,7 +117,16 @@ class HostQueryIndexesTest {
     }
 
     private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String?) -> String = { "wow.ddl" }) =
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog, EventQueryBackend.NONE, emptyList(), launch, ddlKeyOf)
+        QueryIndexesLifecycle(
+            manifest,
+            listOf(ACCOUNT),
+            backend,
+            catalog,
+            EventQueryBackend.NONE,
+            emptyList(),
+            launch,
+            ddlKeyOf
+        )
 
     @Test
     fun `an index that validate finds missing or invalid should refuse the start, naming the store's ddl`() {
@@ -136,7 +142,8 @@ class HostQueryIndexesTest {
         }
         refused.key.assert().isEqualTo("wow.stores.reads.ddl")
         refused.message.assert().contains("ix_a", "ix_b", "$ACCOUNT")
-        assertThrows<WowConfigurationException> { lifecycle(backend(validated)).start() }.key.assert().isEqualTo("wow.ddl")
+        val unnamed = assertThrows<WowConfigurationException> { lifecycle(backend(validated)).start() }
+        unnamed.key.assert().isEqualTo("wow.ddl")
         // Under validate nothing is built, dropped, or made a part of the readiness.
         lifecycle(backend(report())).apply {
             start()
@@ -216,8 +223,11 @@ class HostQueryIndexesTest {
             InMemoryQueryStorage(),
             indexes = { _, _ -> report() },
             inspect = { _, _ ->
-                if (stands) report(unplanned = listOf("ix_old").filterNot { it in dropped })
-                else report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+                if (stands) {
+                    report(unplanned = listOf("ix_old").filterNot { it in dropped })
+                } else {
+                    report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+                }
             },
             drop = { _, _ -> listOf("ix_old").also { dropped += it } },
         )
@@ -255,7 +265,15 @@ class HostQueryIndexesTest {
             indexes = { _, _ -> report() },
             inspect = { _, _ -> report(missing = listOf("ix_a")) },
         )
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), waiting, catalog, EventQueryBackend.NONE, emptyList(), { _, _ -> job })
+        QueryIndexesLifecycle(
+            manifest,
+            listOf(ACCOUNT),
+            waiting,
+            catalog,
+            EventQueryBackend.NONE,
+            emptyList(),
+            { _, _ -> job }
+        )
             .apply {
                 start()
                 stop()
@@ -316,7 +334,15 @@ class HostQueryIndexesTest {
             indexes = { _, _ -> report() },
             inspect = { _, plan -> report().also { plans += plan } },
         )
-        QueryIndexesLifecycle(manifest, listOf(ACCOUNT), backend, catalog, EventQueryBackend.NONE, emptyList(), launch).apply {
+        QueryIndexesLifecycle(
+            manifest,
+            listOf(ACCOUNT),
+            backend,
+            catalog,
+            EventQueryBackend.NONE,
+            emptyList(),
+            launch
+        ).apply {
             start()
             isRunning.assert().isTrue()
         }

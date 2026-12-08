@@ -176,7 +176,11 @@ class QueryIndexesLifecycle(
             details[target.label] = target.detail()
         }
         details[UNPLANNED] = current.sumOf { it.report.unplanned.size }
-        return ComponentHealth(READINESS, if (current.any { !it.settled }) HealthStatus.DOWN else HealthStatus.UP, details)
+        return ComponentHealth(
+            READINESS,
+            if (current.any { !it.settled }) HealthStatus.DOWN else HealthStatus.UP,
+            details
+        )
     }
 
     /**
