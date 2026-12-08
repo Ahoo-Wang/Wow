@@ -91,7 +91,16 @@ object ArchitectureRules {
      * The test modules (decision D196), the gate of every iteration: any module's tests may build on them, through a
      * test configuration (`testImplementation`, `integrationTestImplementation`, ...); no module's main code may.
      */
-    val TEST_MODULES = listOf(TEST_DSL, TEST_QUERY, TEST_SPRING_BOOT, TCK, QUERY_TCK, TCK_CONTAINERS, TEST_MATRIX, SIMULATION)
+    val TEST_MODULES = listOf(
+        TEST_DSL,
+        TEST_QUERY,
+        TEST_SPRING_BOOT,
+        TCK,
+        QUERY_TCK,
+        TCK_CONTAINERS,
+        TEST_MATRIX,
+        SIMULATION,
+    )
 
     /** The ops context's API: its commands and events (roadmap 6.3f, 7.1a; decision D141). */
     val OPS_API = WowProject("ops-api", "platform/ops/ops-api")
