@@ -76,7 +76,7 @@ internal class MigrateDataExportTest : MigrateDataFixtures() {
         checkpointTable.load("example").assert().isEqualTo(before)
         // The export role was never taken: its first acquisition is at epoch 1.
         leaseStore.acquire(
-            "${TargetCheckpointLeases.GROUP_PREFIX}example",
+            TargetCheckpointLeases.groupOf("example"),
             CheckpointRole.EXPORT.partition,
             "probe",
             TargetCheckpointLeases.TTL

@@ -191,7 +191,7 @@ class ParkedRoutesTest {
         val one = client.read("a")
         one.status.assert().isEqualTo(200)
         val body = one.body!!
-        body["subscription"].asString().assert().isEqualTo(KEY)
+        "subscription service group".split(' ').map { body[it].asString() }.assert().containsExactly(KEY, "", "group")
         body["aggregate"]["context"].asString().assert().isEqualTo("shop")
         body["aggregate"]["name"].asString().assert().isEqualTo("cart")
         body["aggregate"]["tenantId"].asString().assert().isEqualTo(TENANT)

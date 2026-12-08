@@ -148,14 +148,14 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
-    private val retries = ParkedRetries(group.display, ledger, options.parked, clock, notifier)
+    private val retries = ParkedRetries(group, ledger, options.parked, clock, notifier)
     private val subscriptions = LinkedHashMap<String, Subscription>()
 
     /** The registered subscriptions by name, read by waits from any thread. */
     private val directory = ConcurrentHashMap<String, Subscription>()
 
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
-    private val orphanCheckpoints = GroupOrphans(group.display, ledger, directory)
+    private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover, earlierReaders)
@@ -170,7 +170,7 @@ class SubscriptionRuntime internal constructor(
     private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
 
     /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
-    private val stalls = StalledPartitions(group.display, options)
+    private val stalls = StalledPartitions(group, options)
 
     /** Whether the first start told of the checkpoints no subscription of the group has. */
     private var orphansTold = false
@@ -573,7 +573,7 @@ class SubscriptionRuntime internal constructor(
         val partition = part.partition
         val subscription = start.subscription
         return SubscriptionWorker(
-            group = group.display,
+            group = group,
             subscription = subscription,
             partition = partition,
             source = source,

@@ -22,6 +22,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -133,14 +134,17 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
 
     /** The intake's checkpoint of item `i-1`'s partition under [incarnation]'s group. */
     private suspend fun checkpointOf(node: ServiceNode, incarnation: String): Long =
-        checkpointIn(CheckpointGroup.of(node.context(STOCK).group, incarnation))
+        checkpointIn(CheckpointGroup.of(intakeOf(node), incarnation))
+
+    /** The intake's own group (`intake:<context>`) of the stock context of [node]. */
+    private fun intakeOf(node: ServiceNode) = node.context(STOCK).group.let { intakeGroup(it.service, it.name) }
 
     /**
-     * The intake's checkpoint of item `i-1`'s partition as saved, whichever group keeps it: the log group under no
-     * incarnation, as before #7246, or the incarnation's group. The test then runs against either wiring.
+     * The intake's checkpoint of item `i-1`'s partition as saved, whichever group keeps it: the intake's group under no
+     * incarnation, or the incarnation's group. The test then runs against either wiring.
      */
     private suspend fun savedOf(node: ServiceNode): Long =
-        maxOf(checkpointIn(CheckpointGroup.of(node.context(STOCK).group)), checkpointOf(node, A))
+        maxOf(checkpointIn(CheckpointGroup.of(intakeOf(node))), checkpointOf(node, A))
 
     /** The checkpoints of [group] that are not the intake's: the log subscriptions'. */
     private suspend fun logCheckpoints(group: CheckpointGroup): List<Checkpoint> =

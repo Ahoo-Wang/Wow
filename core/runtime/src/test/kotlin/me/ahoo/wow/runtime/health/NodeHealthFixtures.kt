@@ -58,6 +58,7 @@ import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.timer.TimerStore
@@ -300,14 +301,14 @@ abstract class NodeHealthFixtures {
             }
         }
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
             check()
             asked?.complete(Unit)
             acquiring?.await()
             return leases.acquire(group, partition, owner, ttl)
         }
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
             check()
             if (breaking) {
                 throw LinkageError("The lease store's driver has no such method.")
@@ -315,12 +316,12 @@ abstract class NodeHealthFixtures {
             return if (losing) emptyList() else leases.renew(group, partitions, owner, ttl)
         }
 
-        override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+        override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
             check()
             return leases.release(group, partition, owner)
         }
 
-        override suspend fun owners(group: String): List<Lease> {
+        override suspend fun owners(group: LeaseGroup): List<Lease> {
             check()
             return leases.owners(group)
         }

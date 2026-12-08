@@ -38,19 +38,20 @@ import kotlin.time.toJavaDuration
  * Posts each [ParkedNotice] of [kinds] to the webhook at [uri], as JSON, through the JDK's HTTP
  * [client] within [timeout]: a response other than 2xx fails the notification, which the runtime logs.
  *
- * - [Format.GENERIC]: `{"event", "service", "group", "at", "entry", "text"}`, `at` in epoch milliseconds as every time
- *   in `entry` is, `entry` as the operator's routes write it ([parkedRoutes]) and `text` a Markdown summary.
+ * - [Format.GENERIC]: `{"event", "service", "group", "incarnation", "at", "entry", "text"}`, the group the subscription
+ *   runs in by its parts as the operator's routes write it ([putGroup]: its service, its name, and the incarnation of
+ *   the topic it reads, left out when none), `at` in epoch milliseconds as every time in `entry` is, `entry` as the
+ *   operator's routes write it ([parkedRoutes]) and `text` a Markdown summary.
  * - [Format.WECOM]: a WeCom (企业微信) group robot's Markdown message, `{"msgtype": "markdown", "markdown": {"content"}}`,
  *   as 9.x's compensation webhook sent it; a robot that answers an `errcode` other than 0 fails the notification.
  *
- * [service] names the service in the message; [headers] are added to each request (a token, say).
+ * [headers] are added to each request (a token, say).
  */
 @ExperimentalWowApi
 class WebhookNotifier(
     private val uri: URI,
     private val format: Format = Format.GENERIC,
     private val kinds: Set<ParkedNotice.Kind> = ParkedNotice.Kind.entries.toSet(),
-    private val service: String? = null,
     private val headers: Map<String, String> = emptyMap(),
     private val timeout: Duration = DEFAULT_TIMEOUT,
     client: HttpClient? = null,
@@ -96,14 +97,12 @@ class WebhookNotifier(
 
     /** What is posted for [notice]. */
     fun bodyOf(notice: ParkedNotice): Map<String, Any?> = when (format) {
-        Format.GENERIC -> linkedMapOf(
-            "event" to WireNames.of(notice.kind),
-            "service" to service,
-            "group" to notice.group,
-            "at" to notice.at,
-            "entry" to viewOf(ParkedView(notice.entry, notice.spec, notice.group)),
-            "text" to textOf(notice),
-        )
+        Format.GENERIC -> linkedMapOf<String, Any?>("event" to WireNames.of(notice.kind)).apply {
+            putGroup(notice.group)
+            put("at", notice.at)
+            put("entry", viewOf(ParkedView(notice.entry, notice.spec, notice.group)))
+            put("text", textOf(notice))
+        }
 
         Format.WECOM -> mapOf("msgtype" to "markdown", "markdown" to mapOf("content" to textOf(notice)))
     }
@@ -121,8 +120,10 @@ class WebhookNotifier(
         val next = notice.nextRetryAt?.let { "next retry at ${Instant.ofEpochMilli(it)}" } ?: "no automatic retry left"
         return buildString {
             append("**${notice.context}.${notice.subscription} $title: ${markdownText(notice.ref.toString())}**\n")
-            service?.let { append("> service: $it\n") }
-            append("> group: ${notice.group}\n")
+            val group = notice.group
+            group.group.service.takeIf { it.isNotEmpty() }?.let { append("> service: $it\n") }
+            append("> group: ${group.group.name}\n")
+            group.incarnation.takeIf { it.isNotEmpty() }?.let { append("> incarnation: $it\n") }
             append("> from version: ${notice.fromVersion}")
             notice.entry.fromPosition?.let { append(", position $it") }
             append('\n')

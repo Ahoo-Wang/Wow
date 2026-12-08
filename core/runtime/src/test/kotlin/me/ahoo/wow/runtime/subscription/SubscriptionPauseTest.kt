@@ -95,7 +95,7 @@ class SubscriptionPauseTest {
             runtime.start(setOf(0))
             eventually { runtime.paused().isNotEmpty() }
             runtime.paused().single().assert().satisfies({
-                it.group.assert().isEqualTo("group")
+                it.group.assert().isEqualTo(testGroup("group"))
                 it.subscription.assert().isEqualTo("projection")
                 it.partition.assert().isEqualTo(0)
                 it.reason.assert().contains(StorageUnavailableException::class.java.name)

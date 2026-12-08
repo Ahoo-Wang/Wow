@@ -146,7 +146,7 @@ class PostgresFailuresTest {
         val refused = PSQLException("Connection refused.", PSQLState.CONNECTION_UNABLE_TO_CONNECT)
         val down = failing(refused)
         val calls: List<suspend () -> Any?> = listOf(
-            { PostgresLeaseStore(down, dispatcher = Dispatchers.IO).owners("shop") },
+            { PostgresLeaseStore(down, dispatcher = Dispatchers.IO).owners(LeaseGroup.of("", "shop")) },
             { PostgresCheckpointStore(down, Dispatchers.IO).load(SHOP, "projection", 0) },
             {
                 PostgresFailureLedger(

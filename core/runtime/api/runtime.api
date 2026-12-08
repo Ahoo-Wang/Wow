@@ -692,7 +692,7 @@ public final class me/ahoo/wow/runtime/subscription/ParkedNotice {
 	public final fun getEntry ()Lme/ahoo/wow/spi/ledger/ParkedAggregate;
 	public final fun getFailedAt ()J
 	public final fun getFromVersion ()I
-	public final fun getGroup ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/CheckpointGroup;
 	public final fun getKind ()Lme/ahoo/wow/runtime/subscription/ParkedNotice$Kind;
 	public final fun getMaxRetries ()I
 	public final fun getNextRetryAt ()Ljava/lang/Long;
@@ -702,12 +702,12 @@ public final class me/ahoo/wow/runtime/subscription/ParkedNotice {
 	public final fun getSpec ()Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;
 	public final fun getSubscription ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/runtime/subscription/ParkedNotice$Kind;Ljava/lang/String;Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;J)Lme/ahoo/wow/runtime/subscription/ParkedNotice;
+	public static final fun of (Lme/ahoo/wow/runtime/subscription/ParkedNotice$Kind;Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;J)Lme/ahoo/wow/runtime/subscription/ParkedNotice;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/runtime/subscription/ParkedNotice$Companion {
-	public final fun of (Lme/ahoo/wow/runtime/subscription/ParkedNotice$Kind;Ljava/lang/String;Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;J)Lme/ahoo/wow/runtime/subscription/ParkedNotice;
+	public final fun of (Lme/ahoo/wow/runtime/subscription/ParkedNotice$Kind;Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lme/ahoo/wow/spi/ledger/ParkedAggregate;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;J)Lme/ahoo/wow/runtime/subscription/ParkedNotice;
 }
 
 public final class me/ahoo/wow/runtime/subscription/ParkedNotice$Kind : java/lang/Enum {

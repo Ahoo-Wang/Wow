@@ -23,6 +23,8 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -64,7 +66,7 @@ class ObserverTest {
             observer.executing(Command("c", "r", ref, Any()), "shop.cart.Open"),
             observer.deciding(Command("c", "r", ref, Any())),
             observer.appending(stream),
-            observer.handling("shop", "s", "shop", stream, emptyMap(), null),
+            observer.handling(GROUP, "s", "shop", stream, emptyMap(), null),
             observer.firing(timer),
         ).forEach { it.assert().isSameAs(Observation.NONE) }
         observer.resuming(mapOf("traceparent" to "t")).assert().isSameAs(EmptyCoroutineContext)
@@ -90,8 +92,8 @@ class ObserverTest {
             .hasSameHashCodeAs(ObservedEvent.Refused(cart, "wow.command.busy"))
             .isNotEqualTo(ObservedEvent.Refused(cart, "wow.wait.timeout"))
         // The same fields of another type are another event.
-        ObservedEvent.Backpressured("g", "s", 1, "down").assert()
-            .isNotEqualTo(ObservedEvent.PartitionPaused("g", "s", 1, "down"))
+        ObservedEvent.Backpressured(GROUP, "s", 1, "down").assert()
+            .isNotEqualTo(ObservedEvent.PartitionPaused(GROUP, "s", 1, "down"))
         refused.toString().assert().isEqualTo("Refused(type=shop.cart, code=wow.command.busy)")
         fun events(): List<ObservedEvent> = listOf(
             refused,
@@ -107,10 +109,10 @@ class ObserverTest {
                 ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,
                 ObservedEvent.StoreFellBack.Reason.FAILED,
             ),
-            ObservedEvent.PartitionPaused("g", "s", 1, "down"),
-            ObservedEvent.PartitionResumed("g", "s", 1, 500),
-            ObservedEvent.PartitionThrottled("g", "s", 1, true),
-            ObservedEvent.Backpressured("g", "s", 1, "wow.command.busy"),
+            ObservedEvent.PartitionPaused(GROUP, "s", 1, "down"),
+            ObservedEvent.PartitionResumed(GROUP, "s", 1, 500),
+            ObservedEvent.PartitionThrottled(GROUP, "s", 1, true),
+            ObservedEvent.Backpressured(GROUP, "s", 1, "wow.command.busy"),
             ObservedEvent.TailRead("shop", 1, ObservedEvent.TailRead.Reason.GAP),
             ObservedEvent.Undecodable("t", 1, 7, parked = false),
         )
@@ -146,5 +148,9 @@ class ObserverTest {
         (trace as CoroutineContext).traceContext.assert().isSameAs(trace)
         EmptyCoroutineContext.trace.assert().isEmpty()
         EmptyCoroutineContext.traceContext.assert().isSameAs(EmptyCoroutineContext)
+    }
+
+    private companion object {
+        val GROUP: CheckpointGroup = CheckpointGroup.of(LeaseGroup.of("", "g"))
     }
 }

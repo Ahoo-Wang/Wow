@@ -40,15 +40,15 @@ class AttemptRecordTest {
     private fun handling(timeout: Duration): EntryHandling {
         val subscription = Subscription("projection", SubscriptionFilter("shop")) {}
         return EntryHandling(
-            "group",
+            testGroup("group"),
             subscription,
             0,
             LogSource(InMemoryEventLog(partitions = 1)),
             options,
             options.retry.copyWith(timeout = timeout),
             RuntimeFailures.DEFAULT,
-            PartitionPause("group", "projection", 0, options.systemic, Clock.systemUTC()),
-            PartitionThrottle("group", "projection", 0, 2, options.backpressure, Clock.systemUTC()),
+            PartitionPause(testGroup("group"), "projection", 0, options.systemic, Clock.systemUTC()),
+            PartitionThrottle(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC()),
             Observer.NONE,
             Random(0),
             0L,

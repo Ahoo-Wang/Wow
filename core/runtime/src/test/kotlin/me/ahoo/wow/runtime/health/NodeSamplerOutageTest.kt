@@ -87,7 +87,7 @@ class NodeSamplerOutageTest : NodeHealthFixtures() {
             runBlocking {
                 node.start()
                 eventually { node.context(BANK).ownership.owned.size == PARTITIONS }
-                val group = node.context(BANK).logGroups.single().subscriptions.group.display
+                val group = node.context(BANK).logGroups.single().subscriptions.group
                 val subscriptions = node.parked.groupedSubscriptions.toSet()
                 subscriptions.assert().isNotEmpty()
                 val read = sampler.sample()
@@ -142,7 +142,7 @@ class NodeSamplerOutageTest : NodeHealthFixtures() {
             runBlocking {
                 node.start()
                 eventually { node.context(BANK).ownership.owned.size == PARTITIONS }
-                val group = node.context(BANK).logGroups.single().subscriptions.group.display
+                val group = node.context(BANK).logGroups.single().subscriptions.group
                 log.hang = CompletableDeferred()
                 sampler.sample().unreadHeads.assert().containsExactly(group)
                 log.hang?.complete(Unit)

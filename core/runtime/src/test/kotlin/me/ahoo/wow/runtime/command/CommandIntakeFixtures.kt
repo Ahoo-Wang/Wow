@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -141,7 +142,7 @@ abstract class CommandIntakeFixtures {
 
     protected suspend fun checkpoint(node: ServiceNode, ref: AggregateRef): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            CheckpointGroup.of(node.context(STOCK).group),
+            CheckpointGroup.of(node.context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L

@@ -48,7 +48,13 @@ class ParkedRetryCancelledLaunchTest {
     private val ledger = InMemoryFailureLedger()
     private val clock = TestClock()
     private val spec = ParkedRetrySpec(maxRetries = 0)
-    private val retries = ParkedRetries("group", ledger, ParkedRetryOptions(spec), clock, ParkedNotifier.NONE)
+    private val retries = ParkedRetries(
+        testGroup("group"),
+        ledger,
+        ParkedRetryOptions(spec),
+        clock,
+        ParkedNotifier.NONE
+    )
     private val permits = Semaphore(1)
     private val calls = AtomicInteger()
 

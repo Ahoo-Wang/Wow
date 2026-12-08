@@ -156,7 +156,7 @@ internal class NodeAssembly(
     val fatals = NodeFatals(node, observer, clock)
 
     init {
-        require(service.isNotBlank()) { "A node names its service." }
+        ServiceName.require(service)
         require(node.isNotBlank()) { "A node has an id." }
         // What its waits name as their origin and its members read: a peer refuses any other (#7788).
         require(address == null || Origin.isAddress(address)) {
@@ -446,7 +446,7 @@ internal class NodeAssembly(
             (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).map { ParkedOps.Scope.of(it) } +
                 context.logGroups.mapNotNull { group ->
                     group.timers?.let {
-                        ParkedOps.Scope.of(group.subscriptions.group.display, it.runner, group.log.partitions)
+                        ParkedOps.Scope.of(group.subscriptions.group, it.runner, group.log.partitions)
                     }
                 } + context.logGroups.flatMap { group -> skipScopes(context, group) }
         } + topicSubscriptions.values.map { ParkedOps.Scope.of(it, options.subscription.parked) }

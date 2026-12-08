@@ -37,17 +37,17 @@ import java.time.Clock
  * so a node that starts after the topic was created again finds the incarnations before it ([earlier]) and reports
  * their checkpoints, which are kept and no longer read.
  *
- * The checkpoints it reports are only those of the topic's [readers]: every subscription's for a topic subscription,
- * whose lease group nothing else writes under; the intake's alone for a context's command topic, whose [base] is the
- * log group every log subscription of the context keeps its checkpoints in.
+ * The checkpoints it reports are only those of the topic's [readers]: every subscription's of [base] by default, a
+ * group nothing but the topic's readers write under, a topic subscription's (`topic:<topic>`) as the intake's of a
+ * context's command topic (`intake:<context>`).
  */
 internal class TopicIncarnations(
     private val topic: String,
     private val base: LeaseGroup,
     private val checkpoints: CheckpointStore,
     /**
-     * The subscriptions that read the topic, when [base] is a group other subscriptions keep their checkpoints in too;
-     * null when every checkpoint of [base] and of its incarnations' groups is of a subscription of the topic.
+     * The subscriptions that read the topic, when only theirs of [base]'s checkpoints are to be told and checked; null,
+     * the default, when every checkpoint of [base] and of its incarnations' groups is of a subscription of the topic.
      */
     private val readers: Set<String>? = null,
     /** Whether the topic is a context's command topic, read by its intake: what a refusal's wording names. */

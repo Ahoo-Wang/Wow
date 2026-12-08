@@ -100,7 +100,7 @@ class HandOffBoundTest {
 
                 runs.handOff(listOf(0, 1, 2, 3))
                 gates.assert().isEmpty()
-                leases.owners(GROUP.leaseKey).assert().isEmpty()
+                leases.owners(GROUP).assert().isEmpty()
                 logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().contains(
                     "$NODE failed to stop the subscriptions of partition 1 in ${GROUP.display}; " +
                         "the partition's other parts are stopped all the same.",
@@ -129,10 +129,10 @@ class HandOffBoundTest {
                     }
                 }
 
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                     call { inner.acquire(group, partition, owner, ttl) }
 
-                override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+                override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
                     call { inner.release(group, partition, owner) }
             }
             val runs = runs(counted, ClusterOptions(leaseParallelism = 2), emptyList())

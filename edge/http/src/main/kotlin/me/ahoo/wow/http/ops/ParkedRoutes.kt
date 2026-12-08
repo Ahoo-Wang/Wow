@@ -467,9 +467,7 @@ private class ParkedHandler(
 /** A parked entry as the routes write it. */
 internal fun viewOf(view: ParkedView): Map<String, Any?> {
     val entry = view.entry
-    return linkedMapOf(
-        "subscription" to view.id.key,
-        "group" to view.group,
+    return linkedMapOf<String, Any?>("subscription" to view.id.key).apply { putGroup(view.group) } + linkedMapOf(
         "aggregate" to mapOf(
             "context" to entry.ref.type.context,
             "name" to entry.ref.type.name,

@@ -69,7 +69,7 @@ class PostgresKeysTest {
             setOf("service", "lease_group", "incarnation"),
         )
         columnsOf(PostgresLeaseStore.DDL).assert()
-            .containsExactly(setOf("lease_group", "partition"), setOf("service", "node"))
+            .containsExactly(setOf("service", "lease_group", "partition"), setOf("service", "node"))
     }
 
     /**
@@ -120,7 +120,7 @@ class PostgresKeysTest {
                     setOf("service", "lease_group", "incarnation", "subscription", "partition"),
                     setOf("service", "lease_group", "incarnation"),
                 ),
-                "leases and members" to listOf(setOf("lease_group", "partition"), setOf("service", "node")),
+                "leases and members" to listOf(setOf("service", "lease_group", "partition"), setOf("service", "node")),
             ),
         )
     }

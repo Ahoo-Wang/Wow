@@ -29,6 +29,7 @@ import me.ahoo.wow.observability.WowAttributes.COMMAND
 import me.ahoo.wow.observability.WowAttributes.COMMAND_ID
 import me.ahoo.wow.observability.WowAttributes.CONTEXT
 import me.ahoo.wow.observability.WowAttributes.GROUP
+import me.ahoo.wow.observability.WowAttributes.INCARNATION
 import me.ahoo.wow.observability.WowAttributes.MESSAGING_DESTINATION
 import me.ahoo.wow.observability.WowAttributes.MESSAGING_OPERATION
 import me.ahoo.wow.observability.WowAttributes.MESSAGING_OPERATION_NAME
@@ -44,6 +45,7 @@ import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.timer.Timer
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -143,9 +145,9 @@ class OtelObserver(
             is ObservedEvent.StateRebuilt -> stateRebuilt(event)
             is ObservedEvent.ReservationLost -> reservationLost(event.context)
             is ObservedEvent.OwnershipFenced ->
-                cached.counter(WowMetrics.FENCE_NOTICES, event.group, WowMetrics.FENCED_KIND).increment()
+                cached.counter(WowMetrics.FENCE_NOTICES, event.group.name, WowMetrics.FENCED_KIND).increment()
             is ObservedEvent.OwnershipRecovered ->
-                cached.counter(WowMetrics.FENCE_NOTICES, event.group, WowMetrics.RECOVERED_KIND).increment()
+                cached.counter(WowMetrics.FENCE_NOTICES, event.group.name, WowMetrics.RECOVERED_KIND).increment()
             is ObservedEvent.StoreFellBack -> storeFellBack(event.context, event.capability.value, event.reason.value)
             is ObservedEvent.AccessStamped -> accessStamped(event)
             is ObservedEvent.AccessWalked ->
@@ -178,21 +180,21 @@ class OtelObserver(
         ).increment()
     }
 
-    private fun partitionThrottled(group: String, subscription: String, throttled: Boolean) {
+    private fun partitionThrottled(group: CheckpointGroup, subscription: String, throttled: Boolean) {
         cached.counter(
             WowMetrics.THROTTLED_NOTICES,
-            group,
+            *groupTags(group),
             subscription,
             if (throttled) WowMetrics.THROTTLED_KIND else WowMetrics.UNTHROTTLED_KIND
         ).increment()
     }
 
-    private fun backpressured(group: String, subscription: String, code: String) {
-        cached.counter(WowMetrics.BACKPRESSURE_REFUSALS, group, subscription, code).increment()
+    private fun backpressured(group: CheckpointGroup, subscription: String, code: String) {
+        cached.counter(WowMetrics.BACKPRESSURE_REFUSALS, *groupTags(group), subscription, code).increment()
     }
 
-    private fun pausedNotice(group: String, subscription: String, kind: String) {
-        cached.counter(WowMetrics.PAUSED_NOTICES, group, subscription, kind).increment()
+    private fun pausedNotice(group: CheckpointGroup, subscription: String, kind: String) {
+        cached.counter(WowMetrics.PAUSED_NOTICES, *groupTags(group), subscription, kind).increment()
     }
 
     private fun refused(type: AggregateType, code: String) {
@@ -274,7 +276,7 @@ class OtelObserver(
     }
 
     override fun handling(
-        group: String,
+        group: CheckpointGroup,
         subscription: String,
         context: String,
         stream: EventStreamRecord,
@@ -292,7 +294,8 @@ class OtelObserver(
                 .setAttribute(MESSAGING_OPERATION_NAME, PROCESS)
                 .setAttribute(MESSAGING_OPERATION, PROCESS)
         }
-            .setAttribute(GROUP, group)
+            .setAttribute(GROUP, group.group.name)
+            .apply { group.incarnation.takeIf { it.isNotEmpty() }?.let { setAttribute(INCARNATION, it) } }
             .setAttribute(SUBSCRIPTION, subscription)
             .setAttribute(CONTEXT, context)
             .setAttribute(AGGREGATE_ID, stream.ref.id)
@@ -301,7 +304,7 @@ class OtelObserver(
         // behind when the commit was written: an import's commit occurred long before.
         if (stream.commitTime > 0) {
             val lag = (clock() - stream.writtenAt).coerceAtLeast(0)
-            cached.timer(WowMetrics.SUBSCRIPTION_LAG, group, subscription)
+            cached.timer(WowMetrics.SUBSCRIPTION_LAG, *groupTags(group), subscription)
                 .record(lag, TimeUnit.MILLISECONDS)
         }
         return observation(parent, span)

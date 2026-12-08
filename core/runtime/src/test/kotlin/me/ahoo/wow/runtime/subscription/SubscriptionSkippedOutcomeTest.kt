@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -187,7 +188,7 @@ class SubscriptionSkippedOutcomeTest {
         val outcomes = ConcurrentHashMap<String, ObservedOutcome>()
 
         override fun handling(
-            group: String,
+            group: CheckpointGroup,
             subscription: String,
             context: String,
             stream: EventStreamRecord,

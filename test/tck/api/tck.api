@@ -422,7 +422,7 @@ public abstract class me/ahoo/wow/tck/subscription/LeaseStoreSpec {
 	public final fun a heartbeat deletes the expired member records at most once per ttl ()V
 	public final fun a heartbeat deletes the member records long expired, and keeps the others ()V
 	public final fun a live lease cannot be taken, an expired one can ()V
-	public final fun a member records the lease groups it serves, and a heartbeat replaces them ()V
+	public final fun a member records the lease groups it serves by name, and a heartbeat replaces them ()V
 	public final fun a member records the node's version of Wow, or none ()V
 	public final fun a node that leaves is no longer a member but keeps its leases ()V
 	public final fun a released lease can be acquired at once ()V
@@ -431,6 +431,7 @@ public abstract class me/ahoo/wow/tck/subscription/LeaseStoreSpec {
 	public final fun concurrent acquisitions of a partition have exactly one winner ()V
 	public final fun concurrent acquisitions of an expired partition have exactly one winner ()V
 	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/subscription/LeaseStore;
+	public final fun groups that differ only in service or name keep their leases apart ()V
 	public final fun members are the nodes whose heartbeat is live ()V
 	public final fun members carry the address of their last heartbeat ()V
 	public final fun only the owner renews, and only while the lease is live ()V

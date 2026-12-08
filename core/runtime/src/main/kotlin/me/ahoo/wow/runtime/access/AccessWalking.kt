@@ -25,7 +25,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
@@ -482,8 +481,8 @@ class AccessWalking(
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
 
-    private fun walkGroup(type: AggregateType): String =
-        LeaseGroup.of(group.service, "${group.name}#access-walk/${type.name}").leaseKey
+    private fun walkGroup(type: AggregateType): LeaseGroup =
+        LeaseGroup.of(group.service, "${group.name}#access-walk/${type.name}")
 
     override fun toString(): String = "AccessWalking($context)"
 

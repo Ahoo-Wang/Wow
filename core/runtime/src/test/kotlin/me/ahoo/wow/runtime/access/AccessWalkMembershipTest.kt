@@ -172,12 +172,12 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val events = java.util.concurrent.CopyOnWriteArrayList<String>()
             val hooked = object : LeaseStore by inner {
                 override suspend fun acquire(
-                    group: String,
+                    group: LeaseGroup,
                     partition: Int,
                     owner: String,
                     ttl: Duration,
                 ): me.ahoo.wow.spi.subscription.Lease? {
-                    if (group.contains("#access-walk/")) {
+                    if (group.name.contains("#access-walk/")) {
                         entered.complete(Unit)
                         return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                             releaseGate.await()
@@ -189,8 +189,8 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
                     return inner.acquire(group, partition, owner, ttl)
                 }
 
-                override suspend fun release(group: String, partition: Int, owner: String): Boolean {
-                    if (group.contains("#access-walk/")) {
+                override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
+                    if (group.name.contains("#access-walk/")) {
                         events += "release"
                     }
                     return inner.release(group, partition, owner)
@@ -209,6 +209,11 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             releaseGate.complete(Unit)
             stopping.await()
             events.assert().containsExactly("acquire-done", "release")
-            inner.acquire("service/office#access-walk/${type.name}", 0, "n-2", defaults.leaseTtl).assert().isNotNull()
+            inner.acquire(
+                LeaseGroup.of("service", "office#access-walk/${type.name}"),
+                0,
+                "n-2",
+                defaults.leaseTtl
+            ).assert().isNotNull()
         }
 }

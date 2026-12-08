@@ -38,11 +38,11 @@ import kotlin.time.TestTimeSource
 
 /** What an ownership knows of the other members, on its own: its routes, and whom it greets, and when it does not. */
 class PeerRoutesTest {
-    private val other = Member(GROUP.service, "node-2", "node-2:9090", Long.MAX_VALUE, setOf(GROUP.leaseKey))
+    private val other = Member(GROUP.service, "node-2", "node-2:9090", Long.MAX_VALUE, setOf(GROUP.name))
     private val membership = mockk<ServiceMembership>(relaxed = true) {
-        every { membersOf(GROUP.leaseKey) } returns listOf(other)
+        every { membersOf(GROUP) } returns listOf(other)
     }
-    private val leases = mockk<LeaseStore> { coEvery { owners(GROUP.leaseKey) } returns emptyList() }
+    private val leases = mockk<LeaseStore> { coEvery { owners(GROUP) } returns emptyList() }
     private val greeted = mutableListOf<Member>()
     private var woken = 0
 
@@ -75,7 +75,7 @@ class PeerRoutesTest {
         val release = CompletableDeferred<Unit>()
         val reading = AtomicInteger()
         val most = AtomicInteger()
-        coEvery { leases.owners(GROUP.leaseKey) } coAnswers {
+        coEvery { leases.owners(GROUP) } coAnswers {
             most.accumulateAndGet(reading.incrementAndGet(), ::maxOf)
             entered.complete(Unit)
             release.await()

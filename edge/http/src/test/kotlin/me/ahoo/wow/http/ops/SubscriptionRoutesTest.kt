@@ -121,7 +121,10 @@ class SubscriptionRoutesTest {
             val body = answer.body!!
             body["node"].asString().assert().isEqualTo("node-1")
             val snapshot = body["subscriptions"].toList().single { it["subscription"].asString() == "shop.wow.snapshot" }
-            snapshot["group"].asString().assert().isEqualTo(GROUP)
+            // The group by its parts, as the store keeps them; a log's group reads no topic's incarnation.
+            snapshot["service"].asString().assert().isEqualTo("shop-service")
+            snapshot["group"].asString().assert().isEqualTo("shop")
+            snapshot.has("incarnation").assert().isFalse()
             snapshot["source"].asString().assert().isEqualTo("log")
             // The node has not sampled: its parked entries are not counted yet.
             snapshot["parked"].isNull.assert().isTrue()
@@ -197,7 +200,7 @@ class SubscriptionRoutesTest {
                 ),
                 SubscriptionView(
                     SubscriptionId("shop", "wow.commands"),
-                    GROUP,
+                    INTAKE,
                     SubscriptionView.Source.TOPIC,
                     0,
                     emptyList()
@@ -207,11 +210,14 @@ class SubscriptionRoutesTest {
         )
         json(viewOf(view)).assert().isEqualTo(
             """{"node":"node-1","subscriptions":[""" +
-                """{"subscription":"shop.Board.onAdded","group":"$GROUP","source":"log","parked":7,"partitions":[""" +
+                """{"subscription":"shop.Board.onAdded","service":"shop-service","group":"shop","source":"log",""" +
+                """"parked":7,"partitions":[""" +
                 """{"partition":0,"position":4,"runs":true,"head":9,"lag":5,""" +
                 """"paused":{"since":1000,"reason":"StorageUnavailableException"},"throttled":{"limit":2,"since":2000}}]},""" +
-                """{"subscription":"shop.wow.commands","group":"$GROUP","source":"topic","parked":0,"partitions":[]}],""" +
-                """"orphans":[{"group":"$GROUP","name":"Old.onAdded","partitions":[{"partition":1,"position":2}],"parked":3}]}""",
+                """{"subscription":"shop.wow.commands","service":"shop-service","group":"intake:shop",""" +
+                """"incarnation":"inc-1","source":"topic","parked":0,"partitions":[]}],""" +
+                """"orphans":[{"service":"shop-service","group":"shop","name":"Old.onAdded",""" +
+                """"partitions":[{"partition":1,"position":2}],"parked":3}]}""",
         )
     }
 
@@ -219,6 +225,7 @@ class SubscriptionRoutesTest {
 
     private companion object {
         val LEASE_GROUP = LeaseGroup.of("shop-service", "shop")
-        val GROUP = LEASE_GROUP.display
+        val GROUP = CheckpointGroup.of(LEASE_GROUP)
+        val INTAKE = CheckpointGroup.of(LeaseGroup.of("shop-service", "intake:shop"), "inc-1")
     }
 }

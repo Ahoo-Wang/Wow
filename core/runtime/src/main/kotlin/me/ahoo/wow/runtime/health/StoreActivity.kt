@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import java.util.concurrent.atomic.AtomicInteger
@@ -411,16 +412,21 @@ private class TrackedWalksLog<L>(
 }
 
 private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActivity) : LeaseStore {
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         activity.call(::anyFailure) { leases.acquire(group, partition, owner, ttl) }
 
-    override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+    override suspend fun renew(
+        group: LeaseGroup,
+        partitions: Collection<Int>,
+        owner: String,
+        ttl: Duration,
+    ): List<Lease> =
         activity.call(::anyFailure) { leases.renew(group, partitions, owner, ttl) }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
         activity.call(::anyFailure) { leases.release(group, partition, owner) }
 
-    override suspend fun owners(group: String): List<Lease> = activity.call(::anyFailure) { leases.owners(group) }
+    override suspend fun owners(group: LeaseGroup): List<Lease> = activity.call(::anyFailure) { leases.owners(group) }
 
     override suspend fun heartbeat(
         service: String,

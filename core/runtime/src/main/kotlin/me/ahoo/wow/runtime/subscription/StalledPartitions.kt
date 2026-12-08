@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
@@ -30,7 +31,7 @@ import kotlin.time.Duration.Companion.nanoseconds
  */
 @InternalWowApi
 data class StalledPartition(
-    val group: String,
+    val group: CheckpointGroup,
     val subscription: String,
     val partition: Int,
     val stalledFor: Duration,
@@ -43,7 +44,7 @@ data class StalledPartition(
  * ([AggregateLanes.attempts]): nothing is kept per entry, and each read walks the workers' lanes. [report] logs one
  * line as a partition starts to be stalled and one as it clears, each once, from the runtime's parked scan.
  */
-internal class StalledPartitions(private val group: String, private val options: SubscriptionOptions) {
+internal class StalledPartitions(private val group: CheckpointGroup, private val options: SubscriptionOptions) {
     /** The partitions reported stalled, by subscription and partition: the ones whose clearing is logged. */
     private val reported = ConcurrentHashMap.newKeySet<Pair<String, Int>>()
 
@@ -73,14 +74,14 @@ internal class StalledPartitions(private val group: String, private val options:
         stalled.filter { reported.add(it.subscription to it.partition) }.forEach {
             logger.warn {
                 "Subscription ${it.subscription} has been handling ${it.ref} in partition ${it.partition} of group " +
-                    "$group for ${it.stalledFor}, past its stalled-after of ${it.stalledAfter}: the partition's " +
+                    "${group.display} for ${it.stalledFor}, past its stalled-after of ${it.stalledAfter}: the partition's " +
                     "checkpoint waits for it."
             }
         }
         reported.filterNot { it in keys }.forEach { key ->
             reported.remove(key)
             if (key in present) {
-                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group $group." }
+                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group ${group.display}." }
             }
         }
     }

@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.tck.MutableClock
 import me.ahoo.wow.tck.subscription.LeaseStoreSpec
@@ -39,7 +40,7 @@ class MongoLeaseStoreTest : LeaseStoreSpec() {
     @Test
     fun `an owner name that looks like a field path is stored as is`(): Unit = runBlocking {
         val store = createStore(MutableClock())
-        val group = "field-path-" + System.nanoTime()
+        val group = LeaseGroup.of("field-path-" + System.nanoTime(), "order")
         store.acquire(group, 0, "\$owner", 10.seconds)?.owner.assert().isEqualTo("\$owner")
         store.acquire(group, 0, "\$owner", 10.seconds)?.epoch.assert().isEqualTo(1L)
     }
@@ -49,17 +50,28 @@ class MongoLeaseStoreTest : LeaseStoreSpec() {
         // The store waits 5 s for a reply; the calls under test give their TTL, a second. A write outside a
         // transaction waits for a transaction that wrote the same document, as one waiting for a majority does.
         val store = MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE, operationTimeout = OPERATION)
-        val group = "bounded-" + UUID.randomUUID()
+        val service = "bounded-" + UUID.randomUUID()
+        val group = LeaseGroup.of(service, "order")
         store.acquire(group, 0, "node-a", TTL).assert().isNotNull()
-        store.heartbeat(group, "node-a", "10.0.0.1:9090", TTL)
+        store.heartbeat(service, "node-a", "10.0.0.1:9090", TTL)
         MongoLogFixture.client.startSession().use { session ->
             session.startTransaction()
             try {
-                session.touch("wow_lease", Filters.and(Filters.eq(GROUP, group), Filters.eq("partition", 0)))
-                session.touch("wow_lease_member", Filters.and(Filters.eq(SERVICE, group), Filters.eq("node", "node-a")))
+                session.touch(
+                    "wow_lease",
+                    Filters.and(
+                        Filters.eq(SERVICE, service),
+                        Filters.eq(GROUP, group.name),
+                        Filters.eq("partition", 0)
+                    ),
+                )
+                session.touch(
+                    "wow_lease_member",
+                    Filters.and(Filters.eq(SERVICE, service), Filters.eq("node", "node-a"))
+                )
                 within(SHORT) { store.acquire(group, 0, "node-a", SHORT) }
                 within(SHORT) { store.renew(group, listOf(0), "node-a", SHORT) }
-                within(SHORT) { store.heartbeat(group, "node-a", "10.0.0.1:9090", SHORT) }
+                within(SHORT) { store.heartbeat(service, "node-a", "10.0.0.1:9090", SHORT) }
                 // A call no transaction holds still answers.
                 store.acquire(group, 1, "node-a", TTL)?.owner.assert().isEqualTo("node-a")
             } finally {
@@ -72,26 +84,27 @@ class MongoLeaseStoreTest : LeaseStoreSpec() {
     fun `a heartbeat whose delete hangs still returns its member within a quarter of its ttl`(): Unit =
         runBlocking {
             // A crashed node's record, written by a clock a minute behind: expired for more than ten TTLs of 4 s.
-            val group = "expired-" + UUID.randomUUID()
+            val service = "expired-" + UUID.randomUUID()
+            val group = LeaseGroup.of(service, "order")
             val behind = Clock.offset(Clock.systemUTC(), java.time.Duration.ofMinutes(-1))
             MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE, behind)
-                .heartbeat(group, "node-crashed", "10.0.0.9:9090", HEARTBEAT_TTL)
+                .heartbeat(service, "node-crashed", "10.0.0.9:9090", HEARTBEAT_TTL)
             val store = MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE, operationTimeout = OPERATION)
             MongoLogFixture.client.startSession().use { session ->
                 session.startTransaction()
                 try {
                     // The transaction holds the crashed node's record, so the heartbeat's delete waits for it.
-                    val crashed = Filters.and(Filters.eq(SERVICE, group), Filters.eq("node", "node-crashed"))
+                    val crashed = Filters.and(Filters.eq(SERVICE, service), Filters.eq("node", "node-crashed"))
                     session.touch("wow_lease_member", crashed)
                     val started = TimeSource.Monotonic.markNow()
-                    store.heartbeat(group, "node-a", "10.0.0.1:9090", HEARTBEAT_TTL).node.assert().isEqualTo("node-a")
+                    store.heartbeat(service, "node-a", "10.0.0.1:9090", HEARTBEAT_TTL).node.assert().isEqualTo("node-a")
                     // A quarter of the TTL for the delete, not the rest of it: under 2.5 s where the TTL is 4 s.
                     started.elapsedNow().assert().isLessThan(HEARTBEAT_TTL / 4 + MARGIN)
                 } finally {
                     session.abortTransaction()
                 }
             }
-            store.members(group).map { it.node }.assert().containsExactly("node-a")
+            store.members(service).map { it.node }.assert().containsExactly("node-a")
         }
 
     /** Writes the document of [collection] that [filter] finds in this session's transaction, which holds it. */
@@ -109,10 +122,10 @@ class MongoLeaseStoreTest : LeaseStoreSpec() {
     }
 
     private companion object {
-        /** A lease's group, which a lease document is keyed by. */
+        /** A lease's group, which a lease document is keyed by with its service and partition. */
         const val GROUP = "lease_group"
 
-        /** A member's service, which a member document is keyed by with its node. */
+        /** A lease's or a member's service, which a lease document is keyed by with its group, a member's with its node. */
         const val SERVICE = "service"
         val TTL = 10.seconds
 

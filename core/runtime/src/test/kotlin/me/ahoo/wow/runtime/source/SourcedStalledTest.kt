@@ -119,7 +119,7 @@ class SourcedStalledTest {
 
             eventually { node.stalled.isNotEmpty() }
             val stalled = node.stalled.single()
-            stalled.group.assert().isEqualTo(subscriptions.runtime!!.group.display)
+            stalled.group.assert().isEqualTo(subscriptions.runtime!!.group)
             stalled.subscription.assert().isEqualTo("Board.onOrder")
 
             // The health reads each runtime's own report: none is given to it here.

@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -25,7 +26,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * the operator ([GroupOrphans.orphans]) and told once at the runtime's first start ([tellOrphans]).
  */
 internal class GroupOrphans(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val ledger: FailureLedger,
     /** The group's registered subscriptions by name, as the runtime keeps them. */
     private val directory: Map<String, Subscription>,
@@ -78,7 +79,7 @@ internal class GroupOrphans(
             "${orphan.name} ($at; $held parked)"
         }
         logger.warn {
-            "Subscription group $group has checkpoints of subscriptions it no longer has: " +
+            "Subscription group ${group.display} has checkpoints of subscriptions it no longer has: " +
                 "${described.joinToString("; ")}. A renamed subscription starts again under its new name, as its " +
                 "start says; to keep its position, pin its @Name to the old one. What is left under an old name " +
                 "is not read again." + if (orphans.any { it.name.startsWith(RESERVED) }) {
@@ -100,7 +101,7 @@ internal class GroupOrphans(
  */
 @InternalWowApi
 data class OrphanCheckpoints(
-    val group: String,
+    val group: CheckpointGroup,
     val name: String,
     val positions: List<Checkpoint>,
     val parked: Int,

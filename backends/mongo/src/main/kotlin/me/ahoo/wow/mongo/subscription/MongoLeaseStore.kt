@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.WowVersion
@@ -51,9 +52,9 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * The [LeaseStore] on MongoDB: one document per (group, partition) in `wow_lease` and one per (group, node), with the
- * node's internal address and the lease groups it serves, in `wow_lease_member` (one per service and node, its key
- * field holding the service), each keyed by a unique index.
+ * The [LeaseStore] on MongoDB: one document per (service, group, partition) in `wow_lease`, the group's service and
+ * name each a field of its own, and one per (service, node), with the node's internal address and the names of the
+ * lease groups it serves, in `wow_lease_member`, each keyed by a unique index.
  *
  * Every operation is one single-document write. An acquisition is a conditional upsert (see [conditionalUpsert])
  * whose filter admits only an expired lease or the acquirer's own, and whose pipeline update keeps the epoch when the
@@ -104,7 +105,7 @@ class MongoLeaseStore(
         MongoFormat.index(members, MEMBER_INDEX, ddl)
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         dispatcher.mongo {
             val deadline = Deadline(ttl)
             leaseKeys.beforeWrite(deadline.of(leases), deadline.left())
@@ -141,7 +142,7 @@ class MongoLeaseStore(
      * [owner] sets the same expiry in between.
      */
     override suspend fun renew(
-        group: String,
+        group: LeaseGroup,
         partitions: Collection<Int>,
         owner: String,
         ttl: Duration
@@ -156,7 +157,8 @@ class MongoLeaseStore(
             val now = deadline.startedAt
             val expiresAt = deadline.expiresAt
             val held = Filters.and(
-                Filters.eq(GROUP, group),
+                Filters.eq(SERVICE, group.service),
+                Filters.eq(GROUP, group.name),
                 Filters.`in`(PARTITION, partitions),
                 Filters.eq(OWNER, owner)
             )
@@ -169,13 +171,13 @@ class MongoLeaseStore(
         }
     }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean = dispatcher.mongo {
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = dispatcher.mongo {
         leases.updateOne(liveLeaseOf(group, partition, owner, clock.millis()), Updates.set(EXPIRES_AT, 0L))
             .matchedCount == 1L
     }
 
-    override suspend fun owners(group: String): List<Lease> = dispatcher.mongo {
-        leases.find(Filters.and(Filters.eq(GROUP, group), Filters.gt(EXPIRES_AT, clock.millis())))
+    override suspend fun owners(group: LeaseGroup): List<Lease> = dispatcher.mongo {
+        leases.find(Filters.and(groupFilter(group), Filters.gt(EXPIRES_AT, clock.millis())))
             .sort(Sorts.ascending(PARTITION))
             .map { leaseOf(it) }
             .toList()
@@ -290,10 +292,13 @@ class MongoLeaseStore(
         }
     }
 
-    private fun leaseFilter(group: String, partition: Int): Bson =
-        Filters.and(Filters.eq(GROUP, group), Filters.eq(PARTITION, partition))
+    private fun groupFilter(group: LeaseGroup): Bson =
+        Filters.and(Filters.eq(SERVICE, group.service), Filters.eq(GROUP, group.name))
 
-    private fun liveLeaseOf(group: String, partition: Int, owner: String, now: Long): Bson = Filters.and(
+    private fun leaseFilter(group: LeaseGroup, partition: Int): Bson =
+        Filters.and(groupFilter(group), Filters.eq(PARTITION, partition))
+
+    private fun liveLeaseOf(group: LeaseGroup, partition: Int, owner: String, now: Long): Bson = Filters.and(
         leaseFilter(group, partition),
         Filters.eq(OWNER, owner),
         Filters.gt(EXPIRES_AT, now),
@@ -306,7 +311,7 @@ class MongoLeaseStore(
         FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
 
     private fun leaseOf(document: Document) = Lease(
-        group = document.getString(GROUP),
+        group = LeaseGroup(document.getString(SERVICE), document.getString(GROUP)),
         partition = document.getInteger(PARTITION),
         owner = document.getString(OWNER),
         epoch = document.getLong(EPOCH),
@@ -324,10 +329,10 @@ class MongoLeaseStore(
         const val MEMBER_KEY = "member_key"
         const val GROUP = "lease_group"
 
-        /** A member's service, the member collection's key with its node. */
+        /** A lease's service, a key field with its group and partition; a member's, with its node. */
         const val SERVICE = "service"
 
-        /** A member's lease groups. */
+        /** A member's lease groups, each by its name within the member's service. */
         const val GROUPS = "groups"
 
         /** The member's version of Wow ([Member.wowVersion]), left out when none. */
@@ -339,9 +344,13 @@ class MongoLeaseStore(
         const val NODE = "node"
         const val ADDRESS = "address"
 
-        /** The leases' key: one lease a (group, partition), so acquisitions of a free one have one winner. */
-        val LEASE_INDEX =
-            MongoIndexDefinition(Indexes.ascending(GROUP, PARTITION), IndexOptions().unique(true).name(LEASE_KEY))
+        /**
+         * The leases' key: one lease a (service, group, partition), so acquisitions of a free one have one winner.
+         */
+        val LEASE_INDEX = MongoIndexDefinition(
+            Indexes.ascending(SERVICE, GROUP, PARTITION),
+            IndexOptions().unique(true).name(LEASE_KEY),
+        )
 
         /** The members' key: one record a (service, node). */
         val MEMBER_INDEX =

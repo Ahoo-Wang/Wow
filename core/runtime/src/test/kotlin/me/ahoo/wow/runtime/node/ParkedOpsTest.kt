@@ -254,13 +254,13 @@ class ParkedOpsTest {
         )
         val both =
             ParkedOps { listOf(ParkedOps.Scope.of(runtime("shop", shop)), ParkedOps.Scope.of(runtime("stock", stock))) }
-        val shopSnapshot = ParkedSubscription("shop", "wow.snapshot")
-        val stockSnapshot = ParkedSubscription("stock", "wow.snapshot")
+        val shopSnapshot = ParkedSubscription(testGroup("shop"), "wow.snapshot")
+        val stockSnapshot = ParkedSubscription(testGroup("stock"), "wow.snapshot")
         both.groupedSubscriptions.assert().containsExactly(shopSnapshot, stockSnapshot)
         both.count(shopSnapshot, 10).assert().isEqualTo(3)
         both.count(stockSnapshot, 10).assert().isEqualTo(1)
         both.count(shopSnapshot, 2).assert().isEqualTo(2)
-        both.count(ParkedSubscription("other", "wow.snapshot"), 10).assert().isZero()
+        both.count(ParkedSubscription(testGroup("other"), "wow.snapshot"), 10).assert().isZero()
         assertThrownBy<IllegalArgumentException> { runBlocking { both.count(shopSnapshot, 0) } }
     }
 

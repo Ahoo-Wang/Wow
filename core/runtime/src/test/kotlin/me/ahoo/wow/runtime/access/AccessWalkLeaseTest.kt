@@ -94,7 +94,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         var lost = false
 
         override suspend fun renew(
-            group: String,
+            group: LeaseGroup,
             partitions: Collection<Int>,
             owner: String,
             ttl: Duration,
@@ -219,7 +219,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1", "d-2"), "sales")
         val backing = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
         val slowAcquire = object : LeaseStore by backing {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 val acquired = backing.acquire(group, partition, owner, ttl) ?: return null
                 if (owner == "n-1") delay(180.milliseconds)
                 return acquired

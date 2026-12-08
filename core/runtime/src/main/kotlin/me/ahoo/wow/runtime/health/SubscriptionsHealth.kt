@@ -67,7 +67,7 @@ internal class SubscriptionsHealth(
     ): ComponentHealth {
         val (paused, stalled) = held
         val lag = lagOf(runtime, subscription, sample)
-        val key = ParkedSubscription(runtime.group.display, subscription)
+        val key = ParkedSubscription(runtime.group, subscription)
         val parked = sample.parked[key]
         val growing = parked != null && parked > (sample.previousParked[key] ?: parked)
         val status = when {
@@ -115,7 +115,7 @@ internal class SubscriptionsHealth(
      */
     private fun lagOf(runtime: SubscriptionRuntime, subscription: String, sample: NodeSample): Long? {
         val behind = runtime.positions().filter { it.subscription == subscription }.mapNotNull { position ->
-            sample.heads[runtime.group.display to position.partition]
+            sample.heads[runtime.group to position.partition]
                 ?.let { (it - position.watermark).coerceAtLeast(0) }
         }
         return if (behind.isEmpty()) null else behind.sum()

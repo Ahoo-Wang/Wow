@@ -257,7 +257,7 @@ class LedgerPublisherTest {
     fun `a notice and an action publish at once`(): Unit = runBlocking {
         parkAll("x1")
         val entry = ledger.parked(SubscriptionId("shop", NAME), cart("x1"))!!
-        publisher.notifier.notify(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, "group", entry, spec, 0))
+        publisher.notifier.notify(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, testGroup("group"), entry, spec, 0))
         ClusterCodec.mapper.treeToValue(
             sent.single().record,
             LedgerEntry::class.java

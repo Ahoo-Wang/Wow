@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -164,8 +165,8 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             TENANT,
             ledger.requestId
         )!!.version.assert().isEqualTo(1)
-        backends.opened.getValue(BANK).leases.owners("$NODE_SERVICE/$BANK").size.assert().isEqualTo(8)
-        backends.opened.getValue(LEDGER).leases.owners("$NODE_SERVICE/$LEDGER").size.assert().isEqualTo(8)
+        backends.opened.getValue(BANK).leases.owners(LeaseGroup.of(NODE_SERVICE, BANK)).size.assert().isEqualTo(8)
+        backends.opened.getValue(LEDGER).leases.owners(LeaseGroup.of(NODE_SERVICE, LEDGER)).size.assert().isEqualTo(8)
 
         // A forward reaches the endpoint of its command's context; one of a context not hosted here is refused.
         val model = node.context(LEDGER).models.first()

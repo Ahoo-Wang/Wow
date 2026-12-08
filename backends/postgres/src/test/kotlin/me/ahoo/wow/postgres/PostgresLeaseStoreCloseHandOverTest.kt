@@ -29,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
@@ -102,7 +103,7 @@ class PostgresLeaseStoreCloseHandOverTest {
         val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
         val store = PostgresLeaseStore(source, closeTimeout = 5.seconds)
 
-        val holding = async(Dispatchers.IO) { store.owners("service") }
+        val holding = async(Dispatchers.IO) { store.owners(LeaseGroup.of("", "service")) }
         entered.await()
 
         val handOver = HandOver()
@@ -118,7 +119,7 @@ class PostgresLeaseStoreCloseHandOverTest {
         verify(exactly = 0) { connection.abort(any()) }
         // If pinning were leaked, owners() would suspend forever instead of failing immediately as closed.
         assertThrows<IllegalStateException> {
-            withTimeout(2.seconds) { store.owners("service") }
+            withTimeout(2.seconds) { store.owners(LeaseGroup.of("", "service")) }
         }.message.assert().contains("closed")
     }
 
@@ -130,7 +131,7 @@ class PostgresLeaseStoreCloseHandOverTest {
         val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
         val store = PostgresLeaseStore(source, closeTimeout = 5.seconds)
 
-        val holding = async(Dispatchers.IO) { store.owners("service") }
+        val holding = async(Dispatchers.IO) { store.owners(LeaseGroup.of("", "service")) }
         entered.await()
 
         val handOver = HandOver()
@@ -163,7 +164,7 @@ class PostgresLeaseStoreCloseHandOverTest {
         val source = mockk<DataSource>(relaxed = true) { every { getConnection() } returns connection }
         val store = PostgresLeaseStore(source, closeTimeout = 5.seconds)
 
-        val holding = async(Dispatchers.IO) { store.owners("service") }
+        val holding = async(Dispatchers.IO) { store.owners(LeaseGroup.of("", "service")) }
         entered.await()
 
         val handOver = HandOver()

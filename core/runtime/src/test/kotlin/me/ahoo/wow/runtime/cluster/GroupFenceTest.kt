@@ -83,7 +83,7 @@ class GroupFenceTest {
             gate.open.assert().isFalse()
             runCurrent()
             gate.lost.assert().isTrue()
-            coVerify(exactly = 1) { membership.stuck(GROUP.leaseKey, true) }
+            coVerify(exactly = 1) { membership.stuck(GROUP, true) }
             // Checked again while still stuck: fenced once.
             fence.check(backgroundScope)
             events.filterIsInstance<ObservedEvent.OwnershipFenced>().assert().hasSize(1)
@@ -92,10 +92,10 @@ class GroupFenceTest {
             delay(5.seconds)
             fence.check(backgroundScope)
             fence.fenced.assert().isFalse()
-            coVerify(exactly = 1) { membership.stuck(GROUP.leaseKey, false) }
+            coVerify(exactly = 1) { membership.stuck(GROUP, false) }
             events.assert().containsExactly(
-                ObservedEvent.OwnershipFenced(GROUP.display, 61_000),
-                ObservedEvent.OwnershipRecovered(GROUP.display, 5_000),
+                ObservedEvent.OwnershipFenced(GROUP, 61_000),
+                ObservedEvent.OwnershipRecovered(GROUP, 5_000),
             )
             woken.assert().isEqualTo(1)
         }

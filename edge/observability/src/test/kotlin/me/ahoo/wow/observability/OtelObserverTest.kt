@@ -26,6 +26,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -41,6 +42,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.EmptyCoroutineContext
 
 class OtelObserverTest {
+    /** The tags of the board's subscription metrics: its group's name, no incarnation, its name. */
+    private val board = with(WowMetrics) { arrayOf(GROUP, "sales", INCARNATION, "", SUBSCRIPTION, "Board.onEvent") }
+
     private val telemetry = Telemetry().apply { now = 10_000 }
     private val observer = telemetry.observer
     private val ref = ORDER.ref("t", "o-1")
@@ -207,8 +211,8 @@ class OtelObserverTest {
         observer.observed(ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.EVICTED))
         observer.observed(ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.STALE))
         observer.observed(ObservedEvent.ReservationLost(SALES))
-        observer.observed(ObservedEvent.OwnershipFenced("sales-service/sales", 61_000))
-        observer.observed(ObservedEvent.OwnershipRecovered("sales-service/sales", 5_000))
+        observer.observed(ObservedEvent.OwnershipFenced(testGroup(SALES).group, 61_000))
+        observer.observed(ObservedEvent.OwnershipRecovered(testGroup(SALES).group, 5_000))
         observer.observed(
             ObservedEvent.StoreFellBack(
                 SALES,
@@ -229,7 +233,7 @@ class OtelObserverTest {
             .tags(WowMetrics.CONTEXT, SALES).counter().count().assert().isEqualTo(1.0)
         listOf(WowMetrics.FENCED_KIND, WowMetrics.RECOVERED_KIND).forEach { kind ->
             meters.get(WowMetrics.FENCE_NOTICES.name)
-                .tags(WowMetrics.GROUP, "sales-service/sales", WowMetrics.KIND, kind).counter().count()
+                .tags(WowMetrics.GROUP, SALES, WowMetrics.KIND, kind).counter().count()
                 .assert().isEqualTo(1.0)
         }
         meters.get(WowMetrics.STATE_CACHE_LOOKUPS.name).tags(WowMetrics.CONTEXT, SALES, WowMetrics.OUTCOME, "miss")
@@ -298,7 +302,7 @@ class OtelObserverTest {
             observer.executing(command, PLACE_ORDER).observe { }
             observer.deciding(command).observe { }
             observer.appending(stream).observe { }
-            observer.handling(SALES, "Board.onOrder", SALES, stream, emptyMap(), null).observe { }
+            observer.handling(testGroup(SALES), "Board.onOrder", SALES, stream, emptyMap(), null).observe { }
             observer.firing(
                 Timer("t", ref, "expire", 2, 0, ScheduleRule.At(9_000), 9_000, ref, "$ORDER.CancelOrder", "{}"),
             ).observe { }
@@ -316,10 +320,10 @@ class OtelObserverTest {
                     ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,
                     ObservedEvent.StoreFellBack.Reason.FAILED
                 ),
-                ObservedEvent.PartitionPaused("sales", "Board.onEvent", 3, "down"),
-                ObservedEvent.PartitionResumed("sales", "Board.onEvent", 3, 1_500),
-                ObservedEvent.PartitionThrottled("sales", "Board.onEvent", 3, true),
-                ObservedEvent.Backpressured("sales", "Board.onEvent", 3, "wow.command.busy"),
+                ObservedEvent.PartitionPaused(testGroup("sales"), "Board.onEvent", 3, "down"),
+                ObservedEvent.PartitionResumed(testGroup("sales"), "Board.onEvent", 3, 1_500),
+                ObservedEvent.PartitionThrottled(testGroup("sales"), "Board.onEvent", 3, true),
+                ObservedEvent.Backpressured(testGroup("sales"), "Board.onEvent", 3, "wow.command.busy"),
                 ObservedEvent.TailRead(SALES, 3, ObservedEvent.TailRead.Reason.GAP),
                 ObservedEvent.Undecodable("orders", 0, 7, parked = true),
                 ObservedEvent.OffsetGap("orders", 0),
@@ -431,11 +435,10 @@ class OtelObserverTest {
 
     @Test
     fun `the throttles of a partition and its backpressured attempts should be counted`() {
-        observer.observed(ObservedEvent.PartitionThrottled("sales", "Board.onEvent", 3, true))
-        observer.observed(ObservedEvent.PartitionThrottled("sales", "Board.onEvent", 3, false))
-        observer.observed(ObservedEvent.Backpressured("sales", "Board.onEvent", 3, "wow.wait.timeout"))
-        observer.observed(ObservedEvent.Backpressured("sales", "Board.onEvent", 3, "wow.wait.timeout"))
-        val board = arrayOf(WowMetrics.GROUP, "sales", WowMetrics.SUBSCRIPTION, "Board.onEvent")
+        observer.observed(ObservedEvent.PartitionThrottled(testGroup("sales"), "Board.onEvent", 3, true))
+        observer.observed(ObservedEvent.PartitionThrottled(testGroup("sales"), "Board.onEvent", 3, false))
+        observer.observed(ObservedEvent.Backpressured(testGroup("sales"), "Board.onEvent", 3, "wow.wait.timeout"))
+        observer.observed(ObservedEvent.Backpressured(testGroup("sales"), "Board.onEvent", 3, "wow.wait.timeout"))
         listOf(WowMetrics.THROTTLED_KIND, WowMetrics.UNTHROTTLED_KIND).forEach {
             telemetry.meters.get(WowMetrics.THROTTLED_NOTICES.name)
                 .tags(*board, WowMetrics.KIND, it)
@@ -448,15 +451,9 @@ class OtelObserverTest {
 
     @Test
     fun `the pauses of a partition and its resumes should be counted`() {
-        observer.observed(ObservedEvent.PartitionPaused("sales", "Board.onEvent", 3, "a systemic failure"))
-        observer.observed(ObservedEvent.PartitionResumed("sales", "Board.onEvent", 3, 1_500))
-        observer.observed(ObservedEvent.PartitionPaused("sales", "Board.onEvent", 3, "a systemic failure"))
-        val board = arrayOf(
-            WowMetrics.GROUP,
-            "sales",
-            WowMetrics.SUBSCRIPTION,
-            "Board.onEvent",
-        )
+        observer.observed(ObservedEvent.PartitionPaused(testGroup("sales"), "Board.onEvent", 3, "a systemic failure"))
+        observer.observed(ObservedEvent.PartitionResumed(testGroup("sales"), "Board.onEvent", 3, 1_500))
+        observer.observed(ObservedEvent.PartitionPaused(testGroup("sales"), "Board.onEvent", 3, "a systemic failure"))
         telemetry.meters.get(WowMetrics.PAUSED_NOTICES.name).tags(*board, WowMetrics.KIND, WowMetrics.PAUSED_KIND)
             .counter().count().assert().isEqualTo(2.0)
         telemetry.meters.get(WowMetrics.PAUSED_NOTICES.name).tags(*board, WowMetrics.KIND, WowMetrics.RESUMED_KIND)
@@ -489,14 +486,15 @@ class OtelObserverTest {
     fun `a handling of the log should continue the entry's trace and time the subscription's lag`(): Unit =
         runBlocking {
             val (append, fields) = remote()
-            observer.handling(SALES, "Board.onOrder", SALES, stream, fields, null).observe { }
+            observer.handling(testGroup(SALES), "Board.onOrder", SALES, stream, fields, null).observe { }
             val handle = telemetry.single("handle Board.onOrder")
             handle.kind.assert().isEqualTo(SpanKind.INTERNAL)
             handle.parentSpanId.assert().isEqualTo(append.spanContext.spanId)
             handle.attr(WowAttributes.SUBSCRIPTION).assert().isEqualTo("Board.onOrder")
             handle.attr(WowAttributes.GROUP).assert().isEqualTo(SALES)
+            handle.attr(WowAttributes.INCARNATION).assert().isNull()
             val lag = telemetry.meters.find(WowMetrics.SUBSCRIPTION_LAG.name)
-                .tags(WowMetrics.SUBSCRIPTION_LAG.tagsOf(SALES, "Board.onOrder")).timer()!!
+                .tags(WowMetrics.SUBSCRIPTION_LAG.tagsOf(SALES, "", "Board.onOrder")).timer()!!
             lag.count().assert().isEqualTo(1L)
             lag.totalTime(TimeUnit.MILLISECONDS).assert().isEqualTo(1_000.0)
         }
@@ -506,9 +504,9 @@ class OtelObserverTest {
         runBlocking {
             // Created years before in the system it came from, written 500 ms ago.
             val imported = stream.copyWith(commitTime = 1_000, headers = mapOf(EventStreamRecord.WRITTEN_AT to "9500"))
-            observer.handling(SALES, "Board.onOrder", SALES, imported, emptyMap(), null).observe { }
+            observer.handling(testGroup(SALES), "Board.onOrder", SALES, imported, emptyMap(), null).observe { }
             val lag = telemetry.meters.find(WowMetrics.SUBSCRIPTION_LAG.name)
-                .tags(WowMetrics.SUBSCRIPTION_LAG.tagsOf(SALES, "Board.onOrder")).timer()!!
+                .tags(WowMetrics.SUBSCRIPTION_LAG.tagsOf(SALES, "", "Board.onOrder")).timer()!!
             lag.totalTime(TimeUnit.MILLISECONDS).assert().isEqualTo(500.0)
         }
 
@@ -516,7 +514,7 @@ class OtelObserverTest {
     fun `a handling of a topic should be a consumer span, and a message without a commit time lag nothing`(): Unit =
         runBlocking {
             observer.handling(
-                STOCK,
+                me.ahoo.wow.spi.subscription.CheckpointGroup.of(testGroup("intake:$STOCK").group, "inc-1"),
                 "wow.commands",
                 STOCK,
                 stream.copyWith(commitTime = 0),
@@ -530,7 +528,8 @@ class OtelObserverTest {
             process.attr(WowAttributes.MESSAGING_DESTINATION).assert().isEqualTo("wow.stock.commands")
             process.attr(WowAttributes.MESSAGING_OPERATION_NAME).assert().isEqualTo("process")
             process.attr(WowAttributes.MESSAGING_OPERATION).assert().isEqualTo("process")
-            process.attr(WowAttributes.GROUP).assert().isEqualTo(STOCK)
+            process.attr(WowAttributes.GROUP).assert().isEqualTo("intake:$STOCK")
+            process.attr(WowAttributes.INCARNATION).assert().isEqualTo("inc-1")
             telemetry.meters.find(WowMetrics.SUBSCRIPTION_LAG.name).timer().assert().isNull()
         }
 

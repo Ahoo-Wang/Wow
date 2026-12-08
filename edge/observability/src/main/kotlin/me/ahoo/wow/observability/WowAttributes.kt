@@ -21,6 +21,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 
 /**
  * The attributes of Wow's spans, named as OpenTelemetry's semantic conventions name attributes: Wow's
@@ -49,6 +50,7 @@ internal object WowAttributes {
     const val QUERY_TYPE: String = "wow.query.type"
     const val OUTCOME: String = "wow.outcome"
     const val GROUP: String = "wow.group"
+    const val INCARNATION: String = "wow.incarnation"
 
     /** OpenTelemetry's attribute of a failure's type: its full class name on a span. */
     const val ERROR_TYPE: String = "error.type"
@@ -63,10 +65,17 @@ internal object WowAttributes {
     /** Every attribute of a span above. */
     val NAMES: List<String> = listOf(
         CONTEXT, AGGREGATE, AGGREGATE_ID, VERSION, DATASET, TENANT_ID, COMMAND, COMMAND_ID, REQUEST_ID, SUBSCRIPTION,
-        TIMER_ID, QUERY_TYPE, OUTCOME, GROUP, ERROR_TYPE, MESSAGING_SYSTEM, MESSAGING_DESTINATION, MESSAGING_OPERATION_NAME,
-        MESSAGING_OPERATION, MESSAGING_BATCH_COUNT,
+        TIMER_ID, QUERY_TYPE, OUTCOME, GROUP, INCARNATION, ERROR_TYPE, MESSAGING_SYSTEM, MESSAGING_DESTINATION,
+        MESSAGING_OPERATION_NAME, MESSAGING_OPERATION, MESSAGING_BATCH_COUNT,
     )
 }
+
+/**
+ * The values of [WowMetrics.GROUP] and [WowMetrics.INCARNATION] of [group], each a part of it as its store keeps it: its
+ * name within its service (the service is the resource's `service.name`), and the incarnation of the topic it reads,
+ * empty for none, so every meter of a metric carries the same tags.
+ */
+internal fun groupTags(group: CheckpointGroup): Array<String> = arrayOf(group.group.name, group.incarnation)
 
 /** Wow's tracer of [this]: the scope [WowAttributes.INSTRUMENTATION] at Wow's version. */
 internal fun OpenTelemetry.wowTracer(): Tracer = tracerBuilder(WowAttributes.INSTRUMENTATION)
@@ -99,6 +108,7 @@ object WowMetrics {
     const val CAPABILITY: String = "wow.capability"
     const val KIND: String = "wow.kind"
     const val GROUP: String = WowAttributes.GROUP
+    const val INCARNATION: String = WowAttributes.INCARNATION
     const val PARTITION: String = "wow.partition"
 
     /** OpenTelemetry's attribute of an error's type: the problem code of a refusal. */
@@ -376,59 +386,59 @@ object WowMetrics {
     val SUBSCRIPTION_LAG: MetricSpec = MetricSpec.timer(
         "wow.subscription.lag",
         "From a stream's commit to a subscription handling it.",
-        tags = listOf(GROUP, SUBSCRIPTION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
     )
 
     val POSITION: MetricSpec = MetricSpec.gauge(
         "wow.subscription.position",
         "A subscription's watermark in a partition of the log.",
-        tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )
 
     val BACKLOG: MetricSpec = MetricSpec.gauge(
         "wow.subscription.backlog",
         "The entries of a partition of the log after a subscription's watermark.",
-        tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )
 
     val PROGRESS: MetricSpec = MetricSpec.gauge(
         "wow.subscription.progress",
         "How far a subscription has come in a partition of the log, its watermark over the log's head, from 0 to 1: " +
             "a rebuild's progress.",
-        tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
     )
 
     val STALLED: MetricSpec = MetricSpec.gauge(
         "wow.subscription.stalled",
         "How long a subscription's oldest attempt in a partition has run, once that is its stalled-after " +
             "(wow.subscription.stalled-after, 1 minute) or longer, else 0: the partition's checkpoint waits for it.",
-        tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, PARTITION),
         unit = "seconds",
     )
 
     val PARKED_AGGREGATES: MetricSpec = MetricSpec.gauge(
         "wow.subscription.parked.aggregates",
         "The entries a subscription has parked, counted up to the sampler's cap.",
-        tags = listOf(GROUP, SUBSCRIPTION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
     )
 
     val PARKED_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.subscription.parked.notices",
         "The entries parked, and those whose automatic retries are spent.",
-        tags = listOf(GROUP, SUBSCRIPTION, KIND),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, KIND),
         values = mapOf(KIND to ParkedNotice.Kind.entries.map { it.tagValue }),
     )
 
     val PAUSED_PARTITIONS: MetricSpec = MetricSpec.gauge(
         "wow.subscription.paused.partitions",
         "The partitions a subscription has paused on a systemic failure on this node, 0 while it runs them all.",
-        tags = listOf(GROUP, SUBSCRIPTION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
     )
 
     val PAUSED_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.subscription.paused.notices",
         "The partitions a subscription paused on a systemic failure, and resumed.",
-        tags = listOf(GROUP, SUBSCRIPTION, KIND),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, KIND),
         values = mapOf(KIND to listOf(PAUSED_KIND, RESUMED_KIND)),
     )
 
@@ -436,13 +446,13 @@ object WowMetrics {
         "wow.subscription.throttled.partitions",
         "The partitions a subscription throttles on backpressure on this node, running fewer handlings at once than " +
             "its in-flight bound, 0 while it runs them all at full speed.",
-        tags = listOf(GROUP, SUBSCRIPTION),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
     )
 
     val THROTTLED_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.subscription.throttled.notices",
         "The partitions a subscription started throttling on backpressure, and stopped.",
-        tags = listOf(GROUP, SUBSCRIPTION, KIND),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, KIND),
         values = mapOf(KIND to listOf(THROTTLED_KIND, UNTHROTTLED_KIND)),
     )
 
@@ -450,7 +460,7 @@ object WowMetrics {
         "wow.subscription.backpressure.refusals",
         "The attempts of a subscription whose downstream pushed back, each retried with backoff; by the downstream's " +
             "problem code, or the failure's class.",
-        tags = listOf(GROUP, SUBSCRIPTION, ERROR_TYPE),
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, ERROR_TYPE),
     )
 
     val UNDECODABLE_MESSAGES: MetricSpec = MetricSpec.counter(

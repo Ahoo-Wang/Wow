@@ -24,7 +24,6 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -213,8 +212,8 @@ class NodeHealth(
         }
         stores.logs.forEach { store -> probe(store.activity) { store.log.head(0) } }
         stores.leases.forEach { store ->
-            val group = node.contexts[store.context]?.group?.leaseKey ?: return@forEach
-            probe(store.activity) { store.leases.members(group) }
+            val group = node.contexts[store.context]?.group ?: return@forEach
+            probe(store.activity) { store.leases.members(group.service) }
         }
         stores.placed.forEach { placed -> probe(placed.activity) { placed.activity.recorded { placed.store.probe() } } }
         lastSample = sample

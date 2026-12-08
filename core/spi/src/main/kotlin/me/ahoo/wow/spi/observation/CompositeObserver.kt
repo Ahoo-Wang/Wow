@@ -17,6 +17,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.timer.Timer
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -52,7 +53,7 @@ internal class CompositeObserver(
     override fun appending(stream: EventStreamRecord) = each { it.appending(stream) }
 
     override fun handling(
-        group: String,
+        group: CheckpointGroup,
         subscription: String,
         context: String,
         stream: EventStreamRecord,

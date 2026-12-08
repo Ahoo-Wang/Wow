@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.access
 
 import kotlinx.coroutines.delay
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -29,7 +30,7 @@ import kotlin.time.TimeSource
 internal class WalkLease(
     private val leases: LeaseStore,
     private val node: String,
-    private val lease: String,
+    private val lease: LeaseGroup,
     private val ttl: Duration,
     private val time: TimeSource,
     /** When the acquire call started: the store computes the lease's expiry from then (#8140). */

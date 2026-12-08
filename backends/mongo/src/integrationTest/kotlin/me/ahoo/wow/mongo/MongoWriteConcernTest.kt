@@ -114,8 +114,8 @@ class MongoWriteConcernTest {
             val group = CheckpointGroup.of(LeaseGroup.of("svc", context))
             MongoCheckpointStore(client, database).also { it.createSchema() }.save(group, "s", 0, 1)
             MongoLeaseStore(client, database).also { it.createSchema() }.run {
-                acquire(context, 0, "node-1", 1.minutes)
-                heartbeat(context, "node-1", "127.0.0.1:1", 1.minutes, setOf(context))
+                acquire(group.group, 0, "node-1", 1.minutes)
+                heartbeat("svc", "node-1", "127.0.0.1:1", 1.minutes, setOf(context))
             }
             MongoFailureLedger(client, database).also { it.createSchema() }
                 .park(ParkedAggregate(SubscriptionId("shop", "s"), ref, 0, 1, "failed", 1L))

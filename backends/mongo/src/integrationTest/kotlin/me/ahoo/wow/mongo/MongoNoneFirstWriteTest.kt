@@ -117,14 +117,32 @@ class MongoNoneFirstWriteTest {
         runBlocking {
             val database = newDatabase()
             val leases = MongoLeaseStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
-            assertThrownBy<IllegalStateException> { runBlocking { leases.acquire("g", 0, "n-1", TTL) } }
+            assertThrownBy<IllegalStateException> {
+                runBlocking {
+                    leases.acquire(
+                        LeaseGroup.of("", "g"),
+                        0,
+                        "n-1",
+                        TTL
+                    )
+                }
+            }
                 .hasMessageContaining("The collection wow_lease does not exist")
                 .hasMessageContaining("lease_key")
                 .hasMessageContaining("ddl none")
             collectionExists(database, "wow_lease").assert().isFalse()
 
             createByHand(database, "wow_lease")
-            assertThrownBy<IllegalStateException> { runBlocking { leases.acquire("g", 0, "n-1", TTL) } }
+            assertThrownBy<IllegalStateException> {
+                runBlocking {
+                    leases.acquire(
+                        LeaseGroup.of("", "g"),
+                        0,
+                        "n-1",
+                        TTL
+                    )
+                }
+            }
                 .hasMessageContaining("The index lease_key of wow_lease is missing")
                 .hasMessageContaining("ddl none")
         }

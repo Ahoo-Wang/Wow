@@ -248,7 +248,7 @@ class TestCluster(
     fun partitionOf(id: String): Int = Partitioner.partitionOf(TestNode.ref(id), partitions)
 
     /** The lease holders of each partition, from the store. */
-    suspend fun owners(): Map<Int, String> = leases.owners(group.leaseKey).associate { it.partition to it.owner }
+    suspend fun owners(): Map<Int, String> = leases.owners(group).associate { it.partition to it.owner }
 
     /**
      * Waits until every running node holds exactly its HRW share among the running nodes, and has read the routes
@@ -403,7 +403,7 @@ class RecordingLog(private val delegate: EventLog, private val events: MutableLi
 /** A [LeaseStore] that records each release as `release <partition> <node>`. */
 class RecordingLeases(private val delegate: LeaseStore, private val events: MutableList<String>) :
     LeaseStore by delegate {
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
         delegate.release(group, partition, owner).also {
             if (it) {
                 events += "release $partition $owner"
@@ -466,7 +466,7 @@ class FlakyLeases(private val delegate: LeaseStore) : LeaseStore by delegate {
         return delegate.members(group)
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
         failIf(acquisitions, "acquire")
         return delegate.acquire(group, partition, owner, ttl)
     }

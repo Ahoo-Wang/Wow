@@ -27,7 +27,6 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -576,8 +575,8 @@ class SnapshotMaintenance(
 
     private fun revisionOf(type: AggregateType): Int = models.getValue(type).stateRevision
 
-    private fun rebuildGroup(store: String, type: AggregateType): String =
-        LeaseGroup.of(group.service, "${group.name}#snapshot-rebuild/$store/${type.name}").leaseKey
+    private fun rebuildGroup(store: String, type: AggregateType): LeaseGroup =
+        LeaseGroup.of(group.service, "${group.name}#snapshot-rebuild/$store/${type.name}")
 
     @InternalWowApi
     companion object {

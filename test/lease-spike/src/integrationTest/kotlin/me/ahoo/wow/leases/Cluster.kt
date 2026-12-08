@@ -294,18 +294,18 @@ class CountingLeases(
         }
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         timed("acquire") { delegate.acquire(group, partition, owner, ttl) }
 
-    override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+    override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
         timed("renew") { delegate.renew(group, partitions, owner, ttl) }.also {
             repeat(partitions.size - it.size) { timeline.now().lostLeases.increment() }
         }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
         timed("release") { delegate.release(group, partition, owner) }
 
-    override suspend fun owners(group: String): List<Lease> = timed("owners") { delegate.owners(group) }
+    override suspend fun owners(group: LeaseGroup): List<Lease> = timed("owners") { delegate.owners(group) }
 
     override suspend fun heartbeat(
         group: String,

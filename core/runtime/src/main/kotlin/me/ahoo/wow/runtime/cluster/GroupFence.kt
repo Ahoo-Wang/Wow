@@ -98,14 +98,14 @@ internal class GroupFence(
             return
         }
         val since = fencedAt ?: return
-        membership.stuck(group.leaseKey, false)
+        membership.stuck(group, false)
         fencedAt = null
         val fencedFor = since.elapsedNow()
         logger.warn {
             "$node finished a step of its reconcile of ${group.display} again after $fencedFor fenced; it is back among the " +
                 "members, and its next reconcile stops the partitions it gave up and takes its share back."
         }
-        observer.observed(ObservedEvent.OwnershipRecovered(group.display, fencedFor.inWholeMilliseconds))
+        observer.observed(ObservedEvent.OwnershipRecovered(group, fencedFor.inWholeMilliseconds))
         wake()
     }
 
@@ -119,7 +119,7 @@ internal class GroupFence(
                 "running until the reconcile moves again; one finishing no step for wow.health.liveness.stall-timeout " +
                 "fails the node's liveness, so its orchestrator restarts it."
         }
-        observer.observed(ObservedEvent.OwnershipFenced(group.display, stalled.inWholeMilliseconds))
+        observer.observed(ObservedEvent.OwnershipFenced(group, stalled.inWholeMilliseconds))
         gates.forEach { (partition, gate) ->
             gate.accepting = false
             if (upkeep == null) {
@@ -129,7 +129,7 @@ internal class GroupFence(
                 upkeep.launch { stopTimers(partition) }
             }
         }
-        membership.stuck(group.leaseKey, true)
+        membership.stuck(group, true)
     }
 
     /** Leaves [gate]'s lease unrenewed once its commands in flight end, or the drain timeout passes. */
