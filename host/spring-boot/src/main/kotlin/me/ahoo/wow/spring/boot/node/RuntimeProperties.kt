@@ -181,7 +181,7 @@ class ExecutorProperties {
         val bounds = aggregates.mapNotNull { (key, aggregate) ->
             aggregate.decideTimeout?.let { timeout ->
                 // Read under its own key, so a value it refuses names it, not wow.executor.
-                configured("wow.aggregates.[$key]") { aggregateTypeOf(key) to boundOf(timeout) }
+                configured("wow.aggregates.[$key].decide-timeout") { aggregateTypeOf(key) to boundOf(timeout) }
             }
         }.toMap()
         return ExecutorOptions(laneCapacity, maxBatch, maxInFlight, boundOf(decideTimeout), bounds)

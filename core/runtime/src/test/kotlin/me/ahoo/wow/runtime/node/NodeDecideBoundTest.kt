@@ -24,14 +24,17 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.Account
 import me.ahoo.wow.runtime.cluster.Deposit
 import me.ahoo.wow.runtime.cluster.Deposited
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.subscription.eventually
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -69,35 +72,59 @@ class NodeDecideBoundTest {
         wait = WaitPlan.COMMITTED,
     )
 
+    /** A node of [hanging] with [executor]'s options, started (on standby when [standby] says so). */
+    private suspend fun started(executor: (ExecutorOptions) -> ExecutorOptions, standby: Boolean = false): ServiceNode {
+        val options = fastNodeOptions().let { it.copyWith(executor = executor(it.executor)) }
+        return ServiceNode(
+            NODE_SERVICE,
+            "node-1",
+            "node-1.internal:9090",
+            listOf(hanging),
+            accountsManifest(BANK),
+            InMemoryBackends(),
+            channel,
+            options = options,
+        ).also {
+            node = it
+            channel.bind(it.address, it.forwardHandler)
+            it.start(standby)
+        }
+    }
+
+    /** A hung deposit is answered as timed out, and the next one is the account's first commit. */
+    private suspend fun boundsDecisions(node: ServiceNode) {
+        val hung = withTimeout(WITHIN) { node.gateway.execute(deposit(0)) }
+        hung.status.assert().isEqualTo(CommandResult.Status.FAILED)
+        hung.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
+        hung.error!!.message.assert().contains("ran past their bound of $BOUND", "committed nothing")
+
+        val next = withTimeout(WITHIN) { node.gateway.execute(deposit(1)) }
+        next.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        // The hung deposit committed nothing: the next one is the account's first commit.
+        next.version.assert().isEqualTo(1)
+    }
+
     @Test
     fun `a node should answer a decision that runs past its bound as timed out, and run the next command`(): Unit =
         runBlocking {
-            val options = fastNodeOptions().let { it.copyWith(executor = it.executor.copyWith(decideTimeout = BOUND)) }
-            val node = ServiceNode(
-                NODE_SERVICE,
-                "node-1",
-                "node-1.internal:9090",
-                listOf(hanging),
-                accountsManifest(BANK),
-                InMemoryBackends(),
-                channel,
-                options = options,
-            ).also {
-                node = it
-                channel.bind(it.address, it.forwardHandler)
-            }
-            node.start()
-
-            val hung = withTimeout(WITHIN) { node.gateway.execute(deposit(0)) }
-            hung.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            hung.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
-            hung.error!!.message.assert().contains("ran past their bound of $BOUND", "committed nothing")
-
-            val next = withTimeout(WITHIN) { node.gateway.execute(deposit(1)) }
-            next.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-            // The hung deposit committed nothing: the next one is the account's first commit.
-            next.version.assert().isEqualTo(1)
+            boundsDecisions(started({ it.copyWith(decideTimeout = BOUND) }))
         }
+
+    @Test
+    fun `an aggregate type's own bound should hold where the node bounds nothing else`(): Unit = runBlocking {
+        val node = started({
+            it.copyWith(decideTimeout = Duration.INFINITE, decideTimeouts = mapOf(hanging.type to BOUND))
+        })
+        boundsDecisions(node)
+    }
+
+    @Test
+    fun `a node started on standby should bound its decisions once activated`(): Unit = runBlocking {
+        val node = started({ it.copyWith(decideTimeout = BOUND) }, standby = true)
+        node.activate("operator")
+        eventually { !node.standby }
+        boundsDecisions(node)
+    }
 
     private companion object {
         const val BANK = "bank"

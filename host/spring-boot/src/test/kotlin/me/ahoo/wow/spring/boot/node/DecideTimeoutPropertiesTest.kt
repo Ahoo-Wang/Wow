@@ -65,7 +65,7 @@ class DecideTimeoutPropertiesTest {
     fun `a negative bound or a key that names no type should be refused under the entry's own key`() {
         val negative = bind("wow.aggregates.[shop.report].decide-timeout" to "-1s")
         assertThrows<WowConfigurationException> { negative.options() }
-            .key.assert().isEqualTo("wow.aggregates.[shop.report]")
+            .key.assert().isEqualTo("wow.aggregates.[shop.report].decide-timeout")
         val unnamed = bind("wow.aggregates.[report].decide-timeout" to "1m")
         assertThrows<WowConfigurationException> { unnamed.options() }
             .key.assert().isEqualTo("wow.aggregates.[report]")

@@ -34,6 +34,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.admission.CallerRefusal
@@ -254,7 +255,7 @@ class CommandIntake internal constructor(
         // A busy node is backpressure: the subscription retries without spending its budget.
         settlement.busyOf(command)?.let { throw it }
         if (settlement.failed) {
-            throw failureOf(wire.id, wire.ref, settlement)
+            throw intakeFailureOf(wire.id, wire.ref, settlement)
         }
         replyCommitted(wire, settlement.committed, next)
         return handledOf(settlement)
@@ -592,6 +593,26 @@ internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): W
         settlement.failure,
     )
 }
+
+/**
+ * Why [settlement] fails the intake's handling of its command: [failureOf], unless the command's decision ran past its
+ * bound ([DecideTimeoutException.bounded]). That is the aggregate the intake handles hanging, its own failure
+ * ([HungDecisionException]), as a handler's timeout is (#8467): retried within its budget and parked, counted toward
+ * no pause. A decision a store's time limit or a query's ended stays counted, as a store that hangs hangs for every
+ * aggregate (#8484).
+ */
+internal fun intakeFailureOf(id: String, ref: AggregateRef, settlement: Settlement): Exception {
+    val failure = failureOf(id, ref, settlement)
+    return if ((settlement.cause as? DecideTimeoutException)?.bounded == true) HungDecisionException(failure) else failure
+}
+
+/**
+ * The command the intake ran hung: its decision ran past its bound ([problem], `wow.command.decide-timeout`). The
+ * aggregate's own failure ([AggregateOwnFailure]), classified as its problem is.
+ */
+internal class HungDecisionException(val problem: WowProblemException) :
+    RuntimeException(problem.message, problem),
+    AggregateOwnFailure
 
 /**
  * The intake could not write the receipt of the command [commandId] to [topic], the receipts topic of the context its

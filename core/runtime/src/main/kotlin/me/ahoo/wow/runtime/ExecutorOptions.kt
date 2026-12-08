@@ -49,9 +49,11 @@ class ExecutorOptions @InternalWowApi constructor(
     }
 
     /** How long a decision of [type] may run: its own bound, else [decideTimeout]. */
+    @InternalWowApi
     fun decideTimeoutOf(type: AggregateType): Duration = decideTimeouts[type] ?: decideTimeout
 
     /** The shortest bound of all, which the node's watch sweeps a tenth of; [Duration.INFINITE] when none is set. */
+    @InternalWowApi
     val shortestDecideTimeout: Duration get() = (decideTimeouts.values + decideTimeout).min()
 
     /** This ExecutorOptions with the given fields replaced: Wow's own copy, left out of the ABI. */

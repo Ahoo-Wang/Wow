@@ -29,6 +29,7 @@ import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
@@ -318,7 +319,9 @@ class DerivedCommandsTest {
             failure.assert().isInstanceOf(WowProblemException::class.java)
             // A decision that did not finish in time (#8484): nothing committed, the same request may be sent again.
             (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
-            failure.message.assert().contains("q-1", "cancelled by a cancellation of its own")
+            failure.message.assert().contains("q-1", "cancelled by a timeout of its own")
+            // A saga's command to another aggregate stays counted toward a pause: no wrapping marks it the saga's own.
+            failure.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
         }
 
     class Charge

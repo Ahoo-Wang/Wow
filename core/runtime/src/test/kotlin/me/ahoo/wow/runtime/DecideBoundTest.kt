@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -60,6 +61,8 @@ class DecideBoundTest {
     data class Hooked(val name: String)
     data class Slow(val millis: Long)
     data class Add(val amount: Int)
+    data class Push(val amount: Int)
+    data class Pause(val millis: Long)
     data class Added(val amount: Int)
 
     class Counter(val id: String) {
@@ -97,10 +100,19 @@ class DecideBoundTest {
             Decision.events(Added(0))
         }
         decideSuspending<Add>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
+        decide<Push>(Creation.ALLOWED) { _, body -> Decision.events(Added(body.amount)) }
+        decideSuspending<Pause>(Creation.ALLOWED) { _, body ->
+            paused.incrementAndGet()
+            delay(body.millis)
+            Decision.events(Added(0))
+        }
         evolve<Added> { total += it.amount }
     }
 
     private val sequence = AtomicInteger()
+
+    /** How many attempts of a [Pause] decided. */
+    private val paused = AtomicInteger()
     private val watching = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @AfterEach
@@ -147,9 +159,10 @@ class DecideBoundTest {
             executor.activeLanes.assert().isEqualTo(0)
         }
 
-    // A bound of its own, a little over the decision's: were the thread not interrupted, the row fails, never hangs.
+    // A bound of its own, a little over the decision's, in a thread of its own: were the thread not interrupted, the row
+    // fails within it, never hangs (a runBlocking that is interrupted waits for its coroutine).
     @Test
-    @Timeout(value = 3, unit = TimeUnit.SECONDS)
+    @Timeout(value = 3, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `a hung blocking decision should have its thread interrupted at its bound`(): Unit = runBlocking {
         val executor = bounded()
         val failure = withTimeout(WITHIN) {
@@ -193,6 +206,55 @@ class DecideBoundTest {
         val added = withTimeout(WITHIN) { executor.execute(model, command("a", Add(1))) }
         added.assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
+
+    @Test
+    fun `a batch led by a hung decision should end it at its bound, and commit the pure commands it took`(): Unit =
+        runBlocking {
+            val executor = bounded()
+            val ref = model.type.ref("t", "q")
+            // A pure command leads, sleeping, while the hung one and two pure ones queue behind it: the next batch is
+            // the three, which runs its first alone, within the bound (Kernel.executeBatch).
+            val leader = async(Dispatchers.Default) {
+                executor.execute(model, command("q", Slow(PAST_THE_BOUND.inWholeMilliseconds)))
+            }
+            eventually { executor.activeLanes == 1 }
+            val hung = async(Dispatchers.Default) { runCatching { executor.execute(model, command("q", Hang("q"))) } }
+            eventually { executor.queuedIn(ref) == 1 }
+            val pushes = (1..2).map { amount ->
+                async(Dispatchers.Default) { executor.execute(model, command("q", Push(amount))) }
+            }
+            eventually { executor.queuedIn(ref) == 3 }
+
+            withTimeout(WITHIN) { leader.await() }.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            withTimeout(WITHIN) { hung.await() }.exceptionOrNull().assert().isInstanceOf(DecideTimeoutException::class.java)
+            pushes.forEach { withTimeout(WITHIN) { it.await() }.assert().isInstanceOf(CommandOutcome.Committed::class.java) }
+        }
+
+    @Test
+    fun `each attempt of a command decided again after a version conflict should be bounded on its own`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val other = Executor(Kernel(log))
+            // The first append races another command of the aggregate: the command is decided again on the newer state.
+            val racing = object : EventLog by log {
+                var raced = false
+
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                    if (!raced) {
+                        raced = true
+                        other.execute(model, command("c", Push(1)))
+                    }
+                    return log.append(stream, transport)
+                }
+            }
+            val executor = bounded(racing)
+            // Each attempt decides in two thirds of the bound: the two together run past it, each alone does not.
+            val decided = withTimeout(WITHIN) {
+                executor.execute(model, command("c", Pause(BOUND.inWholeMilliseconds * 2 / 3)))
+            }
+            decided.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            paused.get().assert().isEqualTo(2)
+        }
 
     private companion object {
         val BOUND: Duration = 300.milliseconds

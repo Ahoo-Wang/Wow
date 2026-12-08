@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -25,6 +26,9 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.call.DecidingCommand
@@ -33,6 +37,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -46,6 +51,9 @@ class DecideTimeoutTest {
     data class BlockAfter(val name: String)
     data class Query(val name: String)
     data class QueryAfter(val name: String)
+    data class Throws(val name: String)
+    data class Bounds(val name: String)
+    data class Awaits(val name: String)
     data class Done(val name: String)
 
     class Bag(val id: String)
@@ -68,6 +76,9 @@ class DecideTimeoutTest {
 
     private val timedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))
 
+    /** What the [Throws] decide function throws. */
+    private val thrown = AtomicReference<Throwable>()
+
     private val model = aggregate<Bag>("test", "bag") {
         initial { Bag(it.id) }
         decideBlocking<Block>(Creation.ALLOWED) { _, body ->
@@ -82,6 +93,11 @@ class DecideTimeoutTest {
         decideSuspending<Query>(Creation.ALLOWED) { _, _ -> throw timedOut }
         decide<QueryAfter>(Creation.ALLOWED) { _, body -> Decision.events(Done(body.name)) }
         afterSuspending(include = setOf(QueryAfter::class.java)) { _, _ -> throw timedOut }
+        decideSuspending<Throws>(Creation.ALLOWED) { _, _ -> throw thrown.get() }
+        decideSuspending<Bounds>(Creation.ALLOWED) { _, _ -> withTimeout(10.milliseconds) { awaitCancellation() } }
+        decideSuspending<Awaits>(Creation.ALLOWED) { _, _ ->
+            CompletableDeferred<Decision>().apply { cancel() }.await()
+        }
         evolve<Done> { }
     }
     private val log = InMemoryEventLog()
@@ -125,9 +141,82 @@ class DecideTimeoutTest {
         val failure = runCatching { kernel.execute(model, command(body)) }.exceptionOrNull()
         failure.assert().isInstanceOf(DecideTimeoutException::class.java)
         failure!!.message.assert().contains("A store stopped a statement of the $function", "committed nothing")
+        (failure as DecideTimeoutException).bounded.assert().isFalse()
         failure.cause.assert().isSameAs(timedOut)
         log.read(model.type.ref("t", "b-1")).toList().assert().isEmpty()
     }
+
+    @Test
+    fun `a query that ran out of its time in process should fail the command as timed out`(): Unit = runBlocking {
+        // As the in-process QueryApi answers it: the error catalog's problem of the query core's timeout.
+        val problem = WowProblemException(
+            FrameworkCodes.QUERY_TIMEOUT,
+            504,
+            RetryAdvice.NONE,
+            null,
+            "Query exceeded its execution timeout of 30000 ms.",
+            cause = RuntimeException("statement timeout"),
+        )
+        queryTimedOut(problem)
+    }
+
+    @Test
+    fun `a query that ran out of its time at a peer should fail the command as timed out`(): Unit = runBlocking {
+        // As a Wow client answers it: the peer's problem, relayed.
+        val problem = WowProblemException(
+            FrameworkCodes.QUERY_TIMEOUT,
+            504,
+            RetryAdvice.NONE,
+            null,
+            "The query was answered HTTP 504 wow.query.timeout",
+            null,
+            null,
+            emptyList(),
+            relayed = true,
+        )
+        queryTimedOut(problem)
+    }
+
+    private suspend fun queryTimedOut(problem: WowProblemException) {
+        thrown.set(problem)
+        val failure = runCatching { kernel.execute(model, command(Throws("x"))) }.exceptionOrNull()
+        failure.assert().isInstanceOf(DecideTimeoutException::class.java)
+        (failure as DecideTimeoutException).bounded.assert().isFalse()
+        failure.message.assert().contains("A query of the decide function", "committed nothing")
+        failure.cause.assert().isSameAs(problem)
+    }
+
+    @Test
+    fun `a wait that ran out in a call the decision made should not be answered as the decision's timeout`(): Unit =
+        runBlocking {
+            // The callee may have committed: the failure goes on as it was thrown, a command failed as before.
+            val waited = WowProblemException(
+                FrameworkCodes.WAIT_TIMEOUT,
+                504,
+                RetryAdvice.SAME_REQUEST,
+                1.seconds,
+                "The wait ran out of time.",
+            )
+            thrown.set(waited)
+            val failure = runCatching { kernel.execute(model, command(Throws("x"))) }.exceptionOrNull()
+            failure.assert().isSameAs(waited)
+        }
+
+    @Test
+    fun `a call the decision bounded with withTimeout should fail the command as timed out`(): Unit = runBlocking {
+        val failure = runCatching { kernel.execute(model, command(Bounds("x"))) }.exceptionOrNull()
+        failure.assert().isInstanceOf(DecideTimeoutException::class.java)
+        (failure as DecideTimeoutException).bounded.assert().isFalse()
+        failure.message.assert().contains("cancelled by a timeout of its own")
+    }
+
+    @Test
+    fun `a cancellation of its own that is no timeout should fail the command, not as timed out`(): Unit =
+        runBlocking {
+            val failure = runCatching { kernel.execute(model, command(Awaits("x"))) }.exceptionOrNull()
+            failure.assert().isNotNull().isNotInstanceOf(DecideTimeoutException::class.java)
+            failure!!.message.assert().contains("cancelled by a cancellation of its own")
+        }
 
     private companion object {
         val WITHIN = 10.seconds

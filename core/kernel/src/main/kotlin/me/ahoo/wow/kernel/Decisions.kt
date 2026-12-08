@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.isActive
@@ -23,7 +24,6 @@ import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
-import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.call.DecidingCommand
 import kotlin.coroutines.CoroutineContext
 
@@ -43,8 +43,9 @@ import kotlin.coroutines.CoroutineContext
  * hand fails the command as the model's bug ([UndeclaredEventException]), naming the call to use (#7670).
  *
  * A function that ends with a cancellation of its own while its caller still waits, a call it bounded with
- * `withTimeout` that did not answer in time, or a statement a store stopped at its time limit, fails the command as a
- * decision that did not finish in time ([DecideTimeoutException]); only the caller's own cancellation goes through as a
+ * `withTimeout` that did not answer in time, a statement a store stopped at its time limit, or a query that ran out of
+ * its time, fails the command as a decision that did not finish in time ([DecideTimeoutException]); any other
+ * cancellation of its own is a plain failure; only the caller's own cancellation goes through as a
  * cancellation. A `@Blocking` one runs interruptibly ([BlockingDispatcher.interruptible]): a cancellation, the
  * caller's or the decision's bound, interrupts its thread (#8484).
  */
@@ -211,9 +212,8 @@ internal class Decisions(private val blocking: CoroutineContext) {
         }
     } catch (cancelled: CancellationException) {
         throw cancellationOf(cancelled, body, "decide function")
-    } catch (timeout: StorageTimeoutException) {
-        throw DecideTimeoutException.store(body.javaClass, "decide function", timeout)
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+        DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
         ThrownRejections.rejectionOf(thrown)?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
             ?: throw thrown
     }
@@ -238,9 +238,8 @@ internal class Decisions(private val blocking: CoroutineContext) {
         )
     } catch (cancelled: CancellationException) {
         throw cancellationOf(cancelled, body, "after hook")
-    } catch (timeout: StorageTimeoutException) {
-        throw DecideTimeoutException.store(body.javaClass, "after hook", timeout)
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
+        DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
         ThrownRejections.rejectionOf(thrown)
             ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
             ?: throw thrown
@@ -248,14 +247,20 @@ internal class Decisions(private val blocking: CoroutineContext) {
 
     /**
      * What [cancelled], ending the [function] of the command [body], is: the caller's cancellation, thrown on as it is,
-     * when this coroutine is cancelled; else one of the function's own, a call it bounded with `withTimeout`, which is a
-     * failure of the command ([DecideTimeoutException.own]), not the caller's cancellation.
+     * when this coroutine is cancelled; else one of the function's own: a call it bounded with `withTimeout`, a decision
+     * that did not finish in time ([DecideTimeoutException.own]), or another, a plain failure of the command, never the
+     * caller's cancellation.
      */
     private suspend fun cancellationOf(cancelled: CancellationException, body: Any, function: String): Exception =
-        if (currentCoroutineContext().isActive) {
-            DecideTimeoutException.own(body.javaClass, function, cancelled)
-        } else {
-            cancelled
+        when {
+            !currentCoroutineContext().isActive -> cancelled
+            cancelled is TimeoutCancellationException -> DecideTimeoutException.own(body.javaClass, function, cancelled)
+            // A cancellation of its own that is no timeout, a cancelled Deferred it awaited, say: a plain failure.
+            else -> RuntimeException(
+                "The $function of ${body.javaClass.simpleName} was cancelled by a cancellation of its own while its " +
+                    "caller waits: ${cancelled.message}.",
+                cancelled,
+            )
         }
 
     private companion object {

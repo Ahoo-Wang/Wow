@@ -78,8 +78,9 @@ import kotlin.time.Duration.Companion.minutes
  * Each lane bounds its commands' decisions ([DecideSlot]): a decide function and after hooks that are not pure run in
  * it, and once they have run their aggregate type's bound ([decideTimeout], [DEFAULT_DECIDE_TIMEOUT] by default) the
  * node's watch ([sweep]) ends them: the command is answered `wow.command.decide-timeout` with nothing appended, and the
- * lane, its place in the node's bound and the commands behind it move on (#8484). A lane holds up its aggregate's
- * commands at most that long, whatever its decision waits on.
+ * lane, its place in the node's bound and the commands behind it move on (#8484). The bound is each attempt's (a
+ * command decided again after a version conflict starts its own), and ends what answers a cancellation or an interrupt:
+ * a call that does neither (a monitor, `Lock.lock`, code that never suspends) holds the lane until it returns.
  *
  * When [views] are given, each commit's shared state is recorded in them before the lane moves on to the aggregate's
  * next batch, while nothing can change the state: the context's state consumers (the snapshot
@@ -369,7 +370,8 @@ class Executor(
         var made: DecideSlot? = null
             private set
 
-        override fun slot(): DecideSlot = made ?: DecideSlot(decideTimeout(type)).also { made = it }
+        override fun slot(): DecideSlot? = made
+            ?: decideTimeout(type).takeIf { it.isFinite() }?.let { timeout -> DecideSlot(timeout).also { made = it } }
 
         var commands = 0
         val queue = ArrayDeque<Queued>()

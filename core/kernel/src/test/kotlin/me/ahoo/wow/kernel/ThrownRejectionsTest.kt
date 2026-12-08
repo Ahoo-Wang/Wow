@@ -183,9 +183,12 @@ class ThrownRejectionsTest {
         Kernel(log).execute(model, command(Open("me")))
         // Its own cancellation, its caller still waiting (#6737): a failure of the command, as a remote call's timeout
         // is (decision D314 ②). The caller's own cancellation stays one (KernelCancellationTest).
+        // Only a timeout of its own is the decision's timeout (#8484); any other is a plain failure.
         val cancelled = runCatching { Kernel(log).execute(model, command(Throw("cancel"))) }.exceptionOrNull()
-        cancelled.assert().isInstanceOf(DecideTimeoutException::class.java)
-        cancelled!!.cause.assert().isInstanceOf(CancellationException::class.java)
+        cancelled.assert().isNotNull().isNotInstanceOf(DecideTimeoutException::class.java)
+            .isNotInstanceOf(CancellationException::class.java)
+        // Its cause, under the copy coroutines' stack-trace recovery may make of the failure.
+        generateSequence(cancelled) { it.cause }.any { it is CancellationException }.assert().isTrue()
         val late = runCatching { Kernel(log).execute(model, command(Throw("timeout"))) }.exceptionOrNull()
         late.assert().isInstanceOf(DecideTimeoutException::class.java)
         late!!.cause.assert().isInstanceOf(TimeoutCancellationException::class.java)
