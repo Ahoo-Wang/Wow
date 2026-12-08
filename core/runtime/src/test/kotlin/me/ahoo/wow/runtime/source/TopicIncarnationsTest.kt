@@ -28,6 +28,8 @@ import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -143,14 +145,14 @@ class TopicIncarnationsTest {
     @Test
     fun `each incarnation has its own checkpoint group, and the ones before the current are told with their checkpoints`():
         Unit = runBlocking {
-        incarnations.groupOf(A).assert().isEqualTo("$BASE#$A")
-        incarnations.groupOf(null).assert().isEqualTo(BASE)
+        incarnations.groupOf(A).assert().isEqualTo(CheckpointGroup.of(BASE, A))
+        incarnations.groupOf(null).assert().isEqualTo(CheckpointGroup.of(BASE))
         incarnations.earlier(null).assert().isEmpty()
         incarnations.record(A)
         incarnations.record(null)
         checkpoints.save(incarnations.groupOf(A), "Board.onOrder", 0, 7)
         // Saved by a node of a pre-release, or of a source that told no incarnation.
-        checkpoints.save(BASE, "Board.onOrder", 0, 3)
+        checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
         incarnations.record(B)
 
         incarnations.earlier(A).assert().isEqualTo(mapOf("" to listOf(Checkpoint.of("Board.onOrder", 0, 3))))
@@ -163,19 +165,43 @@ class TopicIncarnationsTest {
     }
 
     @Test
+    fun `a blank incarnation is none, with no group of its own, nothing recorded, nothing judged and no read guarded`(): Unit =
+        runBlocking {
+            listOf("", " ").forEach { blank ->
+                incarnations.groupOf(blank).assert().isEqualTo(CheckpointGroup.of(BASE))
+                incarnations.record(blank)
+                incarnations.guarded(topics, blank).assert().isSameAs(topics)
+            }
+            checkpoints.incarnations(BASE).assert().isEmpty()
+            checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
+            incarnations.record(A)
+            incarnations.earlier("").assert().isEmpty()
+            incarnations.earlierReaders("").assert().isEmpty()
+            incarnations.unadopted("").assert().isEmpty()
+            incarnations.requireAdopted(" ")
+            // A guard whose source answers a blank incarnation now takes it for none, as the topic deleted.
+            val blankNow = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = " "
+            }
+            assertThrownBy<TopicIncarnationException> {
+                runBlocking { incarnations.guarded(blankNow, A).offsets(TOPIC, 0) }
+            }.hasMessageContaining("does not exist now")
+        }
+
+    @Test
     fun `of a group other subscriptions share, only the readers' checkpoints are told, never the others'`(): Unit =
         runBlocking {
             val intake = TopicIncarnations(TOPIC, BASE, checkpoints, setOf(READER))
             intake.record(A)
-            // The log subscriptions' checkpoints, under the group's name beside the marker.
-            checkpoints.save(BASE, "Board.onOrder", 0, 3)
-            checkpoints.save(BASE, "wow.snapshot", 0, 4)
+            // The log subscriptions' checkpoints, in the group under no incarnation.
+            checkpoints.save(CheckpointGroup.of(BASE), "Board.onOrder", 0, 3)
+            checkpoints.save(CheckpointGroup.of(BASE), "wow.snapshot", 0, 4)
             intake.earlier(A).assert().isEmpty()
 
             checkpoints.save(intake.groupOf(A), READER, 0, 7)
             checkpoints.save(intake.groupOf(A), "Board.onOrder", 0, 8)
             // Saved by an intake of a source that told no incarnation.
-            checkpoints.save(BASE, READER, 1, 2)
+            checkpoints.save(CheckpointGroup.of(BASE), READER, 1, 2)
             intake.record(B)
             intake.earlier(B).assert().isEqualTo(
                 mapOf("" to listOf(Checkpoint.of(READER, 1, 2)), A to listOf(Checkpoint.of(READER, 0, 7))),
@@ -241,7 +267,7 @@ class TopicIncarnationsTest {
     private companion object {
         const val TOPIC = "wow.sales.order.state"
         const val OTHER = "wow.sales.other.state"
-        const val BASE = "board-service/topic:wow.sales.order.state"
+        val BASE = LeaseGroup.of("board-service", "topic:wow.sales.order.state")
         const val A = "incarnation-a"
         const val B = "incarnation-b"
         const val READER = "wow.commands"

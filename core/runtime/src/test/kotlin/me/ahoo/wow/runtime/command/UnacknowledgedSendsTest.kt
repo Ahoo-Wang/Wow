@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -130,7 +131,7 @@ class UnacknowledgedSendsTest {
     /** The order saga's checkpoint in the partition of [ref]: the entries it passed there. */
     private suspend fun ServiceNode.sagaCheckpoint(ref: AggregateRef): Long =
         salesBackends.backends(SALES).checkpoints.load(
-            context(SALES).group.name,
+            CheckpointGroup.of(context(SALES).group),
             SAGA,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L
@@ -138,7 +139,7 @@ class UnacknowledgedSendsTest {
     /** The stock intake's checkpoint in the partition of [ref]: the commands it passed there. */
     private suspend fun ServiceNode.intakeCheckpoint(ref: AggregateRef): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            context(STOCK).group.name,
+            CheckpointGroup.of(context(STOCK).group),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L

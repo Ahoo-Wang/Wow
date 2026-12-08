@@ -35,7 +35,6 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
 import me.ahoo.wow.runtime.cluster.Hrw
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.PartitionedRouter
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -48,6 +47,8 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
@@ -300,7 +301,7 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
     val server = InternalServer(internalRoutes(handler, registry))
     private val kernel = Kernel(cluster.log)
     private val subscriptions = SubscriptionRuntime(
-        cluster.group.name,
+        CheckpointGroup.of(cluster.group),
         cluster.log,
         cluster.checkpoints,
         cluster.ledger,

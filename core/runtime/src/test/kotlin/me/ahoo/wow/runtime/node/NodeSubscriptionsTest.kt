@@ -30,6 +30,8 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -71,9 +73,9 @@ class NodeSubscriptionsTest {
     fun `a running node shows each subscription in the partitions it runs, behind, parking or paused, and the orphans`(): Unit =
         runBlocking {
             val stores = backends.backends(BANK)
-            stores.checkpoints.save(GROUP, "Old.onDeposit", 0, 5)
-            stores.checkpoints.save(GROUP, "Old.onDeposit", 3, 2)
-            stores.checkpoints.save(GROUP, "wow.snapshot.rebuild", 0, 7)
+            stores.checkpoints.save(CheckpointGroup.of(GROUP), "Old.onDeposit", 0, 5)
+            stores.checkpoints.save(CheckpointGroup.of(GROUP), "Old.onDeposit", 3, 2)
+            stores.checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot.rebuild", 0, 7)
             val type = AggregateType(BANK, "account")
             repeat(3) {
                 stores.ledger.park(
@@ -108,13 +110,13 @@ class NodeSubscriptionsTest {
                 SubscriptionId(BANK, MIRROR),
                 SubscriptionId(BANK, "wow.snapshot"),
             )
-            view.subscriptions.map { it.group }.toSet().assert().containsExactly(GROUP)
+            view.subscriptions.map { it.group }.toSet().assert().containsExactly(GROUP.display)
             view.subscriptions.map { it.source }.toSet().assert().containsExactly(SubscriptionView.Source.LOG)
             // One node runs every partition: each with its live watermark and the head the sample read.
             val failing = byName.getValue(SubscriptionId(BANK, FAILING))
             failing.parked.assert().isEqualTo(1)
             failing.partitions.map { it.partition }.assert().isEqualTo((0 until PARTITIONS).toList())
-            failing.partitions.all { it.runs && it.head == sample.heads[GROUP to it.partition] }.assert().isTrue()
+            failing.partitions.all { it.runs && it.head == sample.heads[GROUP.display to it.partition] }.assert().isTrue()
             val behind = byName.getValue(SubscriptionId(BANK, SLOW)).partitions.single { it.partition == partition }
             behind.head.assert().isEqualTo(1L)
             behind.lag.assert().isEqualTo(1L)
@@ -125,7 +127,7 @@ class NodeSubscriptionsTest {
             // The old name's checkpoints and parked entries, counted up to the limit; Wow's own names are left out.
             view.orphans.assert().containsExactly(
                 OrphanCheckpoints(
-                    GROUP,
+                    GROUP.display,
                     "Old.onDeposit",
                     listOf(Checkpoint.of("Old.onDeposit", 0, 5), Checkpoint.of("Old.onDeposit", 3, 2)),
                     2,
@@ -137,9 +139,9 @@ class NodeSubscriptionsTest {
     fun `a node not running yet shows where the checkpoints stand, and neither counts nor tells orphans`(): Unit =
         runBlocking {
             val checkpoints = backends.backends(BANK).checkpoints
-            checkpoints.save(GROUP, "wow.snapshot", 2, 7)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot", 2, 7)
             // The application's subscriptions are registered as the node starts: until then, none is an orphan.
-            checkpoints.save(GROUP, FAILING, 1, 3)
+            checkpoints.save(CheckpointGroup.of(GROUP), FAILING, 1, 3)
 
             val view = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10)
 
@@ -153,7 +155,7 @@ class NodeSubscriptionsTest {
     private companion object {
         const val BANK = "bank"
         const val PARTITIONS = 4
-        const val GROUP = "$NODE_SERVICE/$BANK"
+        val GROUP = LeaseGroup.of(NODE_SERVICE, BANK)
         const val SLOW = "Slow.onDeposit"
         const val FAILING = "Failing.onDeposit"
         const val MIRROR = "Mirror.onDeposit"

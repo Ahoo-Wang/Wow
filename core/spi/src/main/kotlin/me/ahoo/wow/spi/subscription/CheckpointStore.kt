@@ -17,26 +17,33 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
- * The checkpoints of subscriptions (documentation/designs/04-subscriptions.md §1): one per (subscription group,
- * subscription, partition), the lowest log sequence up to which every entry of the partition is completed.
+ * The checkpoints of subscriptions (documentation/designs/04-subscriptions.md §1): one per (checkpoint group,
+ * subscription, partition), the lowest log sequence up to which every entry of the partition is completed; and the
+ * incarnations of a topic the subscriptions of a lease group have read ([recordIncarnation]), which are not
+ * checkpoints and are never listed with them.
  *
  * A checkpoint only moves forward: [save] ignores a position lower than the stored one, and saving the stored one
  * again changes nothing. That is what makes a lease handover safe without fencing: while ownership of
  * a partition moves, the old owner may still save for a short while; its positions are never ahead of what it really
  * completed, so the store keeps the highest completed position whichever owner wrote last, and a late, lower write
  * from a zombie owner is harmless. Replaying from an earlier position is not a backward save: it is a new subscription.
+ *
+ * A backend keys a checkpoint by its group's parts, each a column of its own (the service, the group's name, the
+ * incarnation), with the subscription and the partition: two groups that differ in any part keep their checkpoints
+ * apart, whatever their parts hold.
  */
 @WowSpi
 interface CheckpointStore {
     /** The checkpoint of [subscription] in [group] for [partition], or null when it has none yet. */
-    suspend fun load(group: String, subscription: String, partition: Int): Long?
+    suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long?
 
     /**
      * Every checkpoint of [group], of each subscription and partition, in no order: the subscriptions of the group
      * that have read its stream. A subscription that starts where its service joins a stream reads it from the
-     * beginning only when no other subscription of the group did.
+     * beginning only when no other subscription of the group did. Checkpoints only: an incarnation recorded
+     * ([recordIncarnation]) is none.
      */
-    suspend fun list(group: String): List<Checkpoint>
+    suspend fun list(group: CheckpointGroup): List<Checkpoint>
 
     /**
      * The checkpoints of [subscription] in [group], one per partition it has read, in no order: what a subscription's
@@ -44,11 +51,11 @@ interface CheckpointStore {
      * prefix of its key (group, subscription), so the read does not grow with the group's other subscriptions; this
      * default filters [list].
      */
-    suspend fun list(group: String, subscription: String): List<Checkpoint> =
+    suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
         list(group).filter { it.subscription == subscription }
 
     /** Moves the checkpoint to [position] if that is ahead of the stored one; otherwise does nothing. */
-    suspend fun save(group: String, subscription: String, partition: Int, position: Long)
+    suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long)
 
     /**
      * [save]s each of [checkpoints] in [group]: what a subscription runtime's periodic save stores at once, one per
@@ -56,8 +63,50 @@ interface CheckpointStore {
      * some saved and others not, which only means those are saved again later. A backend stores them in as few round
      * trips as it can; this default saves them one by one.
      */
-    suspend fun saveAll(group: String, checkpoints: List<Checkpoint>) {
+    suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
         checkpoints.forEach { save(group, it.subscription, it.partition, it.position) }
+    }
+
+    /**
+     * Records [incarnation] of a topic as one the subscriptions of [group] have read, [at] epoch milliseconds: once,
+     * the first time standing, so recording it again changes nothing. Their checkpoints in it are those of
+     * `CheckpointGroup(group, incarnation)`.
+     */
+    suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long)
+
+    /**
+     * The incarnations recorded for [group] ([recordIncarnation]), of no other group, in the order they were recorded:
+     * by [RecordedIncarnation.recordedAt], one recorded at the same time ordered by its name.
+     */
+    suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation>
+}
+
+/**
+ * The group a checkpoint is kept in: the lease [group] whose subscriptions read, and the [incarnation] of the topic
+ * they read, `''` for none (a log, or a source that tells no incarnation). A topic deleted and created again under
+ * its name is another incarnation, whose offsets name other messages, so its checkpoints are kept apart.
+ *
+ * Construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+class CheckpointGroup @InternalWowApi constructor(val group: LeaseGroup, val incarnation: String = "") {
+    /**
+     * The group as logs and messages print it, [LeaseGroup.display] and `#<incarnation>` when it has one: never
+     * stored, and never read back.
+     */
+    val display: String get() = if (incarnation.isEmpty()) group.display else "${group.display}#$incarnation"
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is CheckpointGroup && group == other.group && incarnation == other.incarnation
+
+    override fun hashCode(): Int = 31 * group.hashCode() + incarnation.hashCode()
+
+    override fun toString(): String = "CheckpointGroup(group=$group, incarnation=$incarnation)"
+
+    companion object {
+        /** The checkpoint group of [group] in [incarnation]; parameters added later come last, with a default. */
+        @JvmStatic
+        fun of(group: LeaseGroup, incarnation: String = ""): CheckpointGroup = CheckpointGroup(group, incarnation)
     }
 }
 
@@ -82,5 +131,29 @@ class Checkpoint @InternalWowApi constructor(val subscription: String, val parti
         @JvmStatic
         fun of(subscription: String, partition: Int, position: Long): Checkpoint =
             Checkpoint(subscription, partition, position)
+    }
+}
+
+/**
+ * An [incarnation] of a topic recorded for a lease group ([CheckpointStore.recordIncarnation]), first [recordedAt]
+ * (epoch milliseconds).
+ *
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ */
+@WowSpi
+class RecordedIncarnation @InternalWowApi constructor(val incarnation: String, val recordedAt: Long) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is RecordedIncarnation && incarnation == other.incarnation &&
+            recordedAt == other.recordedAt
+
+    override fun hashCode(): Int = 31 * incarnation.hashCode() + recordedAt.hashCode()
+
+    override fun toString(): String = "RecordedIncarnation(incarnation=$incarnation, recordedAt=$recordedAt)"
+
+    companion object {
+        /** A RecordedIncarnation of the given fields; parameters added later come last, with a default. */
+        @JvmStatic
+        fun of(incarnation: String, recordedAt: Long): RecordedIncarnation =
+            RecordedIncarnation(incarnation, recordedAt)
     }
 }

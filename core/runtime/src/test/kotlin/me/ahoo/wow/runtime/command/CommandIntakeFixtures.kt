@@ -25,8 +25,8 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.InMemoryBackends
@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -140,7 +141,7 @@ abstract class CommandIntakeFixtures {
 
     protected suspend fun checkpoint(node: ServiceNode, ref: AggregateRef): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            node.context(STOCK).group.name,
+            CheckpointGroup.of(node.context(STOCK).group),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L
@@ -167,7 +168,7 @@ internal suspend fun receiptsRead(
     service: String,
     context: String,
 ) {
-    val group = LeaseGroup.topic(service, topic).name
+    val group = CheckpointGroup.of(topicGroup(service, topic))
     eventually {
         topics.partitions(topic).sumOf { checkpoints.load(group, Receipts.nameOf(context), it) ?: 0L } ==
             topics.messages(topic).size.toLong()

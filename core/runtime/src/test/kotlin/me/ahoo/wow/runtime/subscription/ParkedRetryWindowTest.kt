@@ -82,7 +82,7 @@ class ParkedRetryWindowTest {
             }
             val checkpoints = RecordingCheckpoints()
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,
@@ -93,7 +93,7 @@ class ParkedRetryWindowTest {
             val total = VersionPages.SIZE * 3 + 100
             repeat(total) { appender.append("x") }
             runtime.start(setOf(0))
-            eventually { ledger.parked(ID, cart("x")) != null && checkpoints.load("group", NAME, 0) == total.toLong() }
+            eventually { ledger.parked(ID, cart("x")) != null && checkpoints.load(testGroup("group"), NAME, 0) == total.toLong() }
             failing.set(false)
             pagesRead.set(0)
             emitted.set(0)
@@ -123,7 +123,7 @@ class ParkedRetryWindowTest {
         }
         val checkpoints = RecordingCheckpoints()
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             checkpoints,
             ledger,
@@ -135,7 +135,7 @@ class ParkedRetryWindowTest {
         repeat(total) { appender.append("x") }
         runtime.start(setOf(0))
         eventually {
-            ledger.parked(ID, cart("x"))?.fromVersion == 2 && checkpoints.load("group", NAME, 0) == total.toLong()
+            ledger.parked(ID, cart("x"))?.fromVersion == 2 && checkpoints.load(testGroup("group"), NAME, 0) == total.toLong()
         }
         failAt.set(3)
         pagesRead.set(0)
@@ -169,7 +169,7 @@ class ParkedRetryWindowTest {
         }
         val checkpoints = RecordingCheckpoints()
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             entries,
             checkpoints,
             ledger,
@@ -183,7 +183,7 @@ class ParkedRetryWindowTest {
         }
         topics.send(COMMANDS, messages)
         runtime.start(setOf(0))
-        eventually { ledger.parked(ID, ref)?.fromPosition == 0L && checkpoints.load("group", NAME, 0) == 200L }
+        eventually { ledger.parked(ID, ref)?.fromPosition == 0L && checkpoints.load(testGroup("group"), NAME, 0) == 200L }
 
         // Next retry succeeds on c-0 and fails on c-1: stops reading immediately without reading c-2..c-199.
         failCommand.set(1)
@@ -220,7 +220,7 @@ class ParkedRetryWindowTest {
             }
             val checkpoints = RecordingCheckpoints()
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,
@@ -230,7 +230,7 @@ class ParkedRetryWindowTest {
 
             repeat(5) { appender.append("x") }
             runtime.start(setOf(0))
-            eventually { ledger.parked(ID, cart("x")) != null && checkpoints.load("group", NAME, 0) == 5L }
+            eventually { ledger.parked(ID, cart("x")) != null && checkpoints.load(testGroup("group"), NAME, 0) == 5L }
             failing.set(false)
             holding.set(true)
 

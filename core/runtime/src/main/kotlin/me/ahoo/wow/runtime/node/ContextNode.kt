@@ -30,7 +30,6 @@ import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.PeerEvents
@@ -48,6 +47,7 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**

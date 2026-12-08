@@ -52,8 +52,11 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.Member
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -288,6 +291,17 @@ class RecordValuesTest {
         valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
         valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
         valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))
+    }
+
+    @Test
+    fun `the lease and checkpoint groups and the incarnations recorded are values`() {
+        valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("svc", "bank"))
+        valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("other", "shop"))
+        val topic = LeaseGroup.of("svc", "t")
+        valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(topic, "i"))
+        valueSemantics({ CheckpointGroup.of(topic) }, CheckpointGroup.of(LeaseGroup.of("svc", "u")))
+        valueSemantics({ RecordedIncarnation.of("i", 1L) }, RecordedIncarnation.of("i", 2L))
+        valueSemantics({ RecordedIncarnation.of("i", 1L) }, RecordedIncarnation.of("j", 1L))
     }
 
     @Test

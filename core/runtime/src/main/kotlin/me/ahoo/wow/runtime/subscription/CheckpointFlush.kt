@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import kotlin.time.Duration
 
@@ -28,7 +29,7 @@ import kotlin.time.Duration
  * After a failed save the next one waits for the next tick, however many lanes ask meanwhile.
  */
 internal class CheckpointFlush(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val checkpoints: CheckpointStore,
     private val interval: Duration,
 ) {
@@ -60,7 +61,7 @@ internal class CheckpointFlush(
         } catch (failure: Exception) {
             // The watermarks stay ahead of the stored checkpoints until a save succeeds.
             logger.warn(failure) {
-                "Failed to save the checkpoints of the subscription partitions of group $group; retrying on the next tick."
+                "Failed to save the checkpoints of the subscription partitions of group ${group.display}; retrying on the next tick."
             }
             return false
         }

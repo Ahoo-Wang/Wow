@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -46,6 +47,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.TimeSource
@@ -114,7 +116,7 @@ import kotlin.time.TimeSource
 @InternalWowApi
 class SnapshotMaintenance(
     val context: String,
-    private val group: String,
+    private val group: LeaseGroup,
     private val node: String,
     models: Collection<AggregateModel<*>>,
     val targets: SnapshotTargets,
@@ -172,7 +174,7 @@ class SnapshotMaintenance(
 
     /** The heads the last round read, with that round; null when it read none. */
     @Volatile
-    private var previousHeads: Pair<Long, Map<Pair<String, Int>, Long>>? = null
+    private var previousHeads: Pair<Long, Map<Pair<LeaseGroup, Int>, Long>>? = null
 
     @Volatile
     private var loop: Job? = null
@@ -550,7 +552,7 @@ class SnapshotMaintenance(
         rebuildsOf(store).markBackfilled(type, table.revision, table.generation)?.also { tables[store to type] = it }
 
     /** The head of each partition of each log group, the empty ones left out: one read of each group's log. */
-    private suspend fun heads(): Map<Pair<String, Int>, Long> = buildMap {
+    private suspend fun heads(): Map<Pair<LeaseGroup, Int>, Long> = buildMap {
         progress.forEach { group ->
             group.log.heads((0 until group.log.partitions).toList()).forEach { (partition, head) ->
                 head?.let { put(group.group to partition, it) }
@@ -574,7 +576,8 @@ class SnapshotMaintenance(
 
     private fun revisionOf(type: AggregateType): Int = models.getValue(type).stateRevision
 
-    private fun rebuildGroup(store: String, type: AggregateType): String = "$group#snapshot-rebuild/$store/${type.name}"
+    private fun rebuildGroup(store: String, type: AggregateType): String =
+        LeaseGroup.of(group.service, "${group.name}#snapshot-rebuild/$store/${type.name}").leaseKey
 
     @InternalWowApi
     companion object {

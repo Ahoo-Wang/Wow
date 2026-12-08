@@ -32,6 +32,8 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -53,7 +55,7 @@ class ParkedRoutesBehindCoSecTest {
 
     /** The node that runs every partition: an action runs here. */
     private val owner = SubscriptionRuntime(
-        "group",
+        CheckpointGroup.of(LeaseGroup.of("", "group")),
         InMemoryEventLog(partitions = 2),
         InMemoryCheckpointStore(),
         ledger,

@@ -15,33 +15,44 @@ package me.ahoo.wow.runtime.source
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
-import me.ahoo.wow.runtime.cluster.LeaseGroup
+import me.ahoo.wow.runtime.cluster.topicGroup
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 
 /**
- * #8064: the groups a node reads an incarnation's checkpoints from are the literals the published stamp writes them to
- * (backends/{mongo,postgres}/src/integrationTest/resources/upgrade/adopt-checkpoints.{js,sql}), whose upgrade tests
- * read them back by the same literals through each store's load. A change to a group's name fails here, not in the
- * field, where the published stamp would put the checkpoints in a group nobody reads.
+ * #8064: the columns a node reads an incarnation's checkpoints from are those an operator's statements name
+ * (`operate/kafka.md`, Checkpoints of no incarnation): the service, the group's name within it and the incarnation,
+ * each a column of its own. A change to a group's name fails here, not in the field, where the statements would name a group nobody
+ * reads.
  */
 class TopicIncarnationsGroupsTest {
     private val store = InMemoryCheckpointStore()
 
     @Test
-    fun `a topic's incarnation group is the one the published stamp writes to`() {
-        val base = LeaseGroup.topic(SERVICE, "wow.sales.order.state").name
-        base.assert().isEqualTo("shop-service/topic:wow.sales.order.state")
-        TopicIncarnations("wow.sales.order.state", base, store).groupOf("qHN7g6eVTvKORde9xAkaOw").assert()
-            .isEqualTo("shop-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw")
+    fun `a topic's incarnation group is the service, the topic's group and the incarnation`() {
+        val base = topicGroup(SERVICE, "wow.sales.order.state")
+        val group = TopicIncarnations("wow.sales.order.state", base, store).groupOf("qHN7g6eVTvKORde9xAkaOw")
+        group.group.service.assert().isEqualTo("shop-service")
+        group.group.name.assert().isEqualTo("topic:wow.sales.order.state")
+        group.incarnation.assert().isEqualTo("qHN7g6eVTvKORde9xAkaOw")
     }
 
     @Test
-    fun `an intake's incarnation group is the one the published stamp writes to`() {
-        // The intake keeps its checkpoints under its context's log group (IntakeIncarnation).
-        val base = LeaseGroup.of(SERVICE, "shop").name
-        base.assert().isEqualTo("shop-service/shop")
-        TopicIncarnations("wow.shop.commands", base, store).groupOf("Zt3k9JvXQyWmB2c8LwA1Rg").assert()
-            .isEqualTo("shop-service/shop#Zt3k9JvXQyWmB2c8LwA1Rg")
+    fun `an intake's incarnation group is the service, the context's log group and the incarnation`() {
+        // The intake keeps its checkpoints in its context's log group (IntakeIncarnation).
+        val group = TopicIncarnations("wow.shop.commands", LeaseGroup.of(SERVICE, "shop"), store)
+            .groupOf("Zt3k9JvXQyWmB2c8LwA1Rg")
+        group.group.service.assert().isEqualTo("shop-service")
+        group.group.name.assert().isEqualTo("shop")
+        group.incarnation.assert().isEqualTo("Zt3k9JvXQyWmB2c8LwA1Rg")
+    }
+
+    @Test
+    fun `a source that tells no incarnation keeps its checkpoints in the group under none`() {
+        val base = topicGroup(SERVICE, "wow.sales.order.state")
+        TopicIncarnations("wow.sales.order.state", base, store).groupOf(null).assert()
+            .isEqualTo(CheckpointGroup.of(base))
     }
 
     private companion object {

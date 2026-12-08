@@ -20,10 +20,12 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.source.TopicIncarnationException
-import me.ahoo.wow.runtime.source.TopicIncarnations
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
@@ -43,23 +45,26 @@ class IntakeIncarnationTest {
     }
 
     @Test
-    fun `the intake's checkpoints are kept under its incarnation's group, resolved once, and its marker recorded`(): Unit =
+    fun `the intake's checkpoints are kept under its incarnation's group, resolved once, and its incarnation recorded`(): Unit =
         runBlocking {
             val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
             intake.incarnation.assert().isNull()
-            intake.checkpoints.save(GROUP, CommandIntake.NAME, 0, 4)
-            intake.checkpoints.saveAll(GROUP, listOf(Checkpoint.of(CommandIntake.NAME, 0, 5)))
-            intake.checkpoints.load(GROUP, CommandIntake.NAME, 0).assert().isEqualTo(5L)
-            intake.checkpoints.list(GROUP).assert().containsExactly(Checkpoint.of(CommandIntake.NAME, 0, 5))
+            intake.checkpoints.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0, 4)
+            intake.checkpoints.saveAll(CheckpointGroup.of(GROUP), listOf(Checkpoint.of(CommandIntake.NAME, 0, 5)))
+            intake.checkpoints.load(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0).assert().isEqualTo(5L)
+            intake.checkpoints.list(
+                CheckpointGroup.of(GROUP)
+            ).assert().containsExactly(Checkpoint.of(CommandIntake.NAME, 0, 5))
             val saved = Checkpoint.of(CommandIntake.NAME, 0, 5)
-            intake.checkpoints.list(GROUP, CommandIntake.NAME).assert().containsExactly(saved)
+            intake.checkpoints.list(CheckpointGroup.of(GROUP), CommandIntake.NAME).assert().containsExactly(saved)
             intake.incarnation.assert().isEqualTo(A)
             told.asked.get().assert().isEqualTo(1)
-            store.load("$GROUP#$A", CommandIntake.NAME, 0).assert().isEqualTo(5L)
-            store.list(GROUP).map { it.subscription }.assert().containsExactly("wow.incarnation#$A")
+            store.load(CheckpointGroup.of(GROUP, A), CommandIntake.NAME, 0).assert().isEqualTo(5L)
+            store.list(CheckpointGroup.of(GROUP)).assert().isEmpty()
+            store.incarnations(GROUP).map { it.incarnation }.assert().containsExactly(A)
             // Another group is the store's as it is.
-            intake.checkpoints.save("other", CommandIntake.NAME, 0, 1)
-            store.load("other", CommandIntake.NAME, 0).assert().isEqualTo(1L)
+            intake.checkpoints.save(testGroup("other"), CommandIntake.NAME, 0, 1)
+            store.load(testGroup("other"), CommandIntake.NAME, 0).assert().isEqualTo(1L)
             intake.entries(1, Observer.NONE).incarnation.assert().isEqualTo(A)
         }
 
@@ -77,9 +82,9 @@ class IntakeIncarnationTest {
         intake.resolve().assert().isEqualTo(A)
 
         val untold = IntakeIncarnation(topics, TOPIC, GROUP, store)
-        untold.checkpoints.save(GROUP, CommandIntake.NAME, 1, 2)
+        untold.checkpoints.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 1, 2)
         untold.incarnation.assert().isNull()
-        store.load(GROUP, CommandIntake.NAME, 1).assert().isEqualTo(2L)
+        store.load(CheckpointGroup.of(GROUP), CommandIntake.NAME, 1).assert().isEqualTo(2L)
         untold.guarded.offsets(TOPIC, 0).end.assert().isEqualTo(1L)
     }
 
@@ -87,8 +92,8 @@ class IntakeIncarnationTest {
     fun `the intake's checkpoints of no incarnation refuse it before it reads, at its node's start and at its first read`():
         Unit = runBlocking {
         // A pre-release's intake checkpoint, beside a log subscription's own under the context's log group (#8064).
-        store.save(GROUP, CommandIntake.LEDGER_NAME, 0, 3)
-        store.save(GROUP, "wow.snapshot", 0, 4)
+        store.save(CheckpointGroup.of(GROUP), CommandIntake.LEDGER_NAME, 0, 3)
+        store.save(CheckpointGroup.of(GROUP), "wow.snapshot", 0, 4)
 
         IntakeIncarnation.unadoptedAtStart(told, TOPIC, GROUP, store)!!.message.assert()
             .contains("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
@@ -101,11 +106,11 @@ class IntakeIncarnationTest {
 
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
         assertThrownBy<UnadoptedCheckpointsException> {
-            runBlocking { intake.checkpoints.load(GROUP, CommandIntake.NAME, 0) }
+            runBlocking { intake.checkpoints.load(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0) }
         }
         // Nothing resolved nor recorded: each read asks again until the operator decides.
         intake.incarnation.assert().isNull()
-        store.list(GROUP).map { it.subscription }.assert()
+        store.list(CheckpointGroup.of(GROUP)).map { it.subscription }.assert()
             .containsExactlyInAnyOrder(CommandIntake.LEDGER_NAME, "wow.snapshot")
         assertThrownBy<UnadoptedCheckpointsException> { runBlocking { intake.resolve() } }
         told.asked.get().assert().isEqualTo(3)
@@ -114,8 +119,8 @@ class IntakeIncarnationTest {
     @Test
     fun `the log subscriptions' own checkpoints under the context's log group do not refuse the intake`(): Unit =
         runBlocking {
-            store.save(GROUP, "wow.snapshot", 0, 4)
-            store.save(GROUP, "Board.onOrder", 1, 5)
+            store.save(CheckpointGroup.of(GROUP), "wow.snapshot", 0, 4)
+            store.save(CheckpointGroup.of(GROUP), "Board.onOrder", 1, 5)
             IntakeIncarnation.unadoptedAtStart(told, TOPIC, GROUP, store).assert().isNull()
             IntakeIncarnation(told, TOPIC, GROUP, store).resolve().assert().isEqualTo(A)
         }
@@ -125,15 +130,15 @@ class IntakeIncarnationTest {
         runBlocking {
             // A node that takes no commands, whose command topic the ledger cannot read: its intake has no
             // subscription, and the pre-release's intake checkpoint is read by nobody.
-            store.save(GROUP, CommandIntake.NAME, 0, 3)
+            store.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 0, 3)
             val intake = IntakeIncarnation(told, TOPIC, GROUP, store).also { it.reads = { false } }
             intake.resolve().assert().isEqualTo(A)
-            store.list(GROUP).map { it.subscription }.assert().contains(TopicIncarnations.MARKER + A)
+            store.incarnations(GROUP).map { it.incarnation }.assert().containsExactly(A)
         }
 
     private companion object {
         const val TOPIC = "test.wow.stock.commands"
-        const val GROUP = "stock-service/stock"
+        val GROUP = LeaseGroup.of("stock-service", "stock")
         const val A = "incarnation-a"
         const val B = "incarnation-b"
     }

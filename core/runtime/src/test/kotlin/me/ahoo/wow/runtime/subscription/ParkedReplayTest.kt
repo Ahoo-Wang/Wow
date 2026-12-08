@@ -156,7 +156,7 @@ class ParkedReplayTest {
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(SPEC, scanInterval = scan))
         val told = ParkedNotifier { notices += it }
         return SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             InMemoryCheckpointStore(),
             ledger,

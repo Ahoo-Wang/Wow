@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
@@ -186,7 +187,7 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         rejections.single().commandId.assert().isEqualTo(rejected.commandId)
         // A copy of the receipt is dropped by its command id.
         topics.send(RECEIPTS, receipt.let { TopicMessage.of(it.key!!, it.value, it.headers) })
-        val group = sales.topicSubscriptions.getValue(RECEIPTS).group.name
+        val group = CheckpointGroup.of(sales.topicSubscriptions.getValue(RECEIPTS).group)
         eventually {
             (0 until 2).sumOf {
                 salesBackends.backends(SALES).checkpoints.load(group, Receipts.nameOf(SALES), it) ?: 0L

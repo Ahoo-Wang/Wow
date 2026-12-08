@@ -26,7 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.cluster.ClusterOptions
-import me.ahoo.wow.runtime.cluster.LeaseGroup
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RetryPolicy
@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.tck.containers.WowContainers
@@ -171,7 +172,7 @@ class KafkaSourcedSubscriptionTest {
         refs.forEach { versionsOf(it).assert().containsExactly(1, 2) }
         handled.map { it.first }.toSet().assert().containsExactlyInAnyOrder("node-1", "node-2")
         // The checkpoints are the offsets read, in the store, by subscription and partition.
-        val group = LeaseGroup.topic(SERVICE, topic).name
+        val group = CheckpointGroup.of(topicGroup(SERVICE, topic))
         eventually {
             (0 until PARTITIONS).all { partition ->
                 checkpoints.load(group, BOARD, partition) == endOf(topic, partition)

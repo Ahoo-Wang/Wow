@@ -24,7 +24,9 @@ import me.ahoo.wow.postgres.CountedDataSource
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
 import org.junit.jupiter.api.Test
 import java.sql.Connection
@@ -41,20 +43,25 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
     }
 
     @Test
-    fun `the checkpoint and lease tables record their format`() {
+    fun `the checkpoint, incarnation and lease tables record their format`() {
         // Finding A2-13: a layout change went unnoticed until a statement failed on a missing column.
         store.assert().isNotNull()
         PostgresLeaseStore(PostgresFixture.dataSource).createSchema()
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement(
                 "SELECT structure, version FROM wow_format WHERE structure IN " +
-                    "('wow_checkpoint', 'wow_lease', 'wow_lease_member') ORDER BY structure",
+                    "('wow_checkpoint', 'wow_topic_incarnation', 'wow_lease', 'wow_lease_member') ORDER BY structure",
             ).use { query ->
                 query.executeQuery().use { rows ->
                     buildList { while (rows.next()) add(rows.getString(1) to rows.getInt(2)) }
                 }
             }
-        }.assert().containsExactly("wow_checkpoint" to 1, "wow_lease" to 1, "wow_lease_member" to 1)
+        }.assert().containsExactly(
+            "wow_checkpoint" to 1,
+            "wow_lease" to 1,
+            "wow_lease_member" to 1,
+            "wow_topic_incarnation" to 1,
+        )
     }
 
     @Test
@@ -62,7 +69,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // B.O-5: in autocommit, each upsert of the JDBC batch was a transaction, and a WAL flush, of its own.
         val counted = CountedDataSource(PostgresFixture.dataSource)
         val batched = PostgresCheckpointStore(counted.dataSource)
-        val group = "batch-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "batch-${System.nanoTime()}"))
         val mark = counted.begin()
         val commits = counted.commits
         // Every row is new: the insert adds them all, the update moves none.
@@ -82,7 +89,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // The common save: every row there and behind. No ON CONFLICT DO UPDATE, whose row lock is never taken.
         val counted = CountedDataSource(PostgresFixture.dataSource)
         val batched = PostgresCheckpointStore(counted.dataSource)
-        val group = "move-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "move-${System.nanoTime()}"))
         batched.saveAll(group, (0 until 64).map { Checkpoint.of("saga", it, 1) })
         val mark = counted.begin()
         batched.saveAll(group, (0 until 64).map { Checkpoint.of("saga", it, 2) })
@@ -96,7 +103,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
             // The insert adds the absent and leaves the others; the update moves the row behind and leaves the refused.
             val counted = CountedDataSource(PostgresFixture.dataSource)
             val batched = PostgresCheckpointStore(counted.dataSource)
-            val group = "mixed-${System.nanoTime()}"
+            val group = CheckpointGroup.of(LeaseGroup.of("svc", "mixed-${System.nanoTime()}"))
             batched.saveAll(group, listOf(Checkpoint.of("s", 0, 5), Checkpoint.of("s", 1, 5)))
             val mark = counted.begin()
             batched.saveAll(
@@ -112,7 +119,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
     @Test
     fun `a batch that names a key twice keeps its furthest position`(): Unit = runBlocking {
         // One statement may touch a row once: the batch keeps one row per key, the furthest.
-        val group = "twice-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "twice-${System.nanoTime()}"))
         store.saveAll(group, listOf(Checkpoint.of("s", 0, 7), Checkpoint.of("s", 0, 9), Checkpoint.of("s", 0, 8)))
         store.load(group, "s", 0).assert().isEqualTo(9L)
     }
@@ -121,7 +128,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
     fun `a batch of any size is the same two statements and one commit`(): Unit = runBlocking {
         val counted = CountedDataSource(PostgresFixture.dataSource)
         val batched = PostgresCheckpointStore(counted.dataSource)
-        val group = "large-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "large-${System.nanoTime()}"))
         val rows = 2_005
         val mark = counted.begin()
         val commits = counted.commits
@@ -139,7 +146,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // The rows go in key order whatever order the caller gives them. What makes this outcome certain: each batch
         // is ahead on its own half only, at the stored position on the other, so each update locks rows the other
         // leaves alone, and neither can wait on the other, whatever order its plan locks in.
-        val group = "order-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "order-${System.nanoTime()}"))
         val keys = (0 until KEYS)
         repeat(ROUNDS) { round ->
             val high = round * 2L + 2
@@ -161,7 +168,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // before, each in turn. Each completes at once: the insert takes no lock on a row that exists, and the update
         // locks only the row it moves, never the one the guard refuses, so neither waits for the other (a wait would
         // fail on the lock timeout instead).
-        val group = "crossed-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "crossed-${System.nanoTime()}"))
         store.saveAll(group, listOf(Checkpoint.of("s", 1, 5), Checkpoint.of("s", 2, 5)))
         val a = listOf(Checkpoint.of("s", 1, 9), Checkpoint.of("s", 2, 3))
         val b = listOf(Checkpoint.of("s", 1, 3), Checkpoint.of("s", 2, 9))
@@ -189,7 +196,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // waiting on B's insert (a transaction lock, in pg_stat_activity) before B commits, so A's insert meets B's row
         // as a conflict and leaves it, and A's update, after it, finds it and moves it to 9. An update before the
         // insert would have found no row, and the insert left B's 3.
-        val group = "raced-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "raced-${System.nanoTime()}"))
         PostgresFixture.dataSource.connection.use { other ->
             other.autoCommit = false
             run(other, PostgresCheckpointStore.ADD, group, listOf(Checkpoint.of("s", 1, 3)))
@@ -215,7 +222,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // only, at the stored position on the other's, so its update locks rows the other's leaves alone; the inserts
         // of the first round lock new keys in key order. Neither can wait on the other in a cycle, whatever order the
         // plans of the two pooled connections lock in. Saves moving the same rows are the next test's.
-        val group = "crossed-pace-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "crossed-pace-${System.nanoTime()}"))
         repeat(ROUNDS) { round ->
             val high = round * 2L + 2
             val even = (0 until KEYS).map { Checkpoint.of("x", it, if (it % 2 == 0) high else high - 2) }
@@ -225,39 +232,49 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         (0 until KEYS).map { store.load(group, "x", it) }.assert().allMatch { it == ROUNDS * 2L }
     }
 
-    private fun run(connection: Connection, sql: String, group: String, rows: List<Checkpoint>) =
+    private fun run(connection: Connection, sql: String, group: CheckpointGroup, rows: List<Checkpoint>) =
         connection.prepareStatement(sql).use { statement ->
             bind(connection, statement, group, rows)
             statement.executeUpdate()
         }
 
-    private fun bind(connection: Connection, statement: PreparedStatement, group: String, rows: List<Checkpoint>) {
+    private fun bind(
+        connection: Connection,
+        statement: PreparedStatement,
+        group: CheckpointGroup,
+        rows: List<Checkpoint>,
+    ) {
         statement.setArray(1, connection.createArrayOf("text", rows.map { it.subscription }.toTypedArray()))
         statement.setArray(2, connection.createArrayOf("integer", rows.map { it.partition }.toTypedArray()))
         statement.setArray(3, connection.createArrayOf("bigint", rows.map { it.position }.toTypedArray()))
-        statement.setString(4, group)
+        PostgresCheckpointStore.bind(statement, 4, group)
     }
 
     @Test
     fun `a subscription's checkpoints are one read of the key's prefix, not of the group's other subscriptions`():
         Unit = runBlocking {
         // A count's validator on a group of 20 subscriptions and 64 partitions: one subscription's 64 rows, of 1,280.
-        val group = "prefix-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "prefix-${System.nanoTime()}"))
         store.saveAll(group, (0 until 20).flatMap { s -> (0 until 64).map { Checkpoint.of("s$s", it, 1) } })
         store.list(group, "s7").size.assert().isEqualTo(64)
 
         // The index's node: the key's two leading columns are its condition, and it finds the subscription's rows alone.
-        val ofOne = plan(PostgresCheckpointStore.LIST_OF, group, "s7")
+        val ofOne = plan(PostgresCheckpointStore.LIST_OF, *columnsOf(group), "s7")
         val scan = ofOne.findParents("Index Name").single()
         scan.get("Index Name").asString().assert().isEqualTo("wow_checkpoint_pkey")
-        scan.get("Index Cond").asString().assert().contains("lease_group").contains("subscription =")
+        scan.get("Index Cond").asString().assert().contains("service").contains("lease_group")
+            .contains("incarnation").contains("subscription =")
         scan.get("Actual Rows").asInt().assert().isEqualTo(64)
         ofOne.findValues("Rows Removed by Filter").plus(ofOne.findValues("Rows Removed by Index Recheck"))
             .map { it.asInt() }.assert().allMatch { it == 0 }
         // What a count read before: the whole group's rows.
-        plan(PostgresCheckpointStore.LIST, group).findParents("Index Name").single().get("Actual Rows").asInt()
-            .assert().isEqualTo(1_280)
+        val ofGroup = plan(PostgresCheckpointStore.LIST, *columnsOf(group))
+        ofGroup.findParents("Index Name").single().get("Actual Rows").asInt().assert().isEqualTo(1_280)
     }
+
+    /** [group]'s three columns, in key order, as a statement's parameters. */
+    private fun columnsOf(group: CheckpointGroup): Array<String> =
+        arrayOf(group.group.service, group.group.name, group.incarnation)
 
     /** The executed plan of [sql] with [parameters]; the tables are small, so a sequential scan is set aside. */
     private fun plan(sql: String, vararg parameters: String) = PostgresFixture.dataSource.connection.use { connection ->

@@ -30,7 +30,9 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -68,8 +70,8 @@ class SlowPartitionStartTest {
                 ownership.owned.assert().isEmpty()
                 // Past the lease's TTL, and still starting: renewed all along, so no other node may take it.
                 delay(6.seconds)
-                store.owners(GROUP.name).map { it.owner }.assert().containsExactly(NODE)
-                store.acquire(GROUP.name, 0, "other-node", ClusterOptions().leaseTtl).assert().isNull()
+                store.owners(GROUP.leaseKey).map { it.owner }.assert().containsExactly(NODE)
+                store.acquire(GROUP.leaseKey, 0, "other-node", ClusterOptions().leaseTtl).assert().isNull()
                 starting.join()
                 ownership.owned.assert().containsExactly(0)
                 ownership.pending(0).assert().isFalse()
@@ -107,14 +109,14 @@ class SlowPartitionStartTest {
                 // The store unreachable past the lease's TTL: the lease expires, and another node takes it.
                 down = true
                 delay(10.seconds)
-                delegate.acquire(GROUP.name, 0, "other-node", ClusterOptions().leaseTtl).assert().isNotNull()
+                delegate.acquire(GROUP.leaseKey, 0, "other-node", ClusterOptions().leaseTtl).assert().isNotNull()
                 down = false
                 starting.join()
                 ownership.accepts(0).assert().isFalse()
                 ownership.owned.assert().isEmpty()
                 delay(5.seconds)
                 ownership.owned.assert().isEmpty()
-                delegate.owners(GROUP.name).map { it.owner }.assert().containsExactly("other-node")
+                delegate.owners(GROUP.leaseKey).map { it.owner }.assert().containsExactly("other-node")
             } finally {
                 ownership.stop()
             }
@@ -129,7 +131,7 @@ class SlowPartitionStartTest {
             // Its start failed: released, and no longer tracked, so the next reconcile acquires it anew.
             ownership.owned.assert().isEmpty()
             ownership.pending(0).assert().isTrue()
-            store.owners(GROUP.name).assert().isEmpty()
+            store.owners(GROUP.leaseKey).assert().isEmpty()
             delay(1.minutes / 2)
             ownership.owned.assert().containsExactly(0)
         } finally {
@@ -150,7 +152,7 @@ class SlowPartitionStartTest {
                 ownership.start()
                 ownership.owned.assert().isEmpty()
                 ownership.pending(0).assert().isTrue()
-                store.owners(GROUP.name).assert().isEmpty()
+                store.owners(GROUP.leaseKey).assert().isEmpty()
                 delay(1.minutes / 2)
                 ownership.owned.assert().containsExactly(0)
             } finally {
@@ -166,11 +168,11 @@ class SlowPartitionStartTest {
         partitionChanged: (Int) -> Unit = {},
     ): PartitionOwnership {
         val runtime = SubscriptionRuntime(
-            GROUP.name,
+            CheckpointGroup.of(GROUP),
             InMemoryEventLog(PARTITIONS),
             InMemoryCheckpointStore(),
             SlowLedger(InMemoryFailureLedger(), start, failures),
-            subscriptions = listOf(Subscription("projector", SubscriptionFilter(GROUP.context)) { }),
+            subscriptions = listOf(Subscription("projector", SubscriptionFilter(GROUP.name)) { }),
             context = StandardTestDispatcher(testScheduler),
         )
         return PartitionOwnership(

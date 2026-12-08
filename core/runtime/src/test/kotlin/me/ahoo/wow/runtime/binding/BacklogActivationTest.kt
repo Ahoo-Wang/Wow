@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -74,18 +75,18 @@ class BacklogActivationTest {
 
     private val checkpointStore = InMemoryCheckpointStore()
     private val checkpoints = object : CheckpointStore by checkpointStore {
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? =
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? =
             pooled { checkpointStore.load(group, subscription, partition) }
 
-        override suspend fun list(group: String): List<Checkpoint> = pooled { checkpointStore.list(group) }
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> = pooled { checkpointStore.list(group) }
 
-        override suspend fun list(group: String, subscription: String): List<Checkpoint> =
+        override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> =
             pooled { checkpointStore.list(group, subscription) }
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) =
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) =
             pooled { checkpointStore.save(group, subscription, partition, position) }
 
-        override suspend fun saveAll(group: String, checkpoints: List<Checkpoint>) =
+        override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) =
             pooled { checkpointStore.saveAll(group, checkpoints) }
     }
     private val ledgerStore = InMemoryFailureLedger()

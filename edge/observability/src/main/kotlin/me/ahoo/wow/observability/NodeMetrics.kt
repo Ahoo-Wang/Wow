@@ -143,22 +143,22 @@ class NodeMetrics(
             val runtime = group.subscriptions
             runtime.positions().forEach { position ->
                 val tags = WowMetrics.POSITION.tagsOf(
-                    runtime.group,
+                    runtime.group.display,
                     position.subscription,
                     position.partition.toString()
                 )
                 taken += gauge(WowMetrics.POSITION, tags, position.watermark.toDouble())
                 taken += gauge(WowMetrics.STALLED, tags, stalled[tags] ?: 0.0)
-                val head = sample.heads[runtime.group to position.partition]
+                val head = sample.heads[runtime.group.display to position.partition]
                 if (head != null) {
                     taken += gauge(WowMetrics.BACKLOG, tags, (head - position.watermark).coerceAtLeast(0).toDouble())
                     taken += gauge(WowMetrics.PROGRESS, tags, progress(position.watermark, head))
-                } else if (runtime.group in sample.unreadHeads) {
+                } else if (runtime.group.display in sample.unreadHeads) {
                     // A head the sample could not read keeps the backlog and progress at their last values, not wrong.
                     taken += WowMetrics.BACKLOG.name to tags
                     taken += WowMetrics.PROGRESS.name to tags
                 }
-                subscriptions += subscriptionTags(runtime.group, position.subscription)
+                subscriptions += subscriptionTags(runtime.group.display, position.subscription)
             }
         }
         return subscriptions

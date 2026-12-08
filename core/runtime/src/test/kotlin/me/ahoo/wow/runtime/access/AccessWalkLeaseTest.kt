@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -108,7 +109,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         Recorded(log, name, calls).let { walks ->
             AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 name,
                 listOf(model),
                 Kernel(walks),
@@ -162,7 +163,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val walks = Refusing(log, "n-1", calls)
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-1",
                 listOf(model),
                 Kernel(walks),
@@ -190,7 +191,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val walks = Recorded(log, "n-1", calls) { leases.lost = true }
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-1",
                 listOf(model),
                 Kernel(walks),
@@ -259,7 +260,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             }
             val walking = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-1",
                 listOf(model),
                 Kernel(log),

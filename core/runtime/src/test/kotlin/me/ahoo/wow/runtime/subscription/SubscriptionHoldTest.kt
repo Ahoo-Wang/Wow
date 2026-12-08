@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -50,7 +51,7 @@ class SubscriptionHoldTest {
     )
 
     private fun runtime(checkpoints: CheckpointStore, scanInterval: Duration = 1.seconds) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         checkpoints,
         ledger,
@@ -204,7 +205,7 @@ class SubscriptionHoldTest {
         val gate = CompletableDeferred<Unit>()
         val loading = AtomicBoolean()
 
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? {
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? {
             if (partition == 0) {
                 loading.set(true)
                 gate.await()

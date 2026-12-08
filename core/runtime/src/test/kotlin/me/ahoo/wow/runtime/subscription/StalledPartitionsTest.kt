@@ -52,7 +52,7 @@ class StalledPartitionsTest {
     }
 
     private fun runtime(subscriptions: List<Subscription>, options: SubscriptionOptions) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         RecordingCheckpoints(),
         InMemoryFailureLedger(),

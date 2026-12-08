@@ -37,6 +37,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.hours
@@ -170,7 +172,9 @@ class SnapshotGenerationTest {
 
     /** [subscription]'s checkpoint in every partition at the log's head now. */
     private suspend fun atHeads(subscription: String) {
-        (0 until PARTITIONS).forEach { checkpoints.save(GROUP, subscription, it, log.head(it) ?: 0L) }
+        (0 until PARTITIONS).forEach {
+            checkpoints.save(CheckpointGroup.of(GROUP), subscription, it, log.head(it) ?: 0L)
+        }
     }
 
     /** A table at generation 1, filled by the store's subscription and marked caught up by [node]. */
@@ -399,7 +403,7 @@ class SnapshotGenerationTest {
 
         const val RACED = 3
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
         const val PARTITIONS = 2
     }
 }

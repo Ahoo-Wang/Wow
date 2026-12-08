@@ -126,7 +126,7 @@ internal class AccessWalkWriters(
     ): List<Pair<String, String>> {
         val partitions = required.entries.sortedBy { it.key }
         return writers.mapNotNull { subscription ->
-            val saved = progress.checkpoints.list(progress.group, subscription)
+            val saved = progress.checkpoints.list(progress.checkpointGroup, subscription)
                 .associate { it.partition to it.position }
             val behind = partitions.mapNotNull { (partition, head) ->
                 val at = saved[partition] ?: 0L

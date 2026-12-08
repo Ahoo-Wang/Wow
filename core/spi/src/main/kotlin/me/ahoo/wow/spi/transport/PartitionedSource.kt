@@ -90,10 +90,10 @@ interface PartitionedSource {
     /**
      * The incarnation of [topic] its partitions hold now: one name for everything the topic has held since it was
      * created, and another once it is deleted and created again under the same name, whose offsets then name other
-     * messages; null when the source cannot tell any, the default. A source that tells them fails for a topic that does
-     * not exist, as [partitions] does, rather than answer null. A subscription keeps its offsets per incarnation, and
-     * asks when it joins the topic, when it places a read and when it reads the topic's partitions again; never per
-     * message.
+     * messages; null when the source cannot tell any, the default. A name is never blank: a blank one is taken for
+     * none. A source that tells them fails for a topic that does not exist, as [partitions] does, rather than answer
+     * null. A subscription keeps its offsets per incarnation, and asks when it joins the topic, when it places a read
+     * and when it reads the topic's partitions again; never per message.
      */
     suspend fun incarnation(topic: String): String? = null
 

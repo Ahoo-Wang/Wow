@@ -25,7 +25,7 @@ import java.sql.DriverManager
  * facts. The context is the eShop's (`ordering`, `basket`, …), its database `eshop_<context>`.
  */
 interface StoreReads {
-    /** The checkpoints: `group|subscription|partition` to position. */
+    /** The checkpoints: `service|group|incarnation|subscription|partition` to position. */
     fun checkpoints(context: String): Map<String, Long>
 
     /** The leases: `group|partition` to its owner and when it expires (epoch milliseconds). */
@@ -163,10 +163,11 @@ class MongoReads(private val kube: Kube, private val user: String? = null) : Sto
 
     override fun checkpoints(context: String): Map<String, Long> = eval(
         context,
-        "return db.wow_checkpoint.find({}, { _id: 0, lease_group: 1, subscription: 1, partition: 1, position: 1 }).toArray()",
+        "return db.wow_checkpoint.find({}, { _id: 0, service: 1, lease_group: 1, incarnation: 1, subscription: 1, " +
+            "partition: 1, position: 1 }).toArray()",
     ).values().associate {
-        "${it["lease_group"].asString()}|${it["subscription"].asString()}|${it["partition"].asInt()}" to
-            it["position"].asLong()
+        "${it["service"].asString()}|${it["lease_group"].asString()}|${it["incarnation"].asString()}|" +
+            "${it["subscription"].asString()}|${it["partition"].asInt()}" to it["position"].asLong()
     }
 
     override fun leases(context: String): Map<String, Pair<String, Long>> = eval(

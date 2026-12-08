@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -193,7 +194,7 @@ class ReservationSubscriptionTest {
         checkpoints: CheckpointStore = InMemoryCheckpointStore(),
         failures: FailureLedger = ledger,
     ) = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         checkpoints,
         failures,

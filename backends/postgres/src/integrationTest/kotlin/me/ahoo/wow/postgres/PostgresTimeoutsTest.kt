@@ -19,6 +19,8 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import java.sql.Connection
@@ -54,7 +56,7 @@ class PostgresTimeoutsTest {
         }
         // A store on the timed source creates its schema and reads as it did.
         val store = PostgresCheckpointStore(timed).also { it.createSchema() }
-        store.load("timeouts", "probe", 0).assert().isNull()
+        store.load(CheckpointGroup.of(LeaseGroup.of("svc", "timeouts")), "probe", 0).assert().isNull()
     }
 
     @Test

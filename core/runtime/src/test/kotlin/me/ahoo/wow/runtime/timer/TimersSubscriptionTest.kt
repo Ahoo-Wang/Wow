@@ -42,6 +42,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.SystemicFailureOptions
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
@@ -226,7 +227,7 @@ class TimersSubscriptionTest {
             val sub = TimersSubscription(SHOP, store, partitions = 1)
             val subId = SubscriptionId(SHOP, SystemSubscriptions.TIMERS)
             val runtime = SubscriptionRuntime(
-                "timers-group",
+                testGroup("timers-group"),
                 log,
                 InMemoryCheckpointStore(),
                 ledger,
