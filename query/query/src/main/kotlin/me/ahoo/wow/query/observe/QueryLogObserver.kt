@@ -24,6 +24,7 @@ import me.ahoo.wow.query.error.QueryOutOfRangeException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
@@ -91,6 +92,7 @@ private fun Throwable.isRejection(): Boolean =
         this is InvalidStateReadException ||
         this is StateNotFoundException ||
         this is MinVersionNotReachedException ||
+        this is ReadDeniedException ||
         isMissingScope()
 
 /**

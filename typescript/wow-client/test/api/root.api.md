@@ -1079,6 +1079,7 @@ export const FrameworkErrorCodes: {
     readonly SUBSCRIPTION_PARKED: "wow.subscription.parked";
     readonly WAIT_TIMEOUT: "wow.wait.timeout";
     readonly ROUTE_MALFORMED: "wow.route.malformed";
+    readonly ROUTE_NOT_FOUND: "wow.route.not-found";
     readonly QUERY_MALFORMED: "wow.query.malformed";
     readonly QUERY_INVALID: "wow.query.invalid";
     readonly QUERY_FAILED: "wow.query.failed";

@@ -16,9 +16,9 @@ package me.ahoo.wow.cosec
 import me.ahoo.cosec.runtime.AuthorizationChecker
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * Authorizes a command with CoSec's documents, as its caller: the command is the action

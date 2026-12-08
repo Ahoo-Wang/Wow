@@ -143,6 +143,22 @@ fun peerReadRoutes(
         if (queries.datasets !== DatasetQueryGateways.NONE) {
             peerDatasetRoutes(roots, queryHandler, parameters)
         }
+        // Peer reads of a model or aggregate this node's Manifest lacks (e.g. during a rolling update): answered 404
+        // `wow.route.not-found` so the caller fails over to another node and never falls into `callRoutes` (#8558).
+        manifest.contexts.map { it.name }.distinct().forEach { context ->
+            val unknownQuery = "/$context/*/*/${QueryRoutes.SEGMENT}"
+            val unknownState = "/$context/*/${CommandRoutes.ID}/${WowPaths.STATE}"
+            listOf(unknownQuery, unknownState).forEach(parameters::noRoute)
+            POST(unknownQuery) { request ->
+                roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
+            }
+            GET(unknownQuery) { request ->
+                roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
+            }
+            GET(unknownState) { request ->
+                roots.reading(request, model = null) { internalUnknownRoute(request, statuses) }
+            }
+        }
     }.filter(peerReadFilter(statuses, parameters))
 }
 

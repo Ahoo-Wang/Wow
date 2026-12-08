@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.CommandRelay
 import me.ahoo.wow.runtime.wait.admissionRejected
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.time.Clock
