@@ -52,11 +52,12 @@ class LogChangesTest {
             val log = object : EventLog by memory {
                 override suspend fun frontier(partition: Int): Long = frontier
             }
+            // A walk's or a comparison's start, recorded without reading the log.
             val recorded = log.frontiers()
             recorded.assert().isEqualTo(mapOf(0 to 1L))
-            // The sequence in flight resolves: the next run reads every instance past what the first recorded.
-            frontier = 3L
-            log.changedSince(type, recorded, log.frontiers()).map { it.id }.assert().containsExactly("b", "c")
+            // The next run reads up to the heads, through the tail, every instance past what the first recorded.
+            log.heads().assert().isEqualTo(mapOf(0 to 3L))
+            log.changedSince(type, recorded, log.heads()).map { it.id }.assert().containsExactly("b", "c")
             // A partition whose frontier is still 0 is left out, as an empty one.
             frontier = 0L
             log.frontiers().assert().isEmpty()

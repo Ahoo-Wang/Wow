@@ -99,12 +99,13 @@ internal data class SnapshotProgress(
  *   ([SnapshotCheckpoint]) moves after each page; [ImportOptions.restart] walks every instance again. An instance the
  *   map excludes ([MigrationPlan.excludes]) has no history in the V10 log, and is passed over.
  * - **Caught up.** A walk records where the V10 log has settled, by partition ([EventLog.frontier]), before its first
- *   instance. Once it has completed, a run catches up instead: it reads the log's entries after those frontiers, up to
- *   the frontiers it reads first, writes the snapshot of each instance of the aggregate they hold, as the walk does,
- *   and records the frontiers it read. So the snapshots written during the dual-run need, at the cut-over, only the instances the log
- *   changed since. An instance whose log did not change has the history its snapshot was written from: the log only
- *   grows. A model change between two runs is not covered, by the walk as by the catch-up, as [SnapshotStore.save]
- *   never writes again a version the store holds. A snapshot is a cache of the log ([SnapshotStore]): one an
+ *   instance: an append in flight may still land below a head (#8429). Once it has completed, a run catches up instead:
+ *   it reads the log's entries after them, up to the heads it reads first, writes the snapshot of each instance of the
+ *   aggregate they hold, as the walk does, and records the heads it read through, below which nothing lands any more.
+ *   So the snapshots written during the dual-run need, at the cut-over, only the instances the log changed since. An
+ *   instance whose log did not change has the history its snapshot was written from: the log only grows. A model
+ *   change between two runs is not covered, by the walk as by the catch-up, as [SnapshotStore.save] never writes again
+ *   a version the store holds. A snapshot is a cache of the log ([SnapshotStore]): one an
  *   append in flight leaves behind (MongoDB's head may count a sequence above one still landing) only makes
  *   the host replay that instance's log after it. A completed walk without heads (an earlier version's) is walked
  *   again.
@@ -232,7 +233,7 @@ internal class SnapshotWriter(
         val retried = checkpoint.failedInstances.orEmpty()
         // Before any write: an entry the tail appends while the run writes is after these heads, so the next run reads
         // it, a retried instance's too, which the changed instances below leave out.
-        val heads = target.log.frontiers()
+        val heads = target.log.heads()
         val permits = Semaphore(options.concurrency)
         // Every instance of a step at once, as before the stamps; theirs are written together a page's worth at a time.
         val stamps = StampBuffer(target)

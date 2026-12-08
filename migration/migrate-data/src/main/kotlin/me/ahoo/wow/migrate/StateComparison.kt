@@ -126,8 +126,8 @@ internal data class ComparisonReport(
  *   counts kept, so a stopped comparison resumes and still reports what it found before. The run's stop signal
  *   ([running]) stops it there.
  * - **Again, only what changed.** A full comparison records, before its first snapshot, where the V10 log has settled
- *   ([EventLog.frontier]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that differ. Once it
- *   has completed, `compare` compares again only: the 9.x snapshots taken since, less [CompareOptions.lookbackMillis]
+ *   ([EventLog.frontier]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that
+ *   differ. Once it has completed, `compare` compares again only: the 9.x snapshots taken since, less [CompareOptions.lookbackMillis]
  *   ([NineXSnapshotSource.takenSince]); the instances 9.x committed streams of since, on the commit-time index
  *   ([NineXEventSource.committedSince]); those the V10 log holds entries of after the heads ([changedSince]); and those
  *   found differing. Every other instance compares as it did: one comparison reads the instance's 9.x snapshot, its V10
@@ -316,7 +316,7 @@ internal class StateComparison(
         (events as? CommitTimeIndexed)?.missingCommitTimeIndexes(listOf(aggregate)).orEmpty().isNotEmpty()
     }
 
-    /** Where a comparison on [log] starts: its heads, then the tool's clock, and the options' fingerprint. */
+    /** Where a comparison on [log] starts: its frontiers, then the tool's clock, and the options' fingerprint. */
     private suspend fun started(log: EventLog): ComparisonStart =
         log.frontiers().let { heads -> ComparisonStart(heads, clock(), options.fingerprint) }
 
@@ -405,7 +405,8 @@ internal class StateComparison(
         val aggregate = target.plan.source
         val ids = LinkedHashSet(taken)
         ids += committedSince(aggregate, since)
-        target.log.changedSince(target.plan.target, from.since.heads, start.heads).forEach { ids += it.id }
+        // Up to the heads now, read through: the start records frontiers, below which nothing lands later (#8429).
+        target.log.changedSince(target.plan.target, from.since.heads, target.log.heads()).forEach { ids += it.id }
         ids += from.differs.keys
         ids += from.failed
         return ids.filterNot { plan.excludes(aggregate, it) }.sorted()
