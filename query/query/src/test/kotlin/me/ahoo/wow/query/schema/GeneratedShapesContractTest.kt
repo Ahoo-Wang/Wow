@@ -73,7 +73,7 @@ class GeneratedShapesContractTest {
 
     @Test
     fun `the manifest-tools shapes should cover every container`() {
-        ManifestFixtures.SHAPE_DEFS.keys.map { it.substringAfterLast('$') }.assert()
+        ManifestFixtures.SHAPE_DEFS.keys.map { it.substringAfterLast('.') }.assert()
             .containsExactlyInAnyOrder("InMap", "InList", "InNestedMap", "InMapOfList", "InListOfMap")
         ManifestFixtures.SHAPE_SAMPLES.keys.assert().isEqualTo(ManifestFixtures.SHAPE_DEFS.keys)
     }

@@ -112,8 +112,7 @@ class WriterShapesTest {
         text.assert().isEqualTo(snapshot.readText())
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun def(type: Class<*>): Map<String, Any?> = manifest.defs.getValue(type.name) as Map<String, Any?>
+    private fun def(type: Class<*>): Map<String, Any?> = SchemaIntrospectorFixtures.defOf(manifest, type)
 
     @Test
     fun `the writer's three shapes are the Manifest the generator reads`() {

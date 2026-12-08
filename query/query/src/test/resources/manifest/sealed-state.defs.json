@@ -1,21 +1,21 @@
 {
-  "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas" : {
+  "shop.plan" : {
     "type" : "object",
     "properties" : {
       "figures" : {
         "type" : "array",
         "items" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+          "$ref" : "#/$defs/shop.plan.Figure"
         }
       },
       "main" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure"
+        "$ref" : "#/$defs/shop.plan.Figure"
       }
     },
     "required" : [ "figures", "main" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Canvas"
   },
-  "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest$Figure" : {
+  "shop.plan.Figure" : {
     "anyOf" : [ {
       "allOf" : [ {
         "type" : "object",

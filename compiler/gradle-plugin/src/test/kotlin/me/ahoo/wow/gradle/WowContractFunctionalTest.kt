@@ -258,8 +258,8 @@ class WowContractFunctionalTest {
         contract.service!!.name.assert().isEqualTo("shop-service")
         contract.contexts.map { it.name }.assert().containsExactly("audit", "shop")
         contract.contexts.last().aggregates.single().domainCommands.single().schema
-            .assert().isEqualTo(Manifest.schemaRef("shopapi.CreateCart"))
-        contract.defs.keys.assert().contains("shopapi.CreateCart", "shopapi.CartCreated", "shop_domain.CartState")
+            .assert().isEqualTo(Manifest.schemaRef("shop.cart.CreateCart"))
+        contract.defs.keys.assert().contains("shop.cart.CreateCart", "shop.cart.CartCreated", "shop.cart")
         // The contract keeps the commands' routes, which the clients send them by.
         contract.contexts.flatMap { it.aggregates }.flatMap { it.domainCommands }.flatMap { it.routes }.assert()
             .isNotEmpty()

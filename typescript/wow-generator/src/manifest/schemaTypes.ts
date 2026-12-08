@@ -74,8 +74,15 @@ export class SchemaTypes {
     return answer;
   }
 
-  /** Names each key after its simple class name, qualified as far as needed to be unique and not `reserved`. */
-  name(keys: readonly string[], reserved: ReadonlySet<string>): void {
+  /**
+   * Names each key after its simple name (or `preferredNames` when given, e.g. `<Aggregate>State` for an aggregate
+   * state keyed by `<context>.<aggregate>`), qualified as far as needed to be unique and not `reserved`.
+   */
+  name(
+    keys: readonly string[],
+    reserved: ReadonlySet<string>,
+    preferredNames?: ReadonlyMap<string, string>,
+  ): void {
     const pending = new Set(keys);
     for (let depth = 0; pending.size > 0; depth++) {
       const byName = new Map<string, string[]>();
@@ -83,7 +90,11 @@ export class SchemaTypes {
         // A parameterized key is named by its class, then `Of` and its arguments' names.
         const open = key.indexOf('(');
         const segments = (open < 0 ? key : key.slice(0, open)).split('.');
-        const simple = segments[segments.length - 1].split('$');
+        const preferred = preferredNames?.get(key);
+        const simple =
+          preferred !== undefined
+            ? [preferred]
+            : segments[segments.length - 1].split('$');
         const qualifier = segments.slice(
           Math.max(0, segments.length - 1 - depth),
           segments.length - 1,

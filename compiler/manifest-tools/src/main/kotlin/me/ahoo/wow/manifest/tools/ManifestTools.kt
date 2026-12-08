@@ -21,6 +21,8 @@ import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.PeerSources
 import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.openapi.ManifestOpenApi
 import me.ahoo.wow.spi.SystemCommandGroups
 import java.io.File
@@ -222,39 +224,69 @@ object ManifestTools {
      *   the service's contexts, where a node that serves only some of them would call another through its gateway.
      */
     internal fun untakenCommands(manifest: Manifest, contracts: List<Manifest>): List<UntakenCommand> {
-        val decided = (listOf(manifest) + contracts).flatMap { it.contexts }.flatMap { it.aggregates }
-            .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted }.map { it.schema } }.toSet()
-        val own = manifest.contexts.map { it.name }.toSet()
-        // The class of each command one of the service's own aggregates decides, with its context (a system command an
-        // aggregate lists is told as a system command's first).
-        val ownSchemas = manifest.contexts.flatMap { context ->
-            context.aggregates.flatMap { it.commands }.filterNot { it.mounted }.map { it.schema to context.name }
-        }.toMap()
-        val system = SystemCommandGroups.ALL.names + SystemCommandGroups.ALL.classes.map { Manifest.schemaRef(it.name) }
-        val keyedByName = SystemCommandGroups.ALL.names.map(Manifest::schemaRef).toSet()
-        fun undecided(command: String) = Manifest.isSchemaRef(command) && command !in decided && command !in system
-        fun ownContextOf(call: String): String? =
-            ownSchemas[call] ?: call.substringBefore('.').takeIf { !Manifest.isSchemaRef(call) && it in own }
+        val resolver = CommandRefResolver(manifest, contracts)
         return manifest.contexts.flatMap { context ->
             context.subscriptions.flatMap { subscription ->
-                val name = "${context.name}/${subscription.name}"
-                val derived = subscription.derives.orEmpty().filter(::undecided).map {
-                    UntakenCommand(name, called = false, Manifest.schemaKey(it), UntakenCommand.Kind.UNDECIDED)
-                }
-                val called = subscription.calls.orEmpty().mapNotNull { call ->
-                    val command = if (Manifest.isSchemaRef(call)) Manifest.schemaKey(call) else call
-                    val ownContext = ownContextOf(call)
-                    when {
-                        call in system || call in keyedByName ->
-                            UntakenCommand(name, called = true, command, UntakenCommand.Kind.SYSTEM)
-                        ownContext != null ->
-                            UntakenCommand(name, called = true, command, UntakenCommand.Kind.OWN, ownContext)
-                        undecided(call) -> UntakenCommand(name, called = true, command, UntakenCommand.Kind.UNDECIDED)
-                        else -> null
-                    }
-                }
-                derived + called
+                resolver.untakenOf("${context.name}/${subscription.name}", subscription)
             }
+        }
+    }
+
+    private class CommandRefResolver(
+        private val manifest: Manifest,
+        contracts: List<Manifest>,
+    ) {
+        private val decided: Set<String> = (listOf(manifest) + contracts).flatMap { doc ->
+            doc.contexts.flatMap { it.aggregates }
+                .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted } }
+                .mapNotNull { schemaClassName(it.schema, doc.defs) }
+        }.toSet()
+        private val own: Set<String> = manifest.contexts.map { it.name }.toSet()
+
+        // The class of each command one of the service's own aggregates decides, with its context (a system command an
+        // aggregate lists is told as a system command's first).
+        private val ownClasses: Map<String, String> = manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { it.commands }.filterNot { it.mounted }
+                .mapNotNull { schemaClassName(it.schema, manifest.defs)?.let { binary -> binary to context.name } }
+        }.toMap()
+        private val systemNames: Set<String> = SystemCommandGroups.ALL.names
+        private val systemClasses: Set<String> = SystemCommandGroups.ALL.classes.mapTo(HashSet()) { it.name }
+        private val keyedByName: Set<String> = systemNames.map(Manifest::schemaRef).toSet()
+
+        private fun isSystem(ref: String): Boolean =
+            ref in systemNames || ref in keyedByName || schemaClassName(ref, manifest.defs) in systemClasses
+
+        private fun undecided(command: String): Boolean = Manifest.isSchemaRef(command) && !isSystem(command) &&
+            (schemaClassName(command, manifest.defs)?.let { it !in decided } ?: true)
+
+        private fun ownContextOf(call: String): String? =
+            schemaClassName(call, manifest.defs)?.let(ownClasses::get)
+                ?: call.substringBefore('.').takeIf { !Manifest.isSchemaRef(call) && it in own }
+
+        private fun display(ref: String): String =
+            if (Manifest.isSchemaRef(ref)) schemaClassName(ref, manifest.defs) ?: Manifest.schemaKey(ref) else ref
+
+        fun untakenOf(name: String, subscription: SubscriptionManifest): List<UntakenCommand> {
+            val derived = subscription.derives.orEmpty().filter(::undecided).map {
+                UntakenCommand(name, called = false, display(it), UntakenCommand.Kind.UNDECIDED)
+            }
+            val called = subscription.calls.orEmpty().mapNotNull { call ->
+                val command = display(call)
+                val ownContext = ownContextOf(call)
+                when {
+                    isSystem(call) -> UntakenCommand(name, called = true, command, UntakenCommand.Kind.SYSTEM)
+                    ownContext != null -> UntakenCommand(
+                        name,
+                        called = true,
+                        command,
+                        UntakenCommand.Kind.OWN,
+                        ownContext,
+                    )
+                    undecided(call) -> UntakenCommand(name, called = true, command, UntakenCommand.Kind.UNDECIDED)
+                    else -> null
+                }
+            }
+            return derived + called
         }
     }
 
@@ -367,10 +399,10 @@ object ManifestTools {
         packages: File,
     ) {
         val contract = PeerContracts.contractOf(fragments.sortedBy { it.name }.map(ManifestJson::read), service)
-        val pkg = ContractPackages.of(contractPackage, contract.contexts, module)
+        val pkg = ContractPackages.of(contractPackage, contract.contexts, contract.defs, module)
         val owners = ClassPath(unpaired.keys.map(::File))
         val problems = contract.contexts.flatMap { context ->
-            PeerContracts.classesOf(context).mapNotNull { binary ->
+            PeerContracts.classesOf(context, contract.defs).mapNotNull { binary ->
                 owners.entryOf(binary)?.let { binary to unpaired.getValue(it.path) }
             }.groupBy({ it.second }, { it.first }).map { (api, classes) ->
                 "context ${context.name} has its classes ${classes.sorted().joinToString()} in project '$api', which " +

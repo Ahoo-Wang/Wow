@@ -128,7 +128,7 @@ class ManifestCompatibilityCasesTest {
                 "shop.AddItem",
                 BASELINE.defs.getValue("shop.AddItem") as Map<String, Any?> + ("description" to "Adds.")
             )
-            .def(DELETE, mapOf("type" to "object", "description" to "Marks it deleted."))
+            .def(DELETE, BASELINE.defs.getValue(DELETE) as Map<String, Any?> + ("description" to "Marks it deleted."))
         ManifestCompatibility.compare(BASELINE, current).changes.assert().isEmpty()
     }
 

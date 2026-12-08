@@ -125,7 +125,7 @@ class NestedUnwrappingTest {
 
     @Test
     fun `a prefix inside alone is generated`() {
-        complete(stateFragment(PrefixedInside::class.java)).defs.keys.assert().contains(PrefixedInside::class.java.name)
+        complete(stateFragment(PrefixedInside::class.java)).defs.keys.assert().contains("shop.plan")
     }
 
     /** A fragment of a state of nothing unwrapped and a service route of [request] and [response], by their classes. */
@@ -149,8 +149,13 @@ class NestedUnwrappingTest {
     @Test
     fun `what Wow writes of one is not what its schema describes, which is what it reads`() {
         // Described as a route's request, which Wow's JSON reads by those names.
-        val defs = complete(routed(request = PrefixedBoth::class.java)).defs
-        val described = declared(defs.getValue(PrefixedBoth::class.java.name) as Map<*, *>)
+        val described =
+            declared(
+                SchemaIntrospectorFixtures.defOf(
+                    complete(routed(request = PrefixedBoth::class.java)),
+                    PrefixedBoth::class.java
+                )
+            )
         described.assert().containsExactlyInAnyOrder("sku", "o_floor", "o_s_street", "o_s_zip")
         val value = PrefixedBoth("s", PrefixedMiddle("3", leaf))
         val written = WowJson.mapper.readTree(StateJson.mapper.writeValueAsString(value)).propertyNames().toSet()

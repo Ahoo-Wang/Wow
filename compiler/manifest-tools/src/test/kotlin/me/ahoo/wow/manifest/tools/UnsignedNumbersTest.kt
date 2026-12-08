@@ -69,8 +69,8 @@ class UnsignedNumbersTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> {
-        val defs = SchemaIntrospector(type.classLoader).complete(QueryKeywordsTest.fragment(type)).defs
-        return (defs.getValue(type.name) as Map<*, *>)["properties"] as Map<String, Map<String, Any?>>
+        val completed = SchemaIntrospector(type.classLoader).complete(QueryKeywordsTest.fragment(type))
+        return SchemaIntrospectorFixtures.defOf(completed, type)["properties"] as Map<String, Map<String, Any?>>
     }
 
     private fun text(value: Any?): String = mapper.writeValueAsString(value)

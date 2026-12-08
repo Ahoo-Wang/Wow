@@ -18,6 +18,7 @@ import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.FunctionManifest
@@ -294,7 +295,7 @@ class ManifestToolsTest {
         val created = CommandManifest("CreateCart", schema = schemaRef(CreateCart::class.java.name))
         // A completed fragment holds the schema of every class it refers to.
         val defs = listOf(CartState::class.java, CreateCart::class.java)
-            .associate { it.name to mapOf("type" to "object") }
+            .associate { it.name to mapOf("type" to "object", CLASS_KEYWORD to it.name) }
         val shop = fragment("shop", CartState::class.java, defs).let { fragment ->
             val aggregate = fragment.contexts.single().aggregates.single().copyWith(commands = listOf(created))
             fragment.copyWith(contexts = listOf(fragment.contexts.single().copyWith(aggregates = listOf(aggregate))))
@@ -395,8 +396,10 @@ class ManifestToolsTest {
             function = FunctionManifest(FunctionKind.SAGA, context, "CartSaga", "onEvent"),
             derives = derives.toList(),
         )
-        val defs = derives.filter { it.startsWith("#") }
-            .associate { Manifest.schemaKey(it) to mapOf("type" to "object") }
+        val defs = derives.filter { it.startsWith("#") }.associate {
+            val key = Manifest.schemaKey(it)
+            key to mapOf("type" to "object", CLASS_KEYWORD to key)
+        }
         return Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -417,7 +420,7 @@ class ManifestToolsTest {
                 zip.putNextEntry(ZipEntry(PeerContracts.RESOURCE))
                 zip.write(file.readBytes())
                 zip.closeEntry()
-                contract.contexts.flatMap(PeerContracts::classesOf).distinct().forEach { binary ->
+                contract.contexts.flatMap { PeerContracts.classesOf(it, contract.defs) }.distinct().forEach { binary ->
                     zip.putNextEntry(ZipEntry(binary.replace('.', '/') + ".class"))
                     zip.closeEntry()
                 }
@@ -481,11 +484,15 @@ class ManifestToolsTest {
                 aggregates = listOf(
                     AggregateManifest(
                         name = "stock",
-                        state = StateManifest(schemaRef(AccountState::class.java.name)),
-                        commands = listOf(CommandManifest("Reserve", schema = reserve)),
+                        state = StateManifest(schemaRef("inventory.stock")),
+                        commands = listOf(CommandManifest("Reserve", schema = schemaRef("inventory.stock.Reserve"))),
                     ),
                 ),
             ),
+        ),
+        defs = mapOf(
+            "inventory.stock" to mapOf("type" to "object", CLASS_KEYWORD to AccountState::class.java.name),
+            "inventory.stock.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to Manifest.schemaKey(reserve)),
         ),
     )
 

@@ -163,8 +163,8 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `an ordinary class with a write-only property is taken, its schema saying so`() {
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Account::class.java)).defs
-        val properties = (defs.getValue(Account::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Account::class.java))
+        val properties = SchemaIntrospectorFixtures.defOf(completed, Account::class.java)["properties"] as Map<*, *>
         (properties["password"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
     }
 
@@ -175,8 +175,12 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `a write-only property in an object that stays open is taken, its declared name removed by its path`() {
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Labelled::class.java)).defs
-        SensitiveSchemas.writeOnlyIn(defs.getValue(Labelled::class.java.name), defs).assert().isEqualTo("secret")
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(Labelled::class.java))
+        SensitiveSchemas.writeOnlyIn(
+            SchemaIntrospectorFixtures.defOf(completed, Labelled::class.java),
+            completed.defs
+        ).assert()
+            .isEqualTo("secret")
     }
 
     @Test
@@ -235,7 +239,7 @@ class WriteOnlyShapesTest {
 
     @Test
     fun `a recursive type that holds a write-only property should fail the generation`() {
-        refusal(Drive::class.java).assert().contains("shop.plan state", "write-only", "key", Folder::class.java.name)
+        refusal(Drive::class.java).assert().contains("shop.plan state", "write-only", "key", "shop.plan.Folder")
     }
 
     @Test

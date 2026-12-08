@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.CsTree" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "node" : { }

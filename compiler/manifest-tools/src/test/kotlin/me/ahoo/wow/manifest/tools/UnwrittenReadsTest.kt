@@ -249,7 +249,7 @@ class UnwrittenReadsTest {
 
     @Test
     fun `a write-only property should travel on a command and be refused on an event, by the same rule`() {
-        complete(fragment(command = Pinned::class.java)).defs.assert().containsKey(Pinned::class.java.name)
+        complete(fragment(command = Pinned::class.java)).defs.assert().containsKey("shop.stock.Reserve")
         refusal(fragment(event = Pinned::class.java)).assert().contains(
             "shop.stock event Reserved (${Pinned::class.java.name}): pin, a constructor parameter of " +
                 Pinned::class.java.name,
@@ -266,7 +266,7 @@ class UnwrittenReadsTest {
             Computed::class.java,
         ).forEach { type ->
             complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name)
-                .containsKey(type.name)
+                .containsKeys("shop.stock.Reserve", "shop.stock.Reserved")
         }
         // Delegated is read whole so UnwrittenReads accepts it, while #7959 refuses it end-to-end on round-tripped payloads.
         UnwrittenReads.problems(

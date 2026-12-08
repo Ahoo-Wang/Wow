@@ -12,7 +12,7 @@
       "name" : "dataset",
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState",
+        "schema" : "#/$defs/analytics-catalog.dataset",
         "fingerprint" : "6f366dbf4b51b9df"
       },
       "snapshot" : {
@@ -21,7 +21,7 @@
       "commands" : [ {
         "name" : "ApproveDatasetPublication",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication",
+        "schema" : "#/$defs/analytics-catalog.dataset.ApproveDatasetPublication",
         "creation" : "none",
         "produces" : [ "DatasetPublished" ],
         "routes" : [ {
@@ -32,7 +32,7 @@
       }, {
         "name" : "DraftDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.DraftDataset",
         "creation" : "required",
         "produces" : [ "DatasetDrafted" ],
         "routes" : [ {
@@ -46,7 +46,7 @@
       }, {
         "name" : "DropDatasetViews",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews",
+        "schema" : "#/$defs/analytics-catalog.dataset.DropDatasetViews",
         "creation" : "none",
         "produces" : [ "DatasetViewsDropped" ],
         "routes" : [ {
@@ -58,7 +58,7 @@
       }, {
         "name" : "PublishDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.PublishDataset",
         "creation" : "none",
         "produces" : [ "DatasetPublicationRequested", "DatasetPublished" ],
         "routes" : [ {
@@ -69,7 +69,7 @@
       }, {
         "name" : "RecompileDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.RecompileDataset",
         "creation" : "none",
         "produces" : [ "DatasetNeedsRevision", "DatasetPublished", "DatasetRevisionCleared" ],
         "routes" : [ {
@@ -81,7 +81,7 @@
       }, {
         "name" : "RefuseDatasetPublication",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication",
+        "schema" : "#/$defs/analytics-catalog.dataset.RefuseDatasetPublication",
         "creation" : "none",
         "produces" : [ "DatasetPublicationRefused" ],
         "routes" : [ {
@@ -92,7 +92,7 @@
       }, {
         "name" : "RetireDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.RetireDataset",
         "creation" : "none",
         "produces" : [ "DatasetRetired" ],
         "routes" : [ {
@@ -103,7 +103,7 @@
       }, {
         "name" : "ReviseDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.ReviseDataset",
         "creation" : "none",
         "produces" : [ "DatasetNeedsRevision", "DatasetRevised" ],
         "routes" : [ {
@@ -114,7 +114,7 @@
       }, {
         "name" : "RollbackDataset",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset",
+        "schema" : "#/$defs/analytics-catalog.dataset.RollbackDataset",
         "creation" : "none",
         "produces" : [ "DatasetPublicationRequested", "DatasetPublished", "DatasetRolledBack" ],
         "routes" : [ {
@@ -137,61 +137,61 @@
         "name" : "DatasetDrafted",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetDrafted",
         "description" : "A dataset was drafted"
       }, {
         "name" : "DatasetNeedsRevision",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetNeedsRevision",
         "description" : "A dataset needs revision"
       }, {
         "name" : "DatasetPublicationRefused",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetPublicationRefused",
         "description" : "A dataset's publication was refused"
       }, {
         "name" : "DatasetPublicationRequested",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetPublicationRequested",
         "description" : "A dataset's publication was requested"
       }, {
         "name" : "DatasetPublished",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetPublished",
         "description" : "A dataset's version was published"
       }, {
         "name" : "DatasetRetired",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetRetired",
         "description" : "A dataset was retired"
       }, {
         "name" : "DatasetRevised",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetRevised",
         "description" : "A dataset was revised"
       }, {
         "name" : "DatasetRevisionCleared",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetRevisionCleared",
         "description" : "A dataset's version compiles again"
       }, {
         "name" : "DatasetRolledBack",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetRolledBack",
         "description" : "A dataset was switched back to an earlier version"
       }, {
         "name" : "DatasetViewsDropped",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped",
+        "schema" : "#/$defs/analytics-catalog.dataset.DatasetViewsDropped",
         "description" : "A retired dataset's views were dropped"
       } ],
       "queries" : [ {
@@ -219,7 +219,7 @@
       "name" : "source",
       "description" : "A data source of the warehouse: a Wow table or an analyst's table, its scope and its sensitivity",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.domain.source.SourceState",
+        "schema" : "#/$defs/analytics-catalog.source",
         "fingerprint" : "d189fc2c0968132c"
       },
       "snapshot" : {
@@ -228,7 +228,7 @@
       "commands" : [ {
         "name" : "ApproveSensitivityChange",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange",
+        "schema" : "#/$defs/analytics-catalog.source.ApproveSensitivityChange",
         "creation" : "none",
         "produces" : [ "SensitivityChangeApproved" ],
         "routes" : [ {
@@ -239,7 +239,7 @@
       }, {
         "name" : "ApproveSource",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.ApproveSource",
+        "schema" : "#/$defs/analytics-catalog.source.ApproveSource",
         "creation" : "none",
         "produces" : [ "SourceApproved" ],
         "routes" : [ {
@@ -250,7 +250,7 @@
       }, {
         "name" : "DraftSource",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.DraftSource",
+        "schema" : "#/$defs/analytics-catalog.source.DraftSource",
         "creation" : "required",
         "produces" : [ "SourceDrafted" ],
         "routes" : [ {
@@ -264,7 +264,7 @@
       }, {
         "name" : "MarkSourceReviewed",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed",
+        "schema" : "#/$defs/analytics-catalog.source.MarkSourceReviewed",
         "creation" : "none",
         "produces" : [ "SourceReviewed" ],
         "routes" : [ {
@@ -275,7 +275,7 @@
       }, {
         "name" : "ReviewSourceSensitivity",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity",
+        "schema" : "#/$defs/analytics-catalog.source.ReviewSourceSensitivity",
         "creation" : "none",
         "produces" : [ "SourceSensitivityReviewed" ],
         "routes" : [ {
@@ -286,7 +286,7 @@
       }, {
         "name" : "ReviseSource",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.ReviseSource",
+        "schema" : "#/$defs/analytics-catalog.source.ReviseSource",
         "creation" : "none",
         "produces" : [ "SourceRevised" ],
         "routes" : [ {
@@ -297,7 +297,7 @@
       }, {
         "name" : "SyncSource",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SyncSource",
+        "schema" : "#/$defs/analytics-catalog.source.SyncSource",
         "creation" : "allowed",
         "produces" : [ "SourceTableChanged", "SourceTableMissing", "WowEnrichmentAdopted", "WowEnrichmentLost", "WowEnrichmentRefused" ],
         "routes" : [ {
@@ -324,67 +324,67 @@
         "name" : "SensitivityChangeApproved",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SensitivityChangeApproved",
+        "schema" : "#/$defs/analytics-catalog.source.SensitivityChangeApproved",
         "description" : "A lower sensitivity was approved"
       }, {
         "name" : "SourceApproved",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceApproved",
+        "schema" : "#/$defs/analytics-catalog.source.SourceApproved",
         "description" : "A source was approved for the datasets"
       }, {
         "name" : "SourceDrafted",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceDrafted",
+        "schema" : "#/$defs/analytics-catalog.source.SourceDrafted",
         "description" : "An analyst's source was drafted"
       }, {
         "name" : "SourceReviewed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceReviewed",
+        "schema" : "#/$defs/analytics-catalog.source.SourceReviewed",
         "description" : "An analyst's source was reviewed"
       }, {
         "name" : "SourceRevised",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceRevised",
+        "schema" : "#/$defs/analytics-catalog.source.SourceRevised",
         "description" : "An analyst's source was revised"
       }, {
         "name" : "SourceSensitivityReviewed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed",
+        "schema" : "#/$defs/analytics-catalog.source.SourceSensitivityReviewed",
         "description" : "A source's sensitivity was reviewed"
       }, {
         "name" : "SourceTableChanged",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged",
+        "schema" : "#/$defs/analytics-catalog.source.SourceTableChanged",
         "description" : "A source's table changed"
       }, {
         "name" : "SourceTableMissing",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing",
+        "schema" : "#/$defs/analytics-catalog.source.SourceTableMissing",
         "description" : "A source's table is missing"
       }, {
         "name" : "WowEnrichmentAdopted",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted",
+        "schema" : "#/$defs/analytics-catalog.source.WowEnrichmentAdopted",
         "description" : "A trusted wow_catalog row was adopted"
       }, {
         "name" : "WowEnrichmentLost",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost",
+        "schema" : "#/$defs/analytics-catalog.source.WowEnrichmentLost",
         "description" : "A Wow source's trusted wow_catalog row is gone"
       }, {
         "name" : "WowEnrichmentRefused",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused",
+        "schema" : "#/$defs/analytics-catalog.source.WowEnrichmentRefused",
         "description" : "A table's wow_catalog rows were refused"
       } ],
       "queries" : [ {
@@ -506,7 +506,7 @@
         "required" : true
       } ],
       "response" : {
-        "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.server.ReferenceActions"
+        "$ref" : "#/$defs/analytics-catalog.ReferenceActions"
       },
       "errors" : [ "analytics-catalog.dataset.not-served" ],
       "description" : "The commands each REFERENCE field of the served dataset offers on its rows, as the caller may see them."
@@ -549,7 +549,7 @@
         "type" : "object"
       },
       "response" : {
-        "$ref" : "#/$defs/me.ahoo.wow.api.result.CommandResult"
+        "$ref" : "#/$defs/analytics-catalog.CommandResult"
       },
       "errors" : [ "analytics-catalog.dataset.not-a-reference", "analytics-catalog.dataset.not-served" ],
       "description" : "One of the commands the row's field offers, sent with body to the aggregate id it refers to, as the caller: the owning service's result, or its refusal as it answered it."
@@ -560,7 +560,7 @@
         "path" : "/analytics-catalog/settings"
       },
       "response" : {
-        "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.server.CatalogSettings"
+        "$ref" : "#/$defs/analytics-catalog.CatalogSettings"
       },
       "description" : "The catalog's settings, as any caller of it reads them."
     } ]
@@ -791,1122 +791,7 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication" : {
-      "type" : "object",
-      "title" : "Approve the requested publication of a dataset",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact" : {
-      "type" : "object",
-      "properties" : {
-        "approvals" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-          }
-        },
-        "context" : {
-          "type" : "string"
-        },
-        "database" : {
-          "type" : "string"
-        },
-        "ddl" : {
-          "type" : "string"
-        },
-        "eventTime" : {
-          "type" : [ "string", "null" ]
-        },
-        "fields" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "computed" : {
-                "type" : "boolean"
-              },
-              "inputs" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "string"
-                }
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "reference" : {
-                "type" : [ "object", "null" ],
-                "properties" : {
-                  "aggregate" : {
-                    "type" : "string"
-                  },
-                  "context" : {
-                    "type" : "string"
-                  }
-                },
-                "required" : [ "aggregate", "context" ],
-                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference"
-              },
-              "sensitivity" : {
-                "anyOf" : [ {
-                  "type" : "null"
-                }, {
-                  "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
-                } ]
-              },
-              "title" : {
-                "type" : [ "string", "null" ]
-              }
-            },
-            "required" : [ "name" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetField"
-          }
-        },
-        "identity" : {
-          "type" : [ "string", "null" ]
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "scope" : {
-          "type" : "object",
-          "properties" : {
-            "owner" : {
-              "type" : [ "string", "null" ]
-            },
-            "space" : {
-              "type" : [ "string", "null" ]
-            },
-            "tenant" : {
-              "type" : [ "string", "null" ]
-            },
-            "tenantless" : {
-              "type" : "boolean"
-            }
-          },
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope"
-        },
-        "select" : {
-          "type" : "string"
-        },
-        "sources" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        },
-        "version" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "view" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "context", "database", "ddl", "fields", "name", "scope", "sources", "version", "view" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition" : {
-      "type" : "object",
-      "properties" : {
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "expression" : {
-                "type" : [ "string", "null" ]
-              },
-              "from" : {
-                "type" : [ "string", "null" ]
-              },
-              "name" : {
-                "type" : "string"
-              },
-              "sensitivity" : {
-                "anyOf" : [ {
-                  "type" : "null"
-                }, {
-                  "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
-                } ]
-              },
-              "title" : {
-                "type" : [ "string", "null" ]
-              }
-            },
-            "required" : [ "name" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn"
-          }
-        },
-        "eventTime" : {
-          "type" : [ "string", "null" ]
-        },
-        "filters" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "identity" : {
-          "type" : [ "string", "null" ]
-        },
-        "joins" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "alias" : {
-                "type" : "string"
-              },
-              "kind" : {
-                "type" : "string",
-                "enum" : [ "INNER", "LEFT" ],
-                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
-              },
-              "on" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "object",
-                  "properties" : {
-                    "left" : {
-                      "type" : "string"
-                    },
-                    "right" : {
-                      "type" : "string"
-                    }
-                  },
-                  "required" : [ "left", "right" ],
-                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey"
-                }
-              }
-            },
-            "required" : [ "alias", "on" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin"
-          }
-        },
-        "sources" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "alias" : {
-                "type" : "string"
-              },
-              "sourceId" : {
-                "type" : "string"
-              }
-            },
-            "required" : [ "alias", "sourceId" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource"
-          }
-        },
-        "subject" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "columns", "sources", "subject" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted" : {
-      "type" : "object",
-      "properties" : {
-        "context" : {
-          "type" : "string"
-        },
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "sources" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "context", "definition", "name", "sources" ],
-      "title" : "A dataset was drafted",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision" : {
-      "type" : "object",
-      "properties" : {
-        "problems" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "serving" : {
-          "type" : "boolean"
-        }
-      },
-      "required" : [ "problems" ],
-      "title" : "A dataset needs revision",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "reason" ],
-      "title" : "A dataset's publication was refused",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested" : {
-      "type" : "object",
-      "properties" : {
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "reasons" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "required" : [ "definition", "reasons" ],
-      "title" : "A dataset's publication was requested",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished" : {
-      "type" : "object",
-      "properties" : {
-        "artifact" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
-        },
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "recompiled" : {
-          "type" : "boolean"
-        }
-      },
-      "required" : [ "artifact", "definition" ],
-      "title" : "A dataset's version was published",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired" : {
-      "type" : "object",
-      "properties" : {
-        "version" : {
-          "type" : "integer",
-          "format" : "int32"
-        }
-      },
-      "required" : [ "version" ],
-      "title" : "A dataset was retired",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised" : {
-      "type" : "object",
-      "properties" : {
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "sources" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "definition", "sources" ],
-      "title" : "A dataset was revised",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared" : {
-      "type" : "object",
-      "properties" : {
-        "version" : {
-          "type" : "integer",
-          "format" : "int32"
-        }
-      },
-      "required" : [ "version" ],
-      "title" : "A dataset's version compiles again",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack" : {
-      "type" : "object",
-      "properties" : {
-        "from" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "version" : {
-          "type" : "integer",
-          "format" : "int32"
-        }
-      },
-      "required" : [ "from", "version" ],
-      "title" : "A dataset was switched back to an earlier version",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity" : {
-      "type" : "object",
-      "properties" : {
-        "keepPrefix" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "keepSuffix" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "level" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel"
-          } ]
-        }
-      },
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped" : {
-      "type" : "object",
-      "properties" : {
-        "views" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "required" : [ "views" ],
-      "title" : "A retired dataset's views were dropped",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset" : {
-      "type" : "object",
-      "properties" : {
-        "context" : {
-          "type" : "string"
-        },
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "context", "definition", "name" ],
-      "title" : "Draft a dataset over the catalog's sources",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews" : {
-      "type" : "object",
-      "title" : "Drop a retired dataset's views",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset" : {
-      "type" : "object",
-      "title" : "Publish the dataset's definition as its next version",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset" : {
-      "type" : "object",
-      "title" : "Compile a published dataset again after a source changed",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication" : {
-      "type" : "object",
-      "properties" : {
-        "reason" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "reason" ],
-      "title" : "Refuse the requested publication of a dataset",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset" : {
-      "type" : "object",
-      "title" : "Retire a dataset",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset" : {
-      "type" : "object",
-      "properties" : {
-        "definition" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "definition" ],
-      "title" : "Revise a dataset's definition",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset" : {
-      "type" : "object",
-      "properties" : {
-        "version" : {
-          "type" : "integer",
-          "format" : "int32"
-        }
-      },
-      "required" : [ "version" ],
-      "title" : "Switch a dataset back to an earlier version",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange" : {
-      "type" : "object",
-      "properties" : {
-        "keys" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "title" : "Approve a lower sensitivity of a Wow source",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.ApproveSource" : {
-      "type" : "object",
-      "title" : "Approve a source for the datasets",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ApproveSource"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.DraftSource" : {
-      "type" : "object",
-      "properties" : {
-        "database" : {
-          "type" : "string"
-        },
-        "table" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "database", "table" ],
-      "title" : "Draft an analyst's source from a warehouse table",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.DraftSource"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity" : {
-      "type" : "object",
-      "properties" : {
-        "event" : {
-          "type" : "string"
-        },
-        "keepPrefix" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "keepSuffix" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "level" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/me.ahoo.wow.api.query.annotation.SensitivityLevel"
-          } ]
-        },
-        "path" : {
-          "type" : "string"
-        },
-        "revision" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "strategy" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "path" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed" : {
-      "type" : "object",
-      "title" : "Mark an analyst's source reviewed",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity" : {
-      "type" : "object",
-      "properties" : {
-        "fields" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        }
-      },
-      "required" : [ "fields" ],
-      "title" : "Review the sensitivity of a source's values",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.ReviseSource" : {
-      "type" : "object",
-      "properties" : {
-        "ownerColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "references" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceReference"
-          }
-        },
-        "spaceColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "tenantColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "tenantless" : {
-          "type" : "boolean"
-        }
-      },
-      "title" : "Revise an analyst's source",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ReviseSource"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SensitivityChangeApproved" : {
-      "type" : "object",
-      "properties" : {
-        "keys" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "sensitivity" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        }
-      },
-      "required" : [ "keys", "sensitivity" ],
-      "title" : "A lower sensitivity was approved",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SensitivityChangeApproved"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceApproved" : {
-      "type" : "object",
-      "title" : "A source was approved for the datasets",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceApproved"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceColumn" : {
-      "type" : "object",
-      "properties" : {
-        "name" : {
-          "type" : "string"
-        },
-        "type" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "name", "type" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceDrafted" : {
-      "type" : "object",
-      "properties" : {
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-          }
-        },
-        "connection" : {
-          "type" : "string"
-        },
-        "database" : {
-          "type" : "string"
-        },
-        "engine" : {
-          "type" : "string"
-        },
-        "table" : {
-          "type" : "string"
-        },
-        "tableEngine" : {
-          "type" : "string"
-        },
-        "tableUuid" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "columns", "connection", "database", "engine", "table", "tableEngine", "tableUuid" ],
-      "title" : "An analyst's source was drafted",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceDrafted"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceReference" : {
-      "type" : "object",
-      "properties" : {
-        "aggregate" : {
-          "type" : "string"
-        },
-        "context" : {
-          "type" : "string"
-        },
-        "path" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "aggregate", "context", "path" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceReference"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceReviewed" : {
-      "type" : "object",
-      "title" : "An analyst's source was reviewed",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceReviewed"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceRevised" : {
-      "type" : "object",
-      "properties" : {
-        "ownerColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "references" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceReference"
-          }
-        },
-        "reopened" : {
-          "type" : "boolean"
-        },
-        "spaceColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "tenantColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "tenantless" : {
-          "type" : "boolean"
-        }
-      },
-      "title" : "An analyst's source was revised",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceRevised"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed" : {
-      "type" : "object",
-      "properties" : {
-        "fields" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        },
-        "reopened" : {
-          "type" : "boolean"
-        }
-      },
-      "required" : [ "fields" ],
-      "title" : "A source's sensitivity was reviewed",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged" : {
-      "type" : "object",
-      "properties" : {
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-          }
-        },
-        "reopened" : {
-          "type" : "boolean"
-        },
-        "tableEngine" : {
-          "type" : "string"
-        },
-        "tableUuid" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "columns", "tableEngine", "tableUuid" ],
-      "title" : "A source's table changed",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing" : {
-      "type" : "object",
-      "title" : "A source's table is missing",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.SyncSource" : {
-      "type" : "object",
-      "properties" : {
-        "database" : {
-          "type" : "string"
-        },
-        "table" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "database", "table" ],
-      "title" : "Bring a source up to date with the warehouse",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SyncSource"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.WowEnrichment" : {
-      "type" : "object",
-      "properties" : {
-        "access" : {
-          "type" : "string"
-        },
-        "aggregate" : {
-          "type" : "string"
-        },
-        "context" : {
-          "type" : "string"
-        },
-        "eventRevisions" : {
-          "type" : "object",
-          "additionalProperties" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "fingerprint" : {
-          "type" : "string"
-        },
-        "ownership" : {
-          "type" : "string"
-        },
-        "role" : {
-          "type" : "string"
-        },
-        "service" : {
-          "type" : "string"
-        },
-        "writer" : {
-          "type" : "string"
-        },
-        "writtenAt" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "aggregate", "context", "fingerprint", "ownership", "role", "service", "writer", "writtenAt" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichment"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted" : {
-      "type" : "object",
-      "properties" : {
-        "claimed" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        },
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-          }
-        },
-        "connection" : {
-          "type" : "string"
-        },
-        "created" : {
-          "type" : "boolean"
-        },
-        "database" : {
-          "type" : "string"
-        },
-        "declaredPaths" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "engine" : {
-          "type" : "string"
-        },
-        "enrichment" : {
-          "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.WowEnrichment"
-        },
-        "fromAnalyst" : {
-          "type" : "boolean"
-        },
-        "ownerColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "pending" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "references" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceReference"
-          }
-        },
-        "sensitivity" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        },
-        "spaceColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "table" : {
-          "type" : "string"
-        },
-        "tableEngine" : {
-          "type" : "string"
-        },
-        "tableUuid" : {
-          "type" : "string"
-        },
-        "tenantColumn" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "columns", "connection", "database", "engine", "enrichment", "table", "tableEngine", "tableUuid", "tenantColumn" ],
-      "title" : "A trusted wow_catalog row was adopted",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost" : {
-      "type" : "object",
-      "properties" : {
-        "pending" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "required" : [ "pending" ],
-      "title" : "A Wow source's trusted wow_catalog row is gone",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost"
-    },
-    "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused" : {
-      "type" : "object",
-      "properties" : {
-        "reasons" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "required" : [ "reasons" ],
-      "title" : "A table's wow_catalog rows were refused",
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused"
-    },
-    "me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState" : {
-      "type" : "object",
-      "properties" : {
-        "context" : {
-          "type" : "string"
-        },
-        "current" : {
-          "type" : "integer",
-          "format" : "int32"
-        },
-        "definition" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-          } ]
-        },
-        "dropped" : {
-          "type" : "boolean"
-        },
-        "exists" : {
-          "type" : "boolean",
-          "readOnly" : true
-        },
-        "name" : {
-          "type" : "string"
-        },
-        "problems" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "requestReasons" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "requested" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-          } ]
-        },
-        "sources" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "status" : {
-          "type" : "string",
-          "enum" : [ "DRAFT", "PUBLISHED", "RETIRED", "NEEDS_REVISION" ],
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus"
-        },
-        "stillServing" : {
-          "type" : "boolean"
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        },
-        "versions" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "artifact" : {
-                "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
-              },
-              "definition" : {
-                "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
-              }
-            },
-            "required" : [ "artifact", "definition" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion"
-          }
-        }
-      },
-      "required" : [ "context", "current", "dropped", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState"
-    },
-    "me.ahoo.wow.analytics.catalog.domain.source.SourceState" : {
-      "type" : "object",
-      "properties" : {
-        "approved" : {
-          "type" : "boolean"
-        },
-        "claimed" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        },
-        "columns" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
-          }
-        },
-        "connection" : {
-          "type" : "string"
-        },
-        "database" : {
-          "type" : "string"
-        },
-        "declaredPaths" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "engine" : {
-          "type" : "string"
-        },
-        "enrichment" : {
-          "anyOf" : [ {
-            "type" : "null"
-          }, {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.WowEnrichment"
-          } ]
-        },
-        "enrichmentLost" : {
-          "type" : "boolean"
-        },
-        "exists" : {
-          "type" : "boolean",
-          "readOnly" : true
-        },
-        "kind" : {
-          "type" : "string",
-          "enum" : [ "ANALYST", "WOW" ],
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceKind"
-        },
-        "missing" : {
-          "type" : "boolean"
-        },
-        "ownerColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "pending" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "references" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.SourceReference"
-          }
-        },
-        "refusals" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        },
-        "sensitivity" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
-          }
-        },
-        "spaceColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "status" : {
-          "type" : "string",
-          "enum" : [ "DRAFT", "REVIEWED", "ADOPTED" ],
-          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceStatus"
-        },
-        "table" : {
-          "type" : "string"
-        },
-        "tableEngine" : {
-          "type" : "string"
-        },
-        "tableUuid" : {
-          "type" : "string"
-        },
-        "tenantColumn" : {
-          "type" : [ "string", "null" ]
-        },
-        "tenantless" : {
-          "type" : "boolean"
-        }
-      },
-      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
-    },
-    "me.ahoo.wow.analytics.catalog.server.CatalogSettings" : {
+    "analytics-catalog.CatalogSettings" : {
       "type" : "object",
       "properties" : {
         "connection" : {
@@ -1925,88 +810,7 @@
       "required" : [ "connection", "requirePublicationApproval", "requireSourceApproval", "rolesDecide" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.CatalogSettings"
     },
-    "me.ahoo.wow.analytics.catalog.server.ReferenceActions" : {
-      "type" : "object",
-      "properties" : {
-        "dataset" : {
-          "type" : "string"
-        },
-        "fields" : {
-          "type" : "array",
-          "items" : {
-            "type" : "object",
-            "properties" : {
-              "aggregate" : {
-                "type" : "string"
-              },
-              "commands" : {
-                "type" : "array",
-                "items" : {
-                  "type" : "object",
-                  "properties" : {
-                    "description" : {
-                      "type" : [ "string", "null" ]
-                    },
-                    "inputs" : {
-                      "type" : "array",
-                      "items" : {
-                        "type" : "object",
-                        "properties" : {
-                          "description" : {
-                            "type" : [ "string", "null" ]
-                          },
-                          "name" : {
-                            "type" : "string"
-                          },
-                          "nullable" : {
-                            "type" : "boolean"
-                          },
-                          "options" : {
-                            "type" : [ "array", "null" ],
-                            "items" : {
-                              "type" : "string"
-                            }
-                          },
-                          "required" : {
-                            "type" : "boolean"
-                          },
-                          "type" : {
-                            "type" : "string"
-                          }
-                        },
-                        "required" : [ "name", "required", "type" ],
-                        "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.CommandInput"
-                      }
-                    },
-                    "name" : {
-                      "type" : "string"
-                    }
-                  },
-                  "required" : [ "inputs", "name" ],
-                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceCommand"
-                }
-              },
-              "context" : {
-                "type" : "string"
-              },
-              "field" : {
-                "type" : "string"
-              }
-            },
-            "required" : [ "aggregate", "commands", "context", "field" ],
-            "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceField"
-          }
-        }
-      },
-      "required" : [ "dataset", "fields" ],
-      "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceActions"
-    },
-    "me.ahoo.wow.api.query.annotation.SensitivityLevel" : {
-      "type" : "string",
-      "enum" : [ "display", "confidential" ],
-      "x-wow-class" : "me.ahoo.wow.api.query.annotation.SensitivityLevel"
-    },
-    "me.ahoo.wow.api.result.CommandResult" : {
+    "analytics-catalog.CommandResult" : {
       "type" : "object",
       "properties" : {
         "chainEnded" : {
@@ -2088,12 +892,12 @@
           "x-wow-class" : "me.ahoo.wow.api.result.FunctionInfo"
         },
         "hop" : {
-          "$ref" : "#/$defs/me.ahoo.wow.api.result.Hop"
+          "$ref" : "#/$defs/analytics-catalog.Hop"
         },
         "pending" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.api.result.Hop"
+            "$ref" : "#/$defs/analytics-catalog.Hop"
           }
         },
         "ref" : {
@@ -2158,7 +962,7 @@
       "required" : [ "commandId", "correlationId", "function", "hop", "ref", "requestId", "signalTime", "status" ],
       "x-wow-class" : "me.ahoo.wow.api.result.CommandResult"
     },
-    "me.ahoo.wow.api.result.Hop" : {
+    "analytics-catalog.Hop" : {
       "type" : "object",
       "properties" : {
         "context" : {
@@ -2175,6 +979,1202 @@
       },
       "required" : [ "stage" ],
       "x-wow-class" : "me.ahoo.wow.api.result.Hop"
+    },
+    "analytics-catalog.ReferenceActions" : {
+      "type" : "object",
+      "properties" : {
+        "dataset" : {
+          "type" : "string"
+        },
+        "fields" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "aggregate" : {
+                "type" : "string"
+              },
+              "commands" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "description" : {
+                      "type" : [ "string", "null" ]
+                    },
+                    "inputs" : {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "description" : {
+                            "type" : [ "string", "null" ]
+                          },
+                          "name" : {
+                            "type" : "string"
+                          },
+                          "nullable" : {
+                            "type" : "boolean"
+                          },
+                          "options" : {
+                            "type" : [ "array", "null" ],
+                            "items" : {
+                              "type" : "string"
+                            }
+                          },
+                          "required" : {
+                            "type" : "boolean"
+                          },
+                          "type" : {
+                            "type" : "string"
+                          }
+                        },
+                        "required" : [ "name", "required", "type" ],
+                        "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.CommandInput"
+                      }
+                    },
+                    "name" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [ "inputs", "name" ],
+                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceCommand"
+                }
+              },
+              "context" : {
+                "type" : "string"
+              },
+              "field" : {
+                "type" : "string"
+              }
+            },
+            "required" : [ "aggregate", "commands", "context", "field" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceField"
+          }
+        }
+      },
+      "required" : [ "dataset", "fields" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.server.ReferenceActions"
+    },
+    "analytics-catalog.SensitivityLevel" : {
+      "type" : "string",
+      "enum" : [ "display", "confidential" ],
+      "x-wow-class" : "me.ahoo.wow.api.query.annotation.SensitivityLevel"
+    },
+    "analytics-catalog.SourceColumn" : {
+      "type" : "object",
+      "properties" : {
+        "name" : {
+          "type" : "string"
+        },
+        "type" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "name", "type" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceColumn"
+    },
+    "analytics-catalog.dataset" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "type" : "string"
+        },
+        "current" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "definition" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+          } ]
+        },
+        "dropped" : {
+          "type" : "boolean"
+        },
+        "exists" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "problems" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "requestReasons" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "requested" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+          } ]
+        },
+        "sources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "status" : {
+          "type" : "string",
+          "enum" : [ "DRAFT", "PUBLISHED", "RETIRED", "NEEDS_REVISION" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus"
+        },
+        "stillServing" : {
+          "type" : "boolean"
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        },
+        "versions" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "artifact" : {
+                "$ref" : "#/$defs/analytics-catalog.dataset.DatasetArtifact"
+              },
+              "definition" : {
+                "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+              }
+            },
+            "required" : [ "artifact", "definition" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion"
+          }
+        }
+      },
+      "required" : [ "context", "current", "dropped", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState"
+    },
+    "analytics-catalog.dataset.ApproveDatasetPublication" : {
+      "type" : "object",
+      "title" : "Approve the requested publication of a dataset",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication"
+    },
+    "analytics-catalog.dataset.DatasetArtifact" : {
+      "type" : "object",
+      "properties" : {
+        "approvals" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
+        "context" : {
+          "type" : "string"
+        },
+        "database" : {
+          "type" : "string"
+        },
+        "ddl" : {
+          "type" : "string"
+        },
+        "eventTime" : {
+          "type" : [ "string", "null" ]
+        },
+        "fields" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "computed" : {
+                "type" : "boolean"
+              },
+              "inputs" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "name" : {
+                "type" : "string"
+              },
+              "reference" : {
+                "type" : [ "object", "null" ],
+                "properties" : {
+                  "aggregate" : {
+                    "type" : "string"
+                  },
+                  "context" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "aggregate", "context" ],
+                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference"
+              },
+              "sensitivity" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetSensitivity"
+                } ]
+              },
+              "title" : {
+                "type" : [ "string", "null" ]
+              }
+            },
+            "required" : [ "name" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetField"
+          }
+        },
+        "identity" : {
+          "type" : [ "string", "null" ]
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "scope" : {
+          "type" : "object",
+          "properties" : {
+            "owner" : {
+              "type" : [ "string", "null" ]
+            },
+            "space" : {
+              "type" : [ "string", "null" ]
+            },
+            "tenant" : {
+              "type" : [ "string", "null" ]
+            },
+            "tenantless" : {
+              "type" : "boolean"
+            }
+          },
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope"
+        },
+        "select" : {
+          "type" : "string"
+        },
+        "sources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        },
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "view" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "context", "database", "ddl", "fields", "name", "scope", "sources", "version", "view" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact"
+    },
+    "analytics-catalog.dataset.DatasetDefinition" : {
+      "type" : "object",
+      "properties" : {
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "expression" : {
+                "type" : [ "string", "null" ]
+              },
+              "from" : {
+                "type" : [ "string", "null" ]
+              },
+              "name" : {
+                "type" : "string"
+              },
+              "sensitivity" : {
+                "anyOf" : [ {
+                  "type" : "null"
+                }, {
+                  "$ref" : "#/$defs/analytics-catalog.dataset.DatasetSensitivity"
+                } ]
+              },
+              "title" : {
+                "type" : [ "string", "null" ]
+              }
+            },
+            "required" : [ "name" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn"
+          }
+        },
+        "eventTime" : {
+          "type" : [ "string", "null" ]
+        },
+        "filters" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "identity" : {
+          "type" : [ "string", "null" ]
+        },
+        "joins" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "alias" : {
+                "type" : "string"
+              },
+              "kind" : {
+                "type" : "string",
+                "enum" : [ "INNER", "LEFT" ],
+                "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKind"
+              },
+              "on" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "left" : {
+                      "type" : "string"
+                    },
+                    "right" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [ "left", "right" ],
+                  "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey"
+                }
+              }
+            },
+            "required" : [ "alias", "on" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin"
+          }
+        },
+        "sources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "alias" : {
+                "type" : "string"
+              },
+              "sourceId" : {
+                "type" : "string"
+              }
+            },
+            "required" : [ "alias", "sourceId" ],
+            "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource"
+          }
+        },
+        "subject" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "columns", "sources", "subject" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition"
+    },
+    "analytics-catalog.dataset.DatasetDrafted" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "type" : "string"
+        },
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "sources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "definition", "name", "sources" ],
+      "title" : "A dataset was drafted",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetDrafted"
+    },
+    "analytics-catalog.dataset.DatasetNeedsRevision" : {
+      "type" : "object",
+      "properties" : {
+        "problems" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "serving" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "problems" ],
+      "title" : "A dataset needs revision",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision"
+    },
+    "analytics-catalog.dataset.DatasetPublicationRefused" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "reason" ],
+      "title" : "A dataset's publication was refused",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused"
+    },
+    "analytics-catalog.dataset.DatasetPublicationRequested" : {
+      "type" : "object",
+      "properties" : {
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "reasons" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "definition", "reasons" ],
+      "title" : "A dataset's publication was requested",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested"
+    },
+    "analytics-catalog.dataset.DatasetPublished" : {
+      "type" : "object",
+      "properties" : {
+        "artifact" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetArtifact"
+        },
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "recompiled" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "artifact", "definition" ],
+      "title" : "A dataset's version was published",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished"
+    },
+    "analytics-catalog.dataset.DatasetRetired" : {
+      "type" : "object",
+      "properties" : {
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "version" ],
+      "title" : "A dataset was retired",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRetired"
+    },
+    "analytics-catalog.dataset.DatasetRevised" : {
+      "type" : "object",
+      "properties" : {
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "sources" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "definition", "sources" ],
+      "title" : "A dataset was revised",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevised"
+    },
+    "analytics-catalog.dataset.DatasetRevisionCleared" : {
+      "type" : "object",
+      "properties" : {
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "version" ],
+      "title" : "A dataset's version compiles again",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared"
+    },
+    "analytics-catalog.dataset.DatasetRolledBack" : {
+      "type" : "object",
+      "properties" : {
+        "from" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "from", "version" ],
+      "title" : "A dataset was switched back to an earlier version",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetRolledBack"
+    },
+    "analytics-catalog.dataset.DatasetSensitivity" : {
+      "type" : "object",
+      "properties" : {
+        "keepPrefix" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "keepSuffix" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "level" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.SensitivityLevel"
+          } ]
+        }
+      },
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity"
+    },
+    "analytics-catalog.dataset.DatasetViewsDropped" : {
+      "type" : "object",
+      "properties" : {
+        "views" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "views" ],
+      "title" : "A retired dataset's views were dropped",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DatasetViewsDropped"
+    },
+    "analytics-catalog.dataset.DraftDataset" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "type" : "string"
+        },
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "definition", "name" ],
+      "title" : "Draft a dataset over the catalog's sources",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset"
+    },
+    "analytics-catalog.dataset.DropDatasetViews" : {
+      "type" : "object",
+      "title" : "Drop a retired dataset's views",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.DropDatasetViews"
+    },
+    "analytics-catalog.dataset.PublishDataset" : {
+      "type" : "object",
+      "title" : "Publish the dataset's definition as its next version",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset"
+    },
+    "analytics-catalog.dataset.RecompileDataset" : {
+      "type" : "object",
+      "title" : "Compile a published dataset again after a source changed",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset"
+    },
+    "analytics-catalog.dataset.RefuseDatasetPublication" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "reason" ],
+      "title" : "Refuse the requested publication of a dataset",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication"
+    },
+    "analytics-catalog.dataset.RetireDataset" : {
+      "type" : "object",
+      "title" : "Retire a dataset",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset"
+    },
+    "analytics-catalog.dataset.ReviseDataset" : {
+      "type" : "object",
+      "properties" : {
+        "definition" : {
+          "$ref" : "#/$defs/analytics-catalog.dataset.DatasetDefinition"
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "definition" ],
+      "title" : "Revise a dataset's definition",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset"
+    },
+    "analytics-catalog.dataset.RollbackDataset" : {
+      "type" : "object",
+      "properties" : {
+        "version" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "version" ],
+      "title" : "Switch a dataset back to an earlier version",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset"
+    },
+    "analytics-catalog.source" : {
+      "type" : "object",
+      "properties" : {
+        "approved" : {
+          "type" : "boolean"
+        },
+        "claimed" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        },
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
+        "connection" : {
+          "type" : "string"
+        },
+        "database" : {
+          "type" : "string"
+        },
+        "declaredPaths" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "engine" : {
+          "type" : "string"
+        },
+        "enrichment" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.source.WowEnrichment"
+          } ]
+        },
+        "enrichmentLost" : {
+          "type" : "boolean"
+        },
+        "exists" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "kind" : {
+          "type" : "string",
+          "enum" : [ "ANALYST", "WOW" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceKind"
+        },
+        "missing" : {
+          "type" : "boolean"
+        },
+        "ownerColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "pending" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "references" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.SourceReference"
+          }
+        },
+        "refusals" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "sensitivity" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        },
+        "spaceColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "status" : {
+          "type" : "string",
+          "enum" : [ "DRAFT", "REVIEWED", "ADOPTED" ],
+          "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceStatus"
+        },
+        "table" : {
+          "type" : "string"
+        },
+        "tableEngine" : {
+          "type" : "string"
+        },
+        "tableUuid" : {
+          "type" : "string"
+        },
+        "tenantColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "approved", "claimed", "columns", "connection", "database", "declaredPaths", "engine", "enrichmentLost", "exists", "kind", "missing", "pending", "references", "refusals", "sensitivity", "status", "table", "tableEngine", "tableUuid", "tenantless" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.source.SourceState"
+    },
+    "analytics-catalog.source.ApproveSensitivityChange" : {
+      "type" : "object",
+      "properties" : {
+        "keys" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "title" : "Approve a lower sensitivity of a Wow source",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange"
+    },
+    "analytics-catalog.source.ApproveSource" : {
+      "type" : "object",
+      "title" : "Approve a source for the datasets",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ApproveSource"
+    },
+    "analytics-catalog.source.DraftSource" : {
+      "type" : "object",
+      "properties" : {
+        "database" : {
+          "type" : "string"
+        },
+        "table" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "database", "table" ],
+      "title" : "Draft an analyst's source from a warehouse table",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.DraftSource"
+    },
+    "analytics-catalog.source.FieldSensitivity" : {
+      "type" : "object",
+      "properties" : {
+        "event" : {
+          "type" : "string"
+        },
+        "keepPrefix" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "keepSuffix" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "level" : {
+          "anyOf" : [ {
+            "type" : "null"
+          }, {
+            "$ref" : "#/$defs/analytics-catalog.SensitivityLevel"
+          } ]
+        },
+        "path" : {
+          "type" : "string"
+        },
+        "revision" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "strategy" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "path" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity"
+    },
+    "analytics-catalog.source.MarkSourceReviewed" : {
+      "type" : "object",
+      "title" : "Mark an analyst's source reviewed",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed"
+    },
+    "analytics-catalog.source.ReviewSourceSensitivity" : {
+      "type" : "object",
+      "properties" : {
+        "fields" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        }
+      },
+      "required" : [ "fields" ],
+      "title" : "Review the sensitivity of a source's values",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity"
+    },
+    "analytics-catalog.source.ReviseSource" : {
+      "type" : "object",
+      "properties" : {
+        "ownerColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "references" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.SourceReference"
+          }
+        },
+        "spaceColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "tenantColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
+        }
+      },
+      "title" : "Revise an analyst's source",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ReviseSource"
+    },
+    "analytics-catalog.source.SensitivityChangeApproved" : {
+      "type" : "object",
+      "properties" : {
+        "keys" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "sensitivity" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        }
+      },
+      "required" : [ "keys", "sensitivity" ],
+      "title" : "A lower sensitivity was approved",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SensitivityChangeApproved"
+    },
+    "analytics-catalog.source.SourceApproved" : {
+      "type" : "object",
+      "title" : "A source was approved for the datasets",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceApproved"
+    },
+    "analytics-catalog.source.SourceDrafted" : {
+      "type" : "object",
+      "properties" : {
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
+        "connection" : {
+          "type" : "string"
+        },
+        "database" : {
+          "type" : "string"
+        },
+        "engine" : {
+          "type" : "string"
+        },
+        "table" : {
+          "type" : "string"
+        },
+        "tableEngine" : {
+          "type" : "string"
+        },
+        "tableUuid" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "columns", "connection", "database", "engine", "table", "tableEngine", "tableUuid" ],
+      "title" : "An analyst's source was drafted",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceDrafted"
+    },
+    "analytics-catalog.source.SourceReference" : {
+      "type" : "object",
+      "properties" : {
+        "aggregate" : {
+          "type" : "string"
+        },
+        "context" : {
+          "type" : "string"
+        },
+        "path" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "aggregate", "context", "path" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceReference"
+    },
+    "analytics-catalog.source.SourceReviewed" : {
+      "type" : "object",
+      "title" : "An analyst's source was reviewed",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceReviewed"
+    },
+    "analytics-catalog.source.SourceRevised" : {
+      "type" : "object",
+      "properties" : {
+        "ownerColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "references" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.SourceReference"
+          }
+        },
+        "reopened" : {
+          "type" : "boolean"
+        },
+        "spaceColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "tenantColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "tenantless" : {
+          "type" : "boolean"
+        }
+      },
+      "title" : "An analyst's source was revised",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceRevised"
+    },
+    "analytics-catalog.source.SourceSensitivityReviewed" : {
+      "type" : "object",
+      "properties" : {
+        "fields" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        },
+        "reopened" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "fields" ],
+      "title" : "A source's sensitivity was reviewed",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceSensitivityReviewed"
+    },
+    "analytics-catalog.source.SourceTableChanged" : {
+      "type" : "object",
+      "properties" : {
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
+        "reopened" : {
+          "type" : "boolean"
+        },
+        "tableEngine" : {
+          "type" : "string"
+        },
+        "tableUuid" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "columns", "tableEngine", "tableUuid" ],
+      "title" : "A source's table changed",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceTableChanged"
+    },
+    "analytics-catalog.source.SourceTableMissing" : {
+      "type" : "object",
+      "title" : "A source's table is missing",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SourceTableMissing"
+    },
+    "analytics-catalog.source.SyncSource" : {
+      "type" : "object",
+      "properties" : {
+        "database" : {
+          "type" : "string"
+        },
+        "table" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "database", "table" ],
+      "title" : "Bring a source up to date with the warehouse",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.SyncSource"
+    },
+    "analytics-catalog.source.WowEnrichment" : {
+      "type" : "object",
+      "properties" : {
+        "access" : {
+          "type" : "string"
+        },
+        "aggregate" : {
+          "type" : "string"
+        },
+        "context" : {
+          "type" : "string"
+        },
+        "eventRevisions" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "fingerprint" : {
+          "type" : "string"
+        },
+        "ownership" : {
+          "type" : "string"
+        },
+        "role" : {
+          "type" : "string"
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "writer" : {
+          "type" : "string"
+        },
+        "writtenAt" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "aggregate", "context", "fingerprint", "ownership", "role", "service", "writer", "writtenAt" ],
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichment"
+    },
+    "analytics-catalog.source.WowEnrichmentAdopted" : {
+      "type" : "object",
+      "properties" : {
+        "claimed" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        },
+        "columns" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.SourceColumn"
+          }
+        },
+        "connection" : {
+          "type" : "string"
+        },
+        "created" : {
+          "type" : "boolean"
+        },
+        "database" : {
+          "type" : "string"
+        },
+        "declaredPaths" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "engine" : {
+          "type" : "string"
+        },
+        "enrichment" : {
+          "$ref" : "#/$defs/analytics-catalog.source.WowEnrichment"
+        },
+        "fromAnalyst" : {
+          "type" : "boolean"
+        },
+        "ownerColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "pending" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "references" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.SourceReference"
+          }
+        },
+        "sensitivity" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/analytics-catalog.source.FieldSensitivity"
+          }
+        },
+        "spaceColumn" : {
+          "type" : [ "string", "null" ]
+        },
+        "table" : {
+          "type" : "string"
+        },
+        "tableEngine" : {
+          "type" : "string"
+        },
+        "tableUuid" : {
+          "type" : "string"
+        },
+        "tenantColumn" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "columns", "connection", "database", "engine", "enrichment", "table", "tableEngine", "tableUuid", "tenantColumn" ],
+      "title" : "A trusted wow_catalog row was adopted",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted"
+    },
+    "analytics-catalog.source.WowEnrichmentLost" : {
+      "type" : "object",
+      "properties" : {
+        "pending" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "pending" ],
+      "title" : "A Wow source's trusted wow_catalog row is gone",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost"
+    },
+    "analytics-catalog.source.WowEnrichmentRefused" : {
+      "type" : "object",
+      "properties" : {
+        "reasons" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "reasons" ],
+      "title" : "A table's wow_catalog rows were refused",
+      "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused"
     },
     "wow.snapshot.RebuildSnapshot" : {
       "type" : "object",

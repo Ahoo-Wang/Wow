@@ -3,13 +3,13 @@
 
 /**
  * Await the stock validation
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation`
+ * - key: `eshop-ordering.order.AwaitStockValidation`
  */
 export type AwaitStockValidation = Record<string, never>;
 
 /**
  * Cancel the order
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder`
+ * - key: `eshop-ordering.order.CancelOrder`
  */
 export interface CancelOrder {
   reason: string;
@@ -18,7 +18,7 @@ export interface CancelOrder {
 
 /**
  * Confirm a product's stock
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock`
+ * - key: `eshop-ordering.order.ConfirmOrderStock`
  */
 export interface ConfirmOrderStock {
   productId: string;
@@ -27,20 +27,20 @@ export interface ConfirmOrderStock {
 
 /**
  * The order awaits its stock validation
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation`
+ * - key: `eshop-ordering.order.OrderAwaitingValidation`
  */
 export type OrderAwaitingValidation = Record<string, unknown>;
 
 /**
  * The order was cancelled
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled`
+ * - key: `eshop-ordering.order.OrderCancelled`
  */
 export interface OrderCancelled {
   reason: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderItem` */
+/** - key: `eshop-ordering.order.OrderItem` */
 export interface OrderItem {
   productId: string;
   quantity: number;
@@ -50,7 +50,7 @@ export interface OrderItem {
 
 /**
  * The order was paid
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid`
+ * - key: `eshop-ordering.order.OrderPaid`
  */
 export interface OrderPaid {
   amount: string;
@@ -60,11 +60,11 @@ export interface OrderPaid {
 
 /**
  * The order was shipped
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped`
+ * - key: `eshop-ordering.order.OrderShipped`
  */
 export type OrderShipped = Record<string, unknown>;
 
-/** - key: `me.ahoo.wow.example.eshop.ordering.domain.order.OrderState` */
+/** - key: `eshop-ordering.order` */
 export interface OrderState {
   cancelReason?: string | null;
   confirmedProducts: string[];
@@ -77,13 +77,13 @@ export interface OrderState {
 
 /**
  * The inventory reserved every product of the order; it awaits its payment
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed`
+ * - key: `eshop-ordering.order.OrderStockConfirmed`
  */
 export type OrderStockConfirmed = Record<string, unknown>;
 
 /**
  * The inventory reserved one of the order's products
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed`
+ * - key: `eshop-ordering.order.OrderStockItemConfirmed`
  */
 export interface OrderStockItemConfirmed {
   productId: string;
@@ -92,7 +92,7 @@ export interface OrderStockItemConfirmed {
 
 /**
  * An order was submitted
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted`
+ * - key: `eshop-ordering.order.OrderSubmitted`
  */
 export interface OrderSubmitted {
   items: OrderItem[];
@@ -101,7 +101,7 @@ export interface OrderSubmitted {
 
 /**
  * Pay the order
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.PayOrder`
+ * - key: `eshop-ordering.order.PayOrder`
  */
 export interface PayOrder {
   amount: string;
@@ -111,13 +111,13 @@ export interface PayOrder {
 
 /**
  * Ship the order
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder`
+ * - key: `eshop-ordering.order.ShipOrder`
  */
 export type ShipOrder = Record<string, never>;
 
 /**
  * Submit an order
- * - key: `me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder`
+ * - key: `eshop-ordering.order.SubmitOrder`
  */
 export interface SubmitOrder {
   items: OrderItem[];

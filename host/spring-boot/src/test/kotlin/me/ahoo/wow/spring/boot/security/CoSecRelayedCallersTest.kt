@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -134,7 +135,10 @@ class CoSecRelayedCallersTest {
             ContractDirectory(till),
         )
         val front = manifestOf(FRONT_SERVICE, FRONT, "counter", emptyList(), null)
-        val contract = ManifestFragment("$TILL-api.jar", Manifest(till.format, null, till.contexts, till.errors))
+        val contract = ManifestFragment(
+            "$TILL-api.jar",
+            Manifest(till.format, null, till.contexts, till.errors, till.defs),
+        )
         return node("front-1", counterModel, front, AdmissionPlugins(), ContractDirectory(front, listOf(contract)))
     }
 
@@ -184,18 +188,29 @@ class CoSecRelayedCallersTest {
                     aggregates = listOf(
                         AggregateManifest(
                             aggregate,
-                            state = StateManifest(Manifest.schemaRef("${aggregate}State")),
+                            state = StateManifest(Manifest.schemaRef("$context.$aggregate")),
                             commands = commands.map {
-                                val schema = Manifest.schemaRef(it.name)
+                                val schema = Manifest.schemaRef("$context.$aggregate.${it.simpleName}")
                                 CommandManifest(it.simpleName, schema = schema, creation = Creation.ALLOWED)
                             } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(context, aggregate, it) },
                             events = listOfNotNull(event).map {
-                                EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name))
+                                EventManifest(
+                                    it.simpleName,
+                                    schema = Manifest.schemaRef("$context.$aggregate.${it.simpleName}")
+                                )
                             },
                         ),
                     ),
                 ),
             ),
+            defs = buildMap {
+                commands.forEach {
+                    put("$context.$aggregate.${it.simpleName}", mapOf("type" to "object", CLASS_KEYWORD to it.name))
+                }
+                event?.let {
+                    put("$context.$aggregate.${it.simpleName}", mapOf("type" to "object", CLASS_KEYWORD to it.name))
+                }
+            },
         )
     }
 }

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
@@ -94,21 +95,15 @@ class ContractSourcesTest {
     /** The contract of a context `shop-ordering` of [aggregates], its schemas introspected as the plugin does. */
     private fun contract(vararg aggregates: AggregateManifest): Manifest {
         val context = ContextManifest("shop-ordering", description = "Takes orders", aggregates = aggregates.toList())
-        val states = aggregates.map { Manifest.schemaKey(it.state.schema) }
-            .filter { runCatching { Class.forName(it) }.isSuccess }
-        val fragment = Manifest(contexts = listOf(context))
-            .copyWith(
-                defs =
-                mapOf(
-                    "shop.api.order.PlaceOrder" to mapOf("type" to "object"),
-                    "shop.api.OrderPlaced" to mapOf("type" to "object")
-                )
-            )
-        val completed = SchemaIntrospector(javaClass.classLoader).complete(
-            Manifest(contexts = listOf(ContextManifest("probe", aggregates = states.map { aggregate(state = it) })))
-                .copyWith(defs = fragment.defs),
+        val baseDefs = mapOf(
+            "shop.api.order.PlaceOrder" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.order.PlaceOrder"),
+            "shop.api.OrderPlaced" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.OrderPlaced"),
         )
-        return fragment.copyWith(defs = completed.defs)
+        val missingStates = aggregates.map { Manifest.schemaKey(it.state.schema) }
+            .filter { runCatching { Class.forName(it) }.isFailure }
+            .associateWith { mapOf("type" to "object", CLASS_KEYWORD to it) }
+        val fragment = Manifest(contexts = listOf(context), defs = baseDefs + missingStates)
+        return SchemaIntrospector(javaClass.classLoader).complete(fragment)
     }
 
     /** The `<Context>Contract` of the one context of [contract]. */
@@ -117,8 +112,9 @@ class ContractSourcesTest {
 
     @Test
     fun `the state's paths should be named as the compiler names them`() {
-        val defs = contract(aggregate()).defs
-        StateFields.of(Manifest.schemaRef(OrderState::class.java.name), defs).map { it.path }.associateBy(
+        val completed = contract(aggregate())
+        val stateRef = completed.contexts.single().aggregates.single().state.schema
+        StateFields.of(stateRef, completed.defs).map { it.path }.associateBy(
             me.ahoo.wow.manifest.QueryFieldNames::constantOf,
         ).assert().isEqualTo(
             // QueryPropertiesTest's `a state's properties are its serialized paths under state`, without the system fields.
@@ -145,8 +141,11 @@ class ContractSourcesTest {
     @Test
     fun `a state's unwrapped properties, in its schema's allOf parts, should be paths as its JSON writes them`() {
         // #7524: the reader queries them as any other property, so the contract names them (QueryFieldNames).
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(PrefixedHome::class.java)).defs
-        StateFields.of(Manifest.schemaRef(PrefixedHome::class.java.name), defs).map { it.path }.assert()
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(PrefixedHome::class.java))
+        StateFields.of(
+            completed.contexts.single().aggregates.single().state.schema,
+            completed.defs
+        ).map { it.path }.assert()
             .containsExactlyInAnyOrder("state.sku", "state.home_street", "state.home_zip", "state.home_note")
     }
 
@@ -344,7 +343,10 @@ class ContractSourcesTest {
         val plain = contractOf(contract(aggregate()), queryFields = false).text
         plain.assert().contains("public object Order {").doesNotContain("QueryField", "SnapshotProperties")
         val withheld = contract(aggregate()).let {
-            it.copyWith(defs = it.defs + (OrderState::class.java.name to mapOf("type" to "object")))
+            val stateKey = Manifest.schemaKey(it.contexts.single().aggregates.single().state.schema)
+            it.copyWith(
+                defs = it.defs + (stateKey to mapOf("type" to "object", CLASS_KEYWORD to OrderState::class.java.name))
+            )
         }
         contractOf(withheld, queryFields = true).text.assert()
             .contains("public object Order : me.ahoo.wow.api.query.SnapshotProperties() {").doesNotContain("STATE__")
@@ -467,6 +469,7 @@ class ContractSourcesTest {
         val withheld = aggregate().copyWith(name = "withheld", state = StateManifest(Manifest.schemaRef("Withheld")))
         val empty = aggregate().copyWith(name = "empty", state = StateManifest(Manifest.schemaRef("Empty")))
         val base = contract(aggregate())
+        val baseStateRef = base.contexts.single().aggregates.single().state.schema
         val context = base.contexts.single().let {
             it.copyWith(
                 aggregates = it.aggregates + withheld + empty,
@@ -475,8 +478,8 @@ class ContractSourcesTest {
         }
         val manifest = base.copyWith(
             contexts = listOf(context),
-            defs = base.defs + ("Withheld" to base.defs.getValue(Manifest.schemaKey(aggregate().state.schema))) +
-                ("Empty" to mapOf("type" to "object")),
+            defs = base.defs + ("Withheld" to base.defs.getValue(Manifest.schemaKey(baseStateRef))) +
+                ("Empty" to mapOf("type" to "object", CLASS_KEYWORD to "Empty")),
         )
         val views = ContractSources.viewsOf(manifest, PACKAGES)
         views.assert().containsExactly("shop.api.OrderStateView")

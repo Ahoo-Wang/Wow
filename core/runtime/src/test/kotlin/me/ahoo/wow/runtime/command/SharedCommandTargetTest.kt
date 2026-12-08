@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -35,7 +36,6 @@ import org.junit.jupiter.api.assertThrows
 class SharedCommandTargetTest {
     data class Refresh(val value: String)
 
-    private val schema = Manifest.schemaRef(Refresh::class.java.name)
     private val peer = Manifest(
         contexts = listOf(
             ContextManifest(
@@ -43,17 +43,21 @@ class SharedCommandTargetTest {
                 aggregates = listOf("alpha", "beta", "gamma").map { name ->
                     AggregateManifest(
                         name,
-                        state = StateManifest(Manifest.schemaRef("audit.$name.State")),
+                        state = StateManifest(Manifest.schemaRef("peer.$name")),
                         commands = if (name == "gamma") {
                             emptyList()
                         } else {
                             listOf(
-                                CommandManifest("Refresh", schema = schema)
+                                CommandManifest("Refresh", schema = Manifest.schemaRef("peer.$name.Refresh"))
                             )
                         },
                     )
                 },
             ),
+        ),
+        defs = mapOf(
+            "peer.alpha.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
+            "peer.beta.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
         ),
     )
     private val contracts = ContractDirectory(Manifest(), listOf(ManifestFragment("peer-api", peer)))

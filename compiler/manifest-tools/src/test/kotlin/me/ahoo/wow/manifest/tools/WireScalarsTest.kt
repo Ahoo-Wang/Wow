@@ -140,8 +140,10 @@ class WireScalarsTest {
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
-    private val properties: Map<*, *> = introspector.complete(QueryKeywordsTest.fragment(Values::class.java))
-        .defs.getValue(Values::class.java.name).let { (it as Map<*, *>)["properties"] as Map<*, *> }
+    private val properties: Map<*, *> = SchemaIntrospectorFixtures.defOf(
+        introspector.complete(QueryKeywordsTest.fragment(Values::class.java)),
+        Values::class.java,
+    )["properties"] as Map<*, *>
 
     @Suppress("UNCHECKED_CAST")
     private fun schema(name: String): Map<String, Any?> = properties[name] as Map<String, Any?>
@@ -263,8 +265,10 @@ class WireScalarsTest {
         val durations = WowJson.mapper.readTree(WowJson.mapper.writeValueAsString(HoldsDurations()))
         durations["list"][0].asString().assert().isEqualTo("PT1H")
         durations["map"]["a"].asString().assert().isEqualTo("PT3S")
-        val held = introspector.complete(QueryKeywordsTest.fragment(HoldsDurations::class.java))
-            .defs.getValue(HoldsDurations::class.java.name).let { (it as Map<*, *>)["properties"] as Map<*, *> }
+        val held = SchemaIntrospectorFixtures.defOf(
+            introspector.complete(QueryKeywordsTest.fragment(HoldsDurations::class.java)),
+            HoldsDurations::class.java,
+        )["properties"] as Map<*, *>
         val list = (held["list"] as Map<*, *>)["items"] as Map<*, *>
         val map = (held["map"] as Map<*, *>)["additionalProperties"] as Map<*, *>
         listOf(schema("kotlinDuration"), schema("boxedKotlinDuration"), list, map).forEach { duration ->
@@ -292,9 +296,11 @@ class WireScalarsTest {
         val key = "${HoldsCharset::class.java.name}#value"
         val declared = """{"type":"string"}"""
         listOf(key, Charset::class.java.name).forEach { name ->
-            val schema = SchemaIntrospector(javaClass.classLoader, mapOf(name to declared))
-                .complete(QueryKeywordsTest.fragment(HoldsCharset::class.java))
-                .defs.getValue(HoldsCharset::class.java.name).let { (it as Map<*, *>)["properties"] as Map<*, *> }
+            val schema = SchemaIntrospectorFixtures.defOf(
+                SchemaIntrospector(javaClass.classLoader, mapOf(name to declared))
+                    .complete(QueryKeywordsTest.fragment(HoldsCharset::class.java)),
+                HoldsCharset::class.java,
+            )["properties"] as Map<*, *>
             (schema["value"] as Map<*, *>)["type"].assert().describedAs(name).isEqualTo("string")
         }
     }
@@ -321,8 +327,14 @@ class WireScalarsTest {
         isObject(WowJson.mapper).assert().isFalse()
         isObject(JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()).assert().isTrue()
         // The schema of its class is the shape the serializer writes.
-        val defs = introspector.complete(QueryKeywordsTest.fragment(HoldsRef::class.java)).defs
-        val value = ((defs.getValue(HoldsRef::class.java.name) as Map<*, *>)["properties"] as Map<*, *>)["value"]
+        val completed = introspector.complete(QueryKeywordsTest.fragment(HoldsRef::class.java))
+        val defs = completed.defs
+        val value = (
+            SchemaIntrospectorFixtures.defOf(
+                completed,
+                HoldsRef::class.java
+            )["properties"] as Map<*, *>
+            )["value"]
         val ref = (value as Map<*, *>)["\$ref"]?.let { defs.getValue(Manifest.schemaKey(it as String)) } ?: value
         val wire = WowJson.mapper.readTree(WowJson.mapper.writeValueAsString(HoldsRef()))["value"]
         ((ref as Map<*, *>)["properties"] as Map<*, *>).keys.assert()

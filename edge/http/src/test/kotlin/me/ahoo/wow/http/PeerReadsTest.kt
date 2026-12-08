@@ -48,6 +48,7 @@ import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.query.QueryStreams
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.StateManifest
@@ -100,9 +101,17 @@ class PeerReadsTest {
                     contexts = manifest.contexts.map { context ->
                         context.copyWith(
                             aggregates = context.aggregates.map {
-                                it.copyWith(state = StateManifest(Manifest.schemaRef(Cart::class.java.name)))
+                                it.copyWith(state = StateManifest(Manifest.schemaRef("${context.name}.${it.name}")))
                             },
                         )
+                    },
+                    defs = manifest.defs + manifest.contexts.flatMap { context ->
+                        context.aggregates.map { aggregate ->
+                            "${context.name}.${aggregate.name}" to mapOf(
+                                "type" to "object",
+                                CLASS_KEYWORD to Cart::class.java.name,
+                            )
+                        }
                     },
                 ),
             ),

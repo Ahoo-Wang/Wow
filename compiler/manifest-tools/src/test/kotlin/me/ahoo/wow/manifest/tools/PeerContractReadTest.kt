@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
@@ -42,8 +43,8 @@ class PeerContractReadTest {
 
     private val mapper = jacksonObjectMapper()
 
-    private fun aggregate(name: String, state: Class<*>) =
-        AggregateManifest(name = name, state = StateManifest(schemaRef(state.name)))
+    private fun aggregate(context: String, name: String) =
+        AggregateManifest(name = name, state = StateManifest(schemaRef("$context.$name")))
 
     /**
      * A class path directory holding the billing peer's contract as a 10.1 writer wrote it: its aggregate `invoice` of
@@ -57,10 +58,14 @@ class PeerContractReadTest {
                         ContextManifest(
                             name = "billing",
                             aggregates = listOf(
-                                aggregate("invoice", InvoiceState::class.java),
-                                aggregate("payment", InvoiceState::class.java),
+                                aggregate("billing", "invoice"),
+                                aggregate("billing", "payment"),
                             ),
                         ),
+                    ),
+                    defs = mapOf(
+                        "billing.invoice" to mapOf("type" to "object", CLASS_KEYWORD to InvoiceState::class.java.name),
+                        "billing.payment" to mapOf("type" to "object", CLASS_KEYWORD to InvoiceState::class.java.name),
                     ),
                 ),
             ),
@@ -76,7 +81,7 @@ class PeerContractReadTest {
             as List<MutableMap<String, Any?>>
         aggregates.first()["ownership"] = "delegated"
         File(entry, PeerContracts.RESOURCE).apply { parentFile.mkdirs() }.writeText(mapper.writeValueAsString(tree))
-        contract.contexts.flatMap(PeerContracts::classesOf).distinct().forEach { binary ->
+        contract.contexts.flatMap { PeerContracts.classesOf(it, contract.defs) }.distinct().forEach { binary ->
             File(entry, binary.replace('.', '/') + ".class").apply { parentFile.mkdirs() }.writeBytes(ByteArray(0))
         }
     }
@@ -94,9 +99,11 @@ class PeerContractReadTest {
         val own = File(directory, "classes").also { classes ->
             val shop = Manifest(
                 contexts = listOf(
-                    ContextManifest(name = "shop", aggregates = listOf(aggregate("cart", CartState::class.java)))
+                    ContextManifest(name = "shop", aggregates = listOf(aggregate("shop", "cart")))
                 ),
-                defs = mapOf(CartState::class.java.name to mapOf("type" to "object")),
+                defs = mapOf(
+                    "shop.cart" to mapOf("type" to "object", CLASS_KEYWORD to CartState::class.java.name),
+                ),
             )
             ManifestJson.write(shop, File(classes, "${Manifest.FRAGMENT_DIRECTORY}/shop/domain.json"))
         }

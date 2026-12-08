@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -222,55 +223,69 @@ private fun aggregateManifest(
     events: List<Class<*>>,
 ) = AggregateManifest(
     name,
-    state = StateManifest(Manifest.schemaRef("${name}State")),
+    state = StateManifest(Manifest.schemaRef("$context.$name")),
     commands = commands.map { (command, creation) ->
-        CommandManifest(command.simpleName, schema = Manifest.schemaRef(command.name), creation = creation)
+        CommandManifest(command.simpleName, schema = Manifest.schemaRef("$context.$name.${command.simpleName}"), creation = creation)
     } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(context, name, it) },
-    events = events.map { EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name)) },
+    events = events.map {
+        EventManifest(
+            it.simpleName,
+            schema = Manifest.schemaRef("$context.$name.${it.simpleName}")
+        )
+    },
 )
 
+private fun aggregateDefs(
+    context: String,
+    name: String,
+    commands: List<Class<*>>,
+    events: List<Class<*>>,
+): Map<String, Any?> = buildMap {
+    put("$context.$name", mapOf("type" to "object", CLASS_KEYWORD to "${name}State"))
+    commands.forEach { put("$context.$name.${it.simpleName}", mapOf("type" to "object", CLASS_KEYWORD to it.name)) }
+    events.forEach { put("$context.$name.${it.simpleName}", mapOf("type" to "object", CLASS_KEYWORD to it.name)) }
+}
+
 /** The sales service's Manifest: its orders. */
-fun salesManifest(): Manifest = Manifest(
-    service = ServiceInfo(SALES_SERVICE),
-    contexts = listOf(
-        ContextManifest(
-            SALES,
-            aggregates = listOf(
-                aggregateManifest(
-                    SALES,
-                    "order",
-                    listOf(
-                        PlaceOrder::class.java to Creation.REQUIRED,
-                        CancelOrder::class.java to Creation.NONE,
-                        ConfirmOrder::class.java to Creation.NONE,
-                    ),
-                    listOf(OrderPlaced::class.java, OrderCancelled::class.java, OrderConfirmed::class.java),
+fun salesManifest(): Manifest {
+    val commands = listOf(
+        PlaceOrder::class.java to Creation.REQUIRED,
+        CancelOrder::class.java to Creation.NONE,
+        ConfirmOrder::class.java to Creation.NONE,
+    )
+    val events = listOf(OrderPlaced::class.java, OrderCancelled::class.java, OrderConfirmed::class.java)
+    return Manifest(
+        service = ServiceInfo(SALES_SERVICE),
+        contexts = listOf(
+            ContextManifest(
+                SALES,
+                aggregates = listOf(aggregateManifest(SALES, "order", commands, events)),
+            ),
+        ),
+        defs = aggregateDefs(SALES, "order", commands.map { it.first }, events),
+    )
+}
+
+/** The stock service's Manifest: its items, whose reservations the sales saga sends. */
+fun stockManifest(): Manifest {
+    val commands = listOf(
+        Reserve::class.java to Creation.ALLOWED,
+        Restock::class.java to Creation.NONE,
+    )
+    val events = listOf(Reserved::class.java)
+    return Manifest(
+        service = ServiceInfo(STOCK_SERVICE),
+        contexts = listOf(
+            ContextManifest(
+                STOCK,
+                aggregates = listOf(
+                    aggregateManifest(STOCK, "item", commands, events).withIdProperty("Restock", "item"),
                 ),
             ),
         ),
-    ),
-)
-
-/** The stock service's Manifest: its items, whose reservations the sales saga sends. */
-fun stockManifest(): Manifest = Manifest(
-    service = ServiceInfo(STOCK_SERVICE),
-    contexts = listOf(
-        ContextManifest(
-            STOCK,
-            aggregates = listOf(
-                aggregateManifest(
-                    STOCK,
-                    "item",
-                    listOf(
-                        Reserve::class.java to Creation.ALLOWED,
-                        Restock::class.java to Creation.NONE,
-                    ),
-                    listOf(Reserved::class.java)
-                ).withIdProperty("Restock", "item"),
-            ),
-        ),
-    ),
-)
+        defs = aggregateDefs(STOCK, "item", commands.map { it.first }, events),
+    )
+}
 
 /** This aggregate with its [command]'s body naming its aggregate in [property], as the compiler writes `@AggregateId`. */
 internal fun AggregateManifest.withIdProperty(command: String, property: String): AggregateManifest = copyWith(
@@ -320,23 +335,7 @@ fun receiptHandler(
 
 /** [manifest] with its item's `Reserve` read into [type], the class a Manifest of another release names. */
 fun withReserveOf(manifest: Manifest, type: Class<*>): Manifest = manifest.copyWith(
-    contexts = manifest.contexts.map { context ->
-        context.copyWith(
-            aggregates = context.aggregates.map { aggregate ->
-                aggregate.copyWith(
-                    commands = aggregate.commands.map { command ->
-                        if (command.name == "Reserve") {
-                            command.copyWith(
-                                schema = Manifest.schemaRef(type.name)
-                            )
-                        } else {
-                            command
-                        }
-                    },
-                )
-            },
-        )
-    },
+    defs = manifest.defs + ("$STOCK.item.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to type.name)),
 )
 
 /** The stock's items of release N+1, whose `Reserve` is [C]: each decided one is in [decided]. */

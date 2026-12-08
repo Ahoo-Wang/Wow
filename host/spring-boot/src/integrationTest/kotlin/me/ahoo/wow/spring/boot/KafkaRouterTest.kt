@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -244,20 +245,24 @@ class KafkaRouterTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "item",
-                            state = StateManifest(Manifest.schemaRef("itemState")),
+                            state = StateManifest(Manifest.schemaRef("$STOCK.item")),
                             commands = listOf(
                                 CommandManifest(
                                     "Reserve",
-                                    schema = Manifest.schemaRef(Reserve::class.java.name),
+                                    schema = Manifest.schemaRef("$STOCK.item.Reserve"),
                                     creation = Creation.ALLOWED,
                                 ),
                             ) + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(STOCK, "item", it) },
                             events = listOf(
-                                EventManifest("Reserved", schema = Manifest.schemaRef(Reserved::class.java.name))
+                                EventManifest("Reserved", schema = Manifest.schemaRef("$STOCK.item.Reserved")),
                             ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "$STOCK.item.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to Reserve::class.java.name),
+                "$STOCK.item.Reserved" to mapOf("type" to "object", CLASS_KEYWORD to Reserved::class.java.name),
             ),
         )
 

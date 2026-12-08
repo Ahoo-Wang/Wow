@@ -51,6 +51,7 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -592,13 +593,17 @@ class SagaCallBindingTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "box",
-                            state = StateManifest(Manifest.schemaRef("BoxState")),
+                            state = StateManifest(Manifest.schemaRef("mail.box")),
                             commands = listOf(
-                                CommandManifest("Deliver", schema = Manifest.schemaRef(Deliver::class.java.name)),
+                                CommandManifest("Deliver", schema = Manifest.schemaRef("mail.box.Deliver")),
                             ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "mail.box" to mapOf("type" to "object", CLASS_KEYWORD to "BoxState"),
+                "mail.box.Deliver" to mapOf("type" to "object", CLASS_KEYWORD to Deliver::class.java.name),
             ),
         )
     }

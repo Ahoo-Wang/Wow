@@ -141,15 +141,15 @@ class MemoryQueriesOfTest {
     fun `the state class of a model that takes the QueryApi should be its fragment's, by its binary name (PA-6)`(
         @TempDir root: File,
     ): Unit = runBlocking {
-        // As the compiler writes it: the state's schema is keyed by the class's binary name.
+        // As the build writes it: the state's schema is keyed neutrally with x-wow-class carrying the binary name.
         val loan = Loan::class.java.name
         root.resolve("META-INF/wow/manifest").apply { mkdirs() }.resolve("test-query-lending.json").writeText(
             """
             {"format":1,"contexts":[{"name":"lending","aggregates":[{"name":"loan",
-            "state":{"schema":"#/${'$'}defs/$loan"},"commands":[],"events":[],"lifecycle":[],
+            "state":{"schema":"#/${'$'}defs/lending.loan"},"commands":[],"events":[],"lifecycle":[],
             "queries":[{"model":"snapshot","routes":[]}],"ownership":"tenant"}],
             "subscriptions":[],"published":[],"errors":[]}],"errors":[],
-            "${'$'}defs":{"$loan":{"type":"object","properties":{"amount":{"type":"integer"}}}}}
+            "${'$'}defs":{"lending.loan":{"type":"object","properties":{"amount":{"type":"integer"}},"x-wow-class":"$loan"}}}
             """.trimIndent(),
         )
         // No dependency is given: the models do not build, and the Manifest names the state class.

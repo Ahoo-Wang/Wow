@@ -11,7 +11,7 @@
     "aggregates" : [ {
       "name" : "account",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.AccountState",
+        "schema" : "#/$defs/bank.account",
         "fingerprint" : "3e0a705c699f9262"
       },
       "snapshot" : {
@@ -20,7 +20,7 @@
       "commands" : [ {
         "name" : "Deposit",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.Deposit",
+        "schema" : "#/$defs/bank.account.Deposit",
         "creation" : "none",
         "produces" : [ "Deposited" ],
         "routes" : [ {
@@ -31,7 +31,7 @@
       }, {
         "name" : "OpenAccount",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.OpenAccount",
+        "schema" : "#/$defs/bank.account.OpenAccount",
         "creation" : "required",
         "produces" : [ "AccountOpened" ],
         "routes" : [ {
@@ -45,7 +45,7 @@
       }, {
         "name" : "Withdraw",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.Withdraw",
+        "schema" : "#/$defs/bank.account.Withdraw",
         "creation" : "none",
         "produces" : [ "Withdrawn" ],
         "routes" : [ {
@@ -108,19 +108,19 @@
         "name" : "AccountOpened",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.AccountOpened",
+        "schema" : "#/$defs/bank.account.AccountOpened",
         "description" : "An account was opened"
       }, {
         "name" : "Deposited",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.Deposited",
+        "schema" : "#/$defs/bank.account.Deposited",
         "description" : "Money was deposited"
       }, {
         "name" : "Withdrawn",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.quickstart.Withdrawn",
+        "schema" : "#/$defs/bank.account.Withdrawn",
         "description" : "Money was withdrawn"
       } ],
       "queries" : [ {
@@ -381,18 +381,7 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.example.quickstart.AccountOpened" : {
-      "type" : "object",
-      "properties" : {
-        "owner" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "owner" ],
-      "title" : "An account was opened",
-      "x-wow-class" : "me.ahoo.wow.example.quickstart.AccountOpened"
-    },
-    "me.ahoo.wow.example.quickstart.AccountState" : {
+    "bank.account" : {
       "type" : "object",
       "properties" : {
         "balance" : {
@@ -406,7 +395,18 @@
       "required" : [ "balance", "owner" ],
       "x-wow-class" : "me.ahoo.wow.example.quickstart.AccountState"
     },
-    "me.ahoo.wow.example.quickstart.Deposit" : {
+    "bank.account.AccountOpened" : {
+      "type" : "object",
+      "properties" : {
+        "owner" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "owner" ],
+      "title" : "An account was opened",
+      "x-wow-class" : "me.ahoo.wow.example.quickstart.AccountOpened"
+    },
+    "bank.account.Deposit" : {
       "type" : "object",
       "properties" : {
         "amount" : {
@@ -419,7 +419,7 @@
       "title" : "Deposit money",
       "x-wow-class" : "me.ahoo.wow.example.quickstart.Deposit"
     },
-    "me.ahoo.wow.example.quickstart.Deposited" : {
+    "bank.account.Deposited" : {
       "type" : "object",
       "properties" : {
         "amount" : {
@@ -431,7 +431,7 @@
       "title" : "Money was deposited",
       "x-wow-class" : "me.ahoo.wow.example.quickstart.Deposited"
     },
-    "me.ahoo.wow.example.quickstart.OpenAccount" : {
+    "bank.account.OpenAccount" : {
       "type" : "object",
       "properties" : {
         "owner" : {
@@ -442,7 +442,7 @@
       "title" : "Open an account",
       "x-wow-class" : "me.ahoo.wow.example.quickstart.OpenAccount"
     },
-    "me.ahoo.wow.example.quickstart.Withdraw" : {
+    "bank.account.Withdraw" : {
       "type" : "object",
       "properties" : {
         "amount" : {
@@ -455,7 +455,7 @@
       "title" : "Withdraw money",
       "x-wow-class" : "me.ahoo.wow.example.quickstart.Withdraw"
     },
-    "me.ahoo.wow.example.quickstart.Withdrawn" : {
+    "bank.account.Withdrawn" : {
       "type" : "object",
       "properties" : {
         "amount" : {

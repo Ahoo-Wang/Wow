@@ -179,24 +179,24 @@ class QueryAliasPlacesTest {
                 ),
             ),
         ).defs.keys.assert().contains(
-            OneAddressState::class.java.name,
-            StateShipped::class.java.name,
-            StateBilled::class.java.name,
-            StateRelocate::class.java.name,
-            StateBooked::class.java.name,
+            "shop.plan",
+            "shop.plan.StateShipped",
+            "shop.plan.StateBilled",
+            "shop.plan.StateRelocate",
+            "shop.plan.StateBooked",
         )
     }
 
     @Test
     fun `an events alias on a class a state holds at two places or under a map is generated`() {
         complete(aggregate(EventAliasedState::class.java, events = listOf(Shipped::class.java)))
-            .defs.keys.assert().contains(EventAliasedState::class.java.name, Shipped::class.java.name)
+            .defs.keys.assert().contains("shop.plan", "shop.plan.Shipped")
     }
 
     @Test
     fun `a class with both a state alias and an events alias is checked in each model for its own alias only`() {
         complete(aggregate(BothAliasedState::class.java, events = listOf(BothShipped::class.java)))
-            .defs.keys.assert().contains(BothAliasedState::class.java.name, BothShipped::class.java.name)
+            .defs.keys.assert().contains("shop.plan", "shop.plan.BothShipped")
         refusal(
             aggregate(BothAliasedState::class.java, events = listOf(BothShipped::class.java, BothBilled::class.java)),
         ).assert().contains(
@@ -208,7 +208,7 @@ class QueryAliasPlacesTest {
     @Test
     fun `an alias a command holds at two places is generated, as no query model holds a command`() {
         complete(aggregate(OneAddressState::class.java, commands = listOf(Relocate::class.java)))
-            .defs.keys.assert().contains(Relocate::class.java.name)
+            .defs.keys.assert().contains("shop.plan.Relocate")
     }
 
     @Test
@@ -317,7 +317,7 @@ class QueryAliasPlacesTest {
         complete(stateFragment(AliasedBranch::class.java))
         val sameName = listOf(Shipped::class.java, Reshipped::class.java)
         val events = complete(aggregate(OneAddressState::class.java, events = sameName))
-        events.defs.keys.assert().contains(OneAddressState::class.java.name, Shipped::class.java.name)
+        events.defs.keys.assert().contains("shop.plan", "shop.plan.Shipped")
     }
 
     @Test

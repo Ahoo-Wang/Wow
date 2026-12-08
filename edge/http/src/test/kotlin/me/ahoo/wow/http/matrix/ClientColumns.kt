@@ -31,6 +31,7 @@ import me.ahoo.wow.http.callRoutes
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.internal.InternalServer
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.copyWith
@@ -98,7 +99,7 @@ fun detailOf(refused: WowProblemException): String {
     return message.substringAfter(marker)
 }
 
-/** [manifest] as a peer's api jar carries it: the cart's `AddItem` named by its class, as the compiler names it. */
+/** [manifest] as a peer's api jar carries it: the cart's `AddItem` carries its class in `x-wow-class`. */
 fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
     CONTEXT,
     manifest.copyWith(
@@ -107,12 +108,20 @@ fun contractOf(manifest: Manifest): ManifestFragment = ManifestFragment(
                 aggregates = context.aggregates.map { aggregate ->
                     aggregate.copyWith(
                         commands = aggregate.commands.map {
-                            val schema = Manifest.schemaRef(AddItem::class.java.name)
+                            val schema = Manifest.schemaRef("${context.name}.${aggregate.name}.${it.name}")
                             if (it.name == "AddItem") it.copyWith(schema = schema) else it
                         },
                     )
                 },
             )
+        },
+        defs = manifest.defs + manifest.contexts.flatMap { context ->
+            context.aggregates.map { aggregate ->
+                "${context.name}.${aggregate.name}.AddItem" to mapOf(
+                    "type" to "object",
+                    CLASS_KEYWORD to AddItem::class.java.name,
+                )
+            }
         },
     ),
 )

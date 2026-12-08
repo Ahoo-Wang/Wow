@@ -32,7 +32,7 @@ import me.ahoo.wow.spi.json.WowJson
  */
 internal object ManifestFixtures {
     val ORDER = AggregateType("shop", "order")
-    const val ORDER_STATE = "me.ahoo.wow.manifest.tools.QueryKeywordsTest\$OrderState"
+    const val ORDER_STATE = "shop.order"
     const val REDACT = "me.ahoo.wow.manifest.tools.QueryKeywordsTest\$Redact"
 
     /** The custom strategy the fixture's `email` names. */
@@ -63,7 +63,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/semantic-maps.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val SEMANTIC_MAPS_STATE = "me.ahoo.wow.manifest.tools.QueryKeywordsTest\$SemanticMapsState"
+    const val SEMANTIC_MAPS_STATE = "shop.order"
 
     /**
      * The `$defs` of `QueryKeywordsInheritanceTest.InheritedState`, whose `@Sensitive` and `@QueryTemporal` are
@@ -74,7 +74,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/inherited-state.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val INHERITED_STATE = "me.ahoo.wow.manifest.tools.QueryKeywordsInheritanceTest\$InheritedState"
+    const val INHERITED_STATE = "shop.order"
 
     /**
      * The `$defs` `manifest-tools` writes for each state of `QueryShapesTest` (every container of every kind of value),
@@ -102,7 +102,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/sealed-state.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val SEALED_STATE = "me.ahoo.wow.manifest.tools.SealedTypeSchemasTest\$Canvas"
+    const val SEALED_STATE = "shop.plan"
 
     /**
      * The `$defs` of `RecursiveSensitivesTest`'s `PlainBranch`, a tree that refers to itself through a list and a
@@ -113,7 +113,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/recursive-tree.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val RECURSIVE_STATE = "me.ahoo.wow.manifest.tools.PlainBranch"
+    const val RECURSIVE_STATE = "shop.plan"
 
     /**
      * The `$defs` of `WrapperIncludesTest`'s `ArrayShapes`, a state of a sealed type Jackson writes as `[type id, value]`
@@ -124,7 +124,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/wrapper-array-state.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val WRAPPER_ARRAY_STATE = "me.ahoo.wow.manifest.tools.ArrayShapes"
+    const val WRAPPER_ARRAY_STATE = "shop.plan"
 
     /**
      * The `$defs` of `WrapperIncludesTest`'s `NamedObjectShapes`, a state of a sealed type Jackson writes as
@@ -136,7 +136,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(javaClass.classLoader.getResource("manifest/wrapper-object-state.defs.json")).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val WRAPPER_OBJECT_STATE = "me.ahoo.wow.manifest.tools.NamedObjectShapes"
+    const val WRAPPER_OBJECT_STATE = "shop.plan"
 
     /**
      * The `$defs` of `ValueClassSensitivesTest`'s `ValueClassShapes`, the shapes in which a value class or a type
@@ -156,7 +156,7 @@ internal object ManifestFixtures {
         val text = checkNotNull(resource).readText()
         WowJson.mapper.readValue(text, Map::class.java) as Map<String, Any?>
     }
-    const val VALUE_CLASS_STATE = "me.ahoo.wow.manifest.tools.ValueClassSensitivesTest\$ValueClassShapes"
+    const val VALUE_CLASS_STATE = "shop.plan"
 
     /** A Manifest of one aggregate `shop.order` with the state [state] (a `$defs` key) among [defs]. */
     fun manifest(

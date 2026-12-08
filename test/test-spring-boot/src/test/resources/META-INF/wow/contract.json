@@ -7,11 +7,11 @@
       "aggregates": [
         {
           "name": "parcel",
-          "state": { "schema": "#/$defs/me.ahoo.wow.test.server.ParcelState" },
+          "state": { "schema": "#/$defs/shipping.parcel" },
           "commands": [
             {
               "name": "ShipParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.ShipParcel",
+              "schema": "#/$defs/shipping.parcel.ShipParcel",
               "creation": "allowed",
               "routes": [
                 { "method": "POST", "path": "/shipping/parcel/{id}/ship-parcel" },
@@ -20,21 +20,21 @@
             },
             {
               "name": "ScheduleParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.ScheduleParcel",
+              "schema": "#/$defs/shipping.parcel.ScheduleParcel",
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/schedule-parcel" }]
             },
             {
               "name": "MoveParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.MoveParcel",
+              "schema": "#/$defs/shipping.parcel.MoveParcel",
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/move-parcel" }]
             },
             {
               "name": "CountParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.CountParcel",
+              "schema": "#/$defs/shipping.parcel.CountParcel",
               "creation": "none",
               "idProperty": "parcelNo",
               "routes": [{ "method": "POST", "path": "/shipping/parcel/count-parcel" }]
@@ -48,17 +48,17 @@
       "aggregates": [
         {
           "name": "parcel",
-          "state": { "schema": "#/$defs/me.ahoo.wow.test.server.ReturnState" },
+          "state": { "schema": "#/$defs/returns.parcel" },
           "commands": [
             {
               "name": "ReturnParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.ReturnParcel",
+              "schema": "#/$defs/returns.parcel.ReturnParcel",
               "creation": "none",
               "routes": [{ "method": "POST", "path": "/returns/parcel/{id}/return-parcel" }]
             },
             {
               "name": "RelabelParcel",
-              "schema": "#/$defs/me.ahoo.wow.test.server.RelabelParcel",
+              "schema": "#/$defs/returns.parcel.RelabelParcel",
               "creation": "none",
               "idProperty": "parcelId",
               "routes": [{ "method": "POST", "path": "/returns/parcel/relabel-parcel" }]
@@ -67,5 +67,15 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "shipping.parcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.ParcelState" },
+    "shipping.parcel.ShipParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.ShipParcel" },
+    "shipping.parcel.ScheduleParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.ScheduleParcel" },
+    "shipping.parcel.MoveParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.MoveParcel" },
+    "shipping.parcel.CountParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.CountParcel" },
+    "returns.parcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.ReturnState" },
+    "returns.parcel.ReturnParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.ReturnParcel" },
+    "returns.parcel.RelabelParcel": { "type": "object", "x-wow-class": "me.ahoo.wow.test.server.RelabelParcel" }
+  }
 }

@@ -3,7 +3,7 @@
 
 /**
  * A brand was added to the catalog
- * - key: `me.ahoo.wow.example.eshop.catalog.api.brand.BrandCreated`
+ * - key: `eshop-catalog.brand.BrandCreated`
  */
 export interface BrandCreated {
   name: string;
@@ -12,14 +12,14 @@ export interface BrandCreated {
 
 /**
  * A brand was renamed
- * - key: `me.ahoo.wow.example.eshop.catalog.api.brand.BrandRenamed`
+ * - key: `eshop-catalog.brand.BrandRenamed`
  */
 export interface BrandRenamed {
   name: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState` */
+/** - key: `eshop-catalog.brand` */
 export interface BrandState {
   name: string;
 }
@@ -27,7 +27,7 @@ export interface BrandState {
 
 /**
  * A category was added to the catalog
- * - key: `me.ahoo.wow.example.eshop.catalog.api.category.CategoryCreated`
+ * - key: `eshop-catalog.category.CategoryCreated`
  */
 export interface CategoryCreated {
   name: string;
@@ -36,14 +36,14 @@ export interface CategoryCreated {
 
 /**
  * A category was renamed
- * - key: `me.ahoo.wow.example.eshop.catalog.api.category.CategoryRenamed`
+ * - key: `eshop-catalog.category.CategoryRenamed`
  */
 export interface CategoryRenamed {
   name: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState` */
+/** - key: `eshop-catalog.category` */
 export interface CategoryState {
   name: string;
 }
@@ -51,7 +51,7 @@ export interface CategoryState {
 
 /**
  * Change a product's price
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ChangeProductPrice`
+ * - key: `eshop-catalog.product.ChangeProductPrice`
  */
 export interface ChangeProductPrice {
   price: string;
@@ -60,7 +60,7 @@ export interface ChangeProductPrice {
 
 /**
  * Create a brand
- * - key: `me.ahoo.wow.example.eshop.catalog.api.brand.CreateBrand`
+ * - key: `eshop-catalog.brand.CreateBrand`
  */
 export interface CreateBrand {
   name: string;
@@ -69,7 +69,7 @@ export interface CreateBrand {
 
 /**
  * Create a category
- * - key: `me.ahoo.wow.example.eshop.catalog.api.category.CreateCategory`
+ * - key: `eshop-catalog.category.CreateCategory`
  */
 export interface CreateCategory {
   name: string;
@@ -78,7 +78,7 @@ export interface CreateCategory {
 
 /**
  * Create a product
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.CreateProduct`
+ * - key: `eshop-catalog.product.CreateProduct`
  */
 export interface CreateProduct {
   brandId?: string | null;
@@ -91,7 +91,7 @@ export interface CreateProduct {
 
 /**
  * Delist a product
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.DelistProduct`
+ * - key: `eshop-catalog.product.DelistProduct`
  */
 export interface DelistProduct {
   reason?: string;
@@ -100,7 +100,7 @@ export interface DelistProduct {
 
 /**
  * Discontinue a product
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.DiscontinueProduct`
+ * - key: `eshop-catalog.product.DiscontinueProduct`
  */
 export interface DiscontinueProduct {
   reason: string;
@@ -109,7 +109,7 @@ export interface DiscontinueProduct {
 
 /**
  * A product was added to the catalog
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductCreated`
+ * - key: `eshop-catalog.product.ProductCreated`
  */
 export interface ProductCreated {
   brandId?: string | null;
@@ -122,7 +122,7 @@ export interface ProductCreated {
 
 /**
  * A product was taken off the storefront
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductDelisted`
+ * - key: `eshop-catalog.product.ProductDelisted`
  */
 export interface ProductDelisted {
   reason: string;
@@ -131,14 +131,14 @@ export interface ProductDelisted {
 
 /**
  * A product was discontinued for good
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductDiscontinued`
+ * - key: `eshop-catalog.product.ProductDiscontinued`
  */
 export interface ProductDiscontinued {
   reason: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductListing` */
+/** - key: `eshop-catalog.ProductListing` */
 export interface ProductListing {
   brandId?: string | null;
   categoryId?: string | null;
@@ -151,7 +151,7 @@ export interface ProductListing {
 
 /**
  * A product's price changed
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductPriceChanged`
+ * - key: `eshop-catalog.product.ProductPriceChanged`
  */
 export interface ProductPriceChanged {
   previous: string;
@@ -161,11 +161,11 @@ export interface ProductPriceChanged {
 
 /**
  * A product was published on the storefront
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductPublished`
+ * - key: `eshop-catalog.product.ProductPublished`
  */
 export type ProductPublished = Record<string, unknown>;
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.domain.product.ProductState` */
+/** - key: `eshop-catalog.product` */
 export interface ProductState {
   brandId?: string | null;
   categoryId?: string | null;
@@ -178,7 +178,7 @@ export interface ProductState {
 
 /**
  * A product's name, description, brand or category changed
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.ProductUpdated`
+ * - key: `eshop-catalog.product.ProductUpdated`
  */
 export interface ProductUpdated {
   brandId?: string | null;
@@ -190,18 +190,18 @@ export interface ProductUpdated {
 
 /**
  * Publish a product
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.PublishProduct`
+ * - key: `eshop-catalog.product.PublishProduct`
  */
 export type PublishProduct = Record<string, never>;
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.api.product.Quote` */
+/** - key: `eshop-catalog.Quote` */
 export interface Quote {
   lines: { amount: string; productId: string; quantity: number; unitPrice: string; }[];
   total: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.catalog.api.product.QuoteRequest` */
+/** - key: `eshop-catalog.QuoteRequest` */
 export interface QuoteRequest {
   lines: { productId: string; quantity: number; }[];
 }
@@ -209,7 +209,7 @@ export interface QuoteRequest {
 
 /**
  * Rename a brand
- * - key: `me.ahoo.wow.example.eshop.catalog.api.brand.RenameBrand`
+ * - key: `eshop-catalog.brand.RenameBrand`
  */
 export interface RenameBrand {
   name: string;
@@ -218,7 +218,7 @@ export interface RenameBrand {
 
 /**
  * Rename a category
- * - key: `me.ahoo.wow.example.eshop.catalog.api.category.RenameCategory`
+ * - key: `eshop-catalog.category.RenameCategory`
  */
 export interface RenameCategory {
   name: string;
@@ -227,7 +227,7 @@ export interface RenameCategory {
 
 /**
  * Update a product
- * - key: `me.ahoo.wow.example.eshop.catalog.api.product.UpdateProduct`
+ * - key: `eshop-catalog.product.UpdateProduct`
  */
 export interface UpdateProduct {
   brandId?: string | null;
