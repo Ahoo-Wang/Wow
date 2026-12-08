@@ -35,6 +35,6 @@ object Report {
     /** The run as a reader follows it: the workload, then what the scheduler and the faults chose, in step order. */
     fun scenario(result: RunResult): List<String> =
         result.workload.describe() + "--- run ---" + result.history.all.filter {
-            it is Seam || it is Fault || it is Invoke || it is Answer || it is Commit || it is IoDecide
+            it is Seam || it is Fault || it is Invoke || it is Answer || it is Commit || it is IoDecide || it is TailOpen
         }.map { it.toString() }
 }

@@ -15,8 +15,6 @@ package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import me.ahoo.wow.kernel.StateCache
 
@@ -28,7 +26,8 @@ import me.ahoo.wow.kernel.StateCache
  *
  * A tail reads the store at drawn times: within the probe interval (1 s) mostly, within the backstop (10 s) at times,
  * which is how late another node's commit may reach the owner. Now and then it also reads this node's own commits back,
- * as a tail that overflowed does. It reads every partition, not only those the node holds: a notice can only make the
+ * as a tail that overflowed does. On a block store it seals what stalled past the grace before it reads, as a tail
+ * waiting at an open sequence does. It reads every partition, not only those the node holds: a notice can only make the
  * cache more careful, and every notice that lands while a command holds a state is one more case of the rule.
  */
 class SimTail(
@@ -48,15 +47,22 @@ class SimTail(
         while (true) {
             delay(wait())
             sim.seam(run.node, "tail.read")
-            val head = store.log.head(partition) ?: 0L
-            if (head <= cursor) continue
-            store.log.tail(partition, cursor).take((head - cursor).toInt()).toList().forEach { entry ->
+            seal(partition)
+            store.deliverableAfter(partition, cursor).forEach { entry ->
                 val own = store.writerOf(entry.position) == run
                 if (!own || sim.tape.chance(READ_BACK_PERCENT)) {
                     cache.dropBefore(entry.stream.ref, entry.stream.version)
                 }
+                cursor = entry.position.sequence
             }
-            cursor = head
+        }
+    }
+
+    /** Seals what stalled in [partition] past the grace, as a tail waiting at it does on a block store. */
+    private fun seal(partition: Int) {
+        val sealed = store.sealStalled(partition, sim.now - SEAL_GRACE)
+        if (sealed.isNotEmpty()) {
+            sim.record { step, at -> Fault(step, at, run.node, "sealed $sealed of partition $partition") }
         }
     }
 
@@ -80,5 +86,8 @@ class SimTail(
 
         /** How often a read gives this node's own commits back, as a tail that overflowed reads them. */
         const val READ_BACK_PERCENT = 5
+
+        /** How long a sequence stays open before a tail seals it: MongoDB's log's `STALL_GRACE`. */
+        const val SEAL_GRACE = 1_000L
     }
 }

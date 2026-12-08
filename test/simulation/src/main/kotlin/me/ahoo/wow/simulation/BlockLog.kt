@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.tck.log
+package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -39,12 +39,19 @@ import java.util.concurrent.ConcurrentHashMap
  * of [BLOCK] sequences, numbers its streams from it before it writes them, and uses every other sequence, so that the
  * kit meets sequences a backend leaves unused. [rules] says how it answers the questions the contract asks of such a
  * log; only [Rules.CORRECT] keeps the contract.
+ *
+ * A sequence left open past a grace (its writer crashed, or is paused) is sealed ([sealStalled]): it is left unused,
+ * the writer's block is dropped, and a write that comes to it late is taken again from a new block above ([commit]
+ * answers null). [now] is the time the grace is read against. It seals more often than MongoDB's log does, which seals
+ * only a sequence another node's block holds, that a tail waits at with something past it, a grace after the tail
+ * found it missing: here any node's tail seals, the writer's own included, a grace after the sequence was taken, a lone
+ * write at the top too. The only effect is a commit landing higher, which MongoDB's seals produce as well.
  */
-internal class BlockStore(private val rules: Rules) {
+class BlockStore(private val rules: Rules, private val now: () -> Long = { 0L }) {
     enum class Rules {
         /**
          * A node that would number a stream below another node's leaves its block for a new one above every sequence
-         * given out, so nothing commits below a commit; a tail and the frontier stop below the lowest stream in flight.
+         * given out, so nothing is taken below a commit; a tail and the frontier stop below the lowest stream in flight.
          */
         CORRECT,
 
@@ -99,6 +106,10 @@ internal class BlockStore(private val rules: Rules) {
         val blocks = HashMap<Int, Block>()
         val inFlight = TreeSet<Long>()
         val committed = TreeMap<Long, LogEntry>()
+
+        /** Which node took each sequence in flight, and when. */
+        val takers = HashMap<Long, Pair<Int, Long>>()
+        val sealed = HashSet<Long>()
     }
 
     private val partitions = HashMap<Int, Partition>()
@@ -109,7 +120,12 @@ internal class BlockStore(private val rules: Rules) {
     @Synchronized
     fun take(node: Int, index: Int): Long {
         val partition = partition(index)
-        val others = partition.blocks.filterKeys { it != node }.values.maxOfOrNull { it.next } ?: 0L
+        // What the others gave out: their open blocks, and what committed (a sealed writer's block is dropped, its
+        // commits stay).
+        val others = maxOf(
+            partition.blocks.filterKeys { it != node }.values.maxOfOrNull { it.next } ?: 0L,
+            partition.committed.lastEntry()?.key ?: 0L,
+        )
         val current = partition.blocks[node]
         val below = rules != Rules.SKIPPING_TAIL && current != null && current.next < others
         val block = if (current == null || current.next > current.end || below) {
@@ -123,7 +139,24 @@ internal class BlockStore(private val rules: Rules) {
         return block.next.also {
             block.next += STEP
             partition.inFlight += it
+            partition.takers[it] = node to now()
         }
+    }
+
+    /**
+     * Seals every sequence of [index] taken before [before] and still in flight, as a tail seals a stalled
+     * block's sequences: left unused, its writer's block dropped. The sequences sealed, in order.
+     */
+    @Synchronized
+    fun sealStalled(index: Int, before: Long): List<Long> {
+        val partition = partition(index)
+        val stalled = partition.inFlight.filter { (partition.takers[it]?.second ?: Long.MAX_VALUE) < before }
+        stalled.forEach { sequence ->
+            partition.inFlight -= sequence
+            partition.sealed += sequence
+            partition.takers.remove(sequence)?.let { (node, _) -> partition.blocks.remove(node) }
+        }
+        return stalled
     }
 
     /** Whether the store's keys hold a write: else a node checks them apart from its write ([Rules.NODE_KEYS]). */
@@ -146,7 +179,7 @@ internal class BlockStore(private val rules: Rules) {
 
     /**
      * Settles [sequence]: commits [stream] at it, or leaves it unused when the store's keys refuse the stream, or when
-     * [refusal], a node's own check, did.
+     * [refusal], a node's own check, did; null when the sequence was sealed meanwhile, so the write is taken again.
      */
     @Synchronized
     fun commit(
@@ -155,9 +188,11 @@ internal class BlockStore(private val rules: Rules) {
         stream: EventStreamRecord,
         transport: ByteArray?,
         refusal: AppendOutcome? = null,
-    ): AppendOutcome {
+    ): AppendOutcome? {
         val partition = partition(index)
+        if (partition.sealed.remove(sequence)) return null
         partition.inFlight -= sequence
+        partition.takers.remove(sequence)
         val outcome = refusal ?: if (keyed) refusal(stream, index) else null
         if (outcome != null) return outcome
         val position = LogPosition(index, sequence)
@@ -183,6 +218,8 @@ internal class BlockStore(private val rules: Rules) {
     fun deliverable(index: Int, cursor: Long): List<LogEntry> {
         val partition = partition(index)
         val bound = if (rules == Rules.SKIPPING_TAIL) Long.MAX_VALUE else lowestOpen(partition, blocks = false)
+        // A cursor at or past the lowest open sequence (a tail that started at the head) waits for it.
+        if (bound <= cursor) return emptyList()
         return partition.committed.tailMap(cursor, false).headMap(bound, false).values.toList()
     }
 
@@ -217,30 +254,57 @@ internal class BlockStore(private val rules: Rules) {
 }
 
 /**
- * A node's log over [store]: it numbers a stream from its block, calls [hold], then writes it. Reads see what
- * committed.
+ * A node's log over [store]: it numbers a stream from its block, calls [hold] (blocking, as the kit's held writer is),
+ * then [between] (suspending, where a simulation interleaves the other nodes while the sequence is open), then writes
+ * it; a sequence sealed meanwhile is taken again from a new block. Each commit is handed to [committed] as it lands.
+ * Reads see what committed; a tail looks again every [poll] milliseconds.
  */
 internal class BlockLog(
     private val store: BlockStore,
     private val node: Int,
     override val partitions: Int,
     private val hold: (() -> Unit)? = null,
+    private val between: (suspend () -> Unit)? = null,
+    private val committed: (EventStreamRecord, LogPosition) -> Unit = { _, _ -> },
+    private val poll: Long = 1L,
 ) : EventLog {
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
         val partition = Partitioner.partitionOf(stream.ref, partitions)
-        val sequence = store.take(node, partition)
+        var sequence = store.take(node, partition)
         if (store.holdsTheStore) synchronized(store) { hold?.invoke() } else hold?.invoke()
+        between?.invoke()
         if (hold != null && store.givesUpHeld) {
             val givenUp = AppendOutcome.Unknown.of(IllegalStateException("The held write was given up."))
-            return store.commit(partition, sequence, stream, transport, givenUp)
+            return store.commit(partition, sequence, stream, transport, givenUp) ?: givenUp
         }
-        if (store.keyed) return store.commit(partition, sequence, stream, transport)
-        return own.withLock {
-            val refusal = store.refusal(stream, partition)
-            // The check and the write apart: another node's append of the same version may check in between.
-            yield()
-            store.commit(partition, sequence, stream, transport, refusal)
+        while (true) {
+            settle(partition, sequence, stream, transport)?.let { return it }
+            // Sealed while it waited: it lands from a new block above, as a write released past its grace does.
+            sequence = store.take(node, partition)
         }
+    }
+
+    /** [stream] committed at [sequence], or refused; null when the sequence was sealed. */
+    private suspend fun settle(
+        partition: Int,
+        sequence: Long,
+        stream: EventStreamRecord,
+        transport: ByteArray?,
+    ): AppendOutcome? {
+        val outcome = if (store.keyed) {
+            store.commit(partition, sequence, stream, transport)
+        } else {
+            own.withLock {
+                val refusal = store.refusal(stream, partition)
+                // The check and the write apart: another node's append of the same version may check in between, the
+                // longer as a run draws it.
+                yield()
+                between?.invoke()
+                store.commit(partition, sequence, stream, transport, refusal)
+            }
+        }
+        if (outcome is AppendOutcome.Committed) committed(stream, outcome.position)
+        return outcome
     }
 
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
@@ -248,7 +312,7 @@ internal class BlockLog(
         val partition = Partitioner.partitionOf(streams.first().stream.ref, partitions)
         val taken = streams.map { store.take(node, partition) }.reversed()
         return streams.zip(taken).map { (append, sequence) ->
-            store.commit(partition, sequence, append.stream, append.transport)
+            checkNotNull(store.commit(partition, sequence, append.stream, append.transport)) { "Sealed in a group." }
         }
     }
 
@@ -291,7 +355,7 @@ internal class BlockLog(
                 emit(it)
                 cursor = it.position.sequence
             }
-            if (next.isEmpty()) delay(1)
+            if (next.isEmpty()) delay(poll)
         }
     }
 

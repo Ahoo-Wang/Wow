@@ -29,7 +29,7 @@ class RecordingStateCache(
     private val sim: Sim,
 ) : StateCache {
     override fun take(ref: AggregateRef): CachedState? = delegate.take(ref).also { taken ->
-        sim.record { step, at -> Take(step, at, node, ref.id, taken?.version, incarnation) }
+        sim.record { step, at -> Take(step, at, node, ref.id, taken?.version, incarnation, Running.current()) }
     }
 
     override fun put(ref: AggregateRef, state: CachedState) {

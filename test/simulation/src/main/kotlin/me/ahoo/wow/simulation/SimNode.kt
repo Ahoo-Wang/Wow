@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
 import me.ahoo.wow.runtime.LruStateCache
@@ -113,14 +114,17 @@ class SimNode(
         val incarnation = incarnation
         sim.record { step, at -> Exec(step, at, index, command.id, command.requestId, held, incarnation) }
         try {
-            val outcome = withContext(if (held) ExecutionLease.HELD else ExecutionLease.NOT_HELD) {
-                executor.execute(model, command)
+            val lease = if (held) ExecutionLease.HELD else ExecutionLease.NOT_HELD
+            val outcome = withContext(lease + Running(command.id)) { executor.execute(model, command) }
+            outcomeOf(outcome).also { settled ->
+                sim.record { step, at -> Settled(step, at, index, command.id, settled, incarnation) }
             }
-            outcomeOf(outcome)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (full: ExecutorBusyException) {
             Outcome.Busy
+        } catch (later: ScheduleNotDueException) {
+            Outcome.NotDue
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
             if (SimLog.injected(failure)) Outcome.Failed(failure.toString()) else Outcome.Unexpected(failure.toString())
         }

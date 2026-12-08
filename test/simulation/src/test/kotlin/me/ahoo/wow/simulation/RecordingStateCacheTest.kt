@@ -34,14 +34,14 @@ class RecordingStateCacheTest {
         cache.invalidate(0, 1)
         cache.take(ref).assert().isNull()
         sim.history.all.assert().containsExactly(
-            Take(0, 0, 2, "tank-0", null, 0),
+            Take(0, 0, 2, "tank-0", null, 0, null),
             Put(1, 0, 2, "tank-0", 3, 0),
             Notice(2, 0, 2, "tank-0", 3, 0),
-            Take(3, 0, 2, "tank-0", 3, 0),
+            Take(3, 0, 2, "tank-0", 3, 0, null),
             Put(4, 0, 2, "tank-0", 3, 0),
             Notice(5, 0, 2, "tank-0", 5, 0),
             Invalidate(6, 0, 2, 0, 0),
-            Take(7, 0, 2, "tank-0", null, 0),
+            Take(7, 0, 2, "tank-0", null, 0, null),
         )
     }
 }

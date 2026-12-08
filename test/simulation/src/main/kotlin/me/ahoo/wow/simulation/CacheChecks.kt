@@ -17,8 +17,11 @@ package me.ahoo.wow.simulation
  * I4: a node's state cache never gives a state behind what that run of the node (its node and incarnation: a restart
  * is a new process, with an empty cache) had been told before the take. It is told:
  * - by a commit its tail read ([Notice]);
- * - by a commit it made itself;
- * - by a duplicate a lookup found past the state it ran on (the [Answer] of a command it executed, [Exec]);
+ * - by a commit it made itself and was answered ([Acknowledged]), or learnt of when it settled the execution
+ *   ([Settled]): a commit whose answer was lost, and that the node never read back, tells it nothing;
+ * - by a duplicate its own execution found past the state that execution took ([Settled], whatever the caller was
+ *   told; [Take.commandId]): one found before anything was taken (a scheduled command's lookup comes first) leaves the
+ *   cache as it was, neither taken nor put;
  * - by its partition's invalidation, after which only a state taken since may be put back.
  *
  * A take before it was told is allowed: that is the window until the owner's tail reads the commit. A node runs an
@@ -34,7 +37,9 @@ internal object CacheChecks {
     /** What each run of each node knows of each aggregate, followed event by event, and the takes that went behind it. */
     private class Caches(private val partitionOf: Map<String, Int>) {
         private val known = HashMap<Pair<Writer, String>, Knowledge>()
-        private val ranOn = HashMap<String, Writer>()
+
+        /** The commands whose own execution took a state. */
+        private val took = HashSet<String>()
         private val aggregateOf = HashMap<String, String>()
         val violations = ArrayList<Violation>()
 
@@ -43,24 +48,32 @@ internal object CacheChecks {
         fun see(event: Event) {
             when (event) {
                 is Invoke -> aggregateOf[event.commandId] = event.aggregate
-                is Exec -> ranOn[event.commandId] = Writer(event.node, event.incarnation)
                 is Notice -> of(Writer(event.node, event.incarnation), event.aggregate).told(event.version, event)
-                is Commit -> of(Writer(event.node, event.incarnation), event.aggregate).told(event.version, event)
-                is Answer -> answered(event)
+                is Acknowledged -> of(Writer(event.node, event.incarnation), event.aggregate).told(event.version, event)
+                is Settled -> settled(event)
                 is Invalidate -> partitionOf.filterValues { it == event.partition }.keys
                     .forEach { of(Writer(event.node, event.incarnation), it).invalidated(event) }
-                is Take -> of(Writer(event.node, event.incarnation), event.aggregate).take(event)
-                    ?.let { violations += it }
+                is Take -> {
+                    event.commandId?.let(took::add)
+                    of(Writer(event.node, event.incarnation), event.aggregate).take(event)?.let { violations += it }
+                }
                 is Put -> of(Writer(event.node, event.incarnation), event.aggregate).put()
                 else -> Unit
             }
         }
 
-        /** A duplicate found past the state taught the run of the node that executed it where the aggregate is. */
-        private fun answered(answer: Answer) {
-            val duplicate = answer.outcome as? Outcome.Duplicate ?: return
-            val run = ranOn[answer.commandId] ?: return
-            of(run, aggregateOf.getValue(answer.commandId)).told(duplicate.version, answer)
+        /**
+         * What an execution settled taught that run of the node: a commit it settled as committed, and a duplicate it
+         * found after it took the state.
+         */
+        private fun settled(settled: Settled) {
+            val version = when (val outcome = settled.outcome) {
+                is Outcome.Committed -> outcome.version
+                is Outcome.Duplicate -> outcome.version.takeIf { settled.commandId in took }
+                else -> null
+            } ?: return
+            val run = Writer(settled.node, settled.incarnation)
+            of(run, aggregateOf.getValue(settled.commandId)).told(version, settled)
         }
     }
 

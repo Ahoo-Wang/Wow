@@ -11,11 +11,15 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.tck.log
+package me.ahoo.wow.simulation
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.tck.log.BlockStore.Rules
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.tck.log.EventLogSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
@@ -29,7 +33,15 @@ import kotlin.time.Duration.Companion.seconds
  * writer at the assertion that holds it (#8430). A contract spec that no wrong log fails would prove nothing.
  */
 class BlockLogTest {
-    private fun spec(rules: Rules, holds: Boolean = true): EventLogSpec = object : HooklessLogSpec() {
+    private fun spec(rules: Rules, holds: Boolean = true): EventLogSpec = object : EventLogSpec() {
+        override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
+
+        override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
+        override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
+
+        override fun createSnapshots(context: String): SnapshotStore? = null
+
         private val stores = ConcurrentHashMap<String, BlockStore>()
         private val nodes = AtomicInteger()
 
