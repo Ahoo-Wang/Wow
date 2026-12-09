@@ -58,7 +58,8 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * series, the peaks, the published stream in the measured phase) is absent from its results, named in `notRead`.
  *
  * Nothing starts inside the measured phase (B.O-2): [prepare], at the warm-up, starts every sampling process, opens
- * the allocation connections and reads the Kafka offsets once (`kafka-get-offsets` is a JVM of its own); [start] and
+ * the allocation connections and reads the Kafka offsets once (`kafka-get-offsets` is a JVM of its own, run in a container
+ * beside Kafka's); [start] and
  * [stop] only read what is already running, and [complete], after the drain, waits for the published stream to catch
  * up and reads the Kafka offsets again. The stores' counters at the phase's edges are the samples nearest to them;
  * PostgreSQL's also give a per-second series of commits and WAL writes and flushes (B.O-3), and MongoDB's one of its
@@ -592,10 +593,19 @@ class Resources(
         }
     }
 
-    /** Every topic's end offset of each of its partitions: `kafka-get-offsets`' `<topic>:<partition>:<offset>` lines. */
-    private fun kafkaOffsets(container: String): Map<String, Map<Int, Long>>? =
-        execute("docker", "exec", container, "kafka-get-offsets", "--bootstrap-server", "localhost:9092")
-            ?.let(::kafkaOffsetsOf)
+    /**
+     * Every topic's end offset of each of its partitions: `kafka-get-offsets`' `<topic>:<partition>:<offset>` lines,
+     * from a short-lived container beside Kafka's (#8667): Kafka's image, so the same tool, on its network, `--init`,
+     * on [samplerCpus] when set. The tool is a JVM of its own; run inside Kafka's container it took the bus's CPU set and
+     * counted as Kafka's CPU, now only the broker's answer does.
+     */
+    private fun kafkaOffsets(container: String): Map<String, Map<Int, Long>>? {
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", container)?.trim()?.ifEmpty { null } ?: return null
+        val command = listOf("docker", "run", "--rm", "--init", "--network", "container:$container") +
+            samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+            listOf("--entrypoint", "kafka-get-offsets", image, "--bootstrap-server", "localhost:9092")
+        return execute(*command.toTypedArray(), timeoutSeconds = KAFKA_OFFSETS_TIMEOUT_SECONDS)?.let(::kafkaOffsetsOf)
+    }
 
     // The harness's MongoDB port inside the container as outside (compose.yml), 27017 unless set.
     private val mongoPort = System.getenv("WOW_BENCH_MONGO_PORT") ?: "27017"
@@ -810,6 +820,9 @@ class Resources(
                     add(mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: $name"))
                 }
             }
+
+        /** How long a read of Kafka's end offsets may take, its container's start and the tool's JVM included. */
+        private const val KAFKA_OFFSETS_TIMEOUT_SECONDS = 60L
 
         /** How long an edge read may take, its container's start included. */
         private const val EDGE_TIMEOUT_SECONDS = 20L
