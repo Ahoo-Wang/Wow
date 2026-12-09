@@ -18,7 +18,14 @@ that reason. Those pairs and their ratios stay in the run's artifact and are not
 `d64fb61ad0`'s own; like the earlier snapshots' head arms, it was measured with the sampler running in the store's
 container.
 
-**TODO (rc.2 note, two sentences to come): the fair re-measurement against 10.0.0-rc.1, and the small residual it left.**
+**Measured fairly, the pair shows no product regression.** With the sampler made to read both arms (the harness-only fix
+of [#8659](https://github.com/Ahoo-Wang/Wow/issues/8659)), `e1-mongo-uniform@100k` on one machine (Apple M5 Max, JDK 25,
+v10.0.0-rc.1 against `d64fb61ad0`, four alternating rounds a rate, both arms sampled in all sixteen runs) gave a p50
+ratio of 0.937 [0.893–1.014] at 9,063/s and of 1.003 [0.970–1.053] at 14,500/s, where the p99 ratio was 1.048
+[1.000–1.101]. What it left is small and the store's alone: with MongoDB held to one CPU and the sampler off in both
+arms, `d64fb61ad0` costs MongoDB about 3% more CPU per commit than rc.1 (0.1283 against 0.1241 core-ms per 1,000
+commits, the same order in three rounds), which does not show beyond noise where MongoDB is not the bottleneck
+([#8660](https://github.com/Ahoo-Wang/Wow/issues/8660)).
 
 Every figure below is on JDK 25.0.5.1+2, with PostgreSQL 17.12-alpine, MongoDB 8.0.38 and Kafka 7.4.0, and names its
 runner's CPU. Each suite ran on a runner of its own, and the CPU model changes between them, so no two rows are
