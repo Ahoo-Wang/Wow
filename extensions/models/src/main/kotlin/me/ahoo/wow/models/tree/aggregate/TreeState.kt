@@ -80,7 +80,14 @@ abstract class TreeState<F : CopySortIdFlat<F>, C : Created, U : Updated, D : De
         }
     }
 
-    private fun updateChildren(update: (SortedSet<F>) -> Unit) {
+    /**
+     * Replaces [children] atomically by applying [update] to a mutable sorted copy and assigning the result back as an
+     * unmodifiable sorted set.
+     *
+     * Subclasses overriding [onCreated], [onUpdated], [onDeleted], or [onMoved], or handling custom `@OnSourcing`
+     * events, should mutate [children] through this helper rather than exposing a mutable collection.
+     */
+    protected fun updateChildren(update: (SortedSet<F>) -> Unit) {
         val next = TreeSet(children)
         update(next)
         children = next
