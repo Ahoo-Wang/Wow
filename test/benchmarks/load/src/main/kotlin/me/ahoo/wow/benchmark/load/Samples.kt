@@ -50,6 +50,55 @@ object Samples {
     fun within(samples: List<Pair<Long, String>>, window: LongRange): List<String> =
         samples.filter { it.first in window }.map { it.second }
 
+    /** One container's cgroup counters at an edge: CPU used (µs), memory now and its peak (bytes; -1 unknown). */
+    data class Cgroup(val id: String, val usageMicros: Long, val memory: Long, val memoryPeak: Long)
+
+    /** An edge reader's `cgroup|<id>|<usage_usec>|<memory.current>|<memory.peak>` line, or null when it is not one. */
+    fun cgroup(line: String): Cgroup? {
+        val fields = line.trim().split('|')
+        if (fields.size != CGROUP_FIELDS || fields[0] != "cgroup") return null
+        return Cgroup(
+            id = fields[1],
+            usageMicros = fields[2].toLongOrNull() ?: return null,
+            memory = fields[3].toLongOrNull() ?: return null,
+            memoryPeak = fields[4].toLongOrNull() ?: -1L,
+        )
+    }
+
+    /**
+     * Each container's figures between two edges (clean mode): its average CPU over the span, from its cgroup's usage
+     * counter, in percent of one core as `docker stats` gives it, its core-seconds, and its memory at the end and its
+     * peak since it started. [ids] names each container's id; one missing at either edge is left out.
+     */
+    fun cgroupContainers(
+        ids: Map<String, String>,
+        before: Map<String, Cgroup>,
+        after: Map<String, Cgroup>,
+        beforeAt: Long,
+        afterAt: Long,
+    ): Map<String, Any?> {
+        val seconds = (afterAt - beforeAt) / MILLIS_PER_SECOND
+        if (seconds <= 0) return emptyMap()
+        return ids.mapNotNull { (name, id) ->
+            val start = before[id] ?: return@mapNotNull null
+            val end = after[id] ?: return@mapNotNull null
+            val coreSeconds = (end.usageMicros - start.usageMicros) / MICROS
+            name to mapOf(
+                "source" to "cgroup at the edges",
+                "cpuPercentAverage" to coreSeconds / seconds * PERCENT,
+                "cpuCoreSeconds" to coreSeconds,
+                "spanSeconds" to seconds,
+                "memoryEndMb" to end.memory / BYTES_PER_MB,
+                "memoryPeakMb" to end.memoryPeak.takeIf { it >= 0 }?.let { it / BYTES_PER_MB },
+            )
+        }.toMap()
+    }
+
+    private const val CGROUP_FIELDS = 5
+    private const val MICROS = 1_000_000.0
+    private const val PERCENT = 100.0
+    private const val BYTES_PER_MB = 1_048_576.0
+
     /** The last sample at or before [time], else the first one after it. */
     fun <T> atOrBefore(samples: List<Pair<Long, T>>, time: Long): Pair<Long, T>? =
         samples.lastOrNull { it.first <= time } ?: samples.firstOrNull()

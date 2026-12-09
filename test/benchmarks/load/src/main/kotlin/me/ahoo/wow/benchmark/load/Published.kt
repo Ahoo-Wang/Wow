@@ -242,8 +242,19 @@ class PublishedStream(val context: String, val aggregate: String) {
          * - `checkpointed`: whether the sink saved any checkpoint; without one every lag is the head;
          * - `everyRounds`: [EVERY_ROUNDS], and `headsEveryRound`, whether the heads were read every round (PostgreSQL)
          *   or with the oldest commit (MongoDB): the cadence in the measured phase.
+         *
+         * A clean run ([measured] false) reads the stream only from the drain on: its figures are then the backlog at
+         * the drain's first read (`lagAtDrain`, entries and the oldest commit's wait), the catch-up and `lagAtEnd`,
+         * and `notRead` names what it did not read.
          */
-        fun summary(samples: List<Sample>, startedAt: Long, stoppedAt: Long, drainedAt: Long): Map<String, Any?> {
+        fun summary(
+            samples: List<Sample>,
+            startedAt: Long,
+            stoppedAt: Long,
+            drainedAt: Long,
+            measured: Boolean = true,
+        ): Map<String, Any?> {
+            if (!measured) return drainSummary(samples, startedAt, stoppedAt, drainedAt)
             val all = rounds(samples)
             val rounds = all.filter { it.headsRead }
             if (rounds.isEmpty()) return mapOf("missing" to "no read of the published stream answered")
@@ -282,6 +293,36 @@ class PublishedStream(val context: String, val aggregate: String) {
                 if (caughtUp == null) put("lagAtEnd", rounds.last().partitions.values.sumOf { it.lag })
                 put("readsUntilSecond", t(all.last()))
                 put("series", series(steps, partitions, startedAt))
+            }
+        }
+
+        /** [summary] of a clean run, whose reads begin at the drain. */
+        private fun drainSummary(
+            samples: List<Sample>,
+            startedAt: Long,
+            stoppedAt: Long,
+            drainedAt: Long
+        ): Map<String, Any?> {
+            val all = rounds(samples)
+            val rounds = all.filter { it.headsRead }
+            if (rounds.isEmpty()) return mapOf("missing" to "no read of the published stream answered")
+            val first = rounds.first()
+            val caughtUp = caughtUpAt(samples, stoppedAt, drainedAt)
+            return buildMap {
+                put("partitions", rounds.flatMap { it.partitions.keys }.distinct().size)
+                put("checkpointed", samples.any { it.checkpoint != null })
+                put(
+                    "lagAtDrain",
+                    mapOf(
+                        "entries" to first.partitions.values.sumOf { it.lag },
+                        "oldestSeconds" to first.partitions.values.mapNotNull { it.lagSeconds }.maxOrNull(),
+                        "t" to (first.at - startedAt) / MILLIS_PER_SECOND,
+                    ),
+                )
+                put("catchUpSeconds", caughtUp?.let { (it - stoppedAt) / MILLIS_PER_SECOND })
+                if (caughtUp == null) put("lagAtEnd", rounds.last().partitions.values.sumOf { it.lag })
+                put("readsUntilSecond", (all.last().at - startedAt) / MILLIS_PER_SECOND)
+                put("notRead", "the warm-up and the measured phase (clean mode): read from the drain on")
             }
         }
 

@@ -244,6 +244,43 @@ class PublishedTest {
     }
 
     @Test
+    fun `a clean run's stream, read from the drain on, should give the backlog at the drain and the catch-up only`() {
+        // Reads from the drain on (13.8 s): the backlog then, partition 0's 150 entries, the oldest waiting 2.5 s.
+        val drained = samples().filter { it.at >= 13_800L }
+        val summary = PublishedStream.summary(drained, startedAt, stoppedAt, drainedAt, measured = false)
+        summary.assert().isEqualTo(
+            mapOf(
+                "partitions" to 2,
+                "checkpointed" to true,
+                "lagAtDrain" to mapOf("entries" to 150L, "oldestSeconds" to 2.5, "t" to 3.8),
+                "catchUpSeconds" to 2.8,
+                "readsUntilSecond" to 5.8,
+                "notRead" to "the warm-up and the measured phase (clean mode): read from the drain on",
+            ),
+        )
+        val names = mapOf("stream" to "transfer.account", "catchUpLimitSeconds" to 60)
+        Report.publishedLine(names + summary).assert().isEqualTo(
+            "Published stream transfer.account (read from the drain on, clean mode): 150 entries behind at the " +
+                "drain's first read, the oldest waiting 2.5 s; caught up 2.8 s after the load",
+        )
+        // Behind at the end: said so, as a measured run says it.
+        val behind = PublishedStream.summary(
+            drained.filter {
+                it.at < 15_800L
+            },
+            startedAt,
+            stoppedAt,
+            drainedAt,
+            measured = false
+        )
+        behind["lagAtEnd"].assert().isEqualTo(50L)
+        Report.publishedLine(names + behind).assert()
+            .endsWith("; not caught up 60 s after the drain, 50 entries behind")
+        PublishedStream.summary(emptyList(), startedAt, stoppedAt, drainedAt, measured = false)
+            .assert().isEqualTo(mapOf("missing" to "no read of the published stream answered"))
+    }
+
+    @Test
     fun `a stream that had not caught up when the reads stopped should say how far behind it was`() {
         val samples = samples(count = 6)
 

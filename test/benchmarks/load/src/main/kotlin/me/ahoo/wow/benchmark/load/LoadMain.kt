@@ -106,6 +106,8 @@ private fun usage(): Nothing {
                     --postgres-database=transfer --kafka=<container> --repository=<dir> --meta=key=value;…
                     --published=<context>.<aggregate> (its transport sink's lag, from the store's session)
                     --sampler-cpus=<list> (the CPUs of the stores' sessions, each in a container beside its store's)
+                    --mode=clean|diagnostic (clean: nothing read in the measured phase but its edges; diagnostic: the
+                    samplers each second)
                     --mongo-database=transfer (the published stream's database on MongoDB)
                     --catch-up-limit=60 (seconds after the drain to wait for the published stream to catch up)
           saturate: --scenario=… (or --mix=…) --start-concurrency=1 --max-concurrency=256 --warm-up=5 --step=10 --out=<dir>
@@ -318,7 +320,7 @@ private fun keyChooser(options: Options, seed: Long): KeyChooser = KeyChooser(
 /**
  * What `--pids`, `--containers`, `--mongo`, `--postgres`, `--kafka` and `--published` name to capture beside a run;
  * `--sampler-cpus`, the CPUs the containers of the stores' sessions run on; `--catch-up-limit`, how long the
- * published stream is waited for after the drain.
+ * published stream is waited for after the drain; `--mode`, clean (the default) or diagnostic ([Resources.Mode]).
  */
 private fun resources(options: Options): Resources = Resources(
     processes = options.list("pids").associate { it.substringBefore(':') to it.substringAfter(':').toLong() },
@@ -330,6 +332,7 @@ private fun resources(options: Options): Resources = Resources(
     mongoDatabase = options.string("mongo-database", Resources.DEFAULT_DATABASE),
     published = options.optional("published")?.let(PublishedStream::of),
     samplerCpus = options.optional("sampler-cpus"),
+    mode = Resources.Mode.of(options.optional("mode")),
     catchUpLimitSeconds = options.int("catch-up-limit", Resources.DEFAULT_CATCH_UP_LIMIT_SECONDS),
 )
 
@@ -339,18 +342,24 @@ private fun resources(options: Options): Resources = Resources(
  */
 private class Sampling(private val resources: Resources) {
     private var preparing: Thread? = null
+    private var edging: Thread? = null
     private var starting: Thread? = null
     private var stopping: Thread? = null
 
     fun on(phase: String) {
         when (phase) {
             "warm-up" -> preparing = thread(name = "resources-prepare") { resources.prepare() }
+            "edge" -> edging = thread(name = "resources-edge") {
+                preparing?.join()
+                resources.edge()
+            }
             "measure" -> starting = thread(name = "resources-start") {
                 preparing?.join()
                 resources.start()
             }
             "drain" -> stopping = thread(name = "resources-stop") {
                 starting?.join()
+                edging?.join()
                 resources.stopped.set(resources.stop())
             }
         }

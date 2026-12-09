@@ -180,6 +180,9 @@ object Report {
 
     @Suppress("UNCHECKED_CAST")
     private fun StringBuilder.appendResources(resources: Map<String, Any?>) {
+        // Results from before the modes (#8669) read every probe: diagnostic.
+        appendLine()
+        appendLine("Mode: ${resources["mode"] ?: "diagnostic"}.")
         (resources["loadGenerator"] as Map<String, Any?>?)?.let {
             appendLine()
             appendLine(
@@ -194,18 +197,7 @@ object Report {
             appendLine("| --- | --- | --- | --- | --- | --- |")
             processes.forEach { (name, process) -> appendLine(processRow(name, process)) }
         }
-        val containers = resources["containers"] as Map<String, Map<String, Any?>>?
-        if (!containers.isNullOrEmpty()) {
-            appendLine()
-            appendLine("| Container | CPU avg | CPU max | Memory |")
-            appendLine("| --- | --- | --- | --- |")
-            containers.forEach { (name, container) ->
-                appendLine(
-                    "| $name | ${"%.1f".format(container["cpuPercentAverage"] as Double)}% | " +
-                        "${"%.1f".format(container["cpuPercentMax"] as Double)}% | ${container["lastMemory"]} |",
-                )
-            }
-        }
+        appendContainers(resources["containers"] as Map<String, Map<String, Any?>>?)
         // Each store's counters between the samples nearest the measured phase's edges (Kafka's: the warm-up to the
         // drain), and the seconds they cover.
         val stores = (resources["stores"] as Map<String, Map<String, Any?>?>?)?.filterValues { it?.get("delta") != null }
@@ -221,6 +213,10 @@ object Report {
             appendLine()
             appendLine(publishedLine(stream))
         }
+        notReadLines(resources).forEach {
+            appendLine()
+            appendLine(it)
+        }
         // PostgreSQL's commits and WAL flushes per second over the measured phase (B.O-3).
         val series = resources["postgresSeries"] as List<Map<String, Any?>>?
         if (!series.isNullOrEmpty()) {
@@ -235,15 +231,39 @@ object Report {
         }
     }
 
+    /** Each container's CPU and memory: from `docker stats` (diagnostic) or its cgroup at the edges (clean). */
+    private fun StringBuilder.appendContainers(containers: Map<String, Map<String, Any?>>?) {
+        if (!containers.isNullOrEmpty()) {
+            appendLine()
+            appendLine("| Container | CPU avg | CPU max | Memory |")
+            appendLine("| --- | --- | --- | --- |")
+            containers.forEach { (name, container) ->
+                val max = (container["cpuPercentMax"] as Double?)?.let { "%.1f%%".format(it) } ?: NOT_READ
+                val memory = container["lastMemory"] ?: container["memoryEndMb"]?.let { end ->
+                    "%.0f MiB at the end, peak %s".format(
+                        end as Double,
+                        (container["memoryPeakMb"] as Double?)?.let { "%.0f MiB".format(it) } ?: "-",
+                    )
+                }
+                appendLine("| $name | ${"%.1f".format(container["cpuPercentAverage"] as Double)}% | $max | $memory |")
+            }
+        }
+    }
+
+    /** A clean run's lines for what it did not read (Resources.NOT_READ_IN_CLEAN), so the report does not imply them. */
+    @Suppress("UNCHECKED_CAST")
+    fun notReadLines(resources: Map<String, Any?>): List<String> =
+        (resources["notRead"] as List<String>?).orEmpty().map { "Not read in clean mode: $it." }
+
     /** The published stream's line: its appends and publications a second, its worst lag and its catch-up. */
     @Suppress("UNCHECKED_CAST")
     fun publishedLine(stream: Map<String, Any?>): String {
         val name = "Published stream ${stream["stream"]}"
         stream["missing"]?.let { return "$name: $it" }
+        (stream["lagAtDrain"] as Map<String, Any?>?)?.let { return drainLine(name, stream, it) }
         val lag = stream["maxLag"] as Map<String, Any?>?
         val seconds = stream["maxLagSeconds"] as Map<String, Any?>?
-        val catchUp = (stream["catchUpSeconds"] as Double?)?.let { "caught up %.1f s after the load".format(it) }
-            ?: "not caught up ${stream["catchUpLimitSeconds"]} s after the drain, ${stream["lagAtEnd"]} entries behind"
+        val catchUp = catchUpText(stream)
         val checkpointed = if (stream["checkpointed"] == true) "" else " (no checkpoint of ${stream["subscription"]}: every lag is the head)"
         // What the measured phase read less often (PublishedStream.EVERY_ROUNDS): the lag in seconds, on MongoDB the heads.
         val every = stream["everyRounds"]?.let { rounds ->
@@ -260,16 +280,34 @@ object Report {
             "(aggregate ${seconds?.get("aggregate") ?: "-"}); $catchUp$every"
     }
 
+    /** A clean run's published stream, read from the drain on: its backlog at the drain and its catch-up. */
+    private fun drainLine(name: String, stream: Map<String, Any?>, drain: Map<String, Any?>): String {
+        val oldest = (drain["oldestSeconds"] as Double?)?.let { ", the oldest waiting %.1f s".format(it) } ?: ""
+        return "$name (read from the drain on, clean mode): ${drain["entries"]} entries behind at the drain's " +
+            "first read$oldest; ${catchUpText(stream)}"
+    }
+
+    private fun catchUpText(stream: Map<String, Any?>): String =
+        (stream["catchUpSeconds"] as Double?)?.let { "caught up %.1f s after the load".format(it) }
+            ?: "not caught up ${stream["catchUpLimitSeconds"]} s after the drain, ${stream["lagAtEnd"]} entries behind"
+
+    /** A peak's cell: the peak when it was read, else what was read at the end, said not read (clean mode). */
+    private fun peakOrEnd(peak: Double?, end: Double?): String =
+        peak?.let { "%.0f MB".format(it) } ?: end?.let { "$NOT_READ (%.0f MB at the end)".format(it) } ?: "-"
+
     @Suppress("UNCHECKED_CAST")
     private fun processRow(name: String, process: Map<String, Any?>): String {
         val gc = process["gc"] as Map<String, Any?>
         val delta = gc["delta"] as Map<String, Double>?
         val count = delta?.let { (it["YGC"] ?: 0.0) + (it["FGC"] ?: 0.0) + (it["CGC"] ?: 0.0) }
-        val heap = (gc["heapUsedMaxMb"] as Double?)?.let { "%.0f MB".format(it) } ?: "-"
+        val heap = peakOrEnd(gc["heapUsedMaxMb"] as Double?, gc["heapUsedEndMb"] as Double?)
         val time = delta?.get("GCT")?.let { "%.3f s".format(it) } ?: "-"
+        val rss = peakOrEnd(process["rssMaxMb"] as Double?, process["rssEndMb"] as Double?)
         return "| $name | ${"%.2f".format(process["averageCores"] as Double)} | " +
-            "${"%.0f".format(process["rssMaxMb"] as Double)} MB | $heap | ${count?.let { "%.0f".format(it) } ?: "-"} | $time |"
+            "$rss | $heap | ${count?.let { "%.0f".format(it) } ?: "-"} | $time |"
     }
+
+    private const val NOT_READ = "not read in clean mode"
 
     private fun ms(value: Double?): String = value?.let { "%.1f ms".format(it) } ?: "-"
 }
