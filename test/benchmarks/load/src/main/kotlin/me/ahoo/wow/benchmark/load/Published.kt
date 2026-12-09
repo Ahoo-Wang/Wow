@@ -16,10 +16,13 @@ package me.ahoo.wow.benchmark.load
 /**
  * A published stream through a run (#7109): how fast the commits of its [aggregate] of [context] reach the transport
  * sink's topic and how far behind they fall. Every second, for each partition of the context's log, one store session
- * reads the log's head, the transport sink's checkpoint there (`wow.transport-sink.<aggregate>`, the highest of its
- * groups) and the oldest commit of the aggregate above that checkpoint, its commit time and its aggregate: on
+ * reads the log's head and the transport sink's checkpoint there (`wow.transport-sink.<aggregate>`, the highest of its
+ * groups); the oldest commit of the aggregate above that checkpoint, its commit time and its aggregate, it reads every
+ * [OLDEST_SECONDS] seconds while the log grows (the measured phase) and every second once a round finds every head
+ * where the last one did (the drain), so the lag in seconds is read every 5 s in the measured phase (#8659). On
  * PostgreSQL in one statement, so one snapshot ([postgresQuery]); on MongoDB in one round of reads by position, the
- * log's `_id` ([mongoLoop]). [summary] turns the rounds into the run's figures.
+ * log's `_id` ([mongoLoop]). [summary] turns the rounds into the run's figures. The reads are the store's to answer,
+ * so both arms of a pair carry them; the session's client runs beside the store ([Resources]).
  *
  * The checkpoint is saved once a second (`wow.subscription.checkpoint-interval`), after the topic took the records:
  * what it says is published was, and up to that interval more may be. So the lag it gives is an upper bound by up to
@@ -50,24 +53,41 @@ class PublishedStream(val context: String, val aggregate: String) {
     /**
      * The statement psql repeats: one row a partition, `epoch|partition|head|checkpoint|commit time|aggregate`, the
      * checkpoint -1 before the sink's first save there and the commit time -1 (its aggregate empty) when nothing of the
-     * aggregate lies above it. The partition's counter is its head (it commits with the append); the oldest commit is
-     * one read of the log's key, `(partition, sequence)`. Before it, once, `\gset` names the counters' table the store
-     * holds of [counters] (the first that `to_regclass` finds, else the first); `\watch` then repeats the statement.
+     * aggregate lies above it, both empty in a round that did not read it. The partition's counter is its head (it
+     * commits with the append); the oldest commit is one read of the log's key, `(partition, sequence)`, made when the
+     * heads did not move since the last round or [OLDEST_SECONDS] passed since the last such read: the session keeps
+     * the last heads and that read's time in two temporary tables (no WAL), which the statement reads and writes in
+     * one snapshot. Before it, once, `\gset` names the counters' table the store holds of [counters] (the first that
+     * `to_regclass` finds, else the first) and the tables are made; `\watch` then repeats the statement.
      */
     fun postgresQuery(): String =
         "select coalesce(" + counters.joinToString(", ") { "to_regclass('\"$it\"')::text" } +
             ", '${counters.first()}') as counters \\gset\n" +
+            "create temporary table published_heads (partition int primary key, sequence bigint);\n" +
+            "create temporary table published_read (at double precision); insert into published_read values (0);\n" +
+            "with p as (select partition, sequence from :\"counters\"), " +
+            "g as (select not exists (select 1 from published_heads) or exists (select 1 from p " +
+            "join published_heads h using (partition) where p.sequence <> h.sequence) as growing), " +
+            "o as (select not g.growing or extract(epoch from now()) - r.at >= $OLDEST_SECONDS - 0.5 as due " +
+            "from g, published_read r), " +
+            "kept as (insert into published_heads select partition, sequence from p " +
+            "on conflict (partition) do update set sequence = excluded.sequence), " +
+            "marked as (update published_read set at = extract(epoch from now()) where (select due from o)), " +
+            "c as (select partition, max(position) as position from wow_checkpoint " +
+            "where subscription = '$subscription' group by partition) " +
             "select extract(epoch from now()), p.partition, p.sequence, coalesce(c.position, -1), " +
-            "coalesce(n.commit_time, -1), coalesce(n.aggregate_id, '') from :\"counters\" p " +
-            "left join (select partition, max(position) as position from wow_checkpoint " +
-            "where subscription = '$subscription' group by partition) c on c.partition = p.partition " +
-            "left join lateral (select l.commit_time, l.aggregate_id from \"$log\" l where l.partition = p.partition " +
-            "and l.sequence > coalesce(c.position, 0) order by l.sequence limit 1) n on true order by p.partition;"
+            "case when o.due then coalesce(n.commit_time, -1)::text else '' end, " +
+            "case when o.due then coalesce(n.aggregate_id, '') else '' end from p cross join o " +
+            "left join c on c.partition = p.partition " +
+            "left join lateral (select l.commit_time, l.aggregate_id from \"$log\" l where o.due " +
+            "and l.partition = p.partition and l.sequence > coalesce(c.position, 0) order by l.sequence limit 1) n " +
+            "on true order by p.partition;"
 
     /**
-     * The mongosh loop: [postgresQuery]'s rows, a line a partition a second. A partition's head is its highest stream
-     * (a placeholder has no `version`), as the log reads it; positions are `_id`s, the partition above
-     * [SEQUENCE_BITS] bits of sequence.
+     * The mongosh loop: [postgresQuery]'s rows, a line a partition a second, the oldest commit read as there. A
+     * partition's head is its highest stream (a placeholder has no `version`), as the log reads it: not the partition's
+     * counter, which holds the blocks reserved, up to 256 sequences a node ahead of the streams written; positions are
+     * `_id`s, the partition above [SEQUENCE_BITS] bits of sequence.
      */
     fun mongoLoop(): String =
         "const log = db.getCollection('$log'), saved = db.getCollection('wow_checkpoint'); " +
@@ -77,23 +97,29 @@ class PublishedStream(val context: String, val aggregate: String) {
             ".filter(id => typeof id === 'number').sort((a, b) => a - b); " +
             "const id = (p, s) => Long.fromNumber(p).shiftLeft($SEQUENCE_BITS).or(Long.fromNumber(s)); " +
             "const last = p => Long.fromNumber(p).shiftLeft($SEQUENCE_BITS).or(Long.fromNumber(1).shiftLeft($SEQUENCE_BITS).subtract(1)); " +
-            "while (true) { const now = Date.now() / 1000, at = {}; " +
+            "let before = null, oldestAt = 0; " +
+            "while (true) { const now = Date.now() / 1000, at = {}, heads = {}; " +
             "saved.find({subscription: '$subscription'}).forEach(d => { const p = Number(d.partition); " +
             "at[p] = Math.max(at[p] ?? -1, Number(d.position)); }); " +
-            "for (const p of parts) { const c = at[p] ?? -1; " +
+            "for (const p of parts) { " +
             "const top = log.find({_id: {\$gte: id(p, 0), \$lte: last(p)}, version: {\$exists: true}}, {sequence: 1})" +
             ".sort({_id: -1}).limit(1).toArray()[0]; " +
-            "const next = log.find({_id: {\$gt: id(p, Math.max(c, 0)), \$lte: last(p)}, version: {\$exists: true}}, " +
-            "{commit_time: 1, aggregate_id: 1}).sort({_id: 1}).limit(1).toArray()[0]; " +
-            "print([now, p, top ? Number(top.sequence) : 0, c, next ? Number(next.commit_time) : -1, " +
-            "next ? next.aggregate_id : ''].join('|')); } sleep(1000); }"
+            "heads[p] = top ? Number(top.sequence) : 0; } " +
+            "const growing = before === null || parts.some(p => heads[p] !== before[p]); " +
+            "const due = !growing || now - oldestAt >= $OLDEST_SECONDS - 0.5; if (due) oldestAt = now; " +
+            "for (const p of parts) { const c = at[p] ?? -1; " +
+            "const next = due ? log.find({_id: {\$gt: id(p, Math.max(c, 0)), \$lte: last(p)}, " +
+            "version: {\$exists: true}}, {commit_time: 1, aggregate_id: 1}).sort({_id: 1}).limit(1).toArray()[0] " +
+            ": undefined; " +
+            "print([now, p, heads[p], c, due ? (next ? Number(next.commit_time) : -1) : '', " +
+            "next ? next.aggregate_id : ''].join('|')); } before = heads; sleep(1000); }"
 
     override fun toString(): String = "$context.$aggregate"
 
     /**
      * One partition's read at [at] (epoch milliseconds): the log's [head], the sink's [checkpoint] (null before its
      * first save there), and the commit time ([oldestCommit], epoch milliseconds) and aggregate of the oldest commit of
-     * the stream above the checkpoint (null when there is none).
+     * the stream above the checkpoint (null when there is none, or when the round did not read it: [oldestRead]).
      */
     data class Sample(
         val at: Long,
@@ -102,12 +128,21 @@ class PublishedStream(val context: String, val aggregate: String) {
         val checkpoint: Long?,
         val oldestCommit: Long?,
         val oldestAggregate: String?,
+        val oldestRead: Boolean = true,
     ) {
         /** The entries above the checkpoint. */
         val lag: Long get() = (head - (checkpoint ?: 0L)).coerceAtLeast(0L)
 
-        /** How long the oldest commit above the checkpoint has waited, 0 when there is none. */
-        val lagSeconds: Double get() = oldestCommit?.let { ((at - it) / MILLIS_PER_SECOND).coerceAtLeast(0.0) } ?: 0.0
+        /**
+         * How long the oldest commit above the checkpoint has waited, 0 when there is none, null when the round did not
+         * read it.
+         */
+        val lagSeconds: Double?
+            get() = if (!oldestRead) {
+                null
+            } else {
+                oldestCommit?.let { ((at - it) / MILLIS_PER_SECOND).coerceAtLeast(0.0) } ?: 0.0
+            }
     }
 
     /** One round of reads: each partition's at one time. */
@@ -121,6 +156,9 @@ class PublishedStream(val context: String, val aggregate: String) {
         private const val MILLIS_PER_SECOND = 1_000.0
         private const val FIELDS = 6
 
+        /** How often, in seconds, the oldest commit above the checkpoints is read while the log grows. */
+        const val OLDEST_SECONDS = 5
+
         /** The bits of a MongoDB log position's sequence, below its partition (the Mongo log's `SEQUENCE_BITS`). */
         const val SEQUENCE_BITS = 51
 
@@ -130,7 +168,7 @@ class PublishedStream(val context: String, val aggregate: String) {
             return PublishedStream(option.substringBefore('.'), option.substringAfter('.'))
         }
 
-        /** A line of [postgresQuery] or [mongoLoop], or null when it is not one. */
+        /** A line of [postgresQuery] or [mongoLoop], or null when it is not one; an empty commit time: not read. */
         fun parse(line: String): Sample? {
             val fields = line.trim().split('|', limit = FIELDS)
             if (fields.size != FIELDS) return null
@@ -138,7 +176,8 @@ class PublishedStream(val context: String, val aggregate: String) {
             val partition = fields[1].toIntOrNull() ?: return null
             val head = fields[2].toLongOrNull() ?: return null
             val checkpoint = fields[3].toLongOrNull() ?: return null
-            val commit = fields[4].toLongOrNull() ?: return null
+            val read = fields[4].isNotEmpty()
+            val commit = if (read) fields[4].toLongOrNull() ?: return null else -1L
             return Sample(
                 at = (epoch * MILLIS_PER_SECOND).toLong(),
                 partition = partition,
@@ -146,6 +185,7 @@ class PublishedStream(val context: String, val aggregate: String) {
                 checkpoint = checkpoint.takeIf { it >= 0 },
                 oldestCommit = commit.takeIf { it >= 0 },
                 oldestAggregate = fields[5].takeIf { commit >= 0 && it.isNotEmpty() },
+                oldestRead = read,
             )
         }
 
@@ -175,10 +215,13 @@ class PublishedStream(val context: String, val aggregate: String) {
          * - `appendedPerSecond` and `publishedPerSecond` over that span, all partitions together, and the
          *   `busiestPartition`'s (the most appended): one aggregate's when a run loads one;
          * - `maxLag`, the worst partition's lag in entries, and `maxLagSeconds`, the oldest commit waiting, with its
-         *   partition and aggregate: the worst aggregate's lag;
+         *   partition and aggregate: the worst aggregate's lag, over the rounds that read it (every [OLDEST_SECONDS]
+         *   seconds in the measured phase, so a peak between two of them is not seen); a series' `lagSeconds` is null
+         *   in the others;
          * - `catchUpSeconds`: from the phase's end to [caughtUpAt], null when the stream had not caught up when the
          *   reads stopped, `lagAtEnd` then saying how many entries were still above the checkpoints;
-         * - `checkpointed`: whether the sink saved any checkpoint; without one every lag is the head.
+         * - `checkpointed`: whether the sink saved any checkpoint; without one every lag is the head;
+         * - `lagSecondsEverySeconds`: [OLDEST_SECONDS], the cadence of the lag in seconds in the measured phase.
          */
         fun summary(samples: List<Sample>, startedAt: Long, stoppedAt: Long, drainedAt: Long): Map<String, Any?> {
             val rounds = rounds(samples)
@@ -197,6 +240,8 @@ class PublishedStream(val context: String, val aggregate: String) {
             return buildMap {
                 put("partitions", partitions.size)
                 put("checkpointed", samples.any { it.checkpoint != null })
+                // How often the oldest commit was read while the log grew: what `maxLagSeconds` can have missed between.
+                put("lagSecondsEverySeconds", OLDEST_SECONDS)
                 put("appendedPerSecond", rate(partitions.sumOf { last.head(it) - first.head(it) }))
                 put("publishedPerSecond", rate(partitions.sumOf { last.checkpoint(it) - first.checkpoint(it) }))
                 busiest?.let {
@@ -223,7 +268,8 @@ class PublishedStream(val context: String, val aggregate: String) {
             reads.maxByOrNull { (_, read) -> read.lag }?.let { (round, read) ->
                 put("maxLag", mapOf("entries" to read.lag, "partition" to read.partition, "t" to t(round)))
             }
-            reads.maxByOrNull { (_, read) -> read.lagSeconds }?.let { (round, read) ->
+            val oldestReads = reads.filter { (_, read) -> read.oldestRead }
+            oldestReads.maxByOrNull { (_, read) -> read.lagSeconds ?: 0.0 }?.let { (round, read) ->
                 put(
                     "maxLagSeconds",
                     mapOf(

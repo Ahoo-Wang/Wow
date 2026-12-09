@@ -104,8 +104,8 @@ private fun usage(): Nothing {
                     --accounts=1000 --seed=20261015 --max-in-flight=20000 --out=<dir> --label=<text>
                     --pids=name:pid,… --containers=name,… --mongo=<container> --postgres=<container>
                     --postgres-database=transfer --kafka=<container> --repository=<dir> --meta=key=value;…
-                    --published=<context>.<aggregate> (its transport sink's lag, from a session of the store's
-                    in a container beside it) --published-cpus=<list> (that container's CPUs)
+                    --published=<context>.<aggregate> (its transport sink's lag, from the store's session)
+                    --sampler-cpus=<list> (the CPUs of the stores' sessions, each in a container beside its store's)
                     --mongo-database=transfer (the published stream's database on MongoDB)
                     --catch-up-limit=60 (seconds after the drain to wait for the published stream to catch up)
           saturate: --scenario=… (or --mix=…) --start-concurrency=1 --max-concurrency=256 --warm-up=5 --step=10 --out=<dir>
@@ -317,7 +317,7 @@ private fun keyChooser(options: Options, seed: Long): KeyChooser = KeyChooser(
 
 /**
  * What `--pids`, `--containers`, `--mongo`, `--postgres`, `--kafka` and `--published` name to capture beside a run;
- * `--published-cpus`, the CPUs the published stream's sampling container runs on; `--catch-up-limit`, how long the
+ * `--sampler-cpus`, the CPUs the containers of the stores' sessions run on; `--catch-up-limit`, how long the
  * published stream is waited for after the drain.
  */
 private fun resources(options: Options): Resources = Resources(
@@ -329,7 +329,7 @@ private fun resources(options: Options): Resources = Resources(
     kafkaContainer = options.optional("kafka"),
     mongoDatabase = options.string("mongo-database", Resources.DEFAULT_DATABASE),
     published = options.optional("published")?.let(PublishedStream::of),
-    publishedCpus = options.optional("published-cpus"),
+    samplerCpus = options.optional("sampler-cpus"),
     catchUpLimitSeconds = options.int("catch-up-limit", Resources.DEFAULT_CATCH_UP_LIMIT_SECONDS),
 )
 

@@ -2264,7 +2264,12 @@ function publishedOf(stream) {
   if (!stream) return {};
   return stream.missing
     ? { published: 'missing', publishedMissing: stream.missing }
-    : { published: 'sampled' };
+    : {
+        published: 'sampled',
+        ...(stream.lagSecondsEverySeconds
+          ? { publishedEvery: stream.lagSecondsEverySeconds }
+          : {}),
+      };
 }
 
 /**
@@ -2498,6 +2503,20 @@ function runTable(runs) {
     );
   }
   return lines;
+}
+
+/**
+ * Under a run table whose runs sampled a published stream: how often its lag in seconds was read, and that the
+ * store answered the reads in every arm alike (#8659).
+ */
+export function publishedNote(runs) {
+  const every = runs.find(run => run.metrics?.publishedEvery)?.metrics
+    .publishedEvery;
+  if (!every) return [];
+  return [
+    `Published stream: its heads and checkpoints are read every second, its lag in seconds every ${every} s in the measured phase and every second from the drain; the store answers the reads in every arm alike, and their clients run in containers beside it, outside its CPUs and its figures.`,
+    '',
+  ];
 }
 
 // A run's published stream in the run table: '-' where none was asked for.
@@ -2957,8 +2976,10 @@ export function renderSuite(suite) {
       );
     }
   }
-  if (suite.kind !== 'component' && !suite.saturations)
+  if (suite.kind !== 'component' && !suite.saturations) {
     lines.push(...runTable(suite.runs), '');
+    lines.push(...publishedNote(suite.runs));
+  }
   const mixed = suite.runs.filter(run => run.metrics?.byScenario);
   if (mixed.length > 0) {
     const labels = Object.keys(mixed[0].metrics.byScenario);

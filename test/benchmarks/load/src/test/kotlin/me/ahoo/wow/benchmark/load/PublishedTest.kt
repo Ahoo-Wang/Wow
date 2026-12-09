@@ -55,6 +55,69 @@ class PublishedTest {
             .assert().isEqualTo(Sample(1_764_140_000_000, 0, 5, null, null, null))
         PublishedStream.parse("ERROR:  relation \"wow_checkpoint\" does not exist").assert().isNull()
         PublishedStream.parse("1764140000|0|5|-1|-1").assert().isNull()
+        // A round that did not read the oldest commit: both its fields empty.
+        PublishedStream.parse("1764140000|0|5|3||")
+            .assert().isEqualTo(Sample(1_764_140_000_000, 0, 5, 3, null, null, oldestRead = false))
+        PublishedStream.parse("1764140000|0|5|3||").let { it?.lagSeconds }.assert().isNull()
+        PublishedStream.parse("1764140000|0|5|3|x|").assert().isNull()
+    }
+
+    @Test
+    fun `the oldest commit should be read every 5 s while the log grows and every second once it stops`() {
+        val stream = PublishedStream.of("transfer.account")
+        PublishedStream.OLDEST_SECONDS.assert().isEqualTo(5)
+        // PostgreSQL: the last heads and the last read's time in temporary tables, made once before the statement.
+        val lines = stream.postgresQuery().lines()
+        lines[1].assert().isEqualTo(
+            "create temporary table published_heads (partition int primary key, sequence bigint);",
+        )
+        lines[2].assert().isEqualTo(
+            "create temporary table published_read (at double precision); insert into published_read values (0);",
+        )
+        lines[3].assert()
+            .contains("not exists (select 1 from published_heads) or exists (select 1 from p join published_heads h")
+            .contains("not g.growing or extract(epoch from now()) - r.at >= 5 - 0.5 as due")
+            .contains("on conflict (partition) do update set sequence = excluded.sequence")
+            .contains("update published_read set at = extract(epoch from now()) where (select due from o)")
+            .contains("case when o.due then coalesce(n.commit_time, -1)::text else '' end")
+            .contains("where o.due and l.partition = p.partition")
+        // MongoDB: the same rule in the loop; the heads every round, the oldest commit only when due.
+        stream.mongoLoop().assert()
+            .contains("const growing = before === null || parts.some(p => heads[p] !== before[p]); ")
+            .contains("const due = !growing || now - oldestAt >= 5 - 0.5; if (due) oldestAt = now; ")
+            .contains("const next = due ? log.find(")
+            .contains("due ? (next ? Number(next.commit_time) : -1) : ''")
+    }
+
+    @Test
+    fun `with the oldest commit read only in some rounds the worst lag in seconds should come from those, the rest unchanged`() {
+        // The full rounds' samples, the oldest commit read only at 9.8 s, 12.8 s (in the measured phase) and from the
+        // drain on (13.8 s and after), as the 5 s cadence and the drain give.
+        val read = setOf(9_800L, 12_800L, 13_800L, 14_800L, 15_800L)
+        fun unread(sample: Sample) = sample.copy(oldestCommit = null, oldestAggregate = null, oldestRead = false)
+        val sparse = samples().map { if (it.at in read) it else unread(it) }
+        val full = PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt)
+        val summary = PublishedStream.summary(sparse, startedAt, stoppedAt, drainedAt)
+
+        // The worst read is the round at 13.8 s's in both: 2.5 s, account-4.
+        summary["maxLagSeconds"].assert()
+            .isEqualTo(mapOf("seconds" to 2.5, "partition" to 0, "aggregate" to "account-4", "t" to 3.8))
+        // Heads and checkpoints are read every round: entries, rates and the catch-up as with every round read.
+        for (key in listOf("appendedPerSecond", "publishedPerSecond", "busiestPartition", "maxLag", "catchUpSeconds")) {
+            summary[key].assert().isEqualTo(full[key])
+        }
+        summary["lagSecondsEverySeconds"].assert().isEqualTo(5)
+        @Suppress("UNCHECKED_CAST")
+        val partitions = (summary["series"] as Map<String, Any?>)["partitions"] as List<Map<String, Any?>>
+        partitions[0]["lag"].assert().isEqualTo(listOf(50L, 100L, 150L, 150L))
+        partitions[0]["lagSeconds"].assert().isEqualTo(listOf(null, null, 2.0, 2.5))
+        // A peak in a round not read is not seen: here only 2.0 s at 12.8 s before the drain.
+        val measuredOnly = sparse.filter { it.at <= 12_800L }
+        val measuredSummary = PublishedStream.summary(measuredOnly, startedAt, stoppedAt, drainedAt)
+        (measuredSummary["maxLagSeconds"] as Map<*, *>)["seconds"].assert().isEqualTo(2.0)
+        // No round read it: no worst lag in seconds.
+        val none = samples().map(::unread)
+        PublishedStream.summary(none, startedAt, stoppedAt, drainedAt).containsKey("maxLagSeconds").assert().isFalse()
     }
 
     @Test
@@ -63,7 +126,7 @@ class PublishedTest {
             it.context.assert().isEqualTo("transfer")
             it.aggregate.assert().isEqualTo("account")
             it.subscription.assert().isEqualTo("wow.transport-sink.account")
-            it.postgresQuery().assert().contains("from :\"counters\" p")
+            it.postgresQuery().assert().contains("from :\"counters\")")
                 .contains("from \"wow_log__transfer__account\" l")
                 .contains("where subscription = 'wow.transport-sink.account'")
             it.mongoLoop().assert().contains("db.getCollection('wow_log__transfer__account')")
@@ -86,7 +149,7 @@ class PublishedTest {
             "select coalesce(to_regclass('\"wow_log_partition__transfer\"')::text, " +
                 "to_regclass('\"wow_log__transfer__partition\"')::text, 'wow_log_partition__transfer') as counters \\gset",
         )
-        statement.assert().contains("from :\"counters\" p").doesNotContain("\\gset")
+        statement.assert().contains("from :\"counters\")").doesNotContain("\\gset")
             .doesNotContain("wow_log_partition__transfer").doesNotContain("wow_log__transfer__partition")
         // MongoDB: the first of the two collections the database lists, else the first.
         stream.mongoLoop().assert().contains(
@@ -181,13 +244,14 @@ class PublishedTest {
         val stream = names + PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt)
         Report.publishedLine(stream).assert().isEqualTo(
             "Published stream transfer.account: appended 88/s, published 50/s; worst lag 150 entries (partition 0), " +
-                "2.5 s (aggregate account-4); caught up 2.8 s after the load",
+                "2.5 s (aggregate account-4, read every 5 s in the measured phase); caught up 2.8 s after the load",
         )
         val unsaved = samples(count = 6, checkpointed = false)
         val behind = names + PublishedStream.summary(unsaved, startedAt, stoppedAt, drainedAt)
         Report.publishedLine(behind).assert().isEqualTo(
             "Published stream transfer.account (no checkpoint of wow.transport-sink.account: every lag is the head): " +
-                "appended 88/s, published 0/s; worst lag 450 entries (partition 0), 2.5 s (aggregate account-4); " +
+                "appended 88/s, published 0/s; worst lag 450 entries (partition 0), 2.5 s (aggregate account-4, read every " +
+                "5 s in the measured phase); " +
                 "not caught up 60 s after the drain, 460 entries behind",
         )
         val missing = mapOf(

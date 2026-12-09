@@ -245,10 +245,12 @@ object Report {
         val catchUp = (stream["catchUpSeconds"] as Double?)?.let { "caught up %.1f s after the load".format(it) }
             ?: "not caught up ${stream["catchUpLimitSeconds"]} s after the drain, ${stream["lagAtEnd"]} entries behind"
         val checkpointed = if (stream["checkpointed"] == true) "" else " (no checkpoint of ${stream["subscription"]}: every lag is the head)"
+        // The lag in seconds is read every few seconds while the log grows (PublishedStream.OLDEST_SECONDS).
+        val every = stream["lagSecondsEverySeconds"]?.let { ", read every $it s in the measured phase" } ?: ""
         return "$name$checkpointed: appended ${"%.0f".format(stream["appendedPerSecond"])}/s, published " +
             "${"%.0f".format(stream["publishedPerSecond"])}/s; worst lag ${lag?.get("entries") ?: 0} entries " +
             "(partition ${lag?.get("partition") ?: "-"}), ${"%.1f".format(seconds?.get("seconds") ?: 0.0)} s " +
-            "(aggregate ${seconds?.get("aggregate") ?: "-"}); $catchUp"
+            "(aggregate ${seconds?.get("aggregate") ?: "-"}$every); $catchUp"
     }
 
     @Suppress("UNCHECKED_CAST")

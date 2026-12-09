@@ -33,8 +33,9 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * The cost of a run, captured beside it over its measured phase:
  *
  * - each server JVM ([processes], name to pid): its CPU time and resident memory every second (`/proc` on Linux, `ps`
- *   elsewhere), its garbage collector and heap from `jstat -gc`, one sampling process per JVM, and the bytes it
- *   allocated ([Allocations]), so the results give bytes per operation beside CPU;
+ *   elsewhere), its garbage collector and heap from `jstat -gc` every [GC_SAMPLE_MILLIS] (a JVM of its own per
+ *   server, a tenth of a core at one a second), and the bytes it allocated ([Allocations]), so the results give bytes
+ *   per operation beside CPU;
  * - each container ([containers]): its CPU and memory from one `docker stats` stream;
  * - the stores' operation counters: MongoDB's `serverStatus().opcounters` with its journal's syncs, its write
  *   concern's waits, its operations' latencies, its transactions aborted and its write conflicts ([mongoContainer]),
@@ -42,9 +43,12 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  *   session that prints them every second, and the end offsets of every Kafka topic and partition ([kafkaContainer]);
  * - a [published] stream: its partitions' heads, the transport sink's checkpoints and the oldest commit waiting above
  *   them, every second from one more session of the store's ([PublishedStream]; on MongoDB in [mongoDatabase]), which
- *   goes on after the measured phase until the stream caught up or [catchUpLimitSeconds] passed since the drain. Its
- *   client runs in a container of its own beside the store's (the store's image, on the store's network), on
- *   [publishedCpus] when set, so neither its CPU nor its CPU set is the store's.
+ *   goes on after the measured phase until the stream caught up or [catchUpLimitSeconds] passed since the drain.
+ *
+ * Every session of a store's (its counters' and the published stream's) runs its client in a container of its own
+ * beside the store's ([beside]): the store's image, so the same `mongosh` or `psql`, on the store's network, on
+ * [samplerCpus] when set, and outside [containers], so neither its CPU nor its CPU set is the store's (#8659). What
+ * the store does to answer them is the store's, in both arms of a pair alike.
  *
  * Nothing starts inside the measured phase (B.O-2): [prepare], at the warm-up, starts every sampling process, opens
  * the allocation connections and reads the Kafka offsets once (`kafka-get-offsets` is a JVM of its own); [start] and
@@ -52,8 +56,9 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * up and reads the Kafka offsets again. The stores' counters at the phase's edges are the samples nearest to them;
  * PostgreSQL's also give a per-second series of commits and WAL writes and flushes (B.O-3), and MongoDB's one of its
  * writes and journal syncs. The samplers are a few percent of a core; the results say what they were. The published
- * stream's reads are the store's to answer (on PostgreSQL one statement a second, on MongoDB two queries a partition
- * and one of the checkpoints a second); its client's work is not counted in the store container's CPU.
+ * stream's reads are the store's to answer: on PostgreSQL one statement a second, on MongoDB a query a partition and
+ * one of the checkpoints a second, and the oldest commit's query a partition every [PublishedStream.OLDEST_SECONDS]
+ * while the log grows.
  */
 class Resources(
     private val processes: Map<String, Long>,
@@ -64,7 +69,7 @@ class Resources(
     private val kafkaContainer: String?,
     private val mongoDatabase: String = DEFAULT_DATABASE,
     private val published: PublishedStream? = null,
-    private val publishedCpus: String? = null,
+    private val samplerCpus: String? = null,
     private val catchUpLimitSeconds: Int = DEFAULT_CATCH_UP_LIMIT_SECONDS,
 ) {
     private val psSamples = mutableListOf<Map<String, Any>>()
@@ -105,7 +110,7 @@ class Resources(
     fun prepare() {
         preparedAt = System.currentTimeMillis()
         processes.forEach { (name, pid) ->
-            stream(listOf(JSTAT, "-gc", "-t", pid.toString(), SAMPLE_MILLIS.toString())) { line ->
+            stream(listOf(JSTAT, "-gc", "-t", pid.toString(), GC_SAMPLE_MILLIS.toString())) { line ->
                 synchronized(gcLines) { gcLines.getValue(name) += System.currentTimeMillis() to line }
             }
         }
@@ -116,8 +121,8 @@ class Resources(
             }
         }
         mongoContainer?.let { container ->
-            val sampler = listOf("docker", "exec", container, "mongosh", "--quiet", "--port", mongoPort)
-            stream(sampler + listOf("--eval", MONGO_LOOP)) { line ->
+            val sampler = beside(container, "counters", "mongosh") ?: return@let
+            stream(sampler + listOf("--quiet", "--port", mongoPort, "--eval", MONGO_LOOP)) { line ->
                 Samples.columns(
                     line,
                     MONGO_COLUMNS,
@@ -126,10 +131,9 @@ class Resources(
             }
         }
         postgresContainer?.let { container ->
-            val command =
-                listOf("docker", "exec", "-i", container, "psql", "-U", "postgres", "-d", postgresDatabase, "-XqtA")
+            val command = beside(container, "counters", "psql") ?: return@let
             stream(
-                command,
+                command + listOf("-h", "127.0.0.1", "-U", "postgres", "-d", postgresDatabase, "-XqtA"),
                 input = "${postgresQuery(postgresDatabase)}\n\\watch ${SAMPLE_MILLIS / MILLIS_PER_SECOND}\n"
             ) { line ->
                 Samples.columns(line, POSTGRES_COLUMNS, '|')?.let {
@@ -190,7 +194,7 @@ class Resources(
                     "allocationsMissing" to if (allocated == null) reader?.missing ?: "the attach failed" else null,
                     "rssMaxMb" to (samples.maxOfOrNull { it["rssMb"] as Double } ?: 0.0),
                     "samples" to samples.map { mapOf("t" to it["t"], "cpuSeconds" to it["cpuSeconds"], "rssMb" to it["rssMb"]) },
-                    "gc" to gc(synchronized(gcLines) { Samples.within(gcLines.getValue(name).toList(), window) }),
+                    "gc" to gc(synchronized(gcLines) { gcLines.getValue(name).toList() }, window),
                 )
             },
             // The load generator's CPU, its samplers' among it (ProcessTreeCpu), to tell a run it could not drive from one
@@ -215,8 +219,10 @@ class Resources(
             },
             // Whether every sampler was up before the measured phase began, and how long before.
             "samplersReadyBeforeMeasureSeconds" to (startedAt - readyAt) / MILLIS_PER_SECOND.toDouble(),
-            "samplers" to "${if (procAvailable) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; jstat -gc -t <pid> $SAMPLE_MILLIS per JVM; " +
-                "one docker stats stream; one mongosh and one psql session sampling every ${SAMPLE_MILLIS}ms; " +
+            "samplers" to "${if (procAvailable) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; " +
+                "jstat -gc -t <pid> $GC_SAMPLE_MILLIS per JVM (its deltas scaled to the phase from the samples nearest " +
+                "its edges); one docker stats stream; one mongosh and one psql session sampling every " +
+                "${SAMPLE_MILLIS}ms, each in a container beside its store's; " +
                 "/proc/diskstats every ${SAMPLE_MILLIS}ms on Linux; " +
                 "allocations over JMX connections opened at the warm-up; all started at the warm-up",
         )
@@ -231,6 +237,7 @@ class Resources(
         var completed = stopped.get() ?: run {
             // No stop's reads to add to: the published stream's session ends all the same.
             stopPublished()
+            removeReaders()
             return
         }
         published?.let { completed = completed + ("publishedStream" to awaitPublished(it)) }
@@ -254,21 +261,11 @@ class Resources(
             completed = completed + ("stores" to stores + ("kafkaEndOffsets" to kafka))
         }
         stopped.set(completed)
+        removeReaders()
     }
 
-    /**
-     * The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's, whose client
-     * runs in a container of its own ([publishedContainer]): the store's image, so the same `psql` or `mongosh`, on the
-     * store's network, so it reaches the store at localhost as a `docker exec` would, and on [publishedCpus] when set.
-     * `docker stats` samples only [containers], so its CPU is not the store's.
-     */
+    /** The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's. */
     private fun samplePublished(stream: PublishedStream) {
-        val store = postgresContainer ?: mongoContainer ?: return
-        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null } ?: return
-        val name = publishedContainer ?: return
-        execute("docker", "rm", "-f", name)
-        val run = listOf("docker", "run", "--rm", "-i", "--name", name, "--network", "container:$store") +
-            publishedCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty()
         val onLine: (String) -> Unit = { line ->
             PublishedStream.parse(line)?.let {
                 synchronized(publishedSamples) { publishedSamples += it }
@@ -276,33 +273,58 @@ class Resources(
             }
         }
         if (postgresContainer != null) {
-            val password = execute("docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", store)
-                ?.lineSequence()?.firstOrNull { it.startsWith("POSTGRES_PASSWORD=") }?.substringAfter('=')
+            val command = beside(postgresContainer, "published", "psql") ?: return
             stream(
-                run + listOf("-e", "PGPASSWORD=${password.orEmpty()}", "--entrypoint", "psql", image) +
-                    listOf("-h", "127.0.0.1", "-U", "postgres", "-d", postgresDatabase, "-XqtA"),
+                command + listOf("-h", "127.0.0.1", "-U", "postgres", "-d", postgresDatabase, "-XqtA"),
                 input = "${stream.postgresQuery()}\n\\watch ${SAMPLE_MILLIS / MILLIS_PER_SECOND}\n",
                 into = publishedSamplers,
                 onLine = onLine,
             )
-        } else {
+        } else if (mongoContainer != null) {
+            val command = beside(mongoContainer, "published", "mongosh") ?: return
             stream(
-                run + listOf("--entrypoint", "mongosh", image) +
-                    listOf("--quiet", "--port", mongoPort, mongoDatabase, "--eval", stream.mongoLoop()),
+                command + listOf("--quiet", "--port", mongoPort, mongoDatabase, "--eval", stream.mongoLoop()),
                 into = publishedSamplers,
                 onLine = onLine,
             )
         }
     }
 
-    /** The published stream's sampling container, named after the store's: one a store, left over from no earlier run. */
-    private val publishedContainer = (postgresContainer ?: mongoContainer)?.let { "$it-published" }
+    /** The containers [beside] started, removed when the run completes (bench.sh's down removes any left). */
+    private val readers = mutableListOf<String>()
 
-    /** Stops the published stream's session, and its container should the client's stop not reach it. */
+    /**
+     * The command that runs [client] (`mongosh` or `psql`, its arguments to follow) in a container of its own beside
+     * [store]'s, `<store>-<role>`: the store's image, on its network (the store at localhost, as from within it), on
+     * [samplerCpus] when set, with PostgreSQL's password from the store's environment; `--init`, so a stopped client
+     * ends with its container. Null when the store's image cannot be read.
+     */
+    private fun beside(store: String, role: String, client: String): List<String>? {
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null } ?: return null
+        val name = "$store-$role"
+        execute("docker", "rm", "-f", name)
+        synchronized(readers) { readers += name }
+        val password = if (client == "psql") {
+            execute("docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", store)
+                ?.lineSequence()?.firstOrNull { it.startsWith("POSTGRES_PASSWORD=") }?.substringAfter('=')
+        } else {
+            null
+        }
+        return listOf("docker", "run", "--rm", "-i", "--init", "--name", name, "--network", "container:$store") +
+            samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+            password?.let { listOf("-e", "PGPASSWORD=$it") }.orEmpty() +
+            listOf("--entrypoint", client, image)
+    }
+
+    /** Stops the published stream's session, its container going with its client. */
     private fun stopPublished() {
         publishedSamplers.forEach { it.destroy() }
         publishedSamplers.forEach { it.waitFor(STOP_SECONDS, TimeUnit.SECONDS) }
-        publishedContainer?.let { execute("docker", "rm", "-f", it) }
+    }
+
+    /** Removes every reader's container, should a stopped client not have taken it down. */
+    private fun removeReaders() {
+        synchronized(readers) { readers.toList() }.forEach { execute("docker", "rm", "-f", it) }
     }
 
     /**
@@ -325,7 +347,7 @@ class Resources(
             PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt) +
             ("catchUpLimitSeconds" to catchUpLimitSeconds) +
             // Where its client ran: a container beside the store's, on these CPUs (null: wherever Docker put it).
-            ("sampler" to mapOf("container" to publishedContainer, "cpus" to publishedCpus))
+            ("sampler" to mapOf("container" to "${postgresContainer ?: mongoContainer}-published", "cpus" to samplerCpus))
     }
 
     private fun stores(window: LongRange): Map<String, Any?> = buildMap {
@@ -428,25 +450,34 @@ class Resources(
      * and their time during the phase are the difference of the counters (`YGC`, `YGCT`, `FGC`, `FGCT`, `CGC`, `CGCT`,
      * `GCT`). jstat prints its header once, at its start in the warm-up.
      */
-    private fun gc(lines: List<String>): Map<String, Any?> {
+    /**
+     * A server's collector and heap over [window] from its `jstat` lines: the samples from the last at or before the
+     * phase's start to the first at or after its end (else the last), its counters' deltas between those two scaled to
+     * the phase's length (a sample every [GC_SAMPLE_MILLIS], so the two lie up to that far outside or inside it).
+     */
+    private fun gc(lines: List<Pair<Long, String>>, window: LongRange): Map<String, Any?> {
         val header = synchronized(gcLines) {
             gcLines.values.asSequence().flatten().map { it.second }.firstOrNull { it.trim().startsWith("Timestamp") }
         }?.trim()?.split(Regex("\\s+")) ?: return mapOf("samples" to 0)
-        val rows = lines.filterNot { it.trim().startsWith("Timestamp") || it.isBlank() }.mapNotNull { line ->
-            val values = line.trim().split(Regex("\\s+"))
-            if (values.size != header.size) null else header.zip(values).toMap()
-        }
-        if (rows.isEmpty()) return mapOf("samples" to 0)
+        val parsed = lines.filterNot { it.second.trim().startsWith("Timestamp") || it.second.isBlank() }
+            .mapNotNull { (at, line) ->
+                val values = line.trim().split(Regex("\\s+"))
+                if (values.size != header.size) null else at to header.zip(values).toMap()
+            }
+        val first = Samples.atOrBefore(parsed, window.first) ?: return mapOf("samples" to 0)
+        val last = Samples.atOrAfter(parsed, window.last) ?: return mapOf("samples" to 0)
+        val rows = parsed.filter { it.first in first.first..last.first }.map { it.second }
         fun Map<String, String>.number(key: String): Double = this[key]?.toDoubleOrNull() ?: 0.0
         val heapUsed = rows.map { row -> HEAP_USED.sumOf { row.number(it) } / KB_PER_MB }
-        val first = rows.first()
-        val last = rows.last()
+        val span = last.first - first.first
+        val scale = if (span > 0) (window.last - window.first).toDouble() / span else 1.0
         return mapOf(
             "samples" to rows.size,
+            "spanSeconds" to span / MILLIS_PER_SECOND.toDouble(),
             "heapUsedMaxMb" to heapUsed.max(),
             "heapUsedAverageMb" to heapUsed.average(),
-            "heapCapacityMb" to HEAP_CAPACITY.sumOf { last.number(it) } / KB_PER_MB,
-            "delta" to GC_COUNTERS.associateWith { last.number(it) - first.number(it) },
+            "heapCapacityMb" to HEAP_CAPACITY.sumOf { last.second.number(it) } / KB_PER_MB,
+            "delta" to GC_COUNTERS.associateWith { (last.second.number(it) - first.second.number(it)) * scale },
         )
     }
 
@@ -475,6 +506,9 @@ class Resources(
     companion object {
         const val SAMPLE_MILLIS = 1_000L
 
+        /** How often `jstat` samples a server's collector and heap: a JVM of its own a server (#8659). */
+        const val GC_SAMPLE_MILLIS = 5_000L
+
         /** The benchmark server's database on either store (its `application.yaml`). */
         const val DEFAULT_DATABASE = "transfer"
 
@@ -484,7 +518,7 @@ class Resources(
         /** A published stream's session whose newest read is older than this has stopped answering. */
         private const val STALE_MILLIS = 5_000L
 
-        /** How long the published stream's client is given to end on its stop before its container is removed. */
+        /** How long the published stream's client is given to end on its stop. */
         private const val STOP_SECONDS = 5L
 
         /** `kafka-get-offsets`' lines, `<topic>:<partition>:<offset>`, as each topic's end offset of each partition. */
