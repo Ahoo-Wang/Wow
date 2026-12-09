@@ -373,4 +373,217 @@ class NeutralSchemaKeysTest {
         sub.source.eventSchemas.assert().containsExactly(schemaRef("missing.Event"))
         sub.derives.assert().containsExactly(schemaRef("missing.Cmd"), "shop.order.Direct")
     }
+
+    private fun contractTemplatesSource(pkg: String): String = """
+        package $pkg
+        import me.ahoo.wow.api.annotation.AggregateRoot
+        import me.ahoo.wow.api.annotation.BoundedContext
+        import me.ahoo.wow.api.annotation.CreateAggregate
+        @BoundedContext(name = "infra") object InfraContext
+        data class ContractClause(val title: String)
+        /** Create a contract template. */
+        @CreateAggregate data class CreateContractTemplate(val name: String, val clause: ContractClause)
+        /** Contract template created. */
+        data class ContractTemplateCreated(val name: String, val clause: ContractClause)
+        data class ApprovePurchaseTemplate(val approver: String)
+        data class PurchaseTemplateApproved(val approver: String)
+        object PurchaseOnly {
+            data class Archive(val reason: String)
+            data class Archived(val reason: String)
+        }
+        object SalesOnly {
+            data class Archive(val reason: String)
+            data class Archived(val reason: String)
+        }
+        class PurchaseContractTemplateState(val id: String) {
+            var name: String = ""
+            var archived: Boolean = false
+            fun onSourcing(event: ContractTemplateCreated) { name = event.name }
+            fun onSourcing(event: PurchaseTemplateApproved) { name = event.approver }
+            fun onSourcing(event: PurchaseOnly.Archived) { archived = true }
+        }
+        @AggregateRoot class PurchaseContractTemplate(private val state: PurchaseContractTemplateState) {
+            fun onCommand(command: CreateContractTemplate) = ContractTemplateCreated(command.name, command.clause)
+            fun onCommand(command: ApprovePurchaseTemplate) = PurchaseTemplateApproved(command.approver)
+            fun onCommand(command: PurchaseOnly.Archive) = PurchaseOnly.Archived(command.reason)
+        }
+        class SalesContractTemplateState(val id: String) {
+            var name: String = ""
+            var archived: Boolean = false
+            fun onSourcing(event: ContractTemplateCreated) { name = event.name }
+            fun onSourcing(event: SalesOnly.Archived) { archived = true }
+        }
+        @AggregateRoot class SalesContractTemplate(private val state: SalesContractTemplateState) {
+            fun onCommand(command: CreateContractTemplate) = ContractTemplateCreated(command.name, command.clause)
+            fun onCommand(command: SalesOnly.Archive) = SalesOnly.Archived(command.reason)
+        }
+    """.trimIndent()
+
+    private fun compileContractTemplates(pkg: String): Manifest {
+        val compilation = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(SourceFile.kotlin("ContractTemplates.kt", contractTemplatesSource(pkg)))
+            configureKsp {
+                symbolProcessorProviders += ModelSymbolProcessorProvider()
+                processorOptions["wow.model"] = "generate"
+            }
+            jvmTarget = "21"
+        }
+        val result = compilation.compile()
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val fragment = compilation.workingDir.walkTopDown()
+            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+        val loader = URLClassLoader(arrayOf(result.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        return SchemaIntrospector(loader).complete(ManifestJson.read(fragment))
+            .let { it.copyWith(service = ServiceInfo("infra-service")) }
+    }
+
+    @Test
+    fun `hoists shared command and event classes across aggregates in a context to context level`() {
+        val alpha = compileContractTemplates("alpha.infra")
+        val beta = compileContractTemplates("beta.contracts")
+
+        alpha.defs.keys.assert().contains(
+            "infra.purchase_contract_template",
+            "infra.sales_contract_template",
+            "infra.CreateContractTemplate",
+            "infra.ContractTemplateCreated",
+            "infra.ContractClause",
+            "infra.purchase_contract_template.ApprovePurchaseTemplate",
+            "infra.purchase_contract_template.PurchaseTemplateApproved",
+            "infra.purchase_contract_template.Archive",
+            "infra.purchase_contract_template.Archived",
+            "infra.sales_contract_template.Archive",
+            "infra.sales_contract_template.Archived",
+        ).doesNotContain(
+            "infra.purchase_contract_template.CreateContractTemplate",
+            "infra.sales_contract_template.CreateContractTemplate",
+            "infra.purchase_contract_template.ContractTemplateCreated",
+            "infra.sales_contract_template.ContractTemplateCreated",
+        )
+        beta.defs.keys.assert().isEqualTo(alpha.defs.keys)
+
+        val infra = alpha.contexts.single()
+        val purchase = infra.aggregates.single { it.name == "purchase_contract_template" }
+        val sales = infra.aggregates.single { it.name == "sales_contract_template" }
+        purchase.commands.single { it.name == "CreateContractTemplate" }.schema
+            .assert().isEqualTo(schemaRef("infra.CreateContractTemplate"))
+        sales.commands.single { it.name == "CreateContractTemplate" }.schema
+            .assert().isEqualTo(schemaRef("infra.CreateContractTemplate"))
+        purchase.events.single { it.name == "ContractTemplateCreated" }.schema
+            .assert().isEqualTo(schemaRef("infra.ContractTemplateCreated"))
+        sales.events.single { it.name == "ContractTemplateCreated" }.schema
+            .assert().isEqualTo(schemaRef("infra.ContractTemplateCreated"))
+        purchase.commands.single { it.name == "Archive" }.schema
+            .assert().isEqualTo(schemaRef("infra.purchase_contract_template.Archive"))
+        sales.commands.single { it.name == "Archive" }.schema
+            .assert().isEqualTo(schemaRef("infra.sales_contract_template.Archive"))
+
+        ManifestCompatibility.compare(alpha, beta).changes.assert().isEmpty()
+    }
+
+    private fun sharedEdgeCaseAggregate(
+        name: String,
+        stateClass: String,
+        divergentDesc: String,
+        renamedCommand: String,
+    ): AggregateManifest = AggregateManifest(
+        name = name,
+        state = StateManifest(schemaRef(stateClass)),
+        commands = listOf(
+            CommandManifest("CreateContractTemplate", schema = schemaRef("a.CreateTemplate"), description = "Create"),
+            CommandManifest("DivergentDesc", schema = schemaRef("a.DivergentDesc"), description = divergentDesc),
+            CommandManifest(renamedCommand, schema = schemaRef("a.DivergentName")),
+            CommandManifest("PreExistingCollision", schema = schemaRef("a.SharedColliding")),
+            CommandManifest("SharedUnresolved", schema = schemaRef("a.UnresolvedShared")),
+        ),
+        events = listOf(EventManifest("ContractTemplateCreated", schema = schemaRef("a.TemplateCreated"))),
+    )
+
+    private fun sharedEdgeCaseFragment(): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                name = "infra",
+                aggregates = listOf(
+                    sharedEdgeCaseAggregate(
+                        "purchase_contract_template",
+                        "a.PurchaseState",
+                        "Purchase desc",
+                        "RenamedA",
+                    ),
+                    sharedEdgeCaseAggregate(
+                        "sales_contract_template",
+                        "a.SalesState",
+                        "Sales desc",
+                        "RenamedB",
+                    ),
+                ),
+                subscriptions = listOf(
+                    SubscriptionManifest(
+                        name = "TemplateSaga.onCreated",
+                        kind = SubscriptionKind.SAGA,
+                        source = SubscriptionSource(eventSchemas = listOf(schemaRef("a.TemplateCreated"))),
+                        function = FunctionManifest(FunctionKind.SAGA, "infra", "TemplateSaga", "onCreated"),
+                        derives = listOf(schemaRef("a.CreateTemplate")),
+                    ),
+                ),
+            ),
+        ),
+        defs = mapOf("infra.PreExistingCollision" to mapOf("type" to "string")),
+    )
+
+    private fun sharedEdgeCaseDefs(): Map<String, Map<String, Any?>> = mapOf(
+        "a.PurchaseState" to mapOf("type" to "object"),
+        "a.SalesState" to mapOf("type" to "object"),
+        "a.CreateTemplate" to mapOf(
+            "type" to "object",
+            "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p1.Item"))),
+        ),
+        "a.TemplateCreated" to mapOf(
+            "type" to "object",
+            "properties" to mapOf("item" to mapOf("\$ref" to schemaRef("p2.Item"))),
+        ),
+        "a.DivergentDesc" to mapOf("type" to "object"),
+        "a.DivergentName" to mapOf("type" to "object"),
+        "a.SharedColliding" to mapOf("type" to "object"),
+        "p1.Item" to mapOf("type" to "object"),
+        "p2.Item" to mapOf("type" to "object"),
+    )
+
+    @Test
+    fun `handles shared command and event edge cases for descriptions, names, collisions and subscriptions`() {
+        val rewritten = NeutralSchemaKeys.rewrite(sharedEdgeCaseFragment(), sharedEdgeCaseDefs()) { null }.manifest
+        rewritten.defs.keys.assert().contains(
+            "infra.CreateContractTemplate",
+            "infra.ContractTemplateCreated",
+            "infra.Item",
+            "infra.Item_2",
+            "infra.PreExistingCollision",
+            "infra.PreExistingCollision_2",
+            "infra.purchase_contract_template.DivergentDesc",
+            "infra.sales_contract_template.DivergentDesc",
+            "infra.purchase_contract_template.RenamedA",
+            "infra.sales_contract_template.RenamedB",
+        ).doesNotContain(
+            "infra.purchase_contract_template.CreateContractTemplate",
+            "infra.sales_contract_template.CreateContractTemplate",
+            "infra.DivergentDesc",
+            "infra.RenamedA",
+            "infra.RenamedB",
+        )
+        (rewritten.defs.getValue("infra.purchase_contract_template.DivergentDesc") as Map<*, *>)["description"]
+            .assert().isEqualTo("Purchase desc")
+        (rewritten.defs.getValue("infra.sales_contract_template.DivergentDesc") as Map<*, *>)["description"]
+            .assert().isEqualTo("Sales desc")
+        val infra = rewritten.contexts.single()
+        infra.aggregates.forEach { aggregate ->
+            aggregate.commands.single { it.name == "PreExistingCollision" }.schema
+                .assert().isEqualTo(schemaRef("infra.PreExistingCollision_2"))
+            aggregate.commands.single { it.name == "SharedUnresolved" }.schema
+                .assert().isEqualTo(schemaRef("infra.SharedUnresolved"))
+        }
+        val sub = infra.subscriptions.single()
+        sub.source.eventSchemas.assert().containsExactly(schemaRef("infra.ContractTemplateCreated"))
+        sub.derives.assert().containsExactly(schemaRef("infra.CreateContractTemplate"))
+    }
 }
