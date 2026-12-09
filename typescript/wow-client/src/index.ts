@@ -48,9 +48,13 @@ export {
 } from './developmentCaller.js';
 export {
   formatScope,
+  getWowClientOptions,
   newRequestId,
   type RequestOptions,
+  setDefaultWowClientOptions,
+  setWowClientOptions,
   type TargetScope,
+  type WowClientDefaults,
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
