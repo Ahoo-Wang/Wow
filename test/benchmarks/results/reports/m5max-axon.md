@@ -51,7 +51,7 @@ What each server does for a command, as the run's report states it (`AXON_PARITY
 | Metrics and tracing | None on the server's classpath | None: its monitors and spans are no-ops |
 | HTTP | Spring Boot 4.1.2, WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty: other Spring, Reactor and Netty versions, the one difference that stays (Axon Framework 4 runs on Spring Boot 3) |
 
-The machine is shared with other projects' sessions; the coordinating session paused them for the window (CoSec and CoCache). Two idle JVMs were allowed by their pids (`ALLOW_JVM_PIDS`, `environment.txt`): a Gradle 9.8.2 daemon (1529) and a Kotlin compile daemon (67782), which exited before the run began. Neither used 5% of a core in any sample, and the daemon's log records no command ([`allowed-jvms.txt`](m5max-axon/allowed-jvms.txt)). No other JVM ran. None of the 81 measurements was void or disturbed: the other processes averaged at most 0.24 of a core over one, and the busiest other container (`cocache-redis`, idle) used at most 0.01 of a core.
+The machine is shared with other projects' sessions; the coordinating session paused them for the window. Two idle JVMs were allowed by their pids (`ALLOW_JVM_PIDS`, `environment.txt`): a Gradle 9.8.2 daemon (1529) and a Kotlin compile daemon (67782), which exited before the run began. Neither used 5% of a core in any sample, and the daemon's log records no command ([`allowed-jvms.txt`](m5max-axon/allowed-jvms.txt)). No other JVM ran. None of the 81 measurements was void or disturbed: the other processes averaged at most 0.24 of a core over one, and the busiest other container (`unrelated-container`, idle) used at most 0.01 of a core.
 
 ## How to read the numbers
 

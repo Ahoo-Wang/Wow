@@ -4,11 +4,11 @@
 # one hold of main's bench lock. Clean trees: main binds the stores to loopback itself. Node 2 stops (SIGTERM) 25 s into the 90 s
 # measurement and restarts 20 s later; E3 at 50/s on 10,000 accounts. "fix" is the patch.
 set -u
-S=/private/tmp/claude-501/-Users-ahoowang-work-ahoo-Wow--claude-worktrees-rt-subs-p1-2727ce/4a806155-973d-405b-99f7-d65b7252944a/scratchpad
+S="${SCRATCH:?the scratch directory the run used}"
 MAIN=$S/gate-main FIX=$S/wt-fits H=$S/gate-main/test/benchmarks/harness/bench.sh
 RUNS=${RUNS:-main-1 fix-1 main-2 fix-2 main-3 fix-3 pgfix-1}
 B=$S/gate/out; mkdir -p $B
-export DOCKER_HOST=unix:///Users/ahoowang/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 export WOW_BENCH_OWNER=rt-subs-p1
 export SPRING_APPLICATION_JSON='{"bench.signals.enabled":true}'

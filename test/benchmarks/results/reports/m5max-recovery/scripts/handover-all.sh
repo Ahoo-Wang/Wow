@@ -8,11 +8,11 @@
 #     catch-up. Arms: no bound first (the fix with max-catch-ups=0), which must fail commands or blow the p99 for the
 #     shape to mean anything; then main and the fix at the default.
 set -u
-S=/private/tmp/claude-501/-Users-ahoowang-work-ahoo-Wow--claude-worktrees-rt-subs-p1-2727ce/4a806155-973d-405b-99f7-d65b7252944a/scratchpad
+S="${SCRATCH:?the scratch directory the run used}"
 MAIN=$S/l4x/tree FIX=$S/l4y/tree H=$S/l4x/tree/test/benchmarks/harness/bench.sh
 ACCOUNTS=${ACCOUNTS:-100000} RUNS=${RUNS:-main-1 fix-1 main-2 fix-2 main-3 fix-3 pgfix-1} ARMS=${ARMS:-nobound main fix}
 B=$S/l4y/out; mkdir -p $B
-export DOCKER_HOST=unix:///Users/ahoowang/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 export WOW_BENCH_OWNER=rt-subs-p1
 export SPRING_APPLICATION_JSON='{"bench.signals.enabled":true}'

@@ -1,7 +1,7 @@
 ## begin 2026-11-04T21:18:20-0800
 uptime: 21:18  up 4 days, 16 hrs, 2 users, load averages: 1.58 4.27 5.55
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: cocache-redis 
+containers: unrelated-container 
 busiest other processes (% of one core):
   8.5 91682 taskgated-helper
   5.0 361 configd
@@ -16,7 +16,7 @@ other JVMs:
 ## end 2026-11-05T00:09:13-0800
 uptime:  0:09  up 4 days, 18:51, 2 users, load averages: 18.56 11.71 8.95
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: cocache-redis 
+containers: unrelated-container 
 busiest other processes (% of one core):
   5.8 420 WindowServer
   3.7 879 Stats
