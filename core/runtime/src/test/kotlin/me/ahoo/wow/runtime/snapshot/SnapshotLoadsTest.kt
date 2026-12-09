@@ -142,7 +142,9 @@ class SnapshotLoadsTest {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? = throw CancellationException("the driver's")
         }
         val outcome = async(Dispatchers.Default) { runCatching { SnapshotLoads(store, 8, 1).load(ref("a")) } }.await()
-        outcome.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+        // A CancellationException is an IllegalStateException too: the failure is exactly the store's, not one.
+        outcome.exceptionOrNull().assert().isExactlyInstanceOf(IllegalStateException::class.java)
+            .hasRootCauseInstanceOf(CancellationException::class.java)
     }
 
     @Test
