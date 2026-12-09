@@ -1,8 +1,9 @@
-1796793899 [settle] 1s: node-1 0.01, node-2 0.00, node-3 0.01
-1796793900 [settle] 2s: node-1 0.02, node-2 0.01, node-3 0.00
-1796793901 [settle] 3s: node-1 0.00, node-2 0.01, node-3 0.01
-1796793901 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796793902 [bench] server build d64fb61ad0, load generator d64fb61ad0
-1796793977 [saturate] E3: concurrency=1024 throughput=4182.8/s p50=196ms errors={}
-1796793977 [saturate] saturation: 4182.8/s at concurrency 1024
-1796793978 [bench] results in <checkout>/test/benchmarks/results/e2e/rc2/m5max-snapshot/3-N-mongo/e3-c1024
+1796843676 [settle] 1s: node-1 0.04, node-2 0.00, node-3 0.01
+1796843677 [settle] 2s: node-1 0.01, node-2 0.01, node-3 0.02, wow-e2e-bench-kafka 0.01, wow-e2e-bench-mongo 0.23
+1796843678 [settle] 3s: node-1 0.01, node-2 0.05, node-3 0.01, wow-e2e-bench-kafka 0.82, wow-e2e-bench-mongo 0.03
+1796843679 [settle] 4s: node-1 0.01, node-2 0.00, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.24
+1796843679 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796843679 [bench] server build d64fb61ad0, load generator 505f3948f3
+1796843755 [saturate] E3: concurrency=1024 throughput=5880.7/s p50=133ms errors={}
+1796843755 [saturate] saturation: 5880.7/s at concurrency 1024
+1796843755 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/3-N-mongo/e3-c1024

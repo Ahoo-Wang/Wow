@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796793080	63.39	38.58	24.14	25	launchd 7, sysmond 6, bash 2	unrelated-container 0.42%	114	0	0.0		wow-e2e-bench-postgres=809040726,wow-e2e-bench-kafka=299319617
-1796793092	54.80	37.86	24.13	13	WindowServer 4, desktop app 2, Stats 2	unrelated-container 0.24%	1511	16	0.2		wow-e2e-bench-postgres=829267217,wow-e2e-bench-kafka=304825203
-1796793105	54.29	38.29	24.45	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.25%	537	5	0.0		wow-e2e-bench-postgres=848880039,wow-e2e-bench-kafka=310008527
-1796793118	49.99	38.13	24.63	16	sysmond 5, WindowServer 3, desktop app 2	unrelated-container 0.23%	420	3	0.0		wow-e2e-bench-postgres=868513621,wow-e2e-bench-kafka=315293163
-1796793131	47.92	38.12	24.79	23	biomesyncd 10, WindowServer 3, desktop app 2	unrelated-container 0.24%	1430	10	0.0		wow-e2e-bench-postgres=887708137,wow-e2e-bench-kafka=320560190
-1796793143	53.13	39.74	25.60	13	WindowServer 4, desktop app 2, desktop app 1	unrelated-container 0.25%	352	4	0.0		wow-e2e-bench-postgres=906803340,wow-e2e-bench-kafka=325794944
-1796793156	50.07	39.50	25.67	10	WindowServer 2, desktop app 2, desktop app 2	unrelated-container 0.70%	578	8	0.0		wow-e2e-bench-postgres=926636851,wow-e2e-bench-kafka=330796169
+1796842847	48.25	35.28	23.30	41	WindowServer 23, WallpaperAerialsExtension 6, sysmond 3	unrelated-container 0.24%	67	0	0.0		@1796842847257,wow-e2e-bench-postgres=817190365,wow-e2e-bench-kafka=309595529
+1796842859	41.86	34.33	23.11	31	WindowServer 23, WallpaperAerialsExtension 3, desktop app 2	unrelated-container 0.24%	1535	16	0.2		@1796842857261,wow-e2e-bench-postgres=827151049,wow-e2e-bench-kafka=312609480
+1796842871	43.97	35.18	23.61	48	WindowServer 27, sysmond 5, WallpaperAerialsExtension 4	unrelated-container 0.23%	1515	15	0.2		@1796842867266,wow-e2e-bench-postgres=846893003,wow-e2e-bench-kafka=317744925
+1796842884	46.37	36.02	24.04	34	WindowServer 23, mdworker_shared 2, WallpaperAerialsExtension 2	unrelated-container 0.24%	1534	17	0.2		@1796842877272,wow-e2e-bench-postgres=868063097,wow-e2e-bench-kafka=322209432
+1796842897	37.91	34.67	23.77	43	WindowServer 27, WallpaperAerialsExtension 4, Stats 3	unrelated-container 0.26%	1347	14	0.2		@1796842897286,wow-e2e-bench-postgres=898323999,wow-e2e-bench-kafka=330796786
+1796842909	41.88	35.61	24.23	34	WindowServer 24, WallpaperAerialsExtension 4, VTDecoderXPCService 2	unrelated-container 0.27%	968	11	0.0		@1796842907289,wow-e2e-bench-postgres=913198505,wow-e2e-bench-kafka=334620771
+1796842922	37.01	34.83	24.15	54	WindowServer 35, loginwindow 9, WallpaperAerialsExtension 3	unrelated-container 0.24%	1541	14	0.2		@1796842917300,wow-e2e-bench-postgres=928449800,wow-e2e-bench-kafka=339401957

@@ -4,7 +4,7 @@
     "1-S-mongo/e1-hot-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -13,10 +13,10 @@
       "kind": "sweep",
       "nodes": "1",
       "peak": {
-        "clients": 1024,
+        "clients": 256,
         "lowerBound": false,
         "single": false,
-        "throughput": 10337.733333333334
+        "throughput": 9835.4
       },
       "scenario": "E1",
       "setAside": false,
@@ -24,191 +24,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.255,
-            "mongo": 0.415
+            "kafka": 0.25,
+            "mongo": 0.491
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.801,
-            "journalSyncsPerSecond": 109.647,
-            "majorityWaitMs": 0.321,
-            "majorityWaitsPerSecond": 144.317,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 1.0,
-            "ticketsMean": 0.009,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1891.765
-          },
-          "p50Ms": 2.191,
-          "p99Ms": 5.375,
-          "throughput": 399.03333333333336
+          "mongo": null,
+          "p50Ms": 1.895,
+          "p99Ms": 5.919,
+          "throughput": 413.1
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.243,
-            "mongo": 0.668
+            "kafka": 0.256,
+            "mongo": 0.644
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.663,
-            "journalSyncsPerSecond": 828.385,
-            "majorityWaitMs": 0.279,
-            "majorityWaitsPerSecond": 1814.333,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 1.0,
-            "ticketsMean": 0.175,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1666.042
-          },
-          "p50Ms": 2.879,
-          "p99Ms": 8.959,
-          "throughput": 1171.4333333333334
+          "mongo": null,
+          "p50Ms": 3.007,
+          "p99Ms": 9.791,
+          "throughput": 1073.2
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.263,
-            "mongo": 0.838
+            "kafka": 0.291,
+            "mongo": 0.974
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.845,
-            "journalSyncsPerSecond": 707.538,
-            "majorityWaitMs": 0.488,
-            "majorityWaitsPerSecond": 1606.205,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 0.41,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1963.243
-          },
-          "p50Ms": 4.447,
-          "p99Ms": 12.991,
-          "throughput": 3166.733333333333
+          "mongo": null,
+          "p50Ms": 4.127,
+          "p99Ms": 12.031,
+          "throughput": 3400.1
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.312,
-            "mongo": 1.523
+            "kafka": 0.316,
+            "mongo": 1.463
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.862,
-            "journalSyncsPerSecond": 686.667,
-            "majorityWaitMs": 0.375,
-            "majorityWaitsPerSecond": 1441.564,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.5,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2182.693
-          },
-          "p50Ms": 7.167,
-          "p99Ms": 18.303,
-          "throughput": 8117.233333333334
+          "mongo": null,
+          "p50Ms": 7.135,
+          "p99Ms": 19.071,
+          "throughput": 7853.8
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.313,
-            "mongo": 1.855
+            "kafka": 0.359,
+            "mongo": 2.024
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.047,
-            "journalSyncsPerSecond": 620.744,
-            "majorityWaitMs": 0.679,
-            "majorityWaitsPerSecond": 1235.41,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.875,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2589.174
-          },
-          "p50Ms": 29.439,
-          "p99Ms": 90.623,
-          "throughput": 9727.933333333332
+          "mongo": null,
+          "p50Ms": 28.415,
+          "p99Ms": 65.023,
+          "throughput": 9835.4
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.328,
-            "mongo": 2.238
+            "kafka": 0.356,
+            "mongo": 2.137
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.975,
-            "journalSyncsPerSecond": 642.6,
-            "majorityWaitMs": 0.545,
-            "majorityWaitsPerSecond": 1268.625,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 1.0,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2487.03
-          },
+          "mongo": null,
           "p50Ms": 154.623,
-          "p99Ms": 245.759,
-          "throughput": 10337.733333333334
+          "p99Ms": 358.399,
+          "throughput": 9145.933333333332
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 352196,
-            "http-504-wow.wait.timeout": 320
+            "http-429-wow.command.busy": 503703
           },
-          "failedShare": 0.5198415624327186,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 3.902,
-            "journalSyncsPerSecond": 95.333,
-            "majorityWaitMs": 5.073,
-            "majorityWaitsPerSecond": 109.59,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 4.05,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 44787.636
-          },
-          "p50Ms": 268.287,
-          "p99Ms": 6324.223,
-          "throughput": 10853.533333333333
+          "failedShare": 0.4725350599788547,
+          "mongo": null,
+          "p50Ms": 94.719,
+          "p99Ms": 1040.383,
+          "throughput": 18741.866666666665
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 29.439,
-        "p99Ms": 90.623,
-        "throughput": 9727.933333333332
+        "p50Ms": 28.415,
+        "p99Ms": 65.023,
+        "throughput": 9835.4
       },
       "void": []
     },
     "1-S-mongo/e1-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -217,10 +132,10 @@
       "kind": "sweep",
       "nodes": "1",
       "peak": {
-        "clients": 256,
-        "lowerBound": false,
+        "clients": 4096,
+        "lowerBound": true,
         "single": false,
-        "throughput": 14709.066666666668
+        "throughput": 28406.133333333335
       },
       "scenario": "E1",
       "setAside": false,
@@ -228,188 +143,104 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.243,
-            "mongo": 0.357
+            "kafka": 0.262,
+            "mongo": 0.334
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.604,
-            "journalSyncsPerSecond": 664.814,
-            "majorityWaitMs": 0.161,
-            "majorityWaitsPerSecond": 850.07,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 1.0,
-            "ticketsMean": 0.023,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1598.365
-          },
-          "p50Ms": 1.719,
-          "p99Ms": 4.927,
-          "throughput": 465.0
+          "mongo": null,
+          "p50Ms": 1.463,
+          "p99Ms": 5.567,
+          "throughput": 508.4
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.258,
-            "mongo": 0.576
+            "kafka": 0.267,
+            "mongo": 0.553
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.572,
-            "journalSyncsPerSecond": 900.436,
-            "majorityWaitMs": 0.154,
-            "majorityWaitsPerSecond": 2074.667,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 2.0,
-            "ticketsMean": 0.282,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1538.654
-          },
-          "p50Ms": 2.239,
-          "p99Ms": 7.423,
-          "throughput": 1395.3
+          "mongo": null,
+          "p50Ms": 1.943,
+          "p99Ms": 6.815,
+          "throughput": 1555.3
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.275,
-            "mongo": 0.81
+            "kafka": 0.295,
+            "mongo": 0.766
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.739,
-            "journalSyncsPerSecond": 797.333,
-            "majorityWaitMs": 0.279,
-            "majorityWaitsPerSecond": 1781.333,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 2.0,
-            "ticketsMean": 0.35,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1806.907
-          },
-          "p50Ms": 3.663,
-          "p99Ms": 9.983,
-          "throughput": 3796.9
+          "mongo": null,
+          "p50Ms": 3.471,
+          "p99Ms": 9.791,
+          "throughput": 4000.1
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.279,
-            "mongo": 1.413
+            "kafka": 0.33,
+            "mongo": 1.361
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.113,
-            "journalSyncsPerSecond": 596.795,
-            "majorityWaitMs": 0.771,
-            "majorityWaitsPerSecond": 1181.974,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 0.8,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2738.284
-          },
-          "p50Ms": 7.071,
-          "p99Ms": 18.559,
-          "throughput": 7739.333333333333
+          "mongo": null,
+          "p50Ms": 6.655,
+          "p99Ms": 16.511,
+          "throughput": 8744.266666666666
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.36,
-            "mongo": 3.392
+            "kafka": 0.383,
+            "mongo": 2.863
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.171,
-            "journalSyncsPerSecond": 463.359,
-            "majorityWaitMs": 0.731,
-            "majorityWaitsPerSecond": 625.872,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 2.125,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 5578.839
-          },
-          "p50Ms": 16.767,
-          "p99Ms": 31.487,
-          "throughput": 14709.066666666668
+          "mongo": null,
+          "p50Ms": 15.103,
+          "p99Ms": 28.671,
+          "throughput": 16368.266666666666
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.315,
-            "mongo": 6.795
+            "kafka": 0.4,
+            "mongo": 4.733
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.932,
-            "journalSyncsPerSecond": 156.769,
-            "majorityWaitMs": 2.253,
-            "majorityWaitsPerSecond": 179.615,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 7.0,
-            "ticketsMean": 4.35,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 28780.895
-          },
-          "p50Ms": 81.919,
-          "p99Ms": 329.727,
-          "throughput": 11084.333333333334
+          "mongo": null,
+          "p50Ms": 35.071,
+          "p99Ms": 74.751,
+          "throughput": 27929.566666666666
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.695,
-            "journalSyncsPerSecond": 92.872,
-            "majorityWaitMs": 2.833,
-            "majorityWaitsPerSecond": 104.923,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 4.026,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 45181.649
-          },
-          "p50Ms": 317.439,
-          "p99Ms": 634.879,
-          "throughput": 12488.0
+          "mongo": null,
+          "p50Ms": 136.191,
+          "p99Ms": 331.775,
+          "throughput": 28406.133333333335
         }
       ],
       "sustainable": {
-        "clients": 256,
-        "p50Ms": 16.767,
-        "p99Ms": 31.487,
-        "throughput": 14709.066666666668
+        "clients": 1024,
+        "p50Ms": 35.071,
+        "p99Ms": 74.751,
+        "throughput": 27929.566666666666
       },
       "void": []
     },
     "1-S-mongo/e1-top": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -421,7 +252,7 @@
         "clients": 4096,
         "lowerBound": false,
         "single": false,
-        "throughput": 12474.733333333334
+        "throughput": 27652.466666666667
       },
       "scenario": "E1",
       "setAside": false,
@@ -429,51 +260,27 @@
         {
           "clients": 4096,
           "containerCores": {
-            "kafka": 0.314,
-            "mongo": 6.584
+            "kafka": 0.373,
+            "mongo": 4.281
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.459,
-            "journalSyncsPerSecond": 83.492,
-            "majorityWaitMs": 2.634,
-            "majorityWaitsPerSecond": 94.525,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 7.0,
-            "ticketsMean": 3.317,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 45444.891
-          },
-          "p50Ms": 319.487,
-          "p99Ms": 630.783,
-          "throughput": 12474.733333333334
+          "mongo": null,
+          "p50Ms": 138.239,
+          "p99Ms": 346.111,
+          "throughput": 27652.466666666667
         },
         {
           "clients": 8192,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 610271
+            "http-429-wow.command.busy": 1052
           },
-          "failedShare": 0.6817840061936591,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 3.775,
-            "journalSyncsPerSecond": 75.923,
-            "majorityWaitMs": 4.25,
-            "majorityWaitsPerSecond": 85.538,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 3.641,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 49464.033
-          },
-          "p50Ms": 528.383,
-          "p99Ms": 2072.575,
-          "throughput": 9494.6
+          "failedShare": 0.0019036899374062406,
+          "mongo": null,
+          "p50Ms": 446.463,
+          "p99Ms": 520.191,
+          "throughput": 18385.3
         }
       ],
       "sustainable": null,
@@ -482,7 +289,7 @@
     "1-S-mongo/e1-zipf-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -494,7 +301,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 14921.733333333334
+        "throughput": 15803.633333333333
       },
       "scenario": "E1",
       "setAside": false,
@@ -502,190 +309,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.23,
-            "mongo": 0.36
+            "kafka": 0.235,
+            "mongo": 0.329
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.693,
-            "journalSyncsPerSecond": 572.929,
-            "majorityWaitMs": 0.234,
-            "majorityWaitsPerSecond": 760.833,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 1.0,
-            "ticketsMean": 0.07,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1816.878
-          },
-          "p50Ms": 2.207,
-          "p99Ms": 5.087,
-          "throughput": 412.23333333333335
+          "mongo": null,
+          "p50Ms": 1.527,
+          "p99Ms": 5.599,
+          "throughput": 484.46666666666664
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.241,
-            "mongo": 0.557
+            "kafka": 0.279,
+            "mongo": 0.594
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.795,
-            "journalSyncsPerSecond": 799.231,
-            "majorityWaitMs": 0.507,
-            "majorityWaitsPerSecond": 1805.872,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.275,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1862.231
-          },
-          "p50Ms": 2.623,
-          "p99Ms": 8.447,
-          "throughput": 1221.2333333333333
+          "mongo": null,
+          "p50Ms": 2.159,
+          "p99Ms": 7.551,
+          "throughput": 1403.9666666666667
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.261,
-            "mongo": 0.709
+            "kafka": 0.281,
+            "mongo": 0.815
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.198,
-            "journalSyncsPerSecond": 625.487,
-            "majorityWaitMs": 1.087,
-            "majorityWaitsPerSecond": 1366.513,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.175,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2528.001
-          },
-          "p50Ms": 4.671,
-          "p99Ms": 14.847,
-          "throughput": 2821.4
+          "mongo": null,
+          "p50Ms": 3.919,
+          "p99Ms": 11.711,
+          "throughput": 3544.4666666666667
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.296,
-            "mongo": 1.376
+            "kafka": 0.325,
+            "mongo": 1.366
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.016,
-            "journalSyncsPerSecond": 636.795,
-            "majorityWaitMs": 0.653,
-            "majorityWaitsPerSecond": 1293.744,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.775,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2517.141
-          },
-          "p50Ms": 7.071,
-          "p99Ms": 18.815,
-          "throughput": 8033.766666666666
+          "mongo": null,
+          "p50Ms": 7.039,
+          "p99Ms": 19.583,
+          "throughput": 8049.9
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.356,
-            "mongo": 2.488
+            "kafka": 0.394,
+            "mongo": 2.524
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.175,
-            "journalSyncsPerSecond": 523.077,
-            "majorityWaitMs": 0.804,
-            "majorityWaitsPerSecond": 867.154,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 1.475,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 3813.257
-          },
-          "p50Ms": 16.127,
-          "p99Ms": 42.495,
-          "throughput": 14243.266666666666
+          "mongo": null,
+          "p50Ms": 15.871,
+          "p99Ms": 40.959,
+          "throughput": 14561.233333333334
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.345,
-            "mongo": 2.933
+            "kafka": 0.38,
+            "mongo": 3.095
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.297,
-            "journalSyncsPerSecond": 464.513,
-            "majorityWaitMs": 1.018,
-            "majorityWaitsPerSecond": 744.897,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 1.359,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 4351.479
-          },
-          "p50Ms": 19.967,
-          "p99Ms": 428.031,
-          "throughput": 14921.733333333334
+          "mongo": null,
+          "p50Ms": 18.943,
+          "p99Ms": 409.599,
+          "throughput": 15803.633333333333
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 91534
+            "http-429-wow.command.busy": 93598
           },
-          "failedShare": 0.1485023062034683,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.959,
-            "journalSyncsPerSecond": 231.25,
-            "majorityWaitMs": 1.909,
-            "majorityWaitsPerSecond": 272.35,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 7.0,
-            "ticketsMean": 3.341,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 16202.655
-          },
-          "p50Ms": 62.719,
-          "p99Ms": 1835.007,
-          "throughput": 17494.9
+          "failedShare": 0.14633193043456508,
+          "mongo": null,
+          "p50Ms": 59.647,
+          "p99Ms": 1761.279,
+          "throughput": 18201.0
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 16.127,
-        "p99Ms": 42.495,
-        "throughput": 14243.266666666666
+        "p50Ms": 15.871,
+        "p99Ms": 40.959,
+        "throughput": 14561.233333333334
       },
       "void": []
     },
     "1-S-mongo/e3-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -694,10 +417,10 @@
       "kind": "sweep",
       "nodes": "1",
       "peak": {
-        "clients": 256,
+        "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 5482.533333333334
+        "throughput": 9145.7
       },
       "scenario": "E3",
       "setAside": false,
@@ -705,191 +428,107 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.244,
-            "mongo": 2.184
+            "kafka": 0.243,
+            "mongo": 0.43
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.827,
-            "journalSyncsPerSecond": 452.557,
-            "majorityWaitMs": 0.442,
-            "majorityWaitsPerSecond": 828.705,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 5.0,
-            "ticketsMean": 1.016,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 3010.231
-          },
-          "p50Ms": 4.287,
-          "p99Ms": 9.535,
-          "throughput": 207.76666666666668
+          "mongo": null,
+          "p50Ms": 4.159,
+          "p99Ms": 8.895,
+          "throughput": 219.8
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.254,
-            "mongo": 0.78
+            "kafka": 0.272,
+            "mongo": 0.701
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.611,
-            "journalSyncsPerSecond": 836.333,
-            "majorityWaitMs": 0.148,
-            "majorityWaitsPerSecond": 1921.077,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.205,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1607.491
-          },
-          "p50Ms": 6.175,
-          "p99Ms": 13.567,
-          "throughput": 610.4
+          "mongo": null,
+          "p50Ms": 6.719,
+          "p99Ms": 18.047,
+          "throughput": 523.6666666666666
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.255,
-            "mongo": 1.115
+            "kafka": 0.281,
+            "mongo": 1.179
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.977,
-            "journalSyncsPerSecond": 700.205,
-            "majorityWaitMs": 0.574,
-            "majorityWaitsPerSecond": 1458.744,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 2.0,
-            "ticketsMean": 0.575,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2173.864
-          },
-          "p50Ms": 10.111,
-          "p99Ms": 23.551,
-          "throughput": 1443.9666666666667
+          "mongo": null,
+          "p50Ms": 9.407,
+          "p99Ms": 20.991,
+          "throughput": 1579.8333333333333
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.326,
-            "mongo": 2.186
+            "kafka": 0.308,
+            "mongo": 1.926
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.23,
-            "journalSyncsPerSecond": 532.974,
-            "majorityWaitMs": 0.981,
-            "majorityWaitsPerSecond": 944.154,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 0.7,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 3408.193
-          },
-          "p50Ms": 18.943,
-          "p99Ms": 91.647,
-          "throughput": 3060.4666666666667
+          "mongo": null,
+          "p50Ms": 17.919,
+          "p99Ms": 81.407,
+          "throughput": 3209.9333333333334
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.331,
-            "mongo": 4.528
+            "kafka": 0.371,
+            "mongo": 3.956
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.274,
-            "journalSyncsPerSecond": 369.897,
-            "majorityWaitMs": 1.02,
-            "majorityWaitsPerSecond": 449.231,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 3.15,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 9791.889
-          },
-          "p50Ms": 45.055,
-          "p99Ms": 81.919,
-          "throughput": 5482.533333333334
+          "mongo": null,
+          "p50Ms": 37.887,
+          "p99Ms": 78.335,
+          "throughput": 6441.966666666666
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.325,
-            "mongo": 6.73
+            "kafka": 0.39,
+            "mongo": 4.512
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.681,
-            "journalSyncsPerSecond": 146.538,
-            "majorityWaitMs": 1.727,
-            "majorityWaitsPerSecond": 162.872,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 4.425,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 32262.265
-          },
-          "p50Ms": 212.991,
-          "p99Ms": 518.143,
-          "throughput": 4480.766666666666
+          "mongo": null,
+          "p50Ms": 106.495,
+          "p99Ms": 296.959,
+          "throughput": 9145.7
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 297196,
-            "http-504-wow.wait.timeout": 2778
+            "http-429-wow.command.busy": 554318,
+            "http-504-wow.wait.timeout": 501
           },
-          "failedShare": 0.7192258540947878,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.984,
-            "journalSyncsPerSecond": 104.167,
-            "majorityWaitMs": 3.786,
-            "majorityWaitsPerSecond": 119.048,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 4.262,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 42543.176
-          },
-          "p50Ms": 577.535,
-          "p99Ms": 6717.439,
-          "throughput": 3903.5
+          "failedShare": 0.7414590794889614,
+          "mongo": null,
+          "p50Ms": 372.735,
+          "p99Ms": 6684.671,
+          "throughput": 6448.7
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 45.055,
-        "p99Ms": 81.919,
-        "throughput": 5482.533333333334
+        "p50Ms": 37.887,
+        "p99Ms": 78.335,
+        "throughput": 6441.966666666666
       },
       "void": []
     },
     "1-S-postgres/e1-hot-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -898,10 +537,10 @@
       "kind": "sweep",
       "nodes": "1",
       "peak": {
-        "clients": 1024,
+        "clients": 256,
         "lowerBound": false,
         "single": false,
-        "throughput": 10295.666666666666
+        "throughput": 10971.7
       },
       "scenario": "E1",
       "setAside": false,
@@ -909,106 +548,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.27,
-            "postgres": 0.287
+            "kafka": 0.279,
+            "postgres": 0.32
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 0.855,
-          "p99Ms": 3.119,
-          "throughput": 951.4333333333333
+          "p50Ms": 0.891,
+          "p99Ms": 2.255,
+          "throughput": 1020.4666666666667
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.301,
-            "postgres": 0.52
+            "kafka": 0.316,
+            "postgres": 0.663
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 1.751,
-          "p99Ms": 8.319,
-          "throughput": 1816.9
+          "p50Ms": 1.799,
+          "p99Ms": 5.759,
+          "throughput": 1948.8
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.331,
-            "postgres": 0.828
+            "kafka": 0.323,
+            "postgres": 0.831
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 2.783,
-          "p99Ms": 8.063,
-          "throughput": 4969.0
+          "p50Ms": 3.391,
+          "p99Ms": 13.887,
+          "throughput": 3865.3
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.328,
-            "postgres": 0.933
+            "kafka": 0.386,
+            "postgres": 1.316
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 6.495,
-          "p99Ms": 23.551,
-          "throughput": 7843.2
+          "p50Ms": 5.567,
+          "p99Ms": 14.079,
+          "throughput": 10503.366666666667
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.395,
-            "postgres": 1.425
+            "kafka": 0.393,
+            "postgres": 1.455
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 25.215,
-          "p99Ms": 155.647,
-          "throughput": 10085.133333333333
+          "p50Ms": 25.087,
+          "p99Ms": 134.143,
+          "throughput": 10971.7
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.359,
-            "postgres": 1.284
+            "kafka": 0.374,
+            "postgres": 1.245
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 127.999,
-          "p99Ms": 413.695,
-          "throughput": 10295.666666666666
+          "p50Ms": 132.095,
+          "p99Ms": 454.655,
+          "throughput": 9334.066666666668
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 548970
+            "http-429-wow.command.busy": 566876
           },
-          "failedShare": 0.4687315891125376,
+          "failedShare": 0.47709445675080625,
           "mongo": null,
-          "p50Ms": 89.599,
-          "p99Ms": 1482.751,
-          "throughput": 20740.4
+          "p50Ms": 92.671,
+          "p99Ms": 1671.167,
+          "throughput": 20710.266666666666
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 25.215,
-        "p99Ms": 155.647,
-        "throughput": 10085.133333333333
+        "p50Ms": 25.087,
+        "p99Ms": 134.143,
+        "throughput": 10971.7
       },
       "void": []
     },
     "1-S-postgres/e1-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1020,7 +659,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 40793.0
+        "throughput": 39220.2
       },
       "scenario": "E1",
       "setAside": false,
@@ -1028,80 +667,80 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.269,
-            "postgres": 0.212
+            "kafka": 0.28,
+            "postgres": 0.203
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 0.803,
-          "p99Ms": 2.895,
-          "throughput": 1045.9666666666667
+          "p50Ms": 0.887,
+          "p99Ms": 2.799,
+          "throughput": 1019.2333333333333
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.293,
-            "postgres": 0.492
+            "kafka": 0.304,
+            "postgres": 0.498
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 1.607,
-          "p99Ms": 7.263,
-          "throughput": 1979.9333333333334
+          "p50Ms": 1.615,
+          "p99Ms": 6.495,
+          "throughput": 2148.5333333333333
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.346,
-            "postgres": 0.823
+            "kafka": 0.367,
+            "postgres": 0.774
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 2.191,
-          "p99Ms": 5.759,
-          "throughput": 6470.7
+          "p50Ms": 2.271,
+          "p99Ms": 7.967,
+          "throughput": 5891.933333333333
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.389,
-            "postgres": 0.877
+            "kafka": 0.38,
+            "postgres": 0.761
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 5.247,
-          "p99Ms": 16.895,
-          "throughput": 9781.466666666667
+          "p50Ms": 5.727,
+          "p99Ms": 17.919,
+          "throughput": 9328.733333333334
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.406,
-            "postgres": 1.313
+            "kafka": 0.425,
+            "postgres": 1.362
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 9.855,
-          "p99Ms": 20.479,
-          "throughput": 24107.666666666668
+          "p50Ms": 10.175,
+          "p99Ms": 18.943,
+          "throughput": 24152.9
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.402,
-            "postgres": 1.773
+            "kafka": 0.42,
+            "postgres": 1.718
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 24.575,
-          "p99Ms": 44.799,
-          "throughput": 40793.0
+          "p50Ms": 25.471,
+          "p99Ms": 47.871,
+          "throughput": 39220.2
         },
         {
           "clients": 4096,
@@ -1109,23 +748,23 @@
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 103.423,
-          "p99Ms": 198.655,
-          "throughput": 38888.46666666667
+          "p50Ms": 106.495,
+          "p99Ms": 228.351,
+          "throughput": 37432.3
         }
       ],
       "sustainable": {
-        "clients": 4096,
-        "p50Ms": 103.423,
-        "p99Ms": 198.655,
-        "throughput": 38888.46666666667
+        "clients": 1024,
+        "p50Ms": 25.471,
+        "p99Ms": 47.871,
+        "throughput": 39220.2
       },
       "void": []
     },
     "1-S-postgres/e1-top": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1137,7 +776,7 @@
         "clients": 4096,
         "lowerBound": false,
         "single": false,
-        "throughput": 38737.86666666667
+        "throughput": 37600.23333333333
       },
       "scenario": "E1",
       "setAside": false,
@@ -1145,41 +784,36 @@
         {
           "clients": 4096,
           "containerCores": {
-            "kafka": 0.398,
-            "postgres": 1.945
+            "kafka": 0.41,
+            "postgres": 1.743
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 103.935,
-          "p99Ms": 188.415,
-          "throughput": 38737.86666666667
+          "p50Ms": 105.471,
+          "p99Ms": 215.039,
+          "throughput": 37600.23333333333
         },
         {
           "clients": 8192,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 21743
+            "http-429-wow.command.busy": 22255
           },
-          "failedShare": 0.032063315573631485,
+          "failedShare": 0.03430173504664759,
           "mongo": null,
-          "p50Ms": 370.687,
-          "p99Ms": 503.807,
-          "throughput": 21879.466666666667
+          "p50Ms": 389.119,
+          "p99Ms": 548.863,
+          "throughput": 20884.866666666665
         }
       ],
-      "sustainable": {
-        "clients": 4096,
-        "p50Ms": 103.935,
-        "p99Ms": 188.415,
-        "throughput": 38737.86666666667
-      },
+      "sustainable": null,
       "void": []
     },
     "1-S-postgres/e1-zipf-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1191,7 +825,7 @@
         "clients": 256,
         "lowerBound": false,
         "single": false,
-        "throughput": 18694.6
+        "throughput": 18299.3
       },
       "scenario": "E1",
       "setAside": false,
@@ -1199,106 +833,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.258,
-            "postgres": 0.251
+            "kafka": 0.247,
+            "postgres": 0.195
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 0.843,
-          "p99Ms": 2.511,
-          "throughput": 1048.2666666666667
+          "p50Ms": 0.939,
+          "p99Ms": 3.087,
+          "throughput": 903.9666666666667
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.3,
-            "postgres": 0.541
+            "kafka": 0.299,
+            "postgres": 0.471
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 1.639,
-          "p99Ms": 6.079,
-          "throughput": 2145.5
+          "p50Ms": 1.687,
+          "p99Ms": 6.399,
+          "throughput": 1996.9333333333334
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.3,
-            "postgres": 0.542
+            "kafka": 0.344,
+            "postgres": 0.811
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 3.167,
-          "p99Ms": 14.207,
-          "throughput": 3617.6
+          "p50Ms": 2.831,
+          "p99Ms": 12.159,
+          "throughput": 4304.7
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.357,
-            "postgres": 1.012
+            "kafka": 0.359,
+            "postgres": 0.929
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 4.959,
-          "p99Ms": 15.935,
-          "throughput": 10769.233333333334
+          "p50Ms": 5.791,
+          "p99Ms": 20.735,
+          "throughput": 8565.833333333334
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.419,
-            "postgres": 1.76
+            "kafka": 0.416,
+            "postgres": 1.666
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 11.775,
-          "p99Ms": 35.327,
-          "throughput": 18694.6
+          "p50Ms": 12.095,
+          "p99Ms": 34.559,
+          "throughput": 18299.3
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.414,
-            "postgres": 2.071
+            "kafka": 0.417,
+            "postgres": 2.043
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 14.591,
-          "p99Ms": 350.207,
-          "throughput": 18514.633333333335
+          "p50Ms": 14.719,
+          "p99Ms": 346.111,
+          "throughput": 18209.8
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 126740
+            "http-429-wow.command.busy": 118158
           },
-          "failedShare": 0.14699827299646132,
+          "failedShare": 0.14723976837007952,
           "mongo": null,
-          "p50Ms": 40.959,
-          "p99Ms": 1556.479,
-          "throughput": 24514.9
+          "p50Ms": 43.007,
+          "p99Ms": 1736.703,
+          "throughput": 22810.966666666667
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 11.775,
-        "p99Ms": 35.327,
-        "throughput": 18694.6
+        "p50Ms": 12.095,
+        "p99Ms": 34.559,
+        "throughput": 18299.3
       },
       "void": []
     },
     "1-S-postgres/e3-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1310,7 +944,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 8837.833333333334
+        "throughput": 9109.9
       },
       "scenario": "E3",
       "setAside": false,
@@ -1318,107 +952,107 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.277,
-            "postgres": 0.366
+            "kafka": 0.276,
+            "postgres": 0.351
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 1.823,
-          "p99Ms": 3.967,
-          "throughput": 521.2
+          "p50Ms": 1.831,
+          "p99Ms": 5.375,
+          "throughput": 505.7
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.318,
-            "postgres": 0.563
+            "kafka": 0.33,
+            "postgres": 0.681
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 3.647,
-          "p99Ms": 17.279,
-          "throughput": 814.2
+          "p50Ms": 3.567,
+          "p99Ms": 6.271,
+          "throughput": 1070.1333333333334
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.316,
-            "postgres": 0.632
+            "kafka": 0.33,
+            "postgres": 0.639
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 6.911,
-          "p99Ms": 22.783,
-          "throughput": 1798.2666666666667
+          "p50Ms": 6.655,
+          "p99Ms": 21.759,
+          "throughput": 1880.3666666666666
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.398,
-            "postgres": 1.184
+            "kafka": 0.388,
+            "postgres": 1.14
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 11.583,
-          "p99Ms": 30.591,
-          "throughput": 4884.833333333333
+          "p50Ms": 11.647,
+          "p99Ms": 23.679,
+          "throughput": 5106.266666666666
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.358,
-            "postgres": 1.447
+            "kafka": 0.385,
+            "postgres": 1.471
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 26.879,
-          "p99Ms": 69.119,
-          "throughput": 8436.333333333334
+          "p50Ms": 27.519,
+          "p99Ms": 58.879,
+          "throughput": 8887.966666666667
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.373,
-            "postgres": 1.452
+            "kafka": 0.38,
+            "postgres": 1.47
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 85.503,
-          "p99Ms": 757.759,
-          "throughput": 8837.833333333334
+          "p50Ms": 87.551,
+          "p99Ms": 729.087,
+          "throughput": 9109.9
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 422730,
-            "http-504-wow.wait.timeout": 488
+            "http-429-wow.command.busy": 425578,
+            "http-504-wow.wait.timeout": 2260
           },
-          "failedShare": 0.6939194451503947,
+          "failedShare": 0.6742692519238922,
           "mongo": null,
-          "p50Ms": 288.767,
-          "p99Ms": 7503.871,
-          "throughput": 6222.566666666667
+          "p50Ms": 280.575,
+          "p99Ms": 4947.967,
+          "throughput": 6889.433333333333
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 26.879,
-        "p99Ms": 69.119,
-        "throughput": 8436.333333333334
+        "p50Ms": 27.519,
+        "p99Ms": 58.879,
+        "throughput": 8887.966666666667
       },
       "void": []
     },
     "3-N-mongo/e1-c1024": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1430,7 +1064,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": true,
-        "throughput": 12106.933333333332
+        "throughput": 17688.283333333333
       },
       "scenario": "E1",
       "setAside": false,
@@ -1440,31 +1074,24 @@
           "containerCores": {},
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.94,
-            "journalSyncsPerSecond": 254.141,
-            "majorityWaitMs": 3.182,
-            "majorityWaitsPerSecond": 519.295,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 17.0,
-            "ticketsMean": 11.141,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 28206.441
-          },
-          "p50Ms": 55.807,
-          "p99Ms": 342.015,
-          "throughput": 12106.933333333332
+          "mongo": null,
+          "p50Ms": 43.007,
+          "p99Ms": 168.959,
+          "throughput": 17688.283333333333
         }
       ],
-      "sustainable": null,
+      "sustainable": {
+        "clients": 1024,
+        "p50Ms": 43.007,
+        "p99Ms": 168.959,
+        "throughput": 17688.283333333333
+      },
       "void": []
     },
     "3-N-mongo/e1-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1473,10 +1100,10 @@
       "kind": "sweep",
       "nodes": "3",
       "peak": {
-        "clients": 256,
+        "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 12970.1
+        "throughput": 18382.3
       },
       "scenario": "E1",
       "setAside": false,
@@ -1484,190 +1111,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.245,
-            "mongo": 0.38
+            "kafka": 0.268,
+            "mongo": 0.324
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.771,
-            "journalSyncsPerSecond": 530.535,
-            "majorityWaitMs": 0.233,
-            "majorityWaitsPerSecond": 698.535,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 1.0,
-            "ticketsMean": 0.114,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1812.935
-          },
-          "p50Ms": 2.543,
-          "p99Ms": 6.175,
-          "throughput": 354.8333333333333
+          "mongo": null,
+          "p50Ms": 2.607,
+          "p99Ms": 6.399,
+          "throughput": 331.03333333333336
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.358,
-            "mongo": 0.908
+            "kafka": 0.338,
+            "mongo": 0.827
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.682,
-            "journalSyncsPerSecond": 814.538,
-            "majorityWaitMs": 0.257,
-            "majorityWaitsPerSecond": 2818.103,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 4.0,
-            "ticketsMean": 0.475,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1736.725
-          },
-          "p50Ms": 2.255,
-          "p99Ms": 6.335,
-          "throughput": 1473.7333333333333
+          "mongo": null,
+          "p50Ms": 2.287,
+          "p99Ms": 6.495,
+          "throughput": 1420.8666666666666
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.435,
-            "mongo": 1.987
+            "kafka": 0.404,
+            "mongo": 1.477
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.957,
-            "journalSyncsPerSecond": 811.436,
-            "majorityWaitMs": 0.557,
-            "majorityWaitsPerSecond": 4209.128,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 1.436,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2006.087
-          },
-          "p50Ms": 3.775,
-          "p99Ms": 9.471,
-          "throughput": 3839.1
+          "mongo": null,
+          "p50Ms": 4.543,
+          "p99Ms": 13.183,
+          "throughput": 2856.1666666666665
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.445,
-            "mongo": 2.967
+            "kafka": 0.457,
+            "mongo": 2.163
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.405,
-            "journalSyncsPerSecond": 618.795,
-            "majorityWaitMs": 1.108,
-            "majorityWaitsPerSecond": 3041.231,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 6.0,
-            "ticketsMean": 1.975,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 3090.901
-          },
-          "p50Ms": 7.455,
-          "p99Ms": 17.919,
-          "throughput": 7602.566666666667
+          "mongo": null,
+          "p50Ms": 7.103,
+          "p99Ms": 18.943,
+          "throughput": 7418.9
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.447,
-            "mongo": 5.649
+            "kafka": 0.473,
+            "mongo": 3.448
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.265,
-            "journalSyncsPerSecond": 387.0,
-            "majorityWaitMs": 2.126,
-            "majorityWaitsPerSecond": 1149.154,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 12.0,
-            "ticketsMean": 6.8,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 9772.468
-          },
-          "p50Ms": 19.199,
-          "p99Ms": 36.351,
-          "throughput": 12970.1
+          "mongo": null,
+          "p50Ms": 17.407,
+          "p99Ms": 32.639,
+          "throughput": 14256.933333333332
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.411,
-            "mongo": 7.298
+            "kafka": 0.447,
+            "mongo": 4.635
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 3.155,
-            "journalSyncsPerSecond": 250.0,
-            "majorityWaitMs": 3.351,
-            "majorityWaitsPerSecond": 524.821,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 17.0,
-            "ticketsMean": 12.0,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 29348.534
-          },
-          "p50Ms": 55.039,
-          "p99Ms": 387.071,
-          "throughput": 11883.6
+          "mongo": null,
+          "p50Ms": 42.239,
+          "p99Ms": 130.559,
+          "throughput": 18382.3
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 47135
+            "http-429-wow.command.busy": 54296
           },
-          "failedShare": 0.1195970719206323,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 3.563,
-            "journalSyncsPerSecond": 212.769,
-            "majorityWaitMs": 3.974,
-            "majorityWaitsPerSecond": 399.513,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 16.0,
-            "ticketsMean": 12.575,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 40376.009
-          },
-          "p50Ms": 151.551,
-          "p99Ms": 1327.103,
-          "throughput": 11566.0
+          "failedShare": 0.08641635378883253,
+          "mongo": null,
+          "p50Ms": 111.615,
+          "p99Ms": 671.743,
+          "throughput": 19133.7
         }
       ],
       "sustainable": {
-        "clients": 256,
-        "p50Ms": 19.199,
-        "p99Ms": 36.351,
-        "throughput": 12970.1
+        "clients": 1024,
+        "p50Ms": 42.239,
+        "p99Ms": 130.559,
+        "throughput": 18382.3
       },
       "void": []
     },
     "3-N-mongo/e3-c1024": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1679,7 +1222,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": true,
-        "throughput": 4182.833333333333
+        "throughput": 5880.716666666666
       },
       "scenario": "E3",
       "setAside": false,
@@ -1689,22 +1232,10 @@
           "containerCores": {},
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.702,
-            "journalSyncsPerSecond": 271.923,
-            "majorityWaitMs": 2.989,
-            "majorityWaitsPerSecond": 525.167,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 17.0,
-            "ticketsMean": 11.282,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 28059.561
-          },
-          "p50Ms": 196.607,
-          "p99Ms": 745.471,
-          "throughput": 4182.833333333333
+          "mongo": null,
+          "p50Ms": 133.119,
+          "p99Ms": 557.055,
+          "throughput": 5880.716666666666
         }
       ],
       "sustainable": null,
@@ -1713,7 +1244,7 @@
     "3-N-mongo/e3-sweep": {
       "backend": "mongo",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1722,10 +1253,10 @@
       "kind": "sweep",
       "nodes": "3",
       "peak": {
-        "clients": 256,
+        "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 4415.933333333333
+        "throughput": 6216.8
       },
       "scenario": "E3",
       "setAside": false,
@@ -1733,191 +1264,107 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.268,
-            "mongo": 0.587
+            "kafka": 0.264,
+            "mongo": 0.47
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.716,
-            "journalSyncsPerSecond": 565.045,
-            "majorityWaitMs": 0.225,
-            "majorityWaitsPerSecond": 935.682,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 2.0,
-            "ticketsMean": 0.178,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 1970.136
-          },
-          "p50Ms": 5.535,
-          "p99Ms": 10.239,
-          "throughput": 174.0
+          "mongo": null,
+          "p50Ms": 5.823,
+          "p99Ms": 12.415,
+          "throughput": 156.56666666666666
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.357,
-            "mongo": 1.285
+            "kafka": 0.371,
+            "mongo": 1.366
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 0.988,
-            "journalSyncsPerSecond": 745.0,
-            "majorityWaitMs": 0.747,
-            "majorityWaitsPerSecond": 3078.41,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 3.0,
-            "ticketsMean": 0.475,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2144.157
-          },
-          "p50Ms": 6.527,
-          "p99Ms": 16.255,
-          "throughput": 525.6
+          "mongo": null,
+          "p50Ms": 5.599,
+          "p99Ms": 12.287,
+          "throughput": 659.1666666666666
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.416,
-            "mongo": 2.401
+            "kafka": 0.441,
+            "mongo": 2.348
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.207,
-            "journalSyncsPerSecond": 694.615,
-            "majorityWaitMs": 0.976,
-            "majorityWaitsPerSecond": 3652.538,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 7.0,
-            "ticketsMean": 1.075,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 2518.662
-          },
-          "p50Ms": 10.559,
-          "p99Ms": 26.623,
-          "throughput": 1308.1666666666667
+          "mongo": null,
+          "p50Ms": 9.727,
+          "p99Ms": 20.607,
+          "throughput": 1504.3666666666666
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.462,
-            "mongo": 4.165
+            "kafka": 0.486,
+            "mongo": 3.396
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 1.536,
-            "journalSyncsPerSecond": 557.872,
-            "majorityWaitMs": 1.315,
-            "majorityWaitsPerSecond": 2385.615,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 7.0,
-            "ticketsMean": 3.077,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 3936.586
-          },
-          "p50Ms": 20.735,
-          "p99Ms": 41.983,
-          "throughput": 2961.866666666667
+          "mongo": null,
+          "p50Ms": 20.351,
+          "p99Ms": 38.399,
+          "throughput": 3046.0333333333333
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.429,
-            "mongo": 6.312
+            "kafka": 0.463,
+            "mongo": 4.695
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.491,
-            "journalSyncsPerSecond": 334.6,
-            "majorityWaitMs": 2.536,
-            "majorityWaitsPerSecond": 762.65,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 15.0,
-            "ticketsMean": 10.39,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 19538.887
-          },
-          "p50Ms": 55.551,
-          "p99Ms": 154.623,
-          "throughput": 4415.933333333333
+          "mongo": null,
+          "p50Ms": 45.567,
+          "p99Ms": 87.039,
+          "throughput": 5427.866666666667
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.406,
-            "mongo": 7.03
+            "kafka": 0.456,
+            "mongo": 4.918
           },
           "errors": {},
           "failedShare": 0.0,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.684,
-            "journalSyncsPerSecond": 290.077,
-            "majorityWaitMs": 2.756,
-            "majorityWaitsPerSecond": 555.462,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 16.0,
-            "ticketsMean": 11.65,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 27746.785
-          },
-          "p50Ms": 198.655,
-          "p99Ms": 704.511,
-          "throughput": 4243.4
+          "mongo": null,
+          "p50Ms": 137.215,
+          "p99Ms": 458.751,
+          "throughput": 6216.8
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 5629,
-            "http-504-wow.wait.timeout": 1298
+            "http-429-wow.command.busy": 7182,
+            "http-504-wow.wait.timeout": 2286
           },
-          "failedShare": 0.05571149376291852,
-          "mongo": {
-            "abortedPerSecond": 0.0,
-            "journalSyncMs": 2.904,
-            "journalSyncsPerSecond": 236.818,
-            "majorityWaitMs": 3.159,
-            "majorityWaitsPerSecond": 450.341,
-            "retriedPerSecond": 0.0,
-            "ticketsMax": 18.0,
-            "ticketsMean": 11.091,
-            "transactionLatencyMicros": null,
-            "writeConflictsPerSecond": 0.0,
-            "writeLatencyMicros": 30974.065
-          },
-          "p50Ms": 552.959,
-          "p99Ms": 8355.839,
-          "throughput": 3913.6666666666665
+          "failedShare": 0.05451530435984246,
+          "mongo": null,
+          "p50Ms": 428.031,
+          "p99Ms": 6127.615,
+          "throughput": 5473.6
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 55.551,
-        "p99Ms": 154.623,
-        "throughput": 4415.933333333333
+        "p50Ms": 45.567,
+        "p99Ms": 87.039,
+        "throughput": 5427.866666666667
       },
       "void": []
     },
     "3-N-postgres/e1-c1024": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1929,7 +1376,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": true,
-        "throughput": 23253.3
+        "throughput": 22034.983333333334
       },
       "scenario": "E1",
       "setAside": false,
@@ -1940,23 +1387,23 @@
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 33.279,
-          "p99Ms": 102.911,
-          "throughput": 23253.3
+          "p50Ms": 35.071,
+          "p99Ms": 108.031,
+          "throughput": 22034.983333333334
         }
       ],
       "sustainable": {
         "clients": 1024,
-        "p50Ms": 33.279,
-        "p99Ms": 102.911,
-        "throughput": 23253.3
+        "p50Ms": 35.071,
+        "p99Ms": 108.031,
+        "throughput": 22034.983333333334
       },
       "void": []
     },
     "3-N-postgres/e1-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -1968,7 +1415,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 24635.166666666668
+        "throughput": 23664.4
       },
       "scenario": "E1",
       "setAside": false,
@@ -1976,106 +1423,106 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.284,
-            "postgres": 0.207
+            "kafka": 0.282,
+            "postgres": 0.187
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
           "p50Ms": 1.103,
-          "p99Ms": 2.975,
-          "throughput": 789.7666666666667
+          "p99Ms": 2.991,
+          "throughput": 775.4666666666667
         },
         {
           "clients": 4,
           "containerCores": {
             "kafka": 0.326,
-            "postgres": 0.432
+            "postgres": 0.337
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 2.863,
-          "p99Ms": 7.583,
-          "throughput": 1183.0666666666666
+          "p50Ms": 3.215,
+          "p99Ms": 8.575,
+          "throughput": 1030.2666666666667
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.447,
-            "postgres": 1.095
+            "kafka": 0.448,
+            "postgres": 1.045
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 3.855,
-          "p99Ms": 10.815,
-          "throughput": 3547.9666666666667
+          "p50Ms": 3.551,
+          "p99Ms": 9.663,
+          "throughput": 3920.0
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.475,
-            "postgres": 1.378
+            "kafka": 0.478,
+            "postgres": 1.322
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 6.367,
-          "p99Ms": 14.847,
-          "throughput": 8774.566666666668
+          "p50Ms": 6.655,
+          "p99Ms": 16.383,
+          "throughput": 8207.466666666667
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.456,
-            "postgres": 1.414
+            "kafka": 0.485,
+            "postgres": 1.441
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 14.015,
-          "p99Ms": 26.367,
-          "throughput": 17819.833333333332
+          "p50Ms": 14.271,
+          "p99Ms": 24.959,
+          "throughput": 17611.166666666668
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.437,
-            "postgres": 1.448
+            "kafka": 0.446,
+            "postgres": 1.436
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 32.127,
-          "p99Ms": 93.695,
-          "throughput": 24635.166666666668
+          "p50Ms": 34.047,
+          "p99Ms": 94.719,
+          "throughput": 23664.4
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 68773
+            "http-429-wow.command.busy": 67421
           },
-          "failedShare": 0.08345437755360834,
+          "failedShare": 0.08451458111875489,
           "mongo": null,
-          "p50Ms": 80.383,
-          "p99Ms": 458.751,
-          "throughput": 25176.866666666665
+          "p50Ms": 79.359,
+          "p99Ms": 471.039,
+          "throughput": 24344.1
         }
       ],
       "sustainable": {
         "clients": 1024,
-        "p50Ms": 32.127,
-        "p99Ms": 93.695,
-        "throughput": 24635.166666666668
+        "p50Ms": 34.047,
+        "p99Ms": 94.719,
+        "throughput": 23664.4
       },
       "void": []
     },
     "3-N-postgres/e3-c1024": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -2087,7 +1534,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": true,
-        "throughput": 6436.966666666666
+        "throughput": 6475.45
       },
       "scenario": "E3",
       "setAside": false,
@@ -2098,9 +1545,9 @@
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 109.055,
-          "p99Ms": 786.431,
-          "throughput": 6436.966666666666
+          "p50Ms": 114.687,
+          "p99Ms": 774.143,
+          "throughput": 6475.45
         }
       ],
       "sustainable": null,
@@ -2109,7 +1556,7 @@
     "3-N-postgres/e3-sweep": {
       "backend": "postgres",
       "builds": {
-        "load": "d64fb61ad0",
+        "load": "505f3948f3",
         "server": "d64fb61ad0"
       },
       "disturbed": [],
@@ -2121,7 +1568,7 @@
         "clients": 1024,
         "lowerBound": false,
         "single": false,
-        "throughput": 8116.166666666667
+        "throughput": 7904.7
       },
       "scenario": "E3",
       "setAside": false,
@@ -2129,104 +1576,105 @@
         {
           "clients": 1,
           "containerCores": {
-            "kafka": 0.291,
-            "postgres": 0.317
+            "kafka": 0.297,
+            "postgres": 0.296
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 2.479,
-          "p99Ms": 8.031,
-          "throughput": 302.3333333333333
+          "p50Ms": 2.335,
+          "p99Ms": 4.191,
+          "throughput": 414.2
         },
         {
           "clients": 4,
           "containerCores": {
-            "kafka": 0.386,
-            "postgres": 0.69
+            "kafka": 0.425,
+            "postgres": 0.874
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 4.959,
-          "p99Ms": 16.767,
-          "throughput": 590.2666666666667
+          "p50Ms": 4.127,
+          "p99Ms": 10.431,
+          "throughput": 921.5666666666667
         },
         {
           "clients": 16,
           "containerCores": {
-            "kafka": 0.428,
-            "postgres": 1.024
+            "kafka": 0.447,
+            "postgres": 1.138
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 10.815,
-          "p99Ms": 169.983,
-          "throughput": 1215.5333333333333
+          "p50Ms": 10.623,
+          "p99Ms": 45.055,
+          "throughput": 1248.4333333333334
         },
         {
           "clients": 64,
           "containerCores": {
-            "kafka": 0.487,
-            "postgres": 1.557
+            "kafka": 0.466,
+            "postgres": 1.463
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 16.511,
-          "p99Ms": 36.351,
-          "throughput": 3593.5
+          "p50Ms": 17.407,
+          "p99Ms": 97.791,
+          "throughput": 3294.8
         },
         {
           "clients": 256,
           "containerCores": {
-            "kafka": 0.489,
-            "postgres": 1.728
+            "kafka": 0.506,
+            "postgres": 1.682
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 35.327,
-          "p99Ms": 61.183,
-          "throughput": 7111.666666666667
+          "p50Ms": 36.351,
+          "p99Ms": 61.951,
+          "throughput": 6888.433333333333
         },
         {
           "clients": 1024,
           "containerCores": {
-            "kafka": 0.461,
-            "postgres": 1.745
+            "kafka": 0.473,
+            "postgres": 1.752
           },
           "errors": {},
           "failedShare": 0.0,
           "mongo": null,
-          "p50Ms": 105.471,
-          "p99Ms": 374.783,
-          "throughput": 8116.166666666667
+          "p50Ms": 112.127,
+          "p99Ms": 356.351,
+          "throughput": 7904.7
         },
         {
           "clients": 4096,
           "containerCores": {},
           "errors": {
-            "http-429-wow.command.busy": 14812,
-            "http-504-wow.wait.timeout": 1177
+            "http-429-wow.command.busy": 16314,
+            "http-504-wow.wait.timeout": 227
           },
-          "failedShare": 0.07075217048843734,
+          "failedShare": 0.07631126099733804,
           "mongo": null,
-          "p50Ms": 321.535,
-          "p99Ms": 6225.919,
-          "throughput": 6999.9
+          "p50Ms": 337.919,
+          "p99Ms": 5013.503,
+          "throughput": 6673.866666666667
         }
       ],
       "sustainable": {
         "clients": 256,
-        "p50Ms": 35.327,
-        "p99Ms": 61.183,
-        "throughput": 7111.666666666667
+        "p50Ms": 36.351,
+        "p99Ms": 61.951,
+        "throughput": 6888.433333333333
       },
       "void": []
     }
   },
+  "mode": "clean",
   "schema": "wow-m5max-snapshot/summary/1",
   "sustainableP99Ms": 200
 }

@@ -1,30 +1,30 @@
-## up, attempt 1 2026-12-08T20:09:57-0800
-uptime: 20:09  up 2 days, 18:19, 4 users, load averages: 7.90 4.51 4.28
-swap: total = 1024.00M  used = 147.50M  free = 876.50M  (encrypted)
+## up, attempt 1 2026-12-09T09:59:27-0800
+uptime:  9:59  up 3 days,  8:08, 2 users, load averages: 1.36 1.21 1.31
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
 containers: unrelated-container 
 busiest other processes (% of one core):
-  2.2 83540 bash
-  1.5 611 sysmond
-  0.9 594 AppleCentauriAlpha
-  0.8 65261 desktop app
-  0.8 507 syspolicyd
-  0.5 664 wifip2pd
-  0.5 641 cfprefsd
-  0.5 419 WindowServer
-allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
+  21.2 419 WindowServer
+  19.9 981 com.apple.AmbientDisplayAgent
+  5.1 721 WallpaperAerialsExtension
+  4.8 40696 taskgated-helper
+  3.5 673 MenuBarAgent
+  2.6 594 AppleCentauriAlpha
+  2.5 460 trustd
+  2.4 470 lsd
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.1
 other JVMs:
-## down 2026-12-08T20:34:14-0800
-uptime: 20:34  up 2 days, 18:43, 4 users, load averages: 25.64 13.08 9.59
+## down 2026-12-09T10:24:01-0800
+uptime: 10:24  up 3 days,  8:33, 2 users, load averages: 26.60 13.74 9.35
 swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
 containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
-  1.3 611 sysmond
-  1.0 83540 bash
-  1.0 594 AppleCentauriAlpha
-  0.8 65261 desktop app
-  0.6 664 wifip2pd
-  0.6 488 symptomsd
-  0.6 388 opendirectoryd
-  0.5 890 UniversalControl
-allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.1
+  52.6 419 WindowServer
+  15.7 423 loginwindow
+  3.9 721 WallpaperAerialsExtension
+  2.7 611 sysmond
+  2.0 66318 VTDecoderXPCService
+  1.3 864 Stats
+  1.3 594 AppleCentauriAlpha
+  0.9 2551 Activity Monitor
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.1
 other JVMs:

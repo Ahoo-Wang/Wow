@@ -1,32 +1,15 @@
-1796791302 [settle] 1s: node-1 1.59
-1796791303 [settle] 2s: node-1 1.37
-1796791304 [settle] 3s: node-1 1.63
-1796791305 [settle] 4s: node-1 1.58
-1796791306 [settle] 5s: node-1 1.92
-1796791307 [settle] 6s: node-1 1.49
-1796791308 [settle] 7s: node-1 1.72
-1796791309 [settle] 8s: node-1 1.46
-1796791310 [settle] 9s: node-1 1.73
-1796791311 [settle] 10s: node-1 1.45
-1796791312 [settle] 11s: node-1 1.86
-1796791313 [settle] 12s: node-1 1.38
-1796791314 [settle] 13s: node-1 1.82
-1796791315 [settle] 14s: node-1 1.41
-1796791316 [settle] 15s: node-1 1.23
-1796791317 [settle] 16s: node-1 1.49
-1796791318 [settle] 17s: node-1 0.86
-1796791319 [settle] 18s: node-1 0.28
-1796791320 [settle] 19s: node-1 0.03
-1796791321 [settle] 20s: node-1 0.01
-1796791322 [settle] 21s: node-1 0.01
-1796791322 [settle] quiet after 21s (below 0.25 cores for 3 s in a row)
-1796791322 [bench] server build d64fb61ad0, load generator d64fb61ad0
-1796791363 [saturate] E3: concurrency=1 throughput=207.8/s p50=4ms errors={}
-1796791403 [saturate] E3: concurrency=4 throughput=610.4/s p50=6ms errors={}
-1796791443 [saturate] E3: concurrency=16 throughput=1444.0/s p50=10ms errors={}
-1796791483 [saturate] E3: concurrency=64 throughput=3060.5/s p50=18ms errors={}
-1796791523 [saturate] E3: concurrency=256 throughput=5482.5/s p50=45ms errors={}
-1796791563 [saturate] E3: concurrency=1024 throughput=4480.8/s p50=212ms errors={}
-1796791606 [saturate] E3: concurrency=4096 throughput=3903.5/s p50=577ms errors={http-429-wow.command.busy=297196, http-504-wow.wait.timeout=2778}
-1796791606 [saturate] saturation: 5482.5/s at concurrency 256
-1796791607 [bench] results in <checkout>/test/benchmarks/results/e2e/rc2/m5max-snapshot/1-S-mongo/e3-sweep
+1796841068 [settle] 1s: node-1 0.01
+1796841069 [settle] 2s: node-1 0.02, wow-e2e-bench-kafka 0.61, wow-e2e-bench-mongo 0.21
+1796841070 [settle] 3s: node-1 0.01, wow-e2e-bench-kafka 0.01, wow-e2e-bench-mongo 0.06
+1796841071 [settle] 4s: node-1 0.01, wow-e2e-bench-kafka 0.01, wow-e2e-bench-mongo 0.03
+1796841071 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796841072 [bench] server build d64fb61ad0, load generator 505f3948f3
+1796841112 [saturate] E3: concurrency=1 throughput=219.8/s p50=4ms errors={}
+1796841152 [saturate] E3: concurrency=4 throughput=523.7/s p50=6ms errors={}
+1796841192 [saturate] E3: concurrency=16 throughput=1579.8/s p50=9ms errors={}
+1796841232 [saturate] E3: concurrency=64 throughput=3209.9/s p50=17ms errors={}
+1796841272 [saturate] E3: concurrency=256 throughput=6442.0/s p50=37ms errors={}
+1796841312 [saturate] E3: concurrency=1024 throughput=9145.7/s p50=106ms errors={}
+1796841355 [saturate] E3: concurrency=4096 throughput=6448.7/s p50=372ms errors={http-429-wow.command.busy=554318, http-504-wow.wait.timeout=501}
+1796841355 [saturate] saturation: 9145.7/s at concurrency 1024
+1796841355 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/1-S-mongo/e3-sweep

@@ -1,63 +1,64 @@
-# m5max-snapshot: measurements
+# m5max-clean-20261209: measurements
 
 ```text
-## 01-single-node.sh 2026-12-08T20:09:57-0800
-commit: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131
-server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/server/build/install/benchmark-server)
-load generator build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131
+## 01-single-node.sh 2026-12-09T09:59:26-0800
+commit: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
+server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server)
+load generator build: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)
 engine: OrbStack 2.2.5 (2020500)
 docker: 29.8.2, 16 CPUs, 50498138112 bytes
 jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
+mode: clean
 step JFR: off
-allowed JVMs (pid, %cpu, rss KB, started, command):  16604 17270 54712 79240 87988
-  16604   0.0 5236736 Tue Dec  8 19:17:50 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  17270   0.0 1620288 Tue Dec  8 19:19:41 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
-  54712   0.0 1413824 Tue Dec  8 14:58:23 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  79240   0.0 2089632 Tue Dec  8 19:59:05 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
-  87988   0.0 161520 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <checkout>/examples/
-## 02-three-nodes.sh 2026-12-08T20:59:24-0800
-commit: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131
-server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/server/build/install/benchmark-server)
-load generator build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131
+allowed JVMs (pid, %cpu, rss KB, started, command): 37488 8705 62036 87988 91415
+   8705   0.0 926864 Wed Dec  9 08:46:56 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotl
+  37488   0.1 2137104 Wed Dec  9 00:10:26 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  62036   0.0 5170448 Wed Dec  9 01:50:00 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  87988   0.0 440272 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <another checkout>/examples/
+  91415   0.0 1348096 Wed Dec  9 08:33:57 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
+## 02-three-nodes.sh 2026-12-09T10:48:39-0800
+commit: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
+server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server)
+load generator build: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)
 engine: OrbStack 2.2.5 (2020500)
 docker: 29.8.2, 16 CPUs, 50498138112 bytes
 jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
+mode: clean
 step JFR: off
-allowed JVMs (pid, %cpu, rss KB, started, command):  16604 17270 54712 79240 87988
-  16604   0.0 1410832 Tue Dec  8 19:17:50 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  17270   0.0 1618704 Tue Dec  8 19:19:41 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
-  54712   0.0 1383680 Tue Dec  8 14:58:23 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  79240   0.0 2126752 Tue Dec  8 19:59:05 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
-  87988   0.0 422976 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <checkout>/examples/
+allowed JVMs (pid, %cpu, rss KB, started, command): 37488 8705 62036 87988 91415
+  37488   0.0 1701664 Wed Dec  9 00:10:26 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  62036   0.0 3055552 Wed Dec  9 01:50:00 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  87988   0.0 438608 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <another checkout>/examples/
+  91415   0.0 1221504 Wed Dec  9 08:33:57 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
 ```
 
 | Measurement | Peak (failed 1% or less) or result | Sustainable | Failed more than 1% | Last step or provenance | Disturbed steps | Void steps | Generator-bound steps | Load before | Load after | Builds |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-S-mongo/e1-hot-sweep | 10,337.7/s at 1,024 | 9,727.9/s at 256 | 4,096: 52.0% (352,196 × 429 wow.command.busy, 320 × 504 wow.wait.timeout) | 10,853.5/s at 4,096, errors 352,196 × http-429-wow.command.busy, 320 × http-504-wow.wait.timeout | none | none | none | 20.46 13.73 11.92 | 18.09 10.23 10.09 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-mongo/e1-sweep | 14,709.1/s at 256 | 14,709.1/s at 256 | none | 12,488.0/s at 4,096, errors 0 | none | none | none | 12.96 11.71 9.31 | 22.41 13.75 10.50 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-mongo/e1-top | 12,474.7/s at 4,096 | none | 8,192: 68.2% (610,271 × 429 wow.command.busy) | 9,494.6/s at 8,192, errors 610,271 × http-429-wow.command.busy | none | none | none | 22.41 13.75 10.50 | 25.94 16.33 11.79 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-mongo/e1-zipf-sweep | 14,921.7/s at 1,024 | 14,243.3/s at 256 | 4,096: 14.9% (91,534 × 429 wow.command.busy) | 17,494.9/s at 4,096, errors 91,534 × http-429-wow.command.busy | none | none | none | 16.70 14.11 11.85 | 20.46 13.73 11.92 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-mongo/e3-sweep | 5,482.5/s at 256 | 5,482.5/s at 256 | 4,096: 71.9% (297,196 × 429 wow.command.busy, 2,778 × 504 wow.wait.timeout) | 3,903.5/s at 4,096, errors 297,196 × http-429-wow.command.busy, 2,778 × http-504-wow.wait.timeout | none | none | none | 24.99 16.30 11.80 | 16.70 14.11 11.85 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-postgres/e1-hot-sweep | 10,295.7/s at 1,024 | 10,085.1/s at 256 | 4,096: 46.9% (548,970 × 429 wow.command.busy) | 20,740.4/s at 4,096, errors 548,970 × http-429-wow.command.busy | none | none | none | 19.59 11.78 8.74 | 25.64 13.08 9.59 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-postgres/e1-sweep | 40,793.0/s at 1,024 | 38,888.5/s at 4,096 | none | 38,888.5/s at 4,096, errors 0 | none | none | none | 8.87 5.25 4.56 | 13.64 9.27 6.39 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-postgres/e1-top | 38,737.9/s at 4,096 | 38,737.9/s at 4,096 | 8,192: 3.2% (21,743 × 429 wow.command.busy) | 21,879.5/s at 8,192, errors 21,743 × http-429-wow.command.busy | none | none | none | 13.64 9.27 6.39 | 14.46 10.97 7.34 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-postgres/e1-zipf-sweep | 18,694.6/s at 256 | 18,694.6/s at 256 | 4,096: 14.7% (126,740 × 429 wow.command.busy) | 24,514.9/s at 4,096, errors 126,740 × http-429-wow.command.busy | none | none | none | 9.82 9.23 7.45 | 19.59 11.78 8.74 | server d64fb61ad0, load d64fb61ad0 |
-| 1-S-postgres/e3-sweep | 8,837.8/s at 1,024 | 8,436.3/s at 256 | 4,096: 69.4% (422,730 × 429 wow.command.busy, 488 × 504 wow.wait.timeout) | 6,222.6/s at 4,096, errors 422,730 × http-429-wow.command.busy, 488 × http-504-wow.wait.timeout | none | none | none | 14.46 10.97 7.34 | 9.82 9.23 7.45 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-mongo/e1-c1024 | 12,106.9/s at 1,024 (one step) | none | none | 12,106.9/s at 1,024, errors 0 | none | none | none | 34.88 30.61 26.43 | 41.55 33.28 27.79 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-mongo/e1-sweep | 12,970.1/s at 256 | 12,970.1/s at 256 | 4,096: 12.0% (47,135 × 429 wow.command.busy) | 11,566.0/s at 4,096, errors 47,135 × http-429-wow.command.busy | none | none | none | 30.11 35.34 25.38 | 42.76 32.29 25.92 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-mongo/e3-c1024 | 4,182.8/s at 1,024 (one step) | none | none | 4,182.8/s at 1,024, errors 0 | none | none | none | 41.55 33.28 27.79 | 41.17 35.21 29.01 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-mongo/e3-sweep | 4,415.9/s at 256 | 4,415.9/s at 256 | 4,096: 5.6% (5,629 × 429 wow.command.busy, 1,298 × 504 wow.wait.timeout) | 3,913.7/s at 4,096, errors 5,629 × http-429-wow.command.busy, 1,298 × http-504-wow.wait.timeout | none | none | none | 42.76 32.29 25.92 | 34.88 30.61 26.43 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-postgres/e1-c1024 | 23,253.3/s at 1,024 (one step) | 23,253.3/s at 1,024 | none | 23,253.3/s at 1,024, errors 0 | none | none | none | 42.81 29.98 20.04 | 63.39 38.58 24.14 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-postgres/e1-sweep | 24,635.2/s at 1,024 | 24,635.2/s at 1,024 | 4,096: 8.3% (68,773 × 429 wow.command.busy) | 25,176.9/s at 4,096, errors 68,773 × http-429-wow.command.busy | none | none | none | 15.40 10.75 10.28 | 49.41 25.00 15.96 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-postgres/e3-c1024 | 6,437.0/s at 1,024 (one step) | none | none | 6,437.0/s at 1,024, errors 0 | none | none | none | 63.39 38.58 24.14 | 53.66 40.42 26.08 | server d64fb61ad0, load d64fb61ad0 |
-| 3-N-postgres/e3-sweep | 8,116.2/s at 1,024 | 7,111.7/s at 256 | 4,096: 7.1% (14,812 × 429 wow.command.busy, 1,177 × 504 wow.wait.timeout) | 6,999.9/s at 4,096, errors 14,812 × http-429-wow.command.busy, 1,177 × http-504-wow.wait.timeout | none | none | none | 49.41 25.00 15.96 | 42.81 29.98 20.04 | server d64fb61ad0, load d64fb61ad0 |
+| 1-S-mongo/e1-hot-sweep | 9,835.4/s at 256 | 9,835.4/s at 256 | 4,096: 47.3% (503,703 × 429 wow.command.busy) | 18,741.9/s at 4,096, errors 503,703 × http-429-wow.command.busy | none | none | none | 17.82 14.59 12.82 | 18.04 12.31 11.59 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-mongo/e1-sweep | ≥ 28,406.1/s at 4,096 | 27,929.6/s at 1,024 | none | 28,406.1/s at 4,096, errors 0 | none | none | none | 17.18 13.14 9.38 | 26.64 16.17 11.29 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-mongo/e1-top | 27,652.5/s at 4,096 | none | none | 18,385.3/s at 8,192, errors 1,052 × http-429-wow.command.busy | none | none | none | 26.64 16.17 11.29 | 23.41 18.05 12.51 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-mongo/e1-zipf-sweep | 15,803.6/s at 1,024 | 14,561.2/s at 256 | 4,096: 14.6% (93,598 × 429 wow.command.busy) | 18,201.0/s at 4,096, errors 93,598 × http-429-wow.command.busy | none | none | none | 19.03 16.26 12.93 | 17.82 14.59 12.82 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-mongo/e3-sweep | 9,145.7/s at 1,024 | 6,442.0/s at 256 | 4,096: 74.1% (554,318 × 429 wow.command.busy, 501 × 504 wow.wait.timeout) | 6,448.7/s at 4,096, errors 554,318 × http-429-wow.command.busy, 501 × http-504-wow.wait.timeout | none | none | none | 23.41 18.05 12.51 | 19.03 16.26 12.93 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-postgres/e1-hot-sweep | 10,971.7/s at 256 | 10,971.7/s at 256 | 4,096: 47.7% (566,876 × 429 wow.command.busy) | 20,710.3/s at 4,096, errors 566,876 × http-429-wow.command.busy | none | none | none | 16.66 10.60 7.54 | 26.60 13.74 9.35 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-postgres/e1-sweep | 39,220.2/s at 1,024 | 39,220.2/s at 1,024 | none | 37,432.3/s at 4,096, errors 0 | none | none | none | 9.54 3.20 2.02 | 14.79 8.56 4.60 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-postgres/e1-top | 37,600.2/s at 4,096 | none | 8,192: 3.4% (22,255 × 429 wow.command.busy) | 20,884.9/s at 8,192, errors 22,255 × http-429-wow.command.busy | none | none | none | 14.79 8.56 4.60 | 15.39 10.44 5.71 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-postgres/e1-zipf-sweep | 18,299.3/s at 256 | 18,299.3/s at 256 | 4,096: 14.7% (118,158 × 429 wow.command.busy) | 22,811.0/s at 4,096, errors 118,158 × http-429-wow.command.busy | none | none | none | 9.55 9.16 6.39 | 17.85 10.73 7.56 | server d64fb61ad0, load 505f3948f3 |
+| 1-S-postgres/e3-sweep | 9,109.9/s at 1,024 | 8,888.0/s at 256 | 4,096: 67.4% (425,578 × 429 wow.command.busy, 2,260 × 504 wow.wait.timeout) | 6,889.4/s at 4,096, errors 425,578 × http-429-wow.command.busy, 2,260 × http-504-wow.wait.timeout | none | none | none | 14.48 10.33 5.70 | 9.55 9.16 6.39 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-mongo/e1-c1024 | 17,688.3/s at 1,024 (one step) | 17,688.3/s at 1,024 | none | 17,688.3/s at 1,024, errors 0 | none | none | none | 36.31 27.64 24.41 | 40.11 31.05 26.00 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-mongo/e1-sweep | 18,382.3/s at 1,024 | 18,382.3/s at 1,024 | 4,096: 8.6% (54,296 × 429 wow.command.busy) | 19,133.7/s at 4,096, errors 54,296 × http-429-wow.command.busy | none | none | none | 28.43 31.26 23.75 | 48.70 32.14 25.30 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-mongo/e3-c1024 | 5,880.7/s at 1,024 (one step) | none | none | 5,880.7/s at 1,024, errors 0 | none | none | none | 40.11 31.05 26.00 | 44.99 35.27 28.10 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-mongo/e3-sweep | 6,216.8/s at 1,024 | 5,427.9/s at 256 | 4,096: 5.5% (7,182 × 429 wow.command.busy, 2,286 × 504 wow.wait.timeout) | 5,473.6/s at 4,096, errors 7,182 × http-429-wow.command.busy, 2,286 × http-504-wow.wait.timeout | none | none | none | 48.70 32.14 25.30 | 39.21 28.06 24.53 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-postgres/e1-c1024 | 22,035.0/s at 1,024 (one step) | 22,035.0/s at 1,024 | none | 22,035.0/s at 1,024, errors 0 | none | none | none | 50.43 31.28 20.78 | 48.25 35.28 23.30 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-postgres/e1-sweep | 23,664.4/s at 1,024 | 23,664.4/s at 1,024 | 4,096: 8.5% (67,421 × 429 wow.command.busy) | 24,344.1/s at 4,096, errors 67,421 × http-429-wow.command.busy | none | none | none | 14.29 12.16 11.57 | 40.08 22.86 15.89 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-postgres/e3-c1024 | 6,475.4/s at 1,024 (one step) | none | none | 6,475.4/s at 1,024, errors 0 | none | none | none | 48.25 35.28 23.30 | 34.13 34.27 24.01 | server d64fb61ad0, load 505f3948f3 |
+| 3-N-postgres/e3-sweep | 7,904.7/s at 1,024 | 6,888.4/s at 256 | 4,096: 7.6% (16,314 × 429 wow.command.busy, 227 × 504 wow.wait.timeout) | 6,673.9/s at 4,096, errors 16,314 × http-429-wow.command.busy, 227 × http-504-wow.wait.timeout | none | none | none | 40.08 22.86 15.89 | 50.43 31.28 20.78 | server d64fb61ad0, load 505f3948f3 |
 
-The allowed JVMs (environment.txt) over 18 measurements, 354 samples: mean 0.6%, max 77.4% of one core; a step is void with two samples in a row at 5% or more, or a build request in a daemon's log (allowed-jvms.txt).
+The allowed JVMs (environment.txt) over 18 measurements, 358 samples: mean 0.7%, max 72.3% of one core; a step is void with two samples in a row at 5% or more, or a build request in a daemon's log (allowed-jvms.txt).
 
 Other JVMs seen during the measurements: none.
