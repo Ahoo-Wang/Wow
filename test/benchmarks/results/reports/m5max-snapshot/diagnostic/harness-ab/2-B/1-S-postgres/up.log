@@ -1,0 +1,39 @@
+[bench] this tree is 5617e69f50; its installs are not its build: benchmark-load (5617e69f50 with changes); rebuilding
+[bench] building the servers and the load generator
+[bench] server build d64fb61ad0, load generator 5617e69f50
+[bench] starting kafka and postgres
+ Network wow-e2e-bench_default Creating 
+ Network wow-e2e-bench_default Creating 
+ Network wow-e2e-bench_default Created 
+ Network wow-e2e-bench_default Created 
+ Container wow-e2e-bench-postgres Creating 
+ Container wow-e2e-bench-kafka Creating 
+ Container wow-e2e-bench-kafka Created 
+ Container wow-e2e-bench-postgres Created 
+ Container wow-e2e-bench-postgres Starting 
+ Container wow-e2e-bench-kafka Starting 
+ Container wow-e2e-bench-kafka Started 
+ Container wow-e2e-bench-postgres Started 
+ Container wow-e2e-bench-postgres Waiting 
+ Container wow-e2e-bench-kafka Waiting 
+ Container wow-e2e-bench-postgres Healthy 
+ Container wow-e2e-bench-kafka Healthy 
+[bench] starting node 1 on postgres
+[bench] nodes up; settling 2s
+[bench] seeding 100000 accounts
+[seed] 100000 accounts in 25.8s, 0 retried, 0 failed; p50 14.7 ms, p99 117.8 ms
+[bench] checking every scenario once
+[check] E1: ok (39.6 ms)
+[check] E2: ok (20.6 ms)
+[check] E3: ok (17.5 ms)
+[check] E1-large: ok (6.5 ms)
+[check] E4-state: ok (1.7 ms)
+[check] E4-list: ok (47.8 ms)
+[bench] priming 100000 accounts
+[prime] 100000 accounts in 5.5s, 0 failed
+[settle] 1s: node-1 0.03
+[settle] 2s: node-1 0.02, wow-e2e-bench-kafka 0.15, wow-e2e-bench-postgres 0.01
+[settle] 3s: node-1 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.03
+[settle] 4s: node-1 0.03, wow-e2e-bench-kafka 0.03, wow-e2e-bench-postgres 0.00
+[settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+[bench] session up: backend=postgres;nodes=1;accounts=100000;heap=1g;install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server;args=;java=;bus=false;mode=clean; measure with --reuse, stop with bench.sh down

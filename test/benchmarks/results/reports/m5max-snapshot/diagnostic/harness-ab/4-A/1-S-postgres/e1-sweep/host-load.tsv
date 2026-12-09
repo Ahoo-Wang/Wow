@@ -1,0 +1,11 @@
+epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
+1796850325	13.25	15.57	14.78	25	Stats 6, WindowServer 4, sysmond 2	unrelated-container 0.35%	19	0	0.0		wow-e2e-bench-postgres=157263399,wow-e2e-bench-kafka=21264757
+1796850338	14.32	15.66	14.82	6	Activity Monitor 1, desktop app 1, Stats 1	unrelated-container 0.22%	849	24	0.1		wow-e2e-bench-postgres=171633801,wow-e2e-bench-kafka=26737031
+1796850350	18.35	16.49	15.13	10	launchd 5, desktop app 2, Activity Monitor 1	unrelated-container 0.25%	968	28	0.0		wow-e2e-bench-postgres=186532801,wow-e2e-bench-kafka=32241624
+1796850362	18.32	16.59	15.19	4	desktop app 1, Activity Monitor 1, AppleCentauriAlpha 1	unrelated-container 0.22%	987	29	0.1		wow-e2e-bench-postgres=201448488,wow-e2e-bench-kafka=37193054
+1796850375	21.41	17.30	15.46	4	desktop app 2, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.22%	1299	45	0.1		wow-e2e-bench-postgres=220075997,wow-e2e-bench-kafka=41990677
+1796850387	24.12	18.03	15.74	12	Dock 3, WindowServer 3, desktop app 1	unrelated-container 0.22%	1311	45	0.1		wow-e2e-bench-postgres=241968188,wow-e2e-bench-kafka=46568309
+1796850399	26.59	18.87	16.08	17	desktop app 5, WindowServer 4, Dock 4	unrelated-container 0.22%	1071	37	0.0		wow-e2e-bench-postgres=263574373,wow-e2e-bench-kafka=51438748
+1796850412	25.70	18.95	16.14	12	Stats 5, Activity Monitor 1, desktop app 1	unrelated-container 0.20%	1124	34	0.1		wow-e2e-bench-postgres=284427296,wow-e2e-bench-kafka=56756172
+1796850424	29.97	20.23	16.64	7	desktop app 3, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.22%	1379	39	0.0		wow-e2e-bench-postgres=308557075,wow-e2e-bench-kafka=62589383
+1796850436	27.29	19.99	16.60	11	Stats 3, sysmond 3, desktop app 1	unrelated-container 0.24%	1390	40	0.0		wow-e2e-bench-postgres=333463751,wow-e2e-bench-kafka=67663612

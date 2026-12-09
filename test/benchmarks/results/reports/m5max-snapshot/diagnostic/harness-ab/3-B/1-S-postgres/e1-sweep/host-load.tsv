@@ -1,0 +1,12 @@
+epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
+1796850141	11.60	14.69	14.25	21	WindowServer 4, Dock 3, Stats 2	unrelated-container 0.32%	30	0	0.0		@1796850141087,wow-e2e-bench-postgres=158259825,wow-e2e-bench-kafka=21437178
+1796850153	11.63	14.51	14.20	6	desktop app 1, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.23%	1022	30	0.0		@1796850151091,wow-e2e-bench-postgres=164774175,wow-e2e-bench-kafka=24285590
+1796850165	12.63	14.64	14.25	6	Activity Monitor 3, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.23%	1010	30	0.1		@1796850161094,wow-e2e-bench-postgres=178203265,wow-e2e-bench-kafka=29992460
+1796850177	14.05	14.81	14.31	3	desktop app 1, wifip2pd 1, AppleCentauriAlpha 1	unrelated-container 0.21%	970	28	0.1		@1796850171099,wow-e2e-bench-postgres=191740761,wow-e2e-bench-kafka=33760035
+1796850189	16.25	15.25	14.47	8	Stats 2, desktop app 1, desktop app 1	unrelated-container 0.21%	1351	47	0.1		@1796850191108,wow-e2e-bench-postgres=219599069,wow-e2e-bench-kafka=42153827
+1796850202	16.45	15.32	14.51	8	sysmond 3, desktop app 1, Stats 1	unrelated-container 0.21%	1330	44	0.1		@1796850201113,wow-e2e-bench-postgres=237663865,wow-e2e-bench-kafka=46763883
+1796850214	14.76	15.00	14.40	5	desktop app 2, desktop app 1, WindowServer 1	unrelated-container 0.22%	1402	43	0.0		@1796850211117,wow-e2e-bench-postgres=255384911,wow-e2e-bench-kafka=50231739
+1796850226	14.79	15.01	14.42	8	symptomsd 4, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.21%	1440	45	0.0		@1796850221123,wow-e2e-bench-postgres=271979687,wow-e2e-bench-kafka=54741042
+1796850238	19.10	15.96	14.76	3	desktop app 1, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.23%	1438	42	0.0		@1796850231131,wow-e2e-bench-postgres=290962367,wow-e2e-bench-kafka=58293817
+1796850250	23.02	16.91	15.12	9	Stats 3, WindowServer 2, desktop app 1	unrelated-container 0.22%	1370	43	0.0		@1796850251141,wow-e2e-bench-postgres=330971174,wow-e2e-bench-kafka=66792017
+1796850263	24.62	17.60	15.40	9	sysmond 3, desktop app 2, AppleCentauriAlpha 1	unrelated-container 0.21%	1337	42	0.0		@1796850261145,wow-e2e-bench-postgres=351312259,wow-e2e-bench-kafka=71471430

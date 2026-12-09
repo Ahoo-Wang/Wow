@@ -36,9 +36,9 @@ spec:
         - name: mongodb
           image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
           args: ["--replSet", "rs0", "--bind_ip_all"]
-          # The image ships GLIBC_TUNABLES=glibc.pthread.rseq=0, which expects transparent huge pages set as MongoDB asks;
-          # on a host without them it halved Wow's write ceiling, and rseq=1 restored it (#8681; the MongoDB operations
-          # page, "MongoDB 8.0's allocator"). THP set as MongoDB asks did not make the image's default safe there.
+          # The image ships GLIBC_TUNABLES=glibc.pthread.rseq=0. On the host measured it halved Wow's write ceiling
+          # whatever the transparent huge pages setting, MongoDB's own included, and rseq=1 restored it (#8681; the
+          # MongoDB operations page, "MongoDB 8.0's allocator").
           env:
             - name: GLIBC_TUNABLES
               value: "glibc.pthread.rseq=1"
