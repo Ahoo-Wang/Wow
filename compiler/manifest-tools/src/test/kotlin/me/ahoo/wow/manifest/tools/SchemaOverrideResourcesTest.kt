@@ -102,6 +102,7 @@ class SchemaOverrideResourcesTest {
         val secondFile = File(second, SchemaOverrideResources.RESOURCE)
         firstFile.isFile.assert().isTrue()
         firstFile.readText(Charsets.UTF_8).assert().isEqualTo(secondFile.readText(Charsets.UTF_8))
+        firstFile.readText(Charsets.UTF_8).assert().startsWith("{\n  \"format\" : 1,\n  \"overrides\" : {\n")
         firstFile.readText(Charsets.UTF_8).indexOf("\"a.Type\"").assert()
             .isLessThan(firstFile.readText(Charsets.UTF_8).indexOf("\"z.Type\""))
 
@@ -185,17 +186,20 @@ class SchemaOverrideResourcesTest {
         val jarA = jarWith(
             dir,
             "alpha-api.jar",
-            """{"${SharedMoney::class.java.name}":{"type":"string","pattern":"^[0-9]+$"}}""",
+            """{"format":1,"overrides":{"${SharedMoney::class.java.name}":{"type":"string","pattern":"^[0-9]+$"}}}""",
         )
         val jarB = jarWith(
             dir,
             "beta-api.jar",
             """
             {
-              "${SharedMoney::class.java.name}" : {
-                "pattern" : "^[0-9]+$",
-                "type" : "string"
-              }
+              "overrides" : {
+                "${SharedMoney::class.java.name}" : {
+                  "pattern" : "^[0-9]+$",
+                  "type" : "string"
+                }
+              },
+              "format" : 1
             }
             """.trimIndent(),
         )
@@ -259,14 +263,14 @@ class SchemaOverrideResourcesTest {
             }.message.assert().contains("bad-root.jar!/${SchemaOverrideResources.RESOURCE}", "not a JSON object")
         }
 
-        val blankKey = jarWith(dir, "blank-key.jar", """{" ":{"type":"string"}}""")
+        val blankKey = jarWith(dir, "blank-key.jar", """{"format":1,"overrides":{" ":{"type":"string"}}}""")
         URLClassLoader(arrayOf(blankKey.toURI().toURL()), javaClass.classLoader).use { loader ->
             assertThrows<IllegalArgumentException> {
                 SchemaOverrideResources.resolve(loader, emptyMap())
             }.message.assert().contains("blank-key.jar!/${SchemaOverrideResources.RESOURCE}", "must not be blank")
         }
 
-        val badEntry = jarWith(dir, "bad-entry.jar", """{"a.Money":"not-an-object"}""")
+        val badEntry = jarWith(dir, "bad-entry.jar", """{"format":1,"overrides":{"a.Money":"not-an-object"}}""")
         URLClassLoader(arrayOf(badEntry.toURI().toURL()), javaClass.classLoader).use { loader ->
             assertThrows<IllegalArgumentException> {
                 SchemaOverrideResources.resolve(loader, emptyMap())
@@ -275,6 +279,30 @@ class SchemaOverrideResourcesTest {
                 "bad-entry.jar!/${SchemaOverrideResources.RESOURCE}",
                 "not a JSON object",
             )
+        }
+    }
+
+    @Test
+    fun `a classpath resource of another format, of none, or without its overrides should fail naming its source`(
+        @TempDir dir: File,
+    ) {
+        val money = """{"a.Money":{"type":"string"}}"""
+        listOf(
+            """{"format":2,"overrides":$money}""" to "is of format 2; this version reads format 1.",
+            """{"format":"1","overrides":$money}""" to "is of format \"1\"; this version reads format 1.",
+            money to "is of format none; this version reads format 1.",
+            """{"format":1}""" to "holds no \"overrides\" object.",
+            """{"format":1,"overrides":[]}""" to "holds no \"overrides\" object.",
+        ).forEachIndexed { index, (text, problem) ->
+            val jar = jarWith(dir, "case-$index.jar", text)
+            URLClassLoader(arrayOf(jar.toURI().toURL()), javaClass.classLoader).use { loader ->
+                assertThrows<IllegalArgumentException> {
+                    SchemaOverrideResources.resolve(loader, emptyMap())
+                }.message.assert().isEqualTo(
+                    "The classpath schema overrides resource ${File(jar.path).path}!/" +
+                        "${SchemaOverrideResources.RESOURCE} $problem",
+                )
+            }
         }
     }
 

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.naming.NameRules
 import java.security.MessageDigest
 
 /**
@@ -23,10 +24,9 @@ internal object PostgresIdentifiers {
     /** PostgreSQL's identifier limit, in bytes; the names here are ASCII. */
     const val MAX_LENGTH = 63
     private const val HASH_LENGTH = 8
-    private val OUTSIDE = Regex("[^a-z0-9_]")
 
-    /** [name] lower-cased, each character outside `[a-z0-9_]` replaced by `_`. */
-    fun part(name: String): String = name.lowercase().replace(OUTSIDE, "_")
+    /** [name] as a part of a storage name: the one fold of every store, [NameRules.storagePart]. */
+    fun part(name: String): String = NameRules.storagePart(name)
 
     /** `<prefix>__<context>`, [context] as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
     fun of(prefix: String, context: String): String = limited(prefix + "__" + part(context))

@@ -26,23 +26,26 @@ import org.junit.jupiter.api.Test
 class BoundedContextsTest {
     @Test
     fun `a bounded context whose name breaks the rule should fail the compilation`() {
-        val dotted = SourceFile.kotlin(
-            "Catalog.kt",
-            """
-            package sample
+        // A dot, and two hyphens in a row, which a table's name would read as the "__" joining its parts (#8632).
+        listOf("eshop.catalog", "eshop--catalog").forEach { name ->
+            val declared = SourceFile.kotlin(
+                "Catalog.kt",
+                """
+                package sample
 
-            import me.ahoo.wow.api.annotation.BoundedContext
+                import me.ahoo.wow.api.annotation.BoundedContext
 
-            @BoundedContext(name = "eshop.catalog")
-            object CatalogContext
-            """.trimIndent(),
-        )
-        val (compilation, result) = compileModel("generate", dotted, cart)
-        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
-        result.messages.assert()
-            .contains("@BoundedContext: context name \"eshop.catalog\" is not valid")
-            .contains("[a-z][a-z0-9-]*")
-        fragments(compilation).assert().isEmpty()
+                @BoundedContext(name = "$name")
+                object CatalogContext
+                """.trimIndent(),
+            )
+            val (compilation, result) = compileModel("generate", declared, cart)
+            result.exitCode.assert().describedAs(name).isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+            result.messages.assert().describedAs(name)
+                .contains("@BoundedContext: context name \"$name\" is not valid")
+                .contains("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+            fragments(compilation).assert().describedAs(name).isEmpty()
+        }
     }
 
     @Test

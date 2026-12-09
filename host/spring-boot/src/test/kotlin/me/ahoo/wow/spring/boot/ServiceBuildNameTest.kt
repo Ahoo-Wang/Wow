@@ -42,7 +42,7 @@ class ServiceBuildNameTest {
         val root = File(directory, service)
         val declared = contexts.joinToString(",") { "\"$it\"" }
         File(root, ServiceBuild.RESOURCE).apply { parentFile.mkdirs() }
-            .writeText("""{"name":"$service","contexts":[$declared]}""")
+            .writeText("""{"format":1,"name":"$service","contexts":[$declared]}""")
         return root
     }
 

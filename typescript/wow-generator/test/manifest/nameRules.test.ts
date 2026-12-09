@@ -16,11 +16,13 @@ import { describe, expect, it } from 'vitest';
 import { GeneratorError } from '../../src/api/errors';
 import type { ManifestDocument } from '../../src/manifest/document';
 import {
+  AGGREGATE_NAME_PATTERN,
   checkContexts,
   checkNames,
   CODE_SEGMENT_PATTERN,
   CONTEXT_NAME_PATTERN,
   FRAMEWORK_NAME_PATTERN,
+  isAggregateName,
   isCode,
   isContextName,
   isFrameworkName,
@@ -46,6 +48,7 @@ const TABLE = JSON.parse(
 ) as {
   readonly contextName: Cases & { readonly pattern: string };
   readonly name: Cases & { readonly pattern: string };
+  readonly aggregateName: Cases & { readonly pattern: string };
   readonly code: Cases & { readonly segmentPattern: string };
   readonly frameworkName: Cases & { readonly pattern: string };
   readonly aggregatesOfOneName: {
@@ -63,6 +66,7 @@ describe('the naming rules, as the Kotlin NameRules and ContextName hold them', 
   it.each([
     ["a context's name", TABLE.contextName, isContextName],
     ['a name', TABLE.name, isName],
+    ["an aggregate's name", TABLE.aggregateName, isAggregateName],
     ['a code', TABLE.code, isCode],
     ["a name of the framework's own", TABLE.frameworkName, isFrameworkName],
   ] as const)(
@@ -78,6 +82,7 @@ describe('the naming rules, as the Kotlin NameRules and ContextName hold them', 
   it('spells the patterns as the shared table spells them', () => {
     expect(CONTEXT_NAME_PATTERN).toBe(TABLE.contextName.pattern);
     expect(NAME_PATTERN).toBe(TABLE.name.pattern);
+    expect(AGGREGATE_NAME_PATTERN).toBe(TABLE.aggregateName.pattern);
     expect(CODE_SEGMENT_PATTERN).toBe(TABLE.code.segmentPattern);
     expect(FRAMEWORK_NAME_PATTERN).toBe(TABLE.frameworkName.pattern);
     expect(RESERVED_AGGREGATE_NAMES).toEqual(
@@ -126,6 +131,20 @@ describe('a Manifest holding a name the compiler refuses', () => {
     expect(refusal(shop({ aggregates: [{ name: '1st', state: STATE }] }))).toBe(
       "The aggregate \"1st\" of the context shop is not a name: a name starts with a letter and holds only letters, digits, '_' and '-' ([A-Za-z][A-Za-z0-9_-]*), such as order-item; a dot separates a context, an aggregate and a type, and the generated contracts take an identifier from every name. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
     );
+  });
+
+  it('refuses an aggregate name with two separators in a row, naming the run and the rule', () => {
+    expect(
+      refusal(shop({ aggregates: [{ name: 'order__item', state: STATE }] })),
+    ).toBe(
+      "The aggregate \"order__item\" of the context shop has two separators in a row, which fold to the \"__\" that joins the context and the aggregate in the names of its storage: an aggregate's name holds no two of '_' and '-' in a row ([A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?). The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
+    );
+    for (const name of TABLE.aggregateName.refused.filter(isName)) {
+      expect(
+        () => checkNames(shop({ aggregates: [{ name, state: STATE }] })),
+        name,
+      ).toThrow(GeneratorError);
+    }
   });
 
   it('accepts partition and refuses reserved built-in aggregate names in any ASCII case', () => {
@@ -276,7 +295,7 @@ function contextsOf(
 describe("a Manifest's contexts, as the Kotlin reader refuses them", () => {
   it("refuses a context's name the compiler refuses, naming it and the rule", () => {
     expect(contextsRefusal(contextsOf(['eShop', []]))).toBe(
-      "The context \"eShop\" is not a context's name: a context's name is lower-case letters, digits and '-', starting with a letter ([a-z][a-z0-9-]*), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
+      "The context \"eShop\" is not a context's name: a context's name is lower-case letters, digits and '-', starting with a letter, each '-' between two letters or digits ([a-z][a-z0-9]*(?:-[a-z0-9]+)*), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command, and \"__\" in the names of its storage, where '-' is read as '_'. The Wow compiler refuses it, so this Manifest did not come from one: correct what wrote it.",
     );
     for (const name of TABLE.contextName.refused) {
       expect(() => checkContexts(contextsOf([name, []])), name).toThrow(

@@ -1,7 +1,7 @@
 {
   "source": "D484 ⑧ and #7295: the cases api's NameRulesTest (Kotlin NameRules), manifest's ContextNameTest (Kotlin ContextName) and wow-generator's test/manifest/nameRules.test.ts (nameRules.ts) hold, so the definitions of each rule accept and refuse alike",
   "contextName": {
-    "pattern": "[a-z][a-z0-9-]*",
+    "pattern": "[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
     "accepted": [
       "shop",
       "eshop-catalog",
@@ -9,8 +9,7 @@
       "a",
       "a1",
       "order2",
-      "x-",
-      "a--b"
+      "a-b-c"
     ],
     "refused": [
       "",
@@ -33,7 +32,11 @@
       "a/b",
       "../x",
       "a\\b",
-      "a\"b"
+      "a\"b",
+      "x-",
+      "a--b",
+      "x--",
+      "a---b"
     ]
   },
   "name": {
@@ -82,6 +85,39 @@
       "a\\b",
       "a\"b",
       "on$placed"
+    ]
+  },
+  "aggregateName": {
+    "pattern": "[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?",
+    "accepted": [
+      "order",
+      "Order",
+      "a",
+      "A1",
+      "order-item",
+      "order_item",
+      "OrderItem",
+      "h_t_t_p_order",
+      "a-b_c",
+      "x-",
+      "x_",
+      "wow"
+    ],
+    "refused": [
+      "",
+      "order__item",
+      "order--item",
+      "order-_item",
+      "order_-item",
+      "x__",
+      "x--",
+      "a---b",
+      "1st",
+      "-order",
+      "_order",
+      "a.b",
+      "order item",
+      "é"
     ]
   },
   "code": {

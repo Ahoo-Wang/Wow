@@ -50,6 +50,17 @@ class ModelNameRuleTest {
     }
 
     @Test
+    fun `an aggregate whose name has two separators in a row is refused, naming the run (#8632)`() {
+        listOf("b__c" to "__", "b--c" to "--", "b-_c" to "-_", "b_-c" to "_-").forEach { (name, run) ->
+            refused { aggregate<Cart>("shop", name) { initial { Cart(it.id) } } }.assert().describedAs(name)
+                .startsWith("The aggregate shop.$name is named \"$name\", which has two separators in a row")
+                .contains("(\"$run\")")
+                .endsWith(". Give it another name.")
+        }
+        aggregate<Cart>("shop", "b-c_d") { initial { Cart(it.id) } }.type.name.assert().isEqualTo("b-c_d")
+    }
+
+    @Test
     fun `an aggregate named schedule or snapshot in any case is refused by the model DSL, while partition is allowed`() {
         listOf("partition", "Partition", "PARTITION").forEach { name ->
             aggregate<Cart>("shop", name) { initial { Cart(it.id) } }.type.name.assert().isEqualTo(name)

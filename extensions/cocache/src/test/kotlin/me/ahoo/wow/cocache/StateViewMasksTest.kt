@@ -126,7 +126,7 @@ class StateViewMasksTest {
     }
 
     private fun publishing(contract: Manifest, view: Class<*>, type: String) = ApplicationContextRunner()
-        .withClassLoader(ContractClassLoader(javaClass.classLoader, view.name))
+        .withClassLoader(ContractClassLoader(javaClass.classLoader, views(view.name)))
         .withConfiguration(
             AutoConfigurations.of(CoCacheAutoConfiguration::class.java, WowCoCacheAutoConfiguration::class.java),
         )

@@ -199,7 +199,7 @@ import me.ahoo.wow.api.annotation.BoundedContext
 object CatalogBoundedContext
 ```
 
-The name is part of every type name (`eshop-catalog.product.CreateProduct`), every route (`/eshop-catalog/product/{id}/create-product`), every topic (`wow.eshop-catalog.product.state`) and every table, so choose it once. A context name is lower-case letters, digits and hyphens, starting with a letter: `eshop-catalog`, never `eshop.catalog`, since a dot separates the parts of a type name. The compiler refuses a name that breaks the rule.
+The name is part of every type name (`eshop-catalog.product.CreateProduct`), every route (`/eshop-catalog/product/{id}/create-product`), every topic (`wow.eshop-catalog.product.state`) and every table, so choose it once. A context name is lower-case letters, digits and hyphens, starting with a letter, each hyphen between two letters or digits: `eshop-catalog`, never `eshop.catalog`, since a dot separates the parts of a type name, and never `eshop--catalog`, since a table's name reads `--` as the `__` that separates its parts. The compiler refuses a name that breaks the rule.
 
 ## Write the contract and the domain
 

@@ -161,8 +161,8 @@ Every name in a Manifest follows one grammar. The compiler holds a domain to it,
 
 | Entry | Grammar | Example |
 | --- | --- | --- |
-| A context's name | A lower-case letter, then lower-case letters, digits and `-`: `[a-z][a-z0-9-]*`. Never a dot, which separates the context from the aggregate in a type's name | `eshop-catalog` |
-| An aggregate's name | A letter, then letters, digits, `_` and `-`: `[A-Za-z][A-Za-z0-9_-]*`. Never a dot, which joins names | `order-item` |
+| A context's name | A lower-case letter, then lower-case letters, digits and `-`, each `-` between two letters or digits: `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`. Never a dot, which separates the context from the aggregate in a type's name, nor `--`, which a storage name reads as the `__` joining the context and the aggregate | `eshop-catalog` |
+| An aggregate's name | A letter, then letters, digits, `_` and `-`, no two of `_` and `-` in a row: `[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?`. Never a dot, which joins names. Two aggregates of a context whose names are one lower-cased with `-` read as `_` (`Order-Item`, `order_item`) are refused: they would share their storage | `order-item` |
 | A command's or an event's name | A name, or a framework name: `wow`, then names after dots, `wow(?:\.[A-Za-z][A-Za-z0-9_-]*)+` | `PlaceOrder`, `wow.lifecycle.DeleteAggregate` |
 | A subscription's name | Names joined by dots: the processor's and the handler's | `OrderProcessSaga.onOrderSubmitted` |
 | A context's error code | Segments joined by dots, each a letter or a digit, then letters, digits, `_` and `-`: `[A-Za-z0-9][A-Za-z0-9_-]*` | `shop.cart.out-of-stock`, `404` |

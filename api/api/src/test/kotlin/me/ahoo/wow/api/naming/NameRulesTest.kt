@@ -42,6 +42,46 @@ class NameRulesTest {
     }
 
     @Test
+    fun `an aggregate's name should be accepted or refused as the shared table says`() {
+        cases("aggregateName", "accepted").filterNot(NameRules::isAggregateName).assert().isEmpty()
+        cases("aggregateName", "refused").filter(NameRules::isAggregateName).assert().isEmpty()
+        // A name the rule refuses for its separators alone has its problem; one that is no name is nameProblem's.
+        cases("aggregateName", "refused").filter(NameRules::isName).forEach {
+            NameRules.aggregateNameProblem(it).assert().describedAs(it).isNotNull()
+        }
+        cases("aggregateName", "accepted").forEach {
+            NameRules.aggregateNameProblem(it).assert().describedAs(it).isNull()
+        }
+        NameRules.aggregateNameProblem("order-_item").assert().isEqualTo(
+            "has two separators in a row (\"-_\"), which fold to the \"__\" that joins the context and the " +
+                "aggregate in the names of its storage (wow_snapshot__<context>__<aggregate>), so two declarations " +
+                "could name one table; an aggregate's name holds no two of '_' and '-' in a row " +
+                "(${NameRules.AGGREGATE_NAME_PATTERN})",
+        )
+    }
+
+    @Test
+    fun `a storage part should be the name lower-cased, each character outside a-z, 0-9 and _ written _`() {
+        NameRules.storagePart("Order-Item").assert().isEqualTo("order_item")
+        NameRules.storagePart("ORDER_ITEM").assert().isEqualTo("order_item")
+        NameRules.storagePart("eshop-catalog").assert().isEqualTo("eshop_catalog")
+        NameRules.storagePart("ITEM").assert().isEqualTo("item")
+        NameRules.storagePart("a.b c").assert().isEqualTo("a_b_c")
+    }
+
+    @Test
+    fun `the clashes of one context's aggregates should be each later name with the first of its storage part`() {
+        NameRules.storageClashes(listOf("Order-Item", "order", "order_item", "ORDER_ITEM", "Order-Item")).assert()
+            .containsExactly("order_item" to "Order-Item", "ORDER_ITEM" to "Order-Item")
+        NameRules.storageClashes(listOf("order", "orders", "order-items")).assert().isEmpty()
+        NameRules.storageClashProblem("order_item", "shop.Order-Item").assert().isEqualTo(
+            "takes the storage name \"order_item\" of the aggregate shop.Order-Item: the names of storage are " +
+                "lower-cased and read '-' as '_', so the two would share their tables, collections and indices; " +
+                "rename one",
+        )
+    }
+
+    @Test
     fun `a code should be accepted or refused as the shared table says`() {
         cases("code", "accepted").filterNot(NameRules::isCode).assert().isEmpty()
         cases("code", "refused").filter(NameRules::isCode).assert().isEmpty()
@@ -56,6 +96,7 @@ class NameRulesTest {
     @Test
     fun `the patterns should be spelled as the shared table spells them, and the code's be its segments joined by dots`() {
         NameRules.NAME_PATTERN.assert().isEqualTo(TABLE.path("name").path("pattern").asString())
+        NameRules.AGGREGATE_NAME_PATTERN.assert().isEqualTo(TABLE.path("aggregateName").path("pattern").asString())
         NameRules.CODE_SEGMENT_PATTERN.assert().isEqualTo(TABLE.path("code").path("segmentPattern").asString())
         NameRules.FRAMEWORK_NAME_PATTERN.assert().isEqualTo(TABLE.path("frameworkName").path("pattern").asString())
         // The one pattern of a whole code, for a schema to take: it decides as the rule does.

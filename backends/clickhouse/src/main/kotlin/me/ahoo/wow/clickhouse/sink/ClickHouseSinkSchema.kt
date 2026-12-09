@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.clickhouse.sink.ClickHouseSql.identifier
 import me.ahoo.wow.spi.Ddl
 import java.security.MessageDigest
@@ -419,8 +420,9 @@ class ClickHouseSinkSchema(
             }
         }
 
-        /** The names of [type]'s tables start with `<ctx>_<agg>`, lower case, other characters than `[a-z0-9_]` as `_`. */
-        fun prefixOf(type: AggregateType): String = "${type.context}_${type.name}".lowercase().replace(INVALID, "_")
+        /** The names of [type]'s tables start with `<ctx>_<agg>`, each part folded as every store folds it. */
+        fun prefixOf(type: AggregateType): String =
+            NameRules.storagePart(type.context) + "_" + NameRules.storagePart(type.name)
 
         /**
          * The name of [type]'s `_state`, its current state: one row per aggregate after `FINAL`, its newest commit's,
@@ -434,10 +436,13 @@ class ClickHouseSinkSchema(
         }
 
         /**
-         * The tables and views that several of [types] would share: [prefixOf] maps distinct names to
-         * one (`order-item` and `order_item`, `Order` and `order`, context `a_b` and aggregate `c` with context `a` and
-         * aggregate `b_c`), and one aggregate's table may be another's (`order`'s `_state_events` is `order_state`'s
-         * `_events`). By name, each with the aggregates that would share it; empty when there is none.
+         * The tables and views that several of [types] would share; empty when there is none, else by name, each with
+         * the aggregates that would share it. Reading a Manifest already refuses two aggregates of a context whose
+         * names fold to one part (`order-item` and `order_item`, `Order` and `order`) and a name whose part holds
+         * `__`, for every store. What this check still finds is ClickHouse's own: its prefix joins the context and the
+         * aggregate with one `_`, so context `a-b` with aggregate `c` meets context `a` with aggregate `b-c`, and a
+         * suffix joins with one `_` too, so one aggregate's table may be another's (`order`'s `_state_events` is
+         * `order_state`'s `_events`).
          */
         fun collisionsOf(types: Collection<AggregateType>): Map<String, List<AggregateType>> =
             types.distinct()
@@ -446,7 +451,6 @@ class ClickHouseSinkSchema(
                 .filterValues { it.size > 1 }
                 .toSortedMap()
 
-        private val INVALID = Regex("[^a-z0-9_]")
         private val SUFFIXES = listOf("_state_events", "_state", "_events", "_state_flat", "_state_mv", "_events_mv")
         private const val FINGERPRINT_LENGTH = 16
     }

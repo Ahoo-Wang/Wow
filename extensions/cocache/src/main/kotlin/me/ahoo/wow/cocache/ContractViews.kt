@@ -22,7 +22,9 @@ import java.net.URL
  * The state views the contract jars on a class path list: every api module's contract jar lists the `<State>View`s it
  * generates ([PeerContracts.STATE_VIEWS_RESOURCE]), and each view's `@StateView` names the aggregate it views. A
  * service's own api is on its class path too, so its own aggregates' views are among them. Every such list is read, a
- * shaded jar's concatenated one too: blank lines and a name listed twice are ignored.
+ * shaded jar's concatenated one too: blank lines, the format's mark repeated and a name listed twice are ignored. A
+ * list whose first line is not the mark of the format this version reads ([PeerContracts.STATE_VIEWS_MARK]), or that
+ * holds another mark, is refused.
  */
 internal object ContractViews {
     /** The view class of each aggregate type the lists on [classLoader] name a view of. */
@@ -31,8 +33,23 @@ internal object ContractViews {
             .flatMap { list -> namesOf(list).distinct().map { list to it } }
             .associate { (list, name) -> viewOf(list, name, classLoader) }
 
-    private fun namesOf(list: URL): List<String> =
-        list.openStream().bufferedReader().use { it.readLines() }.map(String::trim).filter(String::isNotEmpty)
+    private fun namesOf(list: URL): List<String> {
+        val read = list.openStream().bufferedReader().use { it.readLines() }
+        val lines = read.map(String::trim).filter(String::isNotEmpty)
+        val other = if (lines.firstOrNull() == PeerContracts.STATE_VIEWS_MARK) {
+            lines.firstOrNull { it.startsWith(MARK) && it != PeerContracts.STATE_VIEWS_MARK }
+        } else {
+            lines.firstOrNull()?.takeIf { it.startsWith(MARK) } ?: NO_MARK
+        }
+        check(other == null) {
+            "$list is of format ${if (other == NO_MARK) "none" else "\"$other\""}; this version reads the list of " +
+                "format 1, whose first line is \"${PeerContracts.STATE_VIEWS_MARK}\"."
+        }
+        return lines.filterNot { it == PeerContracts.STATE_VIEWS_MARK }
+    }
+
+    private const val MARK = "#"
+    private const val NO_MARK = ""
 
     private fun viewOf(list: URL, name: String, classLoader: ClassLoader): Pair<AggregateType, Class<*>> {
         val view = try {

@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch
 
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.naming.NameRules
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
@@ -46,10 +47,9 @@ internal class ElasticsearchNames(prefix: String = "") {
         /** The longest name, PostgreSQL's identifier limit, kept for names alike on every backend. */
         const val MAX_LENGTH = 63
         private const val HASH_LENGTH = 8
-        private val OUTSIDE = Regex("[^a-z0-9_]")
 
-        /** [name] lower-cased, each character outside `[a-z0-9_]` replaced by `_`. */
-        fun part(name: String): String = name.lowercase().replace(OUTSIDE, "_")
+        /** [name] as a part of a storage name: the one fold of every store, [NameRules.storagePart]. */
+        fun part(name: String): String = NameRules.storagePart(name)
 
         /** `<kind>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
         fun of(kind: String, context: String, aggregate: String): String =
