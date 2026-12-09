@@ -361,7 +361,10 @@ export function m5maxSnapshot(root, report) {
   if (!existsSync(path)) return [];
   const summary = readJson(path);
   const environment = join(root, REPORTS_DIR, report, 'environment.txt');
-  const commit = environmentCommit(environment);
+  // The build measured is the server's: another commit's (arm-install.sh) when the harness ran on a newer checkout.
+  const commit =
+    environmentLine(environment, 'server build')?.slice(0, 10) ??
+    environmentCommit(environment);
   const jdk = jdkOf(environmentLine(environment, 'jdk'));
   const figures = [];
   for (const [label, m] of Object.entries(summary.measurements)) {

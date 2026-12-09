@@ -219,6 +219,32 @@ test("the M5 Max snapshot's sweeps are summarize.py's, each step kept, an attemp
   assert.equal(figures[0].jdk, '25.0.5+8');
 });
 
+test("the M5 Max snapshot's build is its server's, another commit's when the harness ran on a newer checkout", () => {
+  const sweep = {
+    kind: 'sweep',
+    scenario: 'E1',
+    keys: 'uniform',
+    nodes: 1,
+    backend: 'mongo',
+    peak: { throughput: 28406.1, clients: 4096, lowerBound: true },
+    sustainable: null,
+    steps: [],
+    disturbed: [],
+    void: [],
+  };
+  const root = rootWith({
+    'm5max-snapshot/environment.txt':
+      'commit: 505f3948f32dcf39a8498957a61ff3ed6282a8c9\n' +
+      'server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server)\n' +
+      'load generator build: 505f3948f32dcf39a8498957a61ff3ed6282a8c9\n' +
+      'jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)\n',
+    'm5max-snapshot/summary.json': {
+      measurements: { '1-S-mongo/e1-sweep': sweep },
+    },
+  });
+  assert.equal(m5maxSnapshot(root, 'm5max-snapshot')[0].commit, 'd64fb61ad0');
+});
+
 test("the recovery report's arms are summarize.py's, each with its own build, machine and JDK", () => {
   const round = (lost, back, first, last) => ({
     round: 1,

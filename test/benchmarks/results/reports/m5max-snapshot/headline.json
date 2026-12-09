@@ -2,7 +2,7 @@
   "schema": "wow-headline/1",
   "report": "m5max-snapshot",
   "environment": "m5max",
-  "mode": "diagnostic",
+  "mode": "clean",
   "figures": [
     {
       "id": "sweep.mongo.1.e1-hot-sweep",
@@ -11,72 +11,72 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "value": 10337.7,
-      "clients": 1024,
+      "value": 9835.4,
+      "clients": 256,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 9727.9,
+        "value": 9835.4,
         "clients": 256,
-        "p50Ms": 29.4,
-        "p99Ms": 90.6
+        "p50Ms": 28.4,
+        "p99Ms": 65
       },
       "steps": [
         {
           "clients": 1,
-          "value": 399,
-          "p50Ms": 2.19,
-          "p99Ms": 5.4,
+          "value": 413.1,
+          "p50Ms": 1.9,
+          "p99Ms": 5.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1171.4,
-          "p50Ms": 2.88,
-          "p99Ms": 9,
+          "value": 1073.2,
+          "p50Ms": 3.01,
+          "p99Ms": 9.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3166.7,
-          "p50Ms": 4.45,
-          "p99Ms": 13,
+          "value": 3400.1,
+          "p50Ms": 4.13,
+          "p99Ms": 12,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8117.2,
-          "p50Ms": 7.17,
-          "p99Ms": 18.3,
+          "value": 7853.8,
+          "p50Ms": 7.13,
+          "p99Ms": 19.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 9727.9,
-          "p50Ms": 29.44,
-          "p99Ms": 90.6,
+          "value": 9835.4,
+          "p50Ms": 28.41,
+          "p99Ms": 65,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 10337.7,
+          "value": 9145.9,
           "p50Ms": 154.62,
-          "p99Ms": 245.8,
+          "p99Ms": 358.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 10853.5,
-          "p50Ms": 268.29,
-          "p99Ms": 6324.2,
-          "failedShare": 0.5198,
-          "refused": 352196
+          "value": 18741.9,
+          "p50Ms": 94.72,
+          "p99Ms": 1040.4,
+          "failedShare": 0.4725,
+          "refused": 503703
         }
       ],
       "disturbed": [],
@@ -93,70 +93,70 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 14709.1,
-      "clients": 256,
-      "lowerBound": false,
+      "value": 28406.1,
+      "clients": 4096,
+      "lowerBound": true,
       "single": false,
       "sustainable": {
-        "value": 14709.1,
-        "clients": 256,
-        "p50Ms": 16.8,
-        "p99Ms": 31.5
+        "value": 27929.6,
+        "clients": 1024,
+        "p50Ms": 35.1,
+        "p99Ms": 74.8
       },
       "steps": [
         {
           "clients": 1,
-          "value": 465,
-          "p50Ms": 1.72,
-          "p99Ms": 4.9,
+          "value": 508.4,
+          "p50Ms": 1.46,
+          "p99Ms": 5.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1395.3,
-          "p50Ms": 2.24,
-          "p99Ms": 7.4,
+          "value": 1555.3,
+          "p50Ms": 1.94,
+          "p99Ms": 6.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3796.9,
-          "p50Ms": 3.66,
-          "p99Ms": 10,
+          "value": 4000.1,
+          "p50Ms": 3.47,
+          "p99Ms": 9.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 7739.3,
-          "p50Ms": 7.07,
-          "p99Ms": 18.6,
+          "value": 8744.3,
+          "p50Ms": 6.66,
+          "p99Ms": 16.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 14709.1,
-          "p50Ms": 16.77,
-          "p99Ms": 31.5,
+          "value": 16368.3,
+          "p50Ms": 15.1,
+          "p99Ms": 28.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 11084.3,
-          "p50Ms": 81.92,
-          "p99Ms": 329.7,
+          "value": 27929.6,
+          "p50Ms": 35.07,
+          "p99Ms": 74.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 12488,
-          "p50Ms": 317.44,
-          "p99Ms": 634.9,
+          "value": 28406.1,
+          "p50Ms": 136.19,
+          "p99Ms": 331.8,
           "failedShare": 0,
           "refused": 0
         }
@@ -175,7 +175,7 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 12474.7,
+      "value": 27652.5,
       "clients": 4096,
       "lowerBound": false,
       "single": false,
@@ -183,19 +183,19 @@
       "steps": [
         {
           "clients": 4096,
-          "value": 12474.7,
-          "p50Ms": 319.49,
-          "p99Ms": 630.8,
+          "value": 27652.5,
+          "p50Ms": 138.24,
+          "p99Ms": 346.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 8192,
-          "value": 9494.6,
-          "p50Ms": 528.38,
-          "p99Ms": 2072.6,
-          "failedShare": 0.6818,
-          "refused": 610271
+          "value": 18385.3,
+          "p50Ms": 446.46,
+          "p99Ms": 520.2,
+          "failedShare": 0.0019,
+          "refused": 1052
         }
       ],
       "disturbed": [],
@@ -212,72 +212,72 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "value": 14921.7,
+      "value": 15803.6,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 14243.3,
+        "value": 14561.2,
         "clients": 256,
-        "p50Ms": 16.1,
-        "p99Ms": 42.5
+        "p50Ms": 15.9,
+        "p99Ms": 41
       },
       "steps": [
         {
           "clients": 1,
-          "value": 412.2,
-          "p50Ms": 2.21,
-          "p99Ms": 5.1,
+          "value": 484.5,
+          "p50Ms": 1.53,
+          "p99Ms": 5.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1221.2,
-          "p50Ms": 2.62,
-          "p99Ms": 8.4,
+          "value": 1404,
+          "p50Ms": 2.16,
+          "p99Ms": 7.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 2821.4,
-          "p50Ms": 4.67,
-          "p99Ms": 14.8,
+          "value": 3544.5,
+          "p50Ms": 3.92,
+          "p99Ms": 11.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8033.8,
-          "p50Ms": 7.07,
-          "p99Ms": 18.8,
+          "value": 8049.9,
+          "p50Ms": 7.04,
+          "p99Ms": 19.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 14243.3,
-          "p50Ms": 16.13,
-          "p99Ms": 42.5,
+          "value": 14561.2,
+          "p50Ms": 15.87,
+          "p99Ms": 41,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 14921.7,
-          "p50Ms": 19.97,
-          "p99Ms": 428,
+          "value": 15803.6,
+          "p50Ms": 18.94,
+          "p99Ms": 409.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 17494.9,
-          "p50Ms": 62.72,
-          "p99Ms": 1835,
-          "failedShare": 0.1485,
-          "refused": 91534
+          "value": 18201,
+          "p50Ms": 59.65,
+          "p99Ms": 1761.3,
+          "failedShare": 0.1463,
+          "refused": 93598
         }
       ],
       "disturbed": [],
@@ -294,72 +294,72 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 5482.5,
-      "clients": 256,
+      "value": 9145.7,
+      "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 5482.5,
+        "value": 6442,
         "clients": 256,
-        "p50Ms": 45.1,
-        "p99Ms": 81.9
+        "p50Ms": 37.9,
+        "p99Ms": 78.3
       },
       "steps": [
         {
           "clients": 1,
-          "value": 207.8,
-          "p50Ms": 4.29,
-          "p99Ms": 9.5,
+          "value": 219.8,
+          "p50Ms": 4.16,
+          "p99Ms": 8.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 610.4,
-          "p50Ms": 6.17,
-          "p99Ms": 13.6,
+          "value": 523.7,
+          "p50Ms": 6.72,
+          "p99Ms": 18,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1444,
-          "p50Ms": 10.11,
-          "p99Ms": 23.6,
+          "value": 1579.8,
+          "p50Ms": 9.41,
+          "p99Ms": 21,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 3060.5,
-          "p50Ms": 18.94,
-          "p99Ms": 91.6,
+          "value": 3209.9,
+          "p50Ms": 17.92,
+          "p99Ms": 81.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 5482.5,
-          "p50Ms": 45.05,
-          "p99Ms": 81.9,
+          "value": 6442,
+          "p50Ms": 37.89,
+          "p99Ms": 78.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 4480.8,
-          "p50Ms": 212.99,
-          "p99Ms": 518.1,
+          "value": 9145.7,
+          "p50Ms": 106.5,
+          "p99Ms": 297,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 3903.5,
-          "p50Ms": 577.53,
-          "p99Ms": 6717.4,
-          "failedShare": 0.7192,
-          "refused": 297196
+          "value": 6448.7,
+          "p50Ms": 372.74,
+          "p99Ms": 6684.7,
+          "failedShare": 0.7415,
+          "refused": 554318
         }
       ],
       "disturbed": [],
@@ -376,72 +376,72 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "value": 10295.7,
-      "clients": 1024,
+      "value": 10971.7,
+      "clients": 256,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 10085.1,
+        "value": 10971.7,
         "clients": 256,
-        "p50Ms": 25.2,
-        "p99Ms": 155.6
+        "p50Ms": 25.1,
+        "p99Ms": 134.1
       },
       "steps": [
         {
           "clients": 1,
-          "value": 951.4,
-          "p50Ms": 0.85,
-          "p99Ms": 3.1,
+          "value": 1020.5,
+          "p50Ms": 0.89,
+          "p99Ms": 2.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1816.9,
-          "p50Ms": 1.75,
-          "p99Ms": 8.3,
+          "value": 1948.8,
+          "p50Ms": 1.8,
+          "p99Ms": 5.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 4969,
-          "p50Ms": 2.78,
-          "p99Ms": 8.1,
+          "value": 3865.3,
+          "p50Ms": 3.39,
+          "p99Ms": 13.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 7843.2,
-          "p50Ms": 6.5,
-          "p99Ms": 23.6,
+          "value": 10503.4,
+          "p50Ms": 5.57,
+          "p99Ms": 14.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 10085.1,
-          "p50Ms": 25.21,
-          "p99Ms": 155.6,
+          "value": 10971.7,
+          "p50Ms": 25.09,
+          "p99Ms": 134.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 10295.7,
-          "p50Ms": 128,
-          "p99Ms": 413.7,
+          "value": 9334.1,
+          "p50Ms": 132.09,
+          "p99Ms": 454.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 20740.4,
-          "p50Ms": 89.6,
-          "p99Ms": 1482.8,
-          "failedShare": 0.4687,
-          "refused": 548970
+          "value": 20710.3,
+          "p50Ms": 92.67,
+          "p99Ms": 1671.2,
+          "failedShare": 0.4771,
+          "refused": 566876
         }
       ],
       "disturbed": [],
@@ -458,70 +458,70 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 40793,
+      "value": 39220.2,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 38888.5,
-        "clients": 4096,
-        "p50Ms": 103.4,
-        "p99Ms": 198.7
+        "value": 39220.2,
+        "clients": 1024,
+        "p50Ms": 25.5,
+        "p99Ms": 47.9
       },
       "steps": [
         {
           "clients": 1,
-          "value": 1046,
-          "p50Ms": 0.8,
-          "p99Ms": 2.9,
+          "value": 1019.2,
+          "p50Ms": 0.89,
+          "p99Ms": 2.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1979.9,
+          "value": 2148.5,
           "p50Ms": 1.61,
-          "p99Ms": 7.3,
+          "p99Ms": 6.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 6470.7,
-          "p50Ms": 2.19,
-          "p99Ms": 5.8,
+          "value": 5891.9,
+          "p50Ms": 2.27,
+          "p99Ms": 8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 9781.5,
-          "p50Ms": 5.25,
-          "p99Ms": 16.9,
+          "value": 9328.7,
+          "p50Ms": 5.73,
+          "p99Ms": 17.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 24107.7,
-          "p50Ms": 9.86,
-          "p99Ms": 20.5,
+          "value": 24152.9,
+          "p50Ms": 10.18,
+          "p99Ms": 18.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 40793,
-          "p50Ms": 24.57,
-          "p99Ms": 44.8,
+          "value": 39220.2,
+          "p50Ms": 25.47,
+          "p99Ms": 47.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 38888.5,
-          "p50Ms": 103.42,
-          "p99Ms": 198.7,
+          "value": 37432.3,
+          "p50Ms": 106.5,
+          "p99Ms": 228.4,
           "failedShare": 0,
           "refused": 0
         }
@@ -540,32 +540,27 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 38737.9,
+      "value": 37600.2,
       "clients": 4096,
       "lowerBound": false,
       "single": false,
-      "sustainable": {
-        "value": 38737.9,
-        "clients": 4096,
-        "p50Ms": 103.9,
-        "p99Ms": 188.4
-      },
+      "sustainable": null,
       "steps": [
         {
           "clients": 4096,
-          "value": 38737.9,
-          "p50Ms": 103.94,
-          "p99Ms": 188.4,
+          "value": 37600.2,
+          "p50Ms": 105.47,
+          "p99Ms": 215,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 8192,
-          "value": 21879.5,
-          "p50Ms": 370.69,
-          "p99Ms": 503.8,
-          "failedShare": 0.0321,
-          "refused": 21743
+          "value": 20884.9,
+          "p50Ms": 389.12,
+          "p99Ms": 548.9,
+          "failedShare": 0.0343,
+          "refused": 22255
         }
       ],
       "disturbed": [],
@@ -582,72 +577,72 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "value": 18694.6,
+      "value": 18299.3,
       "clients": 256,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 18694.6,
+        "value": 18299.3,
         "clients": 256,
-        "p50Ms": 11.8,
-        "p99Ms": 35.3
+        "p50Ms": 12.1,
+        "p99Ms": 34.6
       },
       "steps": [
         {
           "clients": 1,
-          "value": 1048.3,
-          "p50Ms": 0.84,
-          "p99Ms": 2.5,
+          "value": 904,
+          "p50Ms": 0.94,
+          "p99Ms": 3.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 2145.5,
-          "p50Ms": 1.64,
-          "p99Ms": 6.1,
+          "value": 1996.9,
+          "p50Ms": 1.69,
+          "p99Ms": 6.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3617.6,
-          "p50Ms": 3.17,
-          "p99Ms": 14.2,
+          "value": 4304.7,
+          "p50Ms": 2.83,
+          "p99Ms": 12.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 10769.2,
-          "p50Ms": 4.96,
-          "p99Ms": 15.9,
+          "value": 8565.8,
+          "p50Ms": 5.79,
+          "p99Ms": 20.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 18694.6,
-          "p50Ms": 11.78,
-          "p99Ms": 35.3,
+          "value": 18299.3,
+          "p50Ms": 12.1,
+          "p99Ms": 34.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 18514.6,
-          "p50Ms": 14.59,
-          "p99Ms": 350.2,
+          "value": 18209.8,
+          "p50Ms": 14.72,
+          "p99Ms": 346.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 24514.9,
-          "p50Ms": 40.96,
-          "p99Ms": 1556.5,
-          "failedShare": 0.147,
-          "refused": 126740
+          "value": 22811,
+          "p50Ms": 43.01,
+          "p99Ms": 1736.7,
+          "failedShare": 0.1472,
+          "refused": 118158
         }
       ],
       "disturbed": [],
@@ -664,72 +659,72 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 8837.8,
+      "value": 9109.9,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 8436.3,
+        "value": 8888,
         "clients": 256,
-        "p50Ms": 26.9,
-        "p99Ms": 69.1
+        "p50Ms": 27.5,
+        "p99Ms": 58.9
       },
       "steps": [
         {
           "clients": 1,
-          "value": 521.2,
-          "p50Ms": 1.82,
-          "p99Ms": 4,
+          "value": 505.7,
+          "p50Ms": 1.83,
+          "p99Ms": 5.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 814.2,
-          "p50Ms": 3.65,
-          "p99Ms": 17.3,
+          "value": 1070.1,
+          "p50Ms": 3.57,
+          "p99Ms": 6.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1798.3,
-          "p50Ms": 6.91,
-          "p99Ms": 22.8,
+          "value": 1880.4,
+          "p50Ms": 6.66,
+          "p99Ms": 21.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 4884.8,
-          "p50Ms": 11.58,
-          "p99Ms": 30.6,
+          "value": 5106.3,
+          "p50Ms": 11.65,
+          "p99Ms": 23.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 8436.3,
-          "p50Ms": 26.88,
-          "p99Ms": 69.1,
+          "value": 8888,
+          "p50Ms": 27.52,
+          "p99Ms": 58.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 8837.8,
-          "p50Ms": 85.5,
-          "p99Ms": 757.8,
+          "value": 9109.9,
+          "p50Ms": 87.55,
+          "p99Ms": 729.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 6222.6,
-          "p50Ms": 288.77,
-          "p99Ms": 7503.9,
-          "failedShare": 0.6939,
-          "refused": 422730
+          "value": 6889.4,
+          "p50Ms": 280.57,
+          "p99Ms": 4948,
+          "failedShare": 0.6743,
+          "refused": 425578
         }
       ],
       "disturbed": [],
@@ -746,17 +741,22 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 12106.9,
+      "value": 17688.3,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
-      "sustainable": null,
+      "sustainable": {
+        "value": 17688.3,
+        "clients": 1024,
+        "p50Ms": 43,
+        "p99Ms": 169
+      },
       "steps": [
         {
           "clients": 1024,
-          "value": 12106.9,
-          "p50Ms": 55.81,
-          "p99Ms": 342,
+          "value": 17688.3,
+          "p50Ms": 43.01,
+          "p99Ms": 169,
           "failedShare": 0,
           "refused": 0
         }
@@ -775,72 +775,72 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 12970.1,
-      "clients": 256,
+      "value": 18382.3,
+      "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 12970.1,
-        "clients": 256,
-        "p50Ms": 19.2,
-        "p99Ms": 36.4
+        "value": 18382.3,
+        "clients": 1024,
+        "p50Ms": 42.2,
+        "p99Ms": 130.6
       },
       "steps": [
         {
           "clients": 1,
-          "value": 354.8,
-          "p50Ms": 2.54,
-          "p99Ms": 6.2,
+          "value": 331,
+          "p50Ms": 2.61,
+          "p99Ms": 6.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1473.7,
-          "p50Ms": 2.25,
-          "p99Ms": 6.3,
+          "value": 1420.9,
+          "p50Ms": 2.29,
+          "p99Ms": 6.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3839.1,
-          "p50Ms": 3.77,
-          "p99Ms": 9.5,
+          "value": 2856.2,
+          "p50Ms": 4.54,
+          "p99Ms": 13.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 7602.6,
-          "p50Ms": 7.46,
-          "p99Ms": 17.9,
+          "value": 7418.9,
+          "p50Ms": 7.1,
+          "p99Ms": 18.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 12970.1,
-          "p50Ms": 19.2,
-          "p99Ms": 36.4,
+          "value": 14256.9,
+          "p50Ms": 17.41,
+          "p99Ms": 32.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 11883.6,
-          "p50Ms": 55.04,
-          "p99Ms": 387.1,
+          "value": 18382.3,
+          "p50Ms": 42.24,
+          "p99Ms": 130.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 11566,
-          "p50Ms": 151.55,
-          "p99Ms": 1327.1,
-          "failedShare": 0.1196,
-          "refused": 47135
+          "value": 19133.7,
+          "p50Ms": 111.61,
+          "p99Ms": 671.7,
+          "failedShare": 0.0864,
+          "refused": 54296
         }
       ],
       "disturbed": [],
@@ -857,7 +857,7 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 4182.8,
+      "value": 5880.7,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
@@ -865,9 +865,9 @@
       "steps": [
         {
           "clients": 1024,
-          "value": 4182.8,
-          "p50Ms": 196.61,
-          "p99Ms": 745.5,
+          "value": 5880.7,
+          "p50Ms": 133.12,
+          "p99Ms": 557.1,
           "failedShare": 0,
           "refused": 0
         }
@@ -886,72 +886,72 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 4415.9,
-      "clients": 256,
+      "value": 6216.8,
+      "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 4415.9,
+        "value": 5427.9,
         "clients": 256,
-        "p50Ms": 55.6,
-        "p99Ms": 154.6
+        "p50Ms": 45.6,
+        "p99Ms": 87
       },
       "steps": [
         {
           "clients": 1,
-          "value": 174,
-          "p50Ms": 5.54,
-          "p99Ms": 10.2,
+          "value": 156.6,
+          "p50Ms": 5.82,
+          "p99Ms": 12.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 525.6,
-          "p50Ms": 6.53,
-          "p99Ms": 16.3,
+          "value": 659.2,
+          "p50Ms": 5.6,
+          "p99Ms": 12.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1308.2,
-          "p50Ms": 10.56,
-          "p99Ms": 26.6,
+          "value": 1504.4,
+          "p50Ms": 9.73,
+          "p99Ms": 20.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 2961.9,
-          "p50Ms": 20.73,
-          "p99Ms": 42,
+          "value": 3046,
+          "p50Ms": 20.35,
+          "p99Ms": 38.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 4415.9,
-          "p50Ms": 55.55,
-          "p99Ms": 154.6,
+          "value": 5427.9,
+          "p50Ms": 45.57,
+          "p99Ms": 87,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 4243.4,
-          "p50Ms": 198.66,
-          "p99Ms": 704.5,
+          "value": 6216.8,
+          "p50Ms": 137.22,
+          "p99Ms": 458.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 3913.7,
-          "p50Ms": 552.96,
-          "p99Ms": 8355.8,
-          "failedShare": 0.0557,
-          "refused": 5629
+          "value": 5473.6,
+          "p50Ms": 428.03,
+          "p99Ms": 6127.6,
+          "failedShare": 0.0545,
+          "refused": 7182
         }
       ],
       "disturbed": [],
@@ -968,22 +968,22 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 23253.3,
+      "value": 22035,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
       "sustainable": {
-        "value": 23253.3,
+        "value": 22035,
         "clients": 1024,
-        "p50Ms": 33.3,
-        "p99Ms": 102.9
+        "p50Ms": 35.1,
+        "p99Ms": 108
       },
       "steps": [
         {
           "clients": 1024,
-          "value": 23253.3,
-          "p50Ms": 33.28,
-          "p99Ms": 102.9,
+          "value": 22035,
+          "p50Ms": 35.07,
+          "p99Ms": 108,
           "failedShare": 0,
           "refused": 0
         }
@@ -1002,20 +1002,20 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 24635.2,
+      "value": 23664.4,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 24635.2,
+        "value": 23664.4,
         "clients": 1024,
-        "p50Ms": 32.1,
-        "p99Ms": 93.7
+        "p50Ms": 34,
+        "p99Ms": 94.7
       },
       "steps": [
         {
           "clients": 1,
-          "value": 789.8,
+          "value": 775.5,
           "p50Ms": 1.1,
           "p99Ms": 3,
           "failedShare": 0,
@@ -1023,51 +1023,51 @@
         },
         {
           "clients": 4,
-          "value": 1183.1,
-          "p50Ms": 2.86,
-          "p99Ms": 7.6,
+          "value": 1030.3,
+          "p50Ms": 3.21,
+          "p99Ms": 8.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3548,
-          "p50Ms": 3.85,
-          "p99Ms": 10.8,
+          "value": 3920,
+          "p50Ms": 3.55,
+          "p99Ms": 9.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8774.6,
-          "p50Ms": 6.37,
-          "p99Ms": 14.8,
+          "value": 8207.5,
+          "p50Ms": 6.66,
+          "p99Ms": 16.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 17819.8,
-          "p50Ms": 14.02,
-          "p99Ms": 26.4,
+          "value": 17611.2,
+          "p50Ms": 14.27,
+          "p99Ms": 25,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 24635.2,
-          "p50Ms": 32.13,
-          "p99Ms": 93.7,
+          "value": 23664.4,
+          "p50Ms": 34.05,
+          "p99Ms": 94.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 25176.9,
-          "p50Ms": 80.38,
-          "p99Ms": 458.8,
-          "failedShare": 0.0835,
-          "refused": 68773
+          "value": 24344.1,
+          "p50Ms": 79.36,
+          "p99Ms": 471,
+          "failedShare": 0.0845,
+          "refused": 67421
         }
       ],
       "disturbed": [],
@@ -1084,7 +1084,7 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 6437,
+      "value": 6475.4,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
@@ -1092,9 +1092,9 @@
       "steps": [
         {
           "clients": 1024,
-          "value": 6437,
-          "p50Ms": 109.06,
-          "p99Ms": 786.4,
+          "value": 6475.4,
+          "p50Ms": 114.69,
+          "p99Ms": 774.1,
           "failedShare": 0,
           "refused": 0
         }
@@ -1113,72 +1113,72 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 8116.2,
+      "value": 7904.7,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 7111.7,
+        "value": 6888.4,
         "clients": 256,
-        "p50Ms": 35.3,
-        "p99Ms": 61.2
+        "p50Ms": 36.4,
+        "p99Ms": 62
       },
       "steps": [
         {
           "clients": 1,
-          "value": 302.3,
-          "p50Ms": 2.48,
-          "p99Ms": 8,
+          "value": 414.2,
+          "p50Ms": 2.33,
+          "p99Ms": 4.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 590.3,
-          "p50Ms": 4.96,
-          "p99Ms": 16.8,
+          "value": 921.6,
+          "p50Ms": 4.13,
+          "p99Ms": 10.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1215.5,
-          "p50Ms": 10.81,
-          "p99Ms": 170,
+          "value": 1248.4,
+          "p50Ms": 10.62,
+          "p99Ms": 45.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 3593.5,
-          "p50Ms": 16.51,
-          "p99Ms": 36.4,
+          "value": 3294.8,
+          "p50Ms": 17.41,
+          "p99Ms": 97.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 7111.7,
-          "p50Ms": 35.33,
-          "p99Ms": 61.2,
+          "value": 6888.4,
+          "p50Ms": 36.35,
+          "p99Ms": 62,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 8116.2,
-          "p50Ms": 105.47,
-          "p99Ms": 374.8,
+          "value": 7904.7,
+          "p50Ms": 112.13,
+          "p99Ms": 356.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 6999.9,
-          "p50Ms": 321.54,
-          "p99Ms": 6225.9,
-          "failedShare": 0.0708,
-          "refused": 14812
+          "value": 6673.9,
+          "p50Ms": 337.92,
+          "p99Ms": 5013.5,
+          "failedShare": 0.0763,
+          "refused": 16314
         }
       ],
       "disturbed": [],
