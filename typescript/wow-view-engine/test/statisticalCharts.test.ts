@@ -486,6 +486,17 @@ describe('the gauge', () => {
       max: 1,
     });
     expect(gauge({ target: 0 }, [{ orders: 3 }])).not.toHaveProperty('reached');
+    // Values in [1e-6, 1e-5) and their negatives stay on the dial (#8708).
+    expect(gauge({}, [{ orders: 5e-6 }])).toMatchObject({
+      min: 0,
+      max: 5e-6,
+    });
+    expect(gauge({}, [{ orders: 5e-6 }])).not.toHaveProperty('beyond');
+    expect(gauge({}, [{ orders: -5e-6 }])).toMatchObject({
+      min: -5e-6,
+      max: 0,
+    });
+    expect(gauge({}, [{ orders: -5e-6 }])).not.toHaveProperty('beyond');
   });
 
   it('rounds up by one, two, two and a half and five', () => {
@@ -494,6 +505,24 @@ describe('the gauge', () => {
     ]);
     expect(roundUp(0)).toBe(0);
     expect(roundUp(-4)).toBe(0);
+  });
+
+  it('returns exact decimal literals across decades (#8708)', () => {
+    expect(roundUp(4.47337962962963e-6)).toBe(5e-6);
+    expect(roundUp(2.2e-6)).toBe(2.5e-6);
+    expect(roundUp(9e-6)).toBe(1e-5);
+    const leads = [1, 2, 2.5, 5];
+    for (let exp = -12; exp <= 8; exp += 1) {
+      for (const lead of leads) {
+        const expected = Number(`${lead}e${exp}`);
+        expect(roundUp(expected)).toBe(expected);
+        const below = expected * 0.9;
+        expect(roundUp(below)).toBe(expected);
+        expect(roundUp(below)).toBeGreaterThanOrEqual(below);
+      }
+      const top = Number(`1e${exp + 1}`);
+      expect(roundUp(Number(`7.5e${exp}`))).toBe(top);
+    }
   });
 });
 

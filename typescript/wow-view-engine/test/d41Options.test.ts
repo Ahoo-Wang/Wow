@@ -30,6 +30,7 @@ import {
   sunburstOption,
   treeOption,
 } from '../src/ui/charts/hierarchyOption.js';
+import { loadCharts } from '../src/ui/charts/load.js';
 import {
   parallelOption,
   radarFit,
@@ -219,6 +220,54 @@ describe('the D41 options say what the library asks', () => {
       axisLabel: { formatter: Formatter };
     }[];
     expect(axes[0]!.axisLabel.formatter(2)).toBe('~2');
+  });
+
+  it('renders parallel axes with micro-scale values without failing ECharts assertions (#8708)', async () => {
+    const parallel: ParallelData = {
+      type: 'parallel',
+      metrics: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      profiles: [
+        {
+          group: 'CN',
+          values: [
+            26.6, 2, 4, 53.2, 0.00000447337962962963, 2.2e-6,
+            -0.00000447337962962963,
+          ],
+        },
+      ],
+      omitted: 0,
+    };
+    const option = parallelOption(
+      parallel,
+      {
+        ...base,
+        spec: {
+          type: 'parallel',
+          parallel: {
+            category: 'w',
+            metrics: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+          },
+        },
+      },
+      theme,
+    );
+    const axes = option.parallelAxis as { min: number; max: number }[];
+    expect(axes[4]).toMatchObject({ min: 0, max: 5e-6 });
+    expect(axes[5]).toMatchObject({ min: 0, max: 2.5e-6 });
+    expect(axes[6]).toMatchObject({ min: -5e-6, max: 0 });
+    const library = await loadCharts('statistics');
+    const chart = library.init(null, undefined, {
+      renderer: 'svg',
+      ssr: true,
+      width: 480,
+      height: 300,
+    });
+    try {
+      chart.setOption(option);
+      expect(chart.renderToSVGString()).toContain('<svg');
+    } finally {
+      chart.dispose();
+    }
   });
 
   const hierarchy = (type: 'sunburst' | 'tree'): HierarchyData => ({

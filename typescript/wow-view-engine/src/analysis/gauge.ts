@@ -88,10 +88,12 @@ export function roundUp(value: number): number {
   // Nothing above 0 to reach: the scale ends at 0, as it starts there.
   if (value <= 0) return 0;
   const power = 10 ** Math.floor(Math.log10(value));
-  const step = [1, 2, 2.5, 5, 10].find(
-    factor => factor * power >= value * (1 - Number.EPSILON),
-  )!;
-  return step * power;
+  // Strip binary-float noise (`5 * 10 ** -6` is `4.9999999999999996e-6`,
+  // which fails ECharts' development `IntervalScale` extent assertion and
+  // leaves exact values like `5e-6` past their own ceiling).
+  return [1, 2, 2.5, 5, 10]
+    .map(factor => Number((factor * power).toPrecision(12)))
+    .find(candidate => candidate >= value)!;
 }
 
 /** 0, or below it the round number at or under `value`, by the same steps. */
