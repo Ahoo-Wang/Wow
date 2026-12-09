@@ -62,6 +62,7 @@ import me.ahoo.wow.spi.json.query.decode
 import me.ahoo.wow.spi.json.query.toEventStream
 import me.ahoo.wow.spi.json.query.toSnapshot
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import java.util.Optional
@@ -182,7 +183,7 @@ internal class HttpQueryApi(
         override suspend fun single(query: SingleQuery): R? {
             check(query)
             return when (val answer = post(KIND_SINGLE, query)) {
-                is Answer.Ok -> row(tree(answer.value) as ObjectNode)
+                is Answer.Ok -> row(envelopeObject(tree(answer.value), KIND_SINGLE))
                 // Only a query that matched nothing is no row; a 404 of another code (a dataset or a route that
                 // does not exist, a context this peer does not serve) is a mistake the caller must hear of.
                 is Answer.Problem -> if (answer.problem.isNotFound(FrameworkCodes.QUERY_NOT_FOUND)) {
@@ -195,7 +196,8 @@ internal class HttpQueryApi(
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
-            emitAll(ok(post(KIND_LIST, query)).get(LIST).elements().map { row(it as ObjectNode) }.asFlow())
+            val items = envelopeArray(ok(post(KIND_LIST, query)), LIST, KIND_LIST)
+            emitAll(items.elements().map { row(rowObject(it, KIND_LIST)) }.asFlow())
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
@@ -275,7 +277,7 @@ internal class HttpQueryApi(
                         }
                     }
                     .collect { event ->
-                        collector.emit(Positioned.of(row(tree(event.data) as ObjectNode), event.id))
+                        collector.emit(Positioned.of(row(rowObject(tree(event.data), KIND_STREAM)), event.id))
                         event.id?.let { position = it }
                         emitted++
                         failures = 0
@@ -323,35 +325,36 @@ internal class HttpQueryApi(
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = ok(
-                post(KIND_PAGED, query)
-            )
+            val page = envelopeObject(ok(post(KIND_PAGED, query)), KIND_PAGED, LIST)
+            val list = arrayField(page, LIST, KIND_PAGED).elements().map { row(rowObject(it, KIND_PAGED)) }
             return PagedList(
-                page.get(TOTAL)?.takeUnless { it.isNull }?.asLong(),
-                page.get(LIST).elements().map { row(it as ObjectNode) },
-                page.get(EXACT)?.asBoolean() ?: false,
+                optionalLong(page, TOTAL, KIND_PAGED),
+                list,
+                optionalBoolean(page, EXACT, KIND_PAGED) ?: false,
             )
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
-            val page = ok(
-                post(KIND_CURSOR, query),
-            )
+            val page = envelopeObject(ok(post(KIND_CURSOR, query)), KIND_CURSOR, LIST)
+            val list = arrayField(page, LIST, KIND_CURSOR).elements().map { row(rowObject(it, KIND_CURSOR)) }
             return CursorPage(
-                page.get(LIST).elements().map { row(it as ObjectNode) },
-                page.get(NEXT_CURSOR)?.takeUnless { it.isNull }?.asString(),
+                list,
+                optionalString(page, NEXT_CURSOR, KIND_CURSOR),
             )
         }
 
-        override suspend fun count(query: CountQuery): CountResult =
-            QueryProtocolJson.mapper.treeToValue(
-                ok(post(KIND_COUNT, query)),
-                CountResult::class.java
+        override suspend fun count(query: CountQuery): CountResult {
+            val body = envelopeObject(ok(post(KIND_COUNT, query)), KIND_COUNT)
+            return CountResult(
+                requireLong(requiredField(body, COUNT, "integer", KIND_COUNT), COUNT, KIND_COUNT),
+                requireBoolean(requiredField(body, EXACT, "boolean", KIND_COUNT), EXACT, KIND_COUNT),
             )
+        }
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
-            emitAll(ok(post(KIND_AGGREGATE, query)).get(ROWS).elements().map { decode(it, groupType) }.asFlow())
+            val rows = envelopeArray(ok(post(KIND_AGGREGATE, query)), ROWS, KIND_AGGREGATE)
+            emitAll(rows.elements().map { decode(it, groupType) }.asFlow())
         }
 
         private suspend fun post(kind: String, query: Any): Answer<ByteArray> =
@@ -375,6 +378,82 @@ internal class HttpQueryApi(
         }
 
         fun what(): String = "The query of $path"
+
+        /**
+         * The response [node] of a [kind] query as an [ObjectNode], naming only the query path, expected field (if
+         * any) and received JSON kind — never any response value — when the payload is another JSON kind.
+         */
+        private fun envelopeObject(node: JsonNode, kind: String, expectedArrayField: String? = null): ObjectNode =
+            node as? ObjectNode ?: throw IllegalStateException(
+                if (expectedArrayField == null) {
+                    "${what()} ($kind) expected a JSON object, got ${nodeKind(node)}."
+                } else {
+                    "${what()} ($kind) expected a JSON object with array field '$expectedArrayField', got ${nodeKind(node)}."
+                },
+            )
+
+        /** One row [node] of a [kind] query as an [ObjectNode], naming only the received JSON kind on mismatch. */
+        private fun rowObject(node: JsonNode, kind: String): ObjectNode =
+            node as? ObjectNode ?: throw IllegalStateException(
+                "${what()} ($kind) expected a JSON object row, got ${nodeKind(node)}.",
+            )
+
+        /** The required array [field] of a [kind] query's response [node], validated without echoing payload values. */
+        private fun envelopeArray(node: JsonNode, field: String, kind: String): ArrayNode =
+            arrayField(envelopeObject(node, kind, field), field, kind)
+
+        private fun arrayField(envelope: ObjectNode, field: String, kind: String): ArrayNode {
+            val value = requiredField(envelope, field, "array", kind)
+            return value as? ArrayNode ?: throw IllegalStateException(
+                "${what()} ($kind) expected array field '$field', got ${nodeKind(value)}.",
+            )
+        }
+
+        private fun requiredField(envelope: ObjectNode, field: String, expected: String, kind: String): JsonNode =
+            envelope.get(field) ?: throw IllegalStateException(
+                "${what()} ($kind) expected $expected field '$field', but it is missing.",
+            )
+
+        private fun optionalLong(envelope: ObjectNode, field: String, kind: String): Long? {
+            val value = envelope.get(field) ?: return null
+            if (value.isNull) return null
+            return requireLong(value, field, kind)
+        }
+
+        private fun requireLong(value: JsonNode, field: String, kind: String): Long {
+            if (!value.isIntegralNumber || !value.canConvertToLong()) {
+                throw IllegalStateException(
+                    "${what()} ($kind) expected integer field '$field', got ${nodeKind(value)}.",
+                )
+            }
+            return value.asLong()
+        }
+
+        private fun optionalBoolean(envelope: ObjectNode, field: String, kind: String): Boolean? {
+            val value = envelope.get(field) ?: return null
+            if (value.isNull) return null
+            return requireBoolean(value, field, kind)
+        }
+
+        private fun requireBoolean(value: JsonNode, field: String, kind: String): Boolean {
+            if (!value.isBoolean) {
+                throw IllegalStateException(
+                    "${what()} ($kind) expected boolean field '$field', got ${nodeKind(value)}.",
+                )
+            }
+            return value.asBoolean()
+        }
+
+        private fun optionalString(envelope: ObjectNode, field: String, kind: String): String? {
+            val value = envelope.get(field) ?: return null
+            if (value.isNull) return null
+            if (!value.isString) {
+                throw IllegalStateException(
+                    "${what()} ($kind) expected string field '$field', got ${nodeKind(value)}.",
+                )
+            }
+            return value.asString()
+        }
     }
 
     private inner class Snapshots<S : Any>(
@@ -424,7 +503,7 @@ internal class HttpQueryApi(
                 }
             }
             // The snapshot record's shape, a snapshot query's row.
-            val snapshot = (view as ObjectNode).toSnapshot(type, stateType)
+            val snapshot = requireObject(view, "The state of $ref").toSnapshot(type, stateType)
             return snapshot.takeUnless { tenantId != null && it.ref.tenantId != tenantId }
         }
     }
@@ -455,6 +534,7 @@ internal class HttpQueryApi(
         private const val KIND = "kind"
         private const val KIND_SINGLE = "single"
         private const val KIND_LIST = "list"
+        private const val KIND_STREAM = "stream"
         private const val KIND_PAGED = "paged"
         private const val KIND_CURSOR = "cursor"
         private const val KIND_COUNT = "count"
@@ -468,6 +548,7 @@ internal class HttpQueryApi(
         private const val COMPLETE = "complete"
         private const val HOLD_EXPIRED = "hold-expired"
         private const val TOTAL = "total"
+        private const val COUNT = "count"
         private const val LIST = "list"
         private const val ROWS = "rows"
         private const val EXACT = "exact"
@@ -480,6 +561,11 @@ internal class HttpQueryApi(
         private fun tree(body: ByteArray): JsonNode = ClientJson.mapper.readTree(body)
 
         private fun tree(body: String): JsonNode = ClientJson.mapper.readTree(body)
+
+        private fun nodeKind(node: JsonNode): String = node.nodeType.name.lowercase()
+
+        private fun requireObject(node: JsonNode, what: String): ObjectNode =
+            node as? ObjectNode ?: throw IllegalStateException("$what expected a JSON object, got ${nodeKind(node)}.")
 
         private fun JsonNode.elements(): List<JsonNode> = iterator().asSequence().toList()
 
