@@ -159,9 +159,9 @@ internal class MongoMissingSequences(
 
     /**
      * Counts the graces [sequence] has had no open block of [blocks] holding it, and warns once it has had none for
-     * [UNHELD_WARN] graces, then every [UNHELD_REPEAT]. Nothing resolves such a sequence (its writer settled it), and
-     * nothing heals it on its own: a log written by an earlier pre-release may hold one, a write a failover rolled back
-     * after the log took it as settled (#6745). The warning names the placeholder an operator inserts once they have
+     * [UNHELD_WARN] graces, then every [UNHELD_REPEAT]. Nothing resolves such a sequence on its own (e.g. an
+     * unregistered log collection holding the stream, or a log entry missing after a damaged or incomplete restore), so
+     * the tail warns instead of stalling silently. The warning names the placeholder an operator inserts once they have
      * checked that no stream is at that position (Operate › MongoDB), into a collection that may take it
      * ([MongoLogCollections.repairInto]).
      */

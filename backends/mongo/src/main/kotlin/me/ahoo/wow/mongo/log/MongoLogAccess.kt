@@ -278,8 +278,8 @@ internal class MongoLogAccess(
             heads = document.get(HEADS, Document::class.java).entries
                 .associate { (partition, head) -> partition.toInt() to (head as Number).toLong() },
             cursor = document.getString(CURSOR),
-            walked = (document[WALKED] as Number?)?.toLong() ?: 0,
-            completed = document.getBoolean(COMPLETED, false),
+            walked = (document[WALKED] as Number).toLong(),
+            completed = document.getBoolean(COMPLETED),
         )
     }
 }

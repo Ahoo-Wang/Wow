@@ -232,7 +232,7 @@ object EnvelopeCodec {
         val causation: Causation? = null,
         val headers: Map<String, String> = emptyMap(),
         val operator: Operator? = null,
-        // Written only when true, so a commit V10 made keeps the payload it had before the field.
+        // Written only when true (a 9.x commit imported by migrate-data), so normal 10.0 commits omit it and read back as false.
         @field:JsonInclude(JsonInclude.Include.NON_DEFAULT) val imported: Boolean = false,
     )
 }

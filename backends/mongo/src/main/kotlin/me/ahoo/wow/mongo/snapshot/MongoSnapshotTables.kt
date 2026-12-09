@@ -224,15 +224,10 @@ internal class MongoSnapshotTables(
             return value as? T ?: throw IllegalStateException(unreadable(this, field, T::class, store, "holds another"))
         }
 
-        /**
-         * Why [record] is refused: what it [has] of [field], what it holds, and the way out. A record this version did
-         * not write: a 10.0 pre-release's registry, which is not carried over, or one edited by hand.
-         */
+        /** Why [record] is refused: what it [has] of [field] and what it holds (e.g. a record edited by hand). */
         private fun unreadable(record: Document, field: String, type: KClass<*>, store: String?, has: String): String =
             "${subject(record, store)} $has $field of the type this version of Wow writes (${type.simpleName}): it " +
-                "holds ${record.toJson()}, not a record this version wrote. A 10.0 pre-release's registry is not " +
-                "carried over; to keep this database, stop every node and run the statements of Operate > Upgrades, " +
-                "\"A snapshot table's record holds its generation\"."
+                "holds ${record.toJson()}, not a record this version wrote."
 
         private fun subject(record: Document, store: String?): String =
             "The record ${record[ID]} in $TABLES" + (store?.let { " of the store $it" } ?: "")

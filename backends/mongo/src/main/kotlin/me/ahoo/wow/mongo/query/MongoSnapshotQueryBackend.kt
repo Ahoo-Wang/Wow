@@ -49,7 +49,6 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.tieBreakerDirection
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -165,12 +164,9 @@ class MongoSnapshotQueryBackend internal constructor(
 
     /** [filter], of [query], within the documents' [MongoQueryDocuments.scope]. */
     private fun match(filter: FilterExpression, query: AdmittedQuery<*>): Bson = scoped(
-        MongoMatchCompiler.compile(filter, query, useNullMarker = useNullMarker(filter, query)),
+        MongoMatchCompiler.compile(filter, query),
         scopeOf(filter, query.pinnedTenant),
     )
-
-    private fun useNullMarker(filter: FilterExpression, query: AdmittedQuery<*>): Boolean =
-        query.model == QueryModel.SNAPSHOT && MongoMatchCompiler.hasDeclaredNulls(filter, query)
 
     /**
      * The documents' [MongoQueryDocuments.scope] and, under a [pinned][AdmittedQuery.pinnedTenant] [tenant], that
@@ -208,7 +204,6 @@ class MongoSnapshotQueryBackend internal constructor(
                 limit,
                 documents.edgeTieBreakers,
                 scopeOf(query.query.filter, query.pinnedTenant),
-                useNullMarker = useNullMarker(query.query.filter, query),
             ),
         )
             .allowDiskUse(true)

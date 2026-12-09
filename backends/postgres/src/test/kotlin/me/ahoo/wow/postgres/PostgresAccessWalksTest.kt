@@ -17,15 +17,13 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.access.AccessWalk
 import org.junit.jupiter.api.Test
 
-/** The registry's `access_walk` column: a walk as one JSON object, read back whole or from its first fields alone. */
+/** The registry's `access_walk` column: a walk as one JSON object, read back as written. */
 class PostgresAccessWalksTest {
     @Test
-    fun `a walk reads back as written, its cursor null too, and one of its first fields alone reads as just begun`() {
+    fun `a walk reads back as written, its cursor null too`() {
         val walk = AccessWalk("region:string", mapOf(1 to 4L, 0 to 9L), cursor = "1:at", walked = 12, completed = true)
         PostgresAccessWalks.walkOf(PostgresAccessWalks.textOf(walk)).assert().isEqualTo(walk)
         val begun = AccessWalk("region:string", mapOf(0 to 0L))
         PostgresAccessWalks.walkOf(PostgresAccessWalks.textOf(begun)).assert().isEqualTo(begun)
-        val first = """{"schema":"","heads":{"0":3}}"""
-        PostgresAccessWalks.walkOf(first).assert().isEqualTo(AccessWalk("", mapOf(0 to 3L)))
     }
 }

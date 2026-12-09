@@ -43,9 +43,9 @@ internal object PostgresAccessWalks {
         return AccessWalk(
             schema = node.get(SCHEMA).asString(),
             heads = node.get(HEADS).properties().associate { (partition, head) -> partition.toInt() to head.asLong() },
-            cursor = node.get(CURSOR)?.takeUnless { it.isNull }?.asString(),
-            walked = node.get(WALKED)?.asLong() ?: 0,
-            completed = node.get(COMPLETED)?.asBoolean() ?: false,
+            cursor = node.get(CURSOR).takeUnless { it.isNull }?.asString(),
+            walked = node.get(WALKED).asLong(),
+            completed = node.get(COMPLETED).asBoolean(),
         )
     }
 

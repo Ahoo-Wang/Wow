@@ -38,7 +38,6 @@ import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.log.Partitioner
 import org.bson.Document
 import org.bson.conversions.Bson
-import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
@@ -189,25 +188,16 @@ internal object MongoEventDocuments : MongoQueryDocuments {
                             .set(EventFields.BODY, ExactBson.node(event[MongoEventLog.BODY]))
                     }
                 }
-                EventStreamFields.OPERATOR, EventStreamFields.ACCESS ->
-                    set(logical, storedObject(logical, document.get(physical, Document::class.java)))
+                EventStreamFields.OPERATOR ->
+                    set(logical, MongoOperators.record(document.get(physical, Document::class.java)))
+                EventStreamFields.ACCESS -> {
+                    val access = checkNotNull(document.get(physical, Document::class.java))
+                    set(logical, ExactBson.node(MongoAccess.restored(access)))
+                }
                 else -> set(logical, ExactBson.node(document[physical]))
             }
         }
     }
-
-    /**
-     * The record's operator or access attributes of their stored sub-document [stored]: the operator as
-     * `{id, tenantId, actedElsewhere}`; the attributes with the built-in ones a stream leaves out without a value put
-     * back as null ([MongoAccess.restored]). JSON null when the document holds the field as null, as one an earlier
-     * version wrote may.
-     */
-    private fun storedObject(logical: String, stored: Document?): JsonNode =
-        if (logical == EventStreamFields.ACCESS) {
-            stored?.let { ExactBson.node(MongoAccess.restored(it)) } ?: nodes.nullNode()
-        } else {
-            MongoOperators.record(stored)
-        }
 }
 
 /**

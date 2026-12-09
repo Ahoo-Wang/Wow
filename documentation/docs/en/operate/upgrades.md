@@ -194,27 +194,7 @@ A parked entry's last automatic retry is `lastRetryAt`, beside `nextRetryAt`: in
 
 A snapshot table (an Elasticsearch index, a PostgreSQL table, a MongoDB collection) that is deleted while its record in `wow_snapshot_table` is kept is no longer created again and served as if it had caught up. The store records it removed; the type's snapshot queries answer 409 `wow.query.dataset-unavailable`, naming the type and the store; its commands and state reads go on from the log; nothing is written to it and no aggregate is parked. Stores written by a pre-release are not carried over. A third-party snapshot store compiled against an earlier `wow-spi` is recompiled.
 
-**A snapshot table removed under its record is filled again by raising its generation.** Each snapshot table records a generation, 1 from its first claim. To fill again a table that a node reported removed under its record (or one emptied in place), delete it or leave it deleted, raise `wow.aggregates.[<context>.<aggregate>].snapshot.generation` (or `.query.snapshot.generation` for a query copy) above the generation the error names, and restart the nodes one by one: the first node at the raised generation makes the table again and a backfill named `…#<aggregate>@<n>` fills it from the log's beginning, its queries answering `rebuilding` until it caught up. Only raise it: a lowered key is warned of and the record's generation stands. On PostgreSQL and Elasticsearch the registry takes the `generation` in place, 1 for a record without one; on MongoDB a record without one is refused (below).
-
-**A snapshot table's record holds its generation.** On MongoDB each record of `wow_snapshot_table` holds the `generation` its claim writes, which a pre-release before 10.0.0-beta.23 did not write. A node reads a record as it is stored: a record without a field this version writes, or holding another type, refuses the start, naming the record and the field. A pre-release's stores are not carried over. To keep a MongoDB database anyway, stop every node, then run the statements below in `mongosh` on the store's database. They write the generation 1 into each record whose collection exists, and delete each record whose collection does not: it holds no snapshot, and the type's next claim records it again.
-
-<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/snapshot-table-generation.js -->
-
-```js
-const names = db.getCollectionNames();
-for (const record of db.wow_snapshot_table.find({ generation: { $exists: false } }).toArray()) {
-  if (names.includes(record._id)) {
-    db.wow_snapshot_table.updateOne(
-      { _id: record._id, generation: { $exists: false } },
-      { $set: { generation: 1 } },
-    );
-  } else {
-    db.wow_snapshot_table.deleteOne({ _id: record._id, generation: { $exists: false } });
-  }
-}
-```
-
-A collection that exists without its index `owner_ix` is then recorded removed at the start, as any other is, and filled again by raising its generation (above).
+**A snapshot table removed under its record is filled again by raising its generation.** Each snapshot table records a generation, 1 from its first claim. To fill again a table that a node reported removed under its record (or one emptied in place), delete it or leave it deleted, raise `wow.aggregates.[<context>.<aggregate>].snapshot.generation` (or `.query.snapshot.generation` for a query copy) above the generation the error names, and restart the nodes one by one: the first node at the raised generation makes the table again and a backfill named `…#<aggregate>@<n>` fills it from the log's beginning, its queries answering `rebuilding` until it caught up. Only raise it: a lowered key is warned of and the record's generation stands. On PostgreSQL and Elasticsearch the registry takes the `generation` in place, 1 for a record without one; on MongoDB a record without one is refused, naming the record and the field (a pre-release's stores are not carried over).
 
 A pre-release refused an Elasticsearch store as an aggregate type's own snapshot store; this version takes it ([Elasticsearch](./elasticsearch#only-snapshot-store)). A deployment that keeps its snapshots on its database with a copy on Elasticsearch changes nothing. One that wants the type's state stored once names the Elasticsearch store in the type's `snapshot.store`. The store is then filled from the log, and the type answers `rebuilding` meanwhile ([Rebuild and Replay](./replay)).
 
