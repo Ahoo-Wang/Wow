@@ -19,23 +19,21 @@ import me.ahoo.wow.api.annotation.WowSpi
 
 /**
  * Assigns an aggregate to a partition. The hash is part of the storage format: it is fixed across JVMs, processes and
- * versions (64-bit over `context.aggregate/tenant/id`, never `String.hashCode`), so every node and every
- * release agrees, and changing it means repartitioning the log.
+ * versions (64-bit FNV-1a over `context.aggregate/tenant/id`, finished with MurmurHash3's 64-bit mixer `fmix64`, never
+ * `String.hashCode`), so every node and every release agrees, and changing it means repartitioning the log.
  *
- * **Slots**. An aggregate hashes first to one of [SLOTS] fixed slots, `slot = floorMod(hash, 4096)`,
+ * **Slots**. An aggregate hashes first to one of [SLOTS] fixed slots, `slot = floorMod(mix(hash(key)), 4096)`,
  * which never changes; its partition is `slot mod P`. P must be a power of two that divides [SLOTS] (1, 2, 4, …,
  * 4096, [isValidPartitions]): a log, a command topic or a host configured with another count fails at start. Since P
- * divides 4096, `floorMod(hash, 4096) mod P = floorMod(hash, P)`, so the slots assign every aggregate to the partition
- * it had before they existed: logs, checkpoints and Kafka command partitions are unaffected. They are there for the
- * online splits of 10.x, which double P: partition p splits into p and p + P by the next bit of the slot, so an
- * aggregate only ever moves from its partition to that partition's own child, and history stays where it is.
+ * divides 4096, `floorMod(mix(hash), 4096) mod P = floorMod(mix(hash), P)`. Slots are there for the online splits of
+ * 10.x, which double P: partition p splits into p and p + P by the next bit of the slot, so an aggregate only ever
+ * moves from its partition to that partition's own child, and history stays where it is.
  *
- * **Distribution.** A slot is the low 12 bits of the hash, and FNV-1a's low bits depend only on the low bits of each
- * byte (bit k of the hash on bits 0..k of the bytes): the 12 bits of a slot see every bit of every byte, but a
- * partition of a small P sees only the low bits of each character, so keys that differ only in a character's high
- * bits (`a` and `A` differ in bit 5) share a partition when P is at most 32. Over keys as ids are made (sequences,
- * UUIDs, snowflakes) the slots and partitions stay uniform; [PartitionerTest] checks it. A mixer would fix the low
- * bits, but it would change every assignment: a new format, not this one.
+ * **Distribution.** FNV-1a's low bits depend only on the low bits of each byte, so finishing it with [mix]
+ * (MurmurHash3's `fmix64`) spreads every bit of every byte across all 64 bits before the low 12 bits are taken for the
+ * slot. Even small partition counts (`P = 2, 8, 32`) see every bit of every character, so keys that differ only in a
+ * character's high bits (`a` and `A` differ in bit 5) spread over the partitions alongside sequential, UUID and
+ * snowflake ids; [PartitionerTest] checks it.
  */
 @WowSpi
 object Partitioner {
@@ -44,12 +42,23 @@ object Partitioner {
 
     private const val OFFSET_BASIS = -0x340d631b7bdddcdbL
     private const val PRIME = 0x100000001b3L
+    private const val MIX_1 = -0xae502812aa7333L // 0xff51afd7ed558ccd
+    private const val MIX_2 = -0x3b314601e57a13adL // 0xc4ceb9fe1a85ec53
+    private const val MIX_SHIFT = 33
 
     /** The partition of [ref] among [partitions]: its [slotOf] modulo [partitions], a valid count ([requirePartitions]). */
     fun partitionOf(ref: AggregateRef, partitions: Int): Int = slotOf(ref) % requirePartitions(partitions)
 
     /** The slot of [ref], in `0 until` [SLOTS]: fixed whatever the partition count. */
-    fun slotOf(ref: AggregateRef): Int = Math.floorMod(hash(key(ref)), SLOTS)
+    fun slotOf(ref: AggregateRef): Int {
+        var hash = hash(OFFSET_BASIS, ref.type.context)
+        hash = hash(hash, '.'.code)
+        hash = hash(hash, ref.type.name)
+        hash = hash(hash, '/'.code)
+        hash = hash(hash, ref.tenantId)
+        hash = hash(hash, '/'.code)
+        return Math.floorMod(mix(hash(hash, ref.id)), SLOTS)
+    }
 
     /**
      * The partition of the request [requestId] within [tenantId] in aggregate type [type], among [partitions]: the slot
@@ -57,9 +66,8 @@ object Partitioner {
      * id takes one in its request's partition where its type's generator can aim there
      * ([me.ahoo.wow.spi.id.AggregateIdGenerator.nextIn]), so that every attempt of the request meets the others at the
      * log's request key. Nothing stores it, but it is fixed across nodes and versions as the aggregates' partition is:
-     * during a rolling upgrade the nodes of two versions must give one request one partition. Request ids spread over
-     * the partitions as ids do (the distribution above): with at most 32 partitions, ids that differ only in the high
-     * bits of a character share one, and with them the aggregates their creations make.
+     * during a rolling upgrade the nodes of two versions must give one request one partition. Request ids are finished
+     * with [mix] as aggregate keys are, so they spread uniformly over the partitions at every count.
      *
      * It holds while the partition count does not change: an online split that doubles it must aim at the request's
      * slot first, since two attempts taken before and after the split agree only modulo the older count.
@@ -71,7 +79,7 @@ object Partitioner {
         hash = hash(hash, '/'.code)
         hash = hash(hash, tenantId)
         hash = hash(hash, '?'.code)
-        return Math.floorMod(hash(hash, requestId), SLOTS) % requirePartitions(partitions)
+        return Math.floorMod(mix(hash(hash, requestId)), SLOTS) % requirePartitions(partitions)
     }
 
     /** The hash an empty text starts from: [hash] continues from it ([hash] of a seed). */
@@ -111,6 +119,17 @@ object Partitioner {
             hash *= PRIME
         }
         return hash
+    }
+
+    /** MurmurHash3's 64-bit mixer (`fmix64`), finishing [hash] so every input bit reaches every output bit. */
+    fun mix(hash: Long): Long {
+        var h = hash
+        h = h xor (h ushr MIX_SHIFT)
+        h *= MIX_1
+        h = h xor (h ushr MIX_SHIFT)
+        h *= MIX_2
+        h = h xor (h ushr MIX_SHIFT)
+        return h
     }
 
     /**

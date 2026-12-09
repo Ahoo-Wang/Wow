@@ -23,10 +23,16 @@ import kotlin.random.Random
 /** The partition hash is part of the storage format: these values must never change. */
 class PartitionerTest {
     @Test
-    fun `hash is 64-bit FNV-1a`() {
+    fun `hash is 64-bit FNV-1a and mix is MurmurHash3 fmix64`() {
         Partitioner.hash("").assert().isEqualTo(0xcbf29ce484222325uL.toLong())
         Partitioner.hash("a").assert().isEqualTo(0xaf63dc4c8601ec8cuL.toLong())
         Partitioner.hash("foobar").assert().isEqualTo(0x85944171f73967e8uL.toLong())
+        listOf("", "a", "foobar", "node-1/0", "example.cart/tenant/id-1").forEach { text ->
+            val raw = referenceFnv1a64(text)
+            Partitioner.hash(text).assert().describedAs("hash($text)").isEqualTo(raw.toLong())
+            Partitioner.mix(raw.toLong()).assert().describedAs("mix(hash($text))")
+                .isEqualTo(referenceFmix64(raw).toLong())
+        }
     }
 
     @Test
@@ -36,54 +42,168 @@ class PartitionerTest {
     }
 
     @Test
+    fun `golden vectors pin slotOf and partitionOf across ASCII, multi-byte, surrogate pairs and empty tenant`() {
+        data class Vector(
+            val context: String,
+            val aggregate: String,
+            val tenant: String,
+            val id: String,
+            val slot: Int,
+            val p2: Int,
+            val p8: Int,
+            val p32: Int,
+            val p64: Int,
+        )
+
+        // Computed once by an independent unsigned 64-bit FNV-1a + MurmurHash3 fmix64 implementation.
+        val vectors = listOf(
+            Vector("example", "cart", "tenant", "id-1", slot = 326, p2 = 0, p8 = 6, p32 = 6, p64 = 6),
+            Vector("example", "cart", "(0)", "id-1", slot = 3594, p2 = 0, p8 = 2, p32 = 10, p64 = 10),
+            Vector("example", "cart", "a/b", "c", slot = 3845, p2 = 1, p8 = 5, p32 = 5, p64 = 5),
+            Vector("example", "cart", "a", "b/c", slot = 3845, p2 = 1, p8 = 5, p32 = 5, p64 = 5),
+            Vector("example", "cart", "t", "50%", slot = 924, p2 = 0, p8 = 4, p32 = 28, p64 = 28),
+            Vector("c", "a", "t", "a", slot = 3561, p2 = 1, p8 = 1, p32 = 9, p64 = 41),
+            Vector("c", "a", "t", "A", slot = 4030, p2 = 0, p8 = 6, p32 = 30, p64 = 62),
+            Vector("shop", "order", "café", "straße", slot = 2507, p2 = 1, p8 = 3, p32 = 11, p64 = 11),
+            Vector("shop", "order", "租户", "订单-1", slot = 2697, p2 = 1, p8 = 1, p32 = 9, p64 = 9),
+            Vector("shop", "order", "tenant", "\uD83D\uDE00-1", slot = 1010, p2 = 0, p8 = 2, p32 = 18, p64 = 50),
+        )
+
+        vectors.forEach { v ->
+            val ref = AggregateType(v.context, v.aggregate).ref(v.tenant, v.id)
+            val key = Partitioner.key(ref)
+            referenceSlot(key).assert().describedAs("reference slot of $key").isEqualTo(v.slot)
+            Partitioner.slotOf(ref).assert().describedAs("slot of $key").isEqualTo(v.slot)
+            Partitioner.partitionOf(ref, 1).assert().describedAs("p1 of $key").isEqualTo(0)
+            Partitioner.partitionOf(ref, 2).assert().describedAs("p2 of $key").isEqualTo(v.p2)
+            Partitioner.partitionOf(ref, 8).assert().describedAs("p8 of $key").isEqualTo(v.p8)
+            Partitioner.partitionOf(ref, 32).assert().describedAs("p32 of $key").isEqualTo(v.p32)
+            Partitioner.partitionOf(ref, 64).assert().describedAs("p64 of $key").isEqualTo(v.p64)
+            Partitioner.partitionOf(ref, 4096).assert().describedAs("p4096 of $key").isEqualTo(v.slot)
+        }
+        // Empty-tenant key at the hash/mix layer (AggregateRef rejects blank tenants).
+        val emptyTenantKey = "example.cart//id-1"
+        referenceSlot(emptyTenantKey).assert().isEqualTo(763)
+        Math.floorMod(Partitioner.mix(Partitioner.hash(emptyTenantKey)), Partitioner.SLOTS).assert().isEqualTo(763)
+    }
+
+    @Test
+    fun `golden vectors pin partitionOfRequest across ASCII, multi-byte, surrogate pairs and empty tenant`() {
+        data class RequestVector(
+            val context: String,
+            val aggregate: String,
+            val tenant: String,
+            val requestId: String,
+            val slot: Int,
+            val p2: Int,
+            val p8: Int,
+            val p32: Int,
+            val p64: Int,
+        )
+
+        val vectors = listOf(
+            RequestVector("example", "cart", "tenant", "request-1", slot = 2219, p2 = 1, p8 = 3, p32 = 11, p64 = 43),
+            RequestVector("example", "cart", "tenant", "request-2", slot = 994, p2 = 0, p8 = 2, p32 = 2, p64 = 34),
+            RequestVector("example", "cart", "other", "request-1", slot = 3201, p2 = 1, p8 = 1, p32 = 1, p64 = 1),
+            RequestVector("example", "cart", "(0)", "request-1", slot = 105, p2 = 1, p8 = 1, p32 = 9, p64 = 41),
+            RequestVector("example", "cart", "", "request-1", slot = 1384, p2 = 0, p8 = 0, p32 = 8, p64 = 40),
+            RequestVector("shop", "order", "租户", "请求-1", slot = 591, p2 = 1, p8 = 7, p32 = 15, p64 = 15),
+            RequestVector("shop", "order", "tenant", "\uD83D\uDE00-req", slot = 2474, p2 = 0, p8 = 2, p32 = 10, p64 = 42),
+        )
+
+        vectors.forEach { v ->
+            val type = AggregateType(v.context, v.aggregate)
+            val key = "${v.context}.${v.aggregate}/${v.tenant}?${v.requestId}"
+            referenceSlot(key).assert().describedAs("reference slot of $key").isEqualTo(v.slot)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 1).assert().isEqualTo(0)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 2).assert().isEqualTo(v.p2)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 8).assert().isEqualTo(v.p8)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 32).assert().isEqualTo(v.p32)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 64).assert().isEqualTo(v.p64)
+            Partitioner.partitionOfRequest(type, v.tenant, v.requestId, 4096).assert().isEqualTo(v.slot)
+        }
+        assertThrows<IllegalArgumentException> {
+            Partitioner.partitionOfRequest(AggregateType("example", "cart"), "tenant", "request-1", 3)
+        }.message.assert().contains("3 partitions")
+    }
+
+    @Test
     fun `the partition key is built from the fields, whatever the ref's own text escapes`() {
         val cart = AggregateType("example", "cart")
-        // A '/' or '%' in a tenant or an id stays as it is: the key is not the ref's text (D408), so no stored
-        // aggregate moves.
+        // A '/' or '%' in a tenant or an id stays as it is: the key is not the ref's text (D408).
         Partitioner.key(cart.ref("a/b", "c")).assert().isEqualTo("example.cart/a/b/c")
         Partitioner.key(cart.ref("t", "50%")).assert().isEqualTo("example.cart/t/50%")
-        Partitioner.slotOf(cart.ref("a/b", "c")).assert().isEqualTo(356)
-        Partitioner.slotOf(cart.ref("a", "b/c")).assert().isEqualTo(356)
-        Partitioner.slotOf(cart.ref("t", "50%")).assert().isEqualTo(611)
-        Partitioner.slotOf(cart.ref("tenant", "id-1")).assert().isEqualTo(1610)
+        Partitioner.slotOf(cart.ref("a/b", "c")).assert().isEqualTo(Partitioner.slotOf(cart.ref("a", "b/c")))
     }
 
     @Test
-    fun `a ref keeps its partition`() {
-        val ref = AggregateType("example", "cart").ref("tenant", "id-1")
-        Partitioner.partitionOf(
-            ref,
-            64
-        ).assert().isEqualTo(Math.floorMod(Partitioner.hash("example.cart/tenant/id-1"), 64))
-        (0 until 1000).map { Partitioner.partitionOf(AggregateType("c", "a").ref("t", "$it"), 16) }.toSet()
-            .assert().hasSize(16)
-    }
-
-    @Test
-    fun `a slot is the hash modulo 4096, fixed whatever the partitions`() {
-        val ref = AggregateType("example", "cart").ref("tenant", "id-1")
-        Partitioner.SLOTS.assert().isEqualTo(4096)
-        Partitioner.slotOf(ref).assert().isEqualTo(Math.floorMod(Partitioner.hash("example.cart/tenant/id-1"), 4096))
-        validCounts.forEach { partitions ->
-            Partitioner.partitionOf(ref, partitions).assert().isEqualTo(Partitioner.slotOf(ref) % partitions)
+    fun `keys that differ only in a character's high bits spread over the partitions at P = 2, 8 and 32`() {
+        val type = AggregateType("c", "a")
+        // 1,024 ids whose characters are 'a' (0x61) or 'A' (0x41), differing only in bit 5.
+        // Without a finishing mixer, unmixed FNV-1a maps all 1,024 to one partition at P = 2, 8 and 32.
+        val ids = (0 until 1024).map { bits ->
+            CharArray(10) { i -> if ((bits shr i) and 1 == 0) 'a' else 'A' }.concatToString()
+        }
+        listOf(2, 8, 32).forEach { partitions ->
+            val aggregateParts = IntArray(partitions)
+            val requestParts = IntArray(partitions)
+            ids.forEach { id ->
+                aggregateParts[Partitioner.partitionOf(type.ref("t", id), partitions)]++
+                requestParts[Partitioner.partitionOfRequest(type, "t", id, partitions)]++
+            }
+            aggregateParts.min().assert().describedAs("aggregate min at P=$partitions").isGreaterThan(0)
+            requestParts.min().assert().describedAs("request min at P=$partitions").isGreaterThan(0)
+            val expected = ids.size.toDouble() / partitions
+            val aggChi = aggregateParts.sumOf { (it - expected).let { d -> d * d / expected } }
+            val reqChi = requestParts.sumOf { (it - expected).let { d -> d * d / expected } }
+            // Well above 5 sigma for df <= 31 (critical value ~75); unmixed FNV-1a gives (P - 1) * 1024 >= 1024.
+            aggChi.assert().describedAs("aggregate chi-square at P=$partitions").isLessThan(100.0)
+            reqChi.assert().describedAs("request chi-square at P=$partitions").isLessThan(100.0)
         }
     }
 
     @Test
-    fun `slots assign every aggregate the partition it had before them, for every valid count`() {
+    fun `a slot is the mixed hash modulo 4096, and every valid count matches floorMod and the split property`() {
         val random = Random(240)
-        val keys = (0 until 2_000).map { "order-$it" } +
-            (0 until 2_000).map { UUID(random.nextLong(), random.nextLong()).toString() } +
-            (0 until 2_000).map { random.nextLong().toString(36) } +
-            listOf("订单-1", "\u0000", "a".repeat(300))
+        val keys = (0 until 1_000).map { "order-$it" } +
+            (0 until 1_000).map { UUID(random.nextLong(), random.nextLong()).toString() } +
+            (0 until 1_000).map { snowflake(it) } +
+            listOf("订单-1", "\u0000", "\uD83D\uDE00", "\uD83D", "\uDE00", "a/b", "50%", "a".repeat(300))
         val tenants = listOf("tenant", "(0)", "租户")
+        Partitioner.SLOTS.assert().isEqualTo(4096)
         for (key in keys) {
             for (tenant in tenants) {
                 val ref = AggregateType("ctx", "agg").ref(tenant, key)
-                val hash = Partitioner.hash(Partitioner.key(ref))
+                val mixed = Partitioner.mix(Partitioner.hash(Partitioner.key(ref)))
+                val slot = Partitioner.slotOf(ref)
+                slot.assert().isEqualTo(Math.floorMod(mixed, Partitioner.SLOTS))
                 validCounts.forEach { partitions ->
-                    Partitioner.partitionOf(ref, partitions).assert().isEqualTo(Math.floorMod(hash, partitions))
+                    val partition = Partitioner.partitionOf(ref, partitions)
+                    partition.assert().isEqualTo(slot % partitions)
+                    partition.assert().isEqualTo(Math.floorMod(mixed, partitions))
+                    if (partitions < Partitioner.SLOTS) {
+                        val doubled = Partitioner.partitionOf(ref, partitions * 2)
+                        (doubled == partition || doubled == partition + partitions).assert()
+                            .describedAs("split from $partitions to ${partitions * 2} for $ref")
+                            .isTrue()
+                    }
                 }
+            }
+        }
+        // Each partition splits into both p and p + P when P doubles.
+        val type = AggregateType("shop", "order")
+        val sample = (0 until 2_000).map { type.ref("tenant", "order-$it") }
+        listOf(1, 2, 4, 8, 16, 32).forEach { partitions ->
+            val children = sample.map { Partitioner.partitionOf(it, partitions * 2) }.toSet()
+            children.assert().describedAs("all children populated at ${partitions * 2}").hasSize(partitions * 2)
+        }
+        // Request partitions obey the same split property.
+        (0 until 200).forEach { i ->
+            val req = "req-$i"
+            validCounts.filter { it < Partitioner.SLOTS }.forEach { partitions ->
+                val p = Partitioner.partitionOfRequest(type, "tenant", req, partitions)
+                val p2 = Partitioner.partitionOfRequest(type, "tenant", req, partitions * 2)
+                (p2 == p || p2 == p + partitions).assert().isTrue()
             }
         }
     }
@@ -104,38 +224,33 @@ class PartitionerTest {
     }
 
     @Test
-    fun `sequential and random ids spread uniformly over the slots`() {
+    fun `sequences, UUIDs and snowflakes spread uniformly over the slots and at P = 2`() {
         val perSlot = 64
         val total = Partitioner.SLOTS * perSlot
         val random = Random(4096)
-        listOf<(Int) -> String>(
-            { "$it" },
-            { "order-$it" },
-            { UUID(random.nextLong(), random.nextLong()).toString() },
-        ).forEach { id ->
-            val counts = IntArray(Partitioner.SLOTS)
-            repeat(total) { counts[Partitioner.slotOf(AggregateType("shop", "order").ref("tenant", id(it)))]++ }
+        val generators = listOf<Pair<String, (Int) -> String>>(
+            "numeric sequence" to { "$it" },
+            "prefixed sequence" to { "order-$it" },
+            "UUID" to { UUID(random.nextLong(), random.nextLong()).toString() },
+            "snowflake" to { snowflake(it) },
+        )
+        generators.forEach { (kind, id) ->
+            val slotCounts = IntArray(Partitioner.SLOTS)
+            val twoCounts = IntArray(2)
+            repeat(total) {
+                val ref = AggregateType("shop", "order").ref("tenant", id(it))
+                slotCounts[Partitioner.slotOf(ref)]++
+                twoCounts[Partitioner.partitionOf(ref, 2)]++
+            }
             // Chi-square over 4095 degrees of freedom: about 4095 ± 90 for a uniform spread; 4,600 is over 5 sigma.
-            val chiSquare = counts.sumOf { (it - perSlot).toDouble().let { d -> d * d / perSlot } }
-            chiSquare.assert().isLessThan(4_600.0)
-            counts.min().assert().isGreaterThan(0)
+            val chiSquare = slotCounts.sumOf { (it - perSlot).toDouble().let { d -> d * d / perSlot } }
+            chiSquare.assert().describedAs("$kind slot chi-square").isLessThan(4_600.0)
+            slotCounts.min().assert().describedAs("$kind min slot count").isGreaterThan(0)
+            // Chi-square over 1 degree of freedom for P = 2: 25.0 is 5 sigma.
+            val half = total / 2.0
+            val chiTwo = twoCounts.sumOf { (it - half).let { d -> d * d / half } }
+            chiTwo.assert().describedAs("$kind P=2 chi-square").isLessThan(25.0)
         }
-    }
-
-    @Test
-    fun `a request's partition is the slot of its type, tenant and request id, whatever the id it creates`() {
-        val cart = AggregateType("example", "cart")
-        // Over `context.aggregate/tenant?request`, fixed across nodes and versions: these values are the contract.
-        Partitioner.partitionOfRequest(cart, "tenant", "request-1", 64).assert()
-            .isEqualTo(Math.floorMod(Partitioner.hash("example.cart/tenant?request-1"), Partitioner.SLOTS) % 64)
-            .isEqualTo(60)
-        Partitioner.partitionOfRequest(cart, "tenant", "request-2", 64).assert().isEqualTo(21)
-        Partitioner.partitionOfRequest(cart, "other", "request-1", 64).assert().isEqualTo(18)
-        // Among P it is its partition among 2P, folded; two attempts on either side of a split agree only modulo P.
-        Partitioner.partitionOfRequest(cart, "tenant", "request-1", 32).assert().isEqualTo(60 % 32)
-        (0 until 1000).map { Partitioner.partitionOfRequest(cart, "tenant", "$it", 16) }.toSet().assert().hasSize(16)
-        assertThrows<IllegalArgumentException> { Partitioner.partitionOfRequest(cart, "tenant", "request-1", 3) }
-            .message.assert().contains("3 partitions")
     }
 
     @Test
@@ -156,15 +271,31 @@ class PartitionerTest {
         Partitioner.hash(Partitioner.hash(Partitioner.EMPTY, "a"), '/'.code).assert().isEqualTo(Partitioner.hash("a/"))
     }
 
-    @Test
-    fun `a small partition count sees only the low bits of each character`() {
-        val lower = AggregateType("c", "a").ref("t", "a")
-        val upper = AggregateType("c", "a").ref("t", "A")
-        Partitioner.partitionOf(lower, 32).assert().isEqualTo(Partitioner.partitionOf(upper, 32))
-        Partitioner.slotOf(lower).assert().isNotEqualTo(Partitioner.slotOf(upper))
-    }
-
     private companion object {
         val validCounts = (0..12).map { 1 shl it }
+
+        /** A 64-bit snowflake id (41-bit timestamp, 10-bit worker, 12-bit sequence) formatted as decimal text. */
+        fun snowflake(index: Int): String =
+            (((1_700_000_000_000L + (index / 64)) shl 22) or (3L shl 12) or (index % 64).toLong()).toString()
+
+        /** Independent unsigned 64-bit FNV-1a over UTF-8 bytes, written apart from [Partitioner]. */
+        fun referenceFnv1a64(text: String): ULong {
+            var hash = 0xcbf29ce484222325uL
+            for (byte in text.toByteArray(Charsets.UTF_8)) {
+                hash = (hash xor byte.toUByte().toULong()) * 0x100000001b3uL
+            }
+            return hash
+        }
+
+        /** Independent unsigned MurmurHash3 64-bit mixer (`fmix64`), written apart from [Partitioner]. */
+        fun referenceFmix64(hash: ULong): ULong {
+            var h = hash
+            h = (h xor (h shr 33)) * 0xff51afd7ed558ccduL
+            h = (h xor (h shr 33)) * 0xc4ceb9fe1a85ec53uL
+            return h xor (h shr 33)
+        }
+
+        fun referenceSlot(key: String): Int =
+            (referenceFmix64(referenceFnv1a64(key)) and 0xFFFuL).toInt()
     }
 }

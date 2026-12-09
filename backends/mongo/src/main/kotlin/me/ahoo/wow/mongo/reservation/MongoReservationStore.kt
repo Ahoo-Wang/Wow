@@ -50,7 +50,7 @@ import kotlin.time.Duration
  * The [ReservationStore] on MongoDB (documentation/designs/01-programming-model.md §7): one collection
  * per aggregate type, `wow_reservation__<context>__<aggregate>` (the type is the unit of placement, so
  * its reservations follow its log's store), created with its format record on the type's first use. One
- * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key}, tenant_id, key, owner: {tenant_id, id},
+ * document per reserved key, `{_id: {t: tenant_id, n: namespace, k: key}, tenant_id, key, aggregate: {tenant_id, id},
  * expires_at, holds, version}`: the key is the `_id` (the system tenant is the empty string), its tenant and key also
  * plain fields, the shard key's; the owner is of the collection's type. A null `expires_at` marks a confirmed
  * reservation, `version` the owner's fact that last confirmed it; a pending one expires at that epoch millisecond and
@@ -113,6 +113,8 @@ class MongoReservationStore(
             if (sharded) {
                 // Sharded by tenant, then the key's hash, so the keys of a tenant spread over the shards.
                 MongoShards.shardReservations(client, database, collection)
+            } else if (ddl.checks) {
+                MongoShards.checkReservations(database, collection)
             }
         }
     }

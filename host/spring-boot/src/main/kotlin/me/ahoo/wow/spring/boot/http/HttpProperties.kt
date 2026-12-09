@@ -38,7 +38,8 @@ class HttpProperties {
      * The request headers copied into a command's headers, beside the standard request facts:
      * `app_id`, the application the caller resolver authenticated, which admission records for every command of a
      * caller, and on the public port `user_agent` and `remote_ip`; none of the three can be listed (one listed, in any
-     * case, refuses the start: no request header sets it), and each fact is cut to 512 characters.
+     * case, refuses the start: no request header sets it), nor a name under `wow.` or `Wow-`, in any case, where the
+     * framework keys its own facts, and each fact is cut to 512 characters.
      * `remote_ip` is the server's remote address, which the host takes from the gateway's `X-Forwarded-For`
      * (`server.request.header.forwarded.strategy` is `web-server` unless the application sets it, `none` included).
      */

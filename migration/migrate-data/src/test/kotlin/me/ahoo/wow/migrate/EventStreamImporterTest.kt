@@ -71,7 +71,7 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
         val source = InMemoryNineXEventSource((1..5).map { copyOf(first, "order-$it") })
         val options = ImportOptions(pageSize = 2, concurrency = 2)
         checkpoints.save(
-            ImportCheckpoints().with(
+            ImportCheckpoints.EMPTY.with(
                 order,
                 AggregateCheckpoint(
                     startedAt = 1,

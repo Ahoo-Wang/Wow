@@ -15,7 +15,6 @@ package me.ahoo.wow.mongo.query
 
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -305,14 +304,10 @@ class MongoEventQueryIndexesTest {
     }
 
     @Test
-    fun `a stream without an owner or a space reads back with both null, appended, stamped or written earlier`():
-        Unit = runBlocking {
+    fun `a stream without an owner or a space reads back with both null, appended or stamped`(): Unit = runBlocking {
         val log = MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
         fun document(id: String) = checkNotNull(collection().find(Filters.eq("aggregate_id", id)).first())
 
-        // A single-document write on a collection sharded by partition names its document by `_id`, which mongos
-        // routes to whichever shard holds it.
-        fun byId(id: String) = Filters.eq("_id", document(id)["_id"])
         val appended = stream(6)
         log.append(appended)
         document("o-6").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
@@ -330,28 +325,14 @@ class MongoEventQueryIndexesTest {
         log.stamp(appended.ref, restamped, 1, 1, 2).assert().isEqualTo(1)
         document("o-6").get("access", Document::class.java).keys.assert().containsExactly("region", "teams")
         read().assert().isEqualTo(restamped)
-
-        // A stream an earlier version wrote holds the nulls: it reads the same, and `isNull` matches it.
-        val nulls = Document(
-            "owner",
-            null
-        ).append("space", null).append("region", "R9").append("teams", listOf("K6"))
-        collection().updateOne(byId("o-6"), Updates.set("access", nulls))
-        read().assert().isEqualTo(restamped)
         val noSpace = compiled(schema(), IsNullFilter(QueryField("access.space")))
         collection().countDocuments(noSpace).assert().isEqualTo(1L)
 
-        // One an earlier version wrote with an owner has no key: an equality on its owner does not find it, until
-        // a stamp writes its attributes again, and its key with them.
-        collection().updateOne(byId("o-8"), Updates.unset(MongoEventLog.ACCESS_KEY))
+        // Equality and negation over a built-in access attribute match by tenant-scoped key.
         val ownedBy = EqualFilter(QueryField("access.owner"), "u-8")
-        val byOwner = compiled(schema(), ownedBy)
-        collection().countDocuments(byOwner).assert().isEqualTo(0L)
-        // A negation never lets it through: `not(owner eq u-8)`, as a policy writes it, reads the owner itself.
+        collection().countDocuments(compiled(schema(), ownedBy)).assert().isEqualTo(1L)
         val notOwnedBy = AndFilter(listOf(IsNotNullFilter(QueryField("access.owner")), NorFilter(listOf(ownedBy))))
         collection().countDocuments(compiled(schema(), notOwnedBy)).assert().isEqualTo(0L)
-        log.stamp(owned.ref, checkNotNull(owned.access), 1, 1, 2).assert().isEqualTo(1)
-        collection().countDocuments(byOwner).assert().isEqualTo(1L)
     }
 
 /** The `events` schema of [type] over this log, as the query engine compiles it. */

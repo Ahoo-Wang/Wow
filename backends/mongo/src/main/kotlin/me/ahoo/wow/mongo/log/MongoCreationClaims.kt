@@ -46,7 +46,7 @@ import java.util.Date
  * while an attempt of the request may still commit, and both could then commit, two aggregates of one request.
  *
  * Wow removes no claim, since no bound holds an attempt of its request; it is about 120 bytes per creation. A
- * request committed without a claim (a log an earlier pre-release wrote, a `migrate-data` import, a restore of the log
+ * request committed without a claim (a `migrate-data` import, an operator trimming old claims, or a restore of the log
  * from a later snapshot than its claims) is found by the log's lookup, which admission runs before it claims.
  */
 internal class MongoCreationClaims(

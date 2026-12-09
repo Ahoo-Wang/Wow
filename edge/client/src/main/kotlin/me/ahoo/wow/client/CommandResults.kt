@@ -16,17 +16,38 @@ package me.ahoo.wow.client
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.CommandResult
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
 
 /** A command's result as a peer answers it, read by the one reader the client reads every answer with. */
 @InternalWowApi
 object CommandResults {
-    /** The result [body] holds; a [JacksonException] when it holds none. */
-    fun read(body: ByteArray): CommandResult = ClientJson.mapper.readValue(body, CommandResult::class.java)
+    /**
+     * The result [body] holds; a [JacksonException] when it holds none, or an [IllegalArgumentException] when it is of
+     * a format this client does not read ([CommandResult.FORMAT]).
+     */
+    fun read(body: ByteArray): CommandResult = checked(ClientJson.mapper.readValue(body, CommandResult::class.java))
 
-    /** The result [body] holds, or null when it holds none: the body of a query's answer, say. */
+    /** The result [body] holds, or null when it holds none or is of a format this client does not read. */
     fun readOrNull(body: ByteArray): CommandResult? = try {
         read(body)
     } catch (_: JacksonException) {
         null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    /** The result [node] holds, or null when it holds none or is of a format this client does not read. */
+    internal fun readOrNull(node: JsonNode): CommandResult? = try {
+        checked(ClientJson.mapper.treeToValue(node, CommandResult::class.java))
+    } catch (_: JacksonException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun checked(result: CommandResult): CommandResult = result.also {
+        require(it.format == CommandResult.FORMAT) {
+            "A command result is of format ${it.format}; this client reads format ${CommandResult.FORMAT}."
+        }
     }
 }

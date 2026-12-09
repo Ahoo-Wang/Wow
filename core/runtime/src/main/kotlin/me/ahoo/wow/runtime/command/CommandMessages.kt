@@ -40,8 +40,9 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   the log's partitioner gives that ref among the topic's partitions, which are the target context's log partitions.
  * - **Receipt** ([EnvelopeKind.COMMAND_RECEIPT]): `id` is the rejected command's id, the one a reader deduplicates by,
  *   `type` its type, `payload` the rejection as the saga's `@OnRejected` handler takes it, `{commandId, commandType,
- *   ref, error, causation, executionId, operator, scope, headers}` (`headers` the
- *   command's request facts that propagate), without the command's body. Keyed by the ref of the commit
+ *   ref, error, causation, executionId, operator, scope, headers, version}` (`headers` the command's request facts
+ *   that propagate, `version` the version of `ref` the rejection answered, null when none did), without the
+ *   command's body. Keyed by the ref of the commit
  *   the saga handled, so the receipts of one saga aggregate keep their order. A success receipt, the
  *   same kind and id, carries the commit instead: `{commandId, commandType, ref, version, result, causation,
  *   executionId, operator, scope, headers}`, its `result` the command's [CommandResult] at its `committed` hop, no state.

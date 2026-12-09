@@ -55,7 +55,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
                 checkpointTable.write(
                     "example",
                     stored?.version ?: 0,
-                    stored?.checkpoints ?: ImportCheckpoints(),
+                    stored?.checkpoints ?: ImportCheckpoints.EMPTY,
                     stored?.fences.orEmpty() + ("import" to other.epoch),
                 )
             }
@@ -110,7 +110,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
         val repository = FileCheckpointRepository(path)
         repository.load().aggregates.assert().isEmpty()
         val aggregate = NineXAggregate("example-service", "order")
-        val checkpoints = ImportCheckpoints().with(
+        val checkpoints = ImportCheckpoints.EMPTY.with(
             aggregate,
             AggregateCheckpoint(
                 startedAt = 1,

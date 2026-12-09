@@ -19,7 +19,9 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.matrix.MatrixCallers
 import me.ahoo.wow.http.matrix.matrixNode
+import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
+import me.ahoo.wow.http.ops.queryIndexRoutes
 import me.ahoo.wow.http.ops.subscriptionRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -57,6 +59,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import reactor.core.publisher.Mono
+import java.net.URI
 import java.util.function.Function
 
 /**
@@ -101,7 +104,10 @@ class PublicRouteParametersTest {
         HttpNode(manifest = queryManifest()) { HttpQueries(datasets = gateways, displayShared = true) }
     }
 
-    /** The operator's routes: the parked entries' and the subscriptions', over a node that is not started. */
+    /**
+     * The operator's routes: the parked entries', the subscriptions' and the query indexes' drop, over a node that is
+     * not started.
+     */
     private val operatorRoutes: RouterFunction<ServerResponse> = run {
         val node = ServiceNode(
             "shop-service",
@@ -122,6 +128,7 @@ class PublicRouteParametersTest {
         )
         parkedRoutes(ParkedOps.of(emptyList()), cartManifest(), null, headerCallers)
             .and(subscriptionRoutes(NodeSampler(node), cartManifest(), callerResolver = headerCallers))
+            .and(queryIndexRoutes(QueryIndexDrops { null }, cartManifest(), callerResolver = headerCallers))
     }
 
     /**
@@ -159,6 +166,42 @@ class PublicRouteParametersTest {
         passed.assert().isEmpty()
     }
 
+    @Test
+    fun `every public route should refuse an unknown Wow header and the internal port's headers, the operator's too`() {
+        // Each row: a header, and the status and code every public route refuses it with, before any route reads the
+        // request (#8636): the operator's routes went around the port's filter.
+        val rows = listOf(
+            Triple("Wow-Wiat" to "committed", 400, FrameworkCodes.REQUEST_MALFORMED),
+            Triple(WowHeaders.CALL to "{}", 403, FrameworkCodes.AUTH_FORBIDDEN),
+            Triple(WowHeaders.REVEAL to WowHeaders.REVEAL_DISPLAY, 403, FrameworkCodes.AUTH_FORBIDDEN),
+            Triple(WowHeaders.SERVICE to "shop-service", 403, FrameworkCodes.AUTH_FORBIDDEN),
+        )
+        val passed = rows.flatMap { (header, status, code) ->
+            routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+                .filterNot { (_, route) -> route.second.endsWith("/**") }
+                .mapNotNull { (routes, route) ->
+                    val answer = send(routes, route, "", mapOf(header))
+                    val answered = answer.body?.get("code")?.asString()
+                    "${header.first} on ${route.first} ${route.second}: ${answer.status} $answered"
+                        .takeUnless { answer.status == status && answered == code }
+                }
+        }
+        passed.assert().isEmpty()
+    }
+
+    @Test
+    fun `every public route should refuse matrix parameters, the operator's too`() {
+        val passed = routers.flatMap { routes -> routesOf(routes).map { route -> routes to route } }
+            .filterNot { (_, route) -> route.second.endsWith("/**") }
+            .mapNotNull { (routes, route) ->
+                val answer = send(routes, route, "", matrix = ";x=1")
+                val code = answer.body?.get("code")?.asString()
+                "${route.first} ${route.second}: ${answer.status} $code"
+                    .takeUnless { answer.status == 400 && code == FrameworkCodes.REQUEST_MALFORMED }
+            }
+        passed.assert().isEmpty()
+    }
+
     /**
      * The code a route refuses a query parameter it does not read with, by its family, as the reference's table goes:
      * the read side's (a query, a descriptor, a dataset, a state read or trace) `wow.query.invalid`, a service route's
@@ -177,6 +220,7 @@ class PublicRouteParametersTest {
         route: Pair<HttpMethod, String>,
         query: String,
         headers: Map<String, String> = emptyMap(),
+        matrix: String = "",
     ): Answer {
         val (method, pattern) = route
         val path = pattern
@@ -186,7 +230,7 @@ class PublicRouteParametersTest {
             .replace(Regex("\\{[^}]+}"), "c-1")
         val body = if (path.endsWith("/query")) """{"kind":"list","filter":{"op":"match-all"}}""" else "{}"
         val client = WebTestClient.bindToRouterFunction(routes).build()
-        return client.method(method).uri(path + query).headers { http ->
+        return client.method(method).uri(URI.create(path + matrix + query)).headers { http ->
             http.set("X-User", "alice")
             http.set(MatrixCallers.HEADER, "alice")
             headers.forEach { (name, value) -> http.set(name, value) }

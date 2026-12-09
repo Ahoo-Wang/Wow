@@ -171,7 +171,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
         importer(
             source
         ).finalProblem(order, MAX_TAIL_AGE).assert().isEqualTo("the full import of $order has not completed")
-        checkpoints.save(ImportCheckpoints().with(order, AggregateCheckpoint(startedAt = 1)))
+        checkpoints.save(ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 1)))
         importer(source).finalProblem(order, MAX_TAIL_AGE).assert()
             .isEqualTo("the full import of $order has not completed")
         importer(source).importAll(order)
@@ -190,7 +190,7 @@ internal class EventStreamTailTest : EventStreamImporterFixtures() {
     @Test
     fun `the tail needs a completed full import`(): Unit = runTest {
         assertThrows<MigrationException> { importer(InMemoryNineXEventSource()).tailOnce(order) }
-        checkpoints.save(ImportCheckpoints().with(order, AggregateCheckpoint(startedAt = 1)))
+        checkpoints.save(ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 1)))
         assertThrows<MigrationException> { importer(InMemoryNineXEventSource()).tailOnce(order) }
     }
 

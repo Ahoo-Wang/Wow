@@ -49,18 +49,18 @@ class ManifestSchemaNamesTest {
     private val strings: List<String> = mapper.readTree(
         Path.of("..", "..", "typescript", "wow-generator", "test", "fixtures", "name-rules.json").toFile(),
     ).let { table ->
-        listOf("contextName", "name", "code", "frameworkName").flatMap { rule ->
+        listOf("contextName", "name", "aggregateName", "code", "frameworkName").flatMap { rule ->
             listOf("accepted", "refused").flatMap { verdict -> table.path(rule).path(verdict).values() }
         }.map(JsonNode::asString).distinct()
     }
 
     /**
      * The entries a pattern stands on, each with the rule its reader holds it to (`ContractNames.check`, and
-     * [ManifestTree.read] for a context's name).
+     * [ManifestTree.read] for a context's name and an aggregate's separators).
      */
     private val entries: Map<String, (String) -> Boolean> = linkedMapOf(
         "/contexts/0" to ContextName::isValid,
-        "/contexts/0/aggregates/0" to NameRules::isName,
+        "/contexts/0/aggregates/0" to NameRules::isAggregateName,
         "/contexts/0/aggregates/0/commands/0" to { NameRules.isName(it) || NameRules.isFrameworkName(it) },
         "/contexts/0/aggregates/0/events/0" to { NameRules.isName(it) || NameRules.isFrameworkName(it) },
         "/contexts/0/subscriptions/0" to { it.split('.').all(NameRules::isName) },

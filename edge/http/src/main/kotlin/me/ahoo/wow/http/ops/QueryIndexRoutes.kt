@@ -21,7 +21,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.HttpJson
-import me.ahoo.wow.http.RouteQuery
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
@@ -98,7 +98,7 @@ fun queryIndexRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val handler = QueryIndexHandler(
         drops,
-        Authenticator(callerResolver, statuses, platformRoles = options.platformRoles),
+        Authenticator.public(callerResolver, statuses, options),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
     )
@@ -106,7 +106,7 @@ fun queryIndexRoutes(
         POST("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}") { request ->
             statuses.answering { handler.drop(request) }
         }
-    }.filter(RouteQuery(statuses).noneRead())
+    }.filter(PublicRequests.of(statuses, options))
 }
 
 private class QueryIndexHandler(

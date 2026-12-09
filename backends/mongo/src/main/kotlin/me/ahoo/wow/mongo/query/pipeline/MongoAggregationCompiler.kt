@@ -50,12 +50,10 @@ internal object MongoAggregationCompiler {
         tieBreakers: List<String> = MongoSnapshotDocuments.edgeTieBreakers,
         /** The documents' scope ([me.ahoo.wow.mongo.query.MongoQueryDocuments.scope]). */
         scope: Bson? = null,
-        /** Whether snapshot declared-null pairs may read the `access_null` marker (#7425). */
-        useNullMarker: Boolean = true,
     ): List<Bson> = buildList {
         val query = admitted.query
         requireNoMetricAliasedGroupKey(query)
-        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted, useNullMarker), scope)))
+        add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted), scope)))
 
         query.elements.forEach { element ->
             val path = admitted.path(element.path)

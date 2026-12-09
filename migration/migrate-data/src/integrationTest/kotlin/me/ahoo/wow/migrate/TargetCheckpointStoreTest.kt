@@ -84,7 +84,7 @@ class TargetCheckpointStoreTest {
             table.addKeys("fresh", listOf(KEY)) { it.assert().describedAs(backend.name).isEmpty() }
             table.keys("fresh", "order_no", null, 10).map { it.key }
                 .assert().describedAs(backend.name).containsExactly(KEY)
-            val first = ImportCheckpoints().with(CART, AggregateCheckpoint(startedAt = 1))
+            val first = ImportCheckpoints.EMPTY.with(CART, AggregateCheckpoint(startedAt = 1))
             table.load("m").assert().describedAs(backend.name).isNull()
             table.write("m", 0, first, mapOf("import" to 1L)).assert().describedAs(backend.name).isTrue()
             // A second first write, or a write over an older version, loses.

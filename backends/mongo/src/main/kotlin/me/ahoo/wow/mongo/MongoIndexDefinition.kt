@@ -15,6 +15,7 @@ package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.IndexOptions
+import me.ahoo.wow.api.annotation.InternalWowApi
 import org.bson.BsonDocument
 import org.bson.BsonNumber
 import org.bson.BsonValue
@@ -29,7 +30,8 @@ import org.bson.conversions.Bson
  * declares each of its indexes once as one of these: what `ddl: auto` creates, what `ddl: validate` checks and the
  * unique keys `ddl: none` looks for before a collection's first write ([MongoUniqueKeys]) are the same value.
  */
-internal class MongoIndexDefinition(private val keys: Bson, private val options: IndexOptions) {
+@InternalWowApi
+class MongoIndexDefinition(private val keys: Bson, private val options: IndexOptions) {
     val name: String = checkNotNull(options.name) { "An index of Wow's stores has a name." }
 
     /** Whether it is a unique key: one a store's writes stand on ([MongoUniqueKeys]). */

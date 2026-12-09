@@ -31,6 +31,8 @@ import me.ahoo.wow.manifest.withoutClassNames
  *   the query routes of each query model and their descriptors.
  * - The framework's endpoints under `/wow`: the Manifest, this document and the datasets,
  *   as [OpenApiOptions] says the host serves them.
+ * - What may still change in a 10.x minor marked `"x-wow-experimental": true`: the dataset operations, and of the
+ *   queries, `kind: aggregate`'s members (`groupBy`, `metrics`, `having`) and its answer (`wow.AggregationResult`).
  * - Errors as RFC 9457 problems, one response per status listing the codes answered with it ([ErrorResponses]): the
  *   framework's table (`wow.storage.unavailable`, `wow.schedule.not-due`, ...) and each context's domain codes.
  * - The security schemes of [OpenApiOptions.securitySchemes], under `components.securitySchemes`, and

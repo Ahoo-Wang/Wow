@@ -141,7 +141,7 @@ class MongoSnapshotTablesTest {
     ) {
         val (field, change) = checkNotNull(DEFECTS[defect])
         val failure = assertThrows<IllegalStateException> { read(reader, record().also(change)) }
-        failure.message.assert().contains(STRUCTURE, TABLES, " $field ", "Operate > Upgrades")
+        failure.message.assert().contains(STRUCTURE, TABLES, " $field ", "not a record this version wrote")
         if (reader != REMOVED_UNDER) {
             failure.message.assert().contains("the store $STORE")
         }
@@ -216,8 +216,7 @@ class MongoSnapshotTablesTest {
 
         /** Each defect of a record: the field it names, and the change of a record this version wrote. */
         private val DEFECTS: Map<String, Pair<String, (Document) -> Unit>> = mapOf(
-            // The record 10.0.0-beta.22 wrote: no generation or removed.
-            "no generation, as 10.0.0-beta.22 wrote it" to ("generation" to without("generation", "removed")),
+            "no generation" to ("generation" to without("generation", "removed")),
             "no revision" to ("revision" to without("revision")),
             "no rebuilding" to ("rebuilding" to without("rebuilding")),
             "no backfilled" to ("backfilled" to without("backfilled")),

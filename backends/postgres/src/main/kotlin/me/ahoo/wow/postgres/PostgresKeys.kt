@@ -99,11 +99,15 @@ internal object PostgresKeys {
         PostgresShape.check(connection, statements)
     }
 
-    /** The column sets of [table]'s valid unique indexes that have no predicate and no expression. */
+    /** The key-column sets of [table]'s valid unique indexes that have no predicate and no expression. */
     private fun uniqueIndexes(connection: Connection, table: String): Set<Set<String>> =
         connection.prepareStatement(
             """
-            SELECT array(SELECT a.attname FROM pg_attribute a WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey))
+            SELECT array(
+                SELECT a.attname
+                FROM pg_attribute a
+                WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey[0:i.indnkeyatts - 1])
+            )
             FROM pg_index i
             WHERE i.indrelid = to_regclass(?) AND i.indisunique AND i.indisvalid
                 AND i.indpred IS NULL AND i.indexprs IS NULL

@@ -19,7 +19,8 @@ import java.io.IOException
 /**
  * The service a build names, as the service module's jar carries it at [RESOURCE]: the [name] of the merged Manifest
  * (`wow { service }`, else the name the contracts of its contexts give, else its project's) and the [contexts] it
- * serves. The Gradle plugin's service role writes it with the Manifest (`mergeWowManifest`); the node refuses to start
+ * serves, in a JSON object of format [FORMAT] (`{"format":1,"name":…,"contexts":[…]}`); a file of another format, or
+ * of none, is refused. The Gradle plugin's service role writes it with the Manifest (`mergeWowManifest`); the node refuses to start
  * under another name for those contexts. A build without the plugin writes none, and nothing is compared.
  *
  * A class path may hold several, one per service module on it: a test that runs several services in one process. The
@@ -36,11 +37,15 @@ data class ServiceBuild(val name: String, val contexts: List<String>, val source
         /** Where a service module's jar carries the service its build names. */
         const val RESOURCE: String = "META-INF/wow/service.json"
 
+        /** The format of [RESOURCE] this version writes and reads. */
+        const val FORMAT: Int = 1
+
         /** The JSON tree the build writes at [RESOURCE] for [manifest], the merged Manifest of a service. */
         @JvmStatic
         fun treeOf(manifest: Manifest): Map<String, Any?> {
             val name = requireNotNull(manifest.service?.name) { "The merged Manifest names no service." }
-            return linkedMapOf("name" to name, "contexts" to manifest.contexts.map { it.name }.sorted())
+            val contexts = manifest.contexts.map { it.name }.sorted()
+            return linkedMapOf("format" to FORMAT, "name" to name, "contexts" to contexts)
         }
 
         /**
@@ -69,6 +74,16 @@ data class ServiceBuild(val name: String, val contexts: List<String>, val source
                 return null
             } catch (malformed: RuntimeException) {
                 problems += "service build $source is not JSON: ${malformed.message}"
+                return null
+            }
+            val format = read?.get("format")
+            if (read != null && format != FORMAT) {
+                val shown = when (format) {
+                    null -> "none"
+                    is String -> "\"$format\""
+                    else -> format
+                }
+                problems += "service build $source is of format $shown; this version reads format $FORMAT"
                 return null
             }
             val name = (read?.get("name") as? String)?.takeIf { it.isNotBlank() }

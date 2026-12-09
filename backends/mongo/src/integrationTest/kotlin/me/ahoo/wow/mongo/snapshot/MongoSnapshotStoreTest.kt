@@ -145,12 +145,12 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         }
 
     @Test
-    fun `a pre-release's record without its generation should be refused, naming the record and the field`(): Unit =
+    fun `a record without its generation should be refused, naming the record and the field`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
             val type = AggregateType(context, "aggregate")
             store(context).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
-            // The record as 10.0.0-beta.22 wrote it, over a collection removed under it (#7867).
+            // A malformed record missing generation over a collection removed under it.
             registry().updateOne(
                 recordOf(type),
                 Updates.combine(
@@ -167,7 +167,7 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                 }
             }
             assertThrownBy<IllegalStateException> { runBlocking { checking.rebuilds!!.table(type) } }
-                .hasMessageContainingAll(collection(context), MongoSnapshotStore.TABLES, " generation ", "Upgrades")
+                .hasMessageContainingAll(collection(context), MongoSnapshotStore.TABLES, " generation ")
             marks.assert().isEqualTo(0)
         }
 

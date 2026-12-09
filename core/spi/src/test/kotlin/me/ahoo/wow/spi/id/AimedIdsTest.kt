@@ -65,30 +65,24 @@ class AimedIdsTest {
     }
 
     @Test
-    fun `from every state the last four digits reach every slot, so one round always finds the partition`() {
-        // A slot is the hash's low 12 bits, which depend only on the low 12 bits before them: 4,096 states in all.
-        val digits = "0123456789abcdef".map { it.code }
-        val reached = BooleanArray(Partitioner.SLOTS)
-        for (state in 0 until Partitioner.SLOTS) {
-            reached.fill(false)
-            var count = 0
-            for (a in digits) {
-                val first = Partitioner.hash(state.toLong(), a)
-                for (b in digits) {
-                    val second = Partitioner.hash(first, b)
-                    for (c in digits) {
-                        val third = Partitioner.hash(second, c)
-                        for (d in digits) {
-                            val slot = Partitioner.hash(third, d).toInt() and (Partitioner.SLOTS - 1)
-                            if (!reached[slot]) {
-                                reached[slot] = true
-                                count++
-                            }
-                        }
-                    }
-                }
-            }
-            count.assert().describedAs("slots from state $state").isEqualTo(Partitioner.SLOTS)
+    fun `aimed finds every slot of 4096 and retries with a new prefix when the first 65,536 candidates miss`() {
+        val zeros = object : RandomGenerator {
+            override fun nextLong(): Long = 0
+        }
+        // At timestamp 254 with all-zero random bits, the 65,536 last-four-digit suffixes cover 4,095 of the 4,096
+        // slots and miss slot 759 under fmix64: aimed draws a new prefix on the retry and still lands in slot 759.
+        val missedFirstRound = UuidV7Generator({ 254L }, { zeros }).aimed(order, "t", 759, Partitioner.SLOTS)
+        Partitioner.partitionOf(order.ref("t", missedFirstRound), Partitioner.SLOTS).assert().isEqualTo(759)
+        UUID.fromString(missedFirstRound).let { uuid ->
+            uuid.version().assert().isEqualTo(7)
+            uuid.variant().assert().isEqualTo(2)
+            uuid.toString().assert().isEqualTo(missedFirstRound)
+        }
+        // Every single one of the 4,096 slots is reachable.
+        val generator = UuidV7Generator({ 1L })
+        for (slot in 0 until Partitioner.SLOTS) {
+            val id = generator.aimed(order, "t", slot, Partitioner.SLOTS)
+            Partitioner.slotOf(order.ref("t", id)).assert().describedAs("slot $slot").isEqualTo(slot)
         }
     }
 

@@ -51,7 +51,8 @@ import java.math.BigDecimal
  *   decimal beyond 34 digits.
  * - Strings, booleans, nulls, objects and arrays are their BSON counterparts; field order is kept.
  *
- * Reading accepts what a JSON document turns into, a BSON double included (one stored before decimals were exact).
+ * Reading accepts what a JSON document turns into, a BSON double included (which MongoDB aggregation stages such as
+ * `$avg`, `$toDouble` and `DateDiff` emit when [node] converts aggregation results).
  */
 internal object ExactBson {
     private val mapper = WowJson.mapper

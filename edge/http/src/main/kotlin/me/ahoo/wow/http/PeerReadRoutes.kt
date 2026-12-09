@@ -94,6 +94,11 @@ import java.util.Locale
  * and causation say nothing here. A `Wow-Scope` is refused, `wow.request.malformed`: a peer's read names its target
  * in its root. None of these routes is in the OpenAPI document: they are the services' own. The streamed answers are
  * produced in [scope], as [wowRoutes]'s are.
+ *
+ * **Fail-closed reads across adjacent minors (#8637)**: unlike cluster writes, a peer read with a member, query
+ * parameter, or `Wow-Reveal` value the reader does not know is refused 400 — never answered with the unknown member
+ * ignored. A new query feature therefore needs both sides upgraded, while unknown `Wow-` headers on the internal port
+ * remain ignored.
  */
 @InternalWowApi
 fun peerReadRoutes(

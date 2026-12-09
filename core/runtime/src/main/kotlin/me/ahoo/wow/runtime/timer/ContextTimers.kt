@@ -18,17 +18,20 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandTypes
+import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.spi.json.BodyAggregateIds
@@ -161,21 +164,33 @@ internal class ContextTimerFirer(
         // A busy node is backpressure: the runner sends it again without counting an attempt.
         settlement.busyOf(command)?.let { throw it }
         if (settlement.failed) {
-            // The result's error is written for a caller: the reason the timer parks with keeps its code (#6588).
-            val error = settlement.committed.error
-            throw WowProblemException(
-                error?.code ?: FrameworkCodes.COMMAND_FAILED,
-                FAILED_STATUS,
-                RetryAdvice.SAME_REQUEST,
-                null,
-                "The command of the timer ${timer.id} on ${timer.target} failed: ${error?.code} ${error?.message}",
-            )
+            throw failureOf(timer, settlement)
         }
         return when {
             settlement.committed.duplicate -> ObservedOutcome.DUPLICATE
             settlement.outcome is CommandOutcome.Unchanged -> ObservedOutcome.UNCHANGED
             else -> ObservedOutcome.COMMITTED
         }
+    }
+
+    private fun failureOf(timer: Timer, settlement: Settlement): WowProblemException {
+        if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
+            return FrameworkErrors.problemOf(
+                FrameworkCodes.COMMAND_UNKNOWN,
+                "The command of the timer ${timer.id} on ${timer.target} ended with a status this node does not " +
+                    "know: whether it committed is unknown.",
+                settlement.committed,
+            )
+        }
+        // The result's error is written for a caller: the reason the timer parks with keeps its code (#6588).
+        val error = settlement.committed.error
+        return WowProblemException(
+            error?.code ?: FrameworkCodes.COMMAND_FAILED,
+            FAILED_STATUS,
+            RetryAdvice.SAME_REQUEST,
+            null,
+            "The command of the timer ${timer.id} on ${timer.target} failed: ${error?.code} ${error?.message}",
+        )
     }
 
     private suspend fun send(wire: CommandWire): ObservedOutcome {

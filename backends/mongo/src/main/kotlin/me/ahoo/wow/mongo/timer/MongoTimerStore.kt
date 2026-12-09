@@ -66,7 +66,7 @@ import kotlin.time.Duration
  * The [TimerStore] of one bounded context on MongoDB: a collection per aggregate
  * type, `wow_timer__<context>__<aggregate>`, named by the rule of the log's collections, created on the type's first
  * use and recorded in the registry `wow_timer_aggregate`. One document per timer, keyed by a unique index on its
- * partition, its owner's tenant and id (`owner: {tenant_id, id}`, its context and aggregate the collection's)
+ * partition, its owner's tenant and id (`aggregate: {tenant_id, id}`, its context and aggregate the collection's)
  * and `key`.
  *
  * A timer is in its owner's partition, among the [partitions] of the context's log ([Timer.partition]). On a sharded
@@ -175,6 +175,8 @@ class MongoTimerStore(
         MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
         if (sharded) {
             MongoShards.shardTimers(client, database, timers, partitions)
+        } else if (ddl.checks) {
+            MongoShards.checkTimers(timers)
         }
         record(collection, aggregate)
         return collection
@@ -270,7 +272,8 @@ class MongoTimerStore(
             Updates.set(STATUS, WireNames.of(TimerStatus.PENDING)),
             Updates.set(ATTEMPTS, 0),
             Updates.set(OUTCOME, null),
-            // A null is left out, as everywhere in Wow's documents.
+            // The operator, the owner and the space are left out when null; the causation's ids and the outcome
+            // above are stored as null.
             setOrUnset(OPERATOR, MongoOperators.document(timer.operator)),
             setOrUnset(OWNER_ID, timer.scope.ownerId),
             setOrUnset(SPACE_ID, timer.scope.spaceId),

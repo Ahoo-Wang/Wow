@@ -26,8 +26,10 @@ import java.net.URL
  * shared validation for both classpath and explicit `wow { schemaOverrides }` declarations.
  *
  * - Producer ([write]): validates every entry (non-blank key, valid JSON Schema object, no non-object schema where
- *   Wow's reader takes a schema object) and writes them deterministically (sorted keys, UTF-8) to [RESOURCE].
- * - Consumer ([resolve]): scans every [RESOURCE] on the classpath in deterministic order, merges them with the
+ *   Wow's reader takes a schema object) and writes them deterministically (sorted keys, UTF-8) to [RESOURCE], a JSON
+ *   object of format [FORMAT] holding them by key: `{"format":1,"overrides":{"<key>":{…}}}`.
+ * - Consumer ([resolve]): scans every [RESOURCE] on the classpath in deterministic order, refusing one of another
+ *   format or of none, merges them with the
  *   consumer's explicit `wow { schemaOverrides }`, allows identical duplicates across jars, lets explicit consumer
  *   overrides win, and fails cleanly when two classpath sources declare conflicting schemas for a key the consumer did
  *   not explicitly override.
@@ -35,6 +37,11 @@ import java.net.URL
 internal object SchemaOverrideResources {
     /** Classpath resource packaged inside api jars holding declarative schema overrides. */
     const val RESOURCE: String = "META-INF/wow/schema-overrides.json"
+
+    /** The format of [RESOURCE] this version writes and reads. */
+    const val FORMAT: Int = 1
+
+    private const val OVERRIDES: String = "overrides"
 
     private val defaultMapper: JsonMapper = JsonMapper.builder().build()
 
@@ -52,7 +59,8 @@ internal object SchemaOverrideResources {
         }
         val target = File(outputDirectory, RESOURCE)
         target.parentFile.mkdirs()
-        target.writeText(ManifestJson.pretty(sorted) + "\n", Charsets.UTF_8)
+        val text = ManifestJson.pretty(linkedMapOf("format" to FORMAT, OVERRIDES to sorted)) + "\n"
+        target.writeText(text, Charsets.UTF_8)
     }
 
     /**
@@ -130,8 +138,17 @@ internal object SchemaOverrideResources {
         require(root is ObjectNode) {
             "The classpath schema overrides resource $source is not a JSON object."
         }
+        val format = root.get("format")
+        require(format != null && format.isInt && format.intValue() == FORMAT) {
+            "The classpath schema overrides resource $source is of format ${format ?: "none"}; this version reads " +
+                "format $FORMAT."
+        }
+        val overrides = root.get(OVERRIDES)
+        require(overrides is ObjectNode) {
+            "The classpath schema overrides resource $source holds no \"$OVERRIDES\" object."
+        }
         val parsed = linkedMapOf<String, ObjectNode>()
-        root.properties().sortedBy { it.key }.forEach { (key, value) ->
+        overrides.properties().sortedBy { it.key }.forEach { (key, value) ->
             require(key.isNotBlank()) {
                 "A schema override key in $source must not be blank."
             }

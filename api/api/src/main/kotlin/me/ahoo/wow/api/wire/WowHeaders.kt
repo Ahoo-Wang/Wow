@@ -19,7 +19,8 @@ package me.ahoo.wow.api.wire
  * port records as the default request fact `user_agent` beside the client's address, `remote_ip`, and a header under
  * the prefix `Wow-`, which is Wow's: one the public port does not take, and a Wow header given in more than one line
  * but [SCOPE], is refused (400 `wow.request.malformed`). Nodes are upgraded before the clients that send a header they
- * do not know; the internal port keeps reading what a peer of the next minor version sends.
+ * do not know; the internal port keeps reading what a peer of the next minor version sends, ignoring unknown `Wow-`
+ * headers, and header names are only added within 10.x (#8637).
  */
 object WowHeaders {
     /** The caller's id of the request, kept as the command's request id: a retry with the same one is deduplicated. */
@@ -49,7 +50,8 @@ object WowHeaders {
      * `spring.application.name`, on its forwards, wait signals, synchronous calls and peer reads. It is a statement,
      * not a credential: the internal port is reachable by the platform's own pods alone (a NetworkPolicy), and the
      * name serves to catch a misconfiguration, such as a call a service does not list or a forward to another
-     * service's node. The public port never reads it.
+     * service's node. Refused (403) on the public port, as [CALL] and [REVEAL] are: no service's request is taken
+     * there.
      */
     const val SERVICE: String = "Wow-Service"
 

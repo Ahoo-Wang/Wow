@@ -199,7 +199,7 @@ import me.ahoo.wow.api.annotation.BoundedContext
 object CatalogBoundedContext
 ```
 
-这个名字是每个类型名（`eshop-catalog.product.CreateProduct`）、每个路由（`/eshop-catalog/product/{id}/create-product`）、每个主题（`wow.eshop-catalog.product.state`）和每张表的一部分，所以只选一次。上下文名由小写字母、数字和连字符组成，以字母开头：要写 `eshop-catalog`，绝不能写 `eshop.catalog`，因为点用来分隔类型名的各个部分。编译器会拒绝违反这条规则的名字。
+这个名字是每个类型名（`eshop-catalog.product.CreateProduct`）、每个路由（`/eshop-catalog/product/{id}/create-product`）、每个主题（`wow.eshop-catalog.product.state`）和每张表的一部分，所以只选一次。上下文名由小写字母、数字和连字符组成，以字母开头，每个连字符都夹在两个字母或数字之间：要写 `eshop-catalog`，绝不能写 `eshop.catalog`，因为点用来分隔类型名的各个部分；也不能写 `eshop--catalog`，因为表名会把 `--` 读作分隔各部分的 `__`。编译器会拒绝违反这条规则的名字。
 
 ## 编写契约和领域 {#write-the-contract-and-the-domain}
 

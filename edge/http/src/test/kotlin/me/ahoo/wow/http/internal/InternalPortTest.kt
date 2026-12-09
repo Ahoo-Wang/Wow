@@ -18,6 +18,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.announce
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -200,6 +201,34 @@ class InternalPortTest {
                 HttpResponse.BodyHandlers.ofByteArray(),
             )
             ClusterCodec.decodeReply(answer.body()).refused.assert().isEqualTo(Refusal.TOO_LARGE)
+        } finally {
+            port.stop()
+        }
+    }
+
+    @Test
+    fun `over HTTP 2 signals past the limit are the 413 problem of its status alone, as the public port's (#8636)`() {
+        val handler = ClusterChannelHandler { ForwardReply.refused(Refusal.NOT_OWNER) }
+        val port = InternalPort.of(InternalPortSettings(port = 0, bindHost = "127.0.0.1"), internalRoutes(handler, {}))
+        port.start()
+        try {
+            val client = InternalHttp.client()
+            val uri = URI.create("http://127.0.0.1:${port.boundPort}${InternalHttp.SIGNALS_PATH}")
+            client.send(
+                HttpRequest.newBuilder(uri).method("HEAD", HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.discarding(),
+            ).version().assert().isEqualTo(HttpClient.Version.HTTP_2)
+            val body = ("{\"x\":\"" + "a".repeat(300 * 1_024) + "\"}").toByteArray()
+            val answer = client.send(
+                HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            answer.statusCode().assert().isEqualTo(413)
+            val problem = HttpJson.mapper.readTree(answer.body())
+            problem["status"].asInt().assert().isEqualTo(413)
+            problem["type"].asString().assert().isEqualTo("about:blank")
+            problem.has("code").assert().isFalse()
         } finally {
             port.stop()
         }

@@ -51,7 +51,9 @@ internal class CommandOperations(
 
     /**
      * The operation of the system [command]'s [route], its body the framework's schema ([WowSchemas.SYSTEM_COMMANDS])
-     * unless the Manifest holds the body of a lifecycle command; a [job] command's lists what a job's answer adds.
+     * unless the Manifest holds the body of a lifecycle command; a [job] command's lists what a job's answer adds. A
+     * command of a built-in aggregate, a [job]'s or the snapshot rebuild, takes no `If-Match` (the edge refuses it): the
+     * version it would name is the built-in instance's, which no state read shows.
      */
     fun system(
         context: String,
@@ -64,6 +66,7 @@ internal class CommandOperations(
         val idVariable = CommandRoutes.idVariable(route.path)
         val byId = idVariable != null
         val key = Manifest.schemaKey(command.schema)
+        val versioned = !job && command.name != SystemCommands.REBUILD_SNAPSHOT
         // Of a command routed both ways (a lifecycle command of an aggregate whose id is its owner's), the route by no id
         // has an operation id of its own.
         val operationId = "$tag.${command.name}"
@@ -76,7 +79,7 @@ internal class CommandOperations(
             } else {
                 "$operationId.$WITHOUT_ID"
             },
-            "parameters" to commandParameters(idVariable),
+            "parameters" to commandParameters(idVariable, versioned),
             "requestBody" to body(
                 route,
                 when {
@@ -86,7 +89,7 @@ internal class CommandOperations(
                     else -> obj("type" to "object", "properties" to emptyMap<String, Any?>())
                 },
             ),
-            "responses" to commandResponses(context, domain = false, job = job),
+            "responses" to commandResponses(context, domain = false, job = job, ifMatch = versioned),
         )
     }
 
@@ -158,7 +161,7 @@ internal class CommandOperations(
      * creation. Then the ones the host adds: the request id headers beside `Wow-Request-Id`, and the request facts
      * ([OpenApiParameters.host]).
      */
-    private fun commandParameters(idVariable: String?): List<Map<String, Any?>> = buildList {
+    private fun commandParameters(idVariable: String?, ifMatch: Boolean = true): List<Map<String, Any?>> = buildList {
         if (idVariable != null) {
             add(
                 if (idVariable == OpenApiParameters.ID) {
@@ -168,7 +171,7 @@ internal class CommandOperations(
                 },
             )
         }
-        addAll(OpenApiParameters.commandHeaders(options))
+        addAll(OpenApiParameters.commandHeaders(options, ifMatch))
         OpenApiParameters.host(options).forEach { host -> add(host.asParameter()) }
     }
 
@@ -179,7 +182,12 @@ internal class CommandOperations(
         "content" to json(schema),
     )
 
-    private fun commandResponses(context: String, domain: Boolean, job: Boolean = false): Map<String, Any?> {
+    private fun commandResponses(
+        context: String,
+        domain: Boolean,
+        job: Boolean = false,
+        ifMatch: Boolean = true,
+    ): Map<String, Any?> {
         val result = schemaRef(WowSchemas.COMMAND_RESULT)
         return obj(
             "200" to errors.register(
@@ -199,7 +207,7 @@ internal class CommandOperations(
             if (job) ErrorResponses.JOB_COMMAND else ErrorResponses.COMMAND,
             context,
             domain = domain,
-            ifMatch = true,
+            ifMatch = ifMatch,
             body = true,
             unexpected = true,
             // A job command's list differs from a command's at the status of a job that is not one alone.

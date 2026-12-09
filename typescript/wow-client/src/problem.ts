@@ -381,9 +381,23 @@ export function parseRetryAfter(
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
+/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
+const COMMAND_RESULT_FORMAT = 1;
+
+/** Whether `value` is a `CommandResult` object naming a format other than {@link COMMAND_RESULT_FORMAT}. */
+function hasUnsupportedResultFormat(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const format = (value as { format?: unknown }).format;
+  return format !== undefined && format !== COMMAND_RESULT_FORMAT;
+}
+
 /**
  * The problem a response that did not succeed carries: its body when it is
- * a problem (or a code the `type` names), else one made of its status.
+ * a problem (or a code the `type` names), else one made of its status. A
+ * nested `result` of a format this client does not read is dropped rather
+ * than misread, matching the Kotlin client.
  *
  * @param response - A response that is not 2xx
  */
@@ -400,10 +414,15 @@ export async function readProblem(response: Response): Promise<Problem> {
       (body.type?.startsWith(PROBLEM_TYPE_PREFIX)
         ? body.type.slice(PROBLEM_TYPE_PREFIX.length)
         : undefined);
+    const problem: Problem = hasUnsupportedResultFormat(body.result)
+      ? (Object.fromEntries(
+          Object.entries(body).filter(([key]) => key !== 'result'),
+        ) as Problem)
+      : body;
     return withExtensions({
-      ...body,
-      type: body.type ?? 'about:blank',
-      title: body.title ?? response.statusText,
+      ...problem,
+      type: problem.type ?? 'about:blank',
+      title: problem.title ?? response.statusText,
       ...(code === undefined ? {} : { code }),
     });
   }

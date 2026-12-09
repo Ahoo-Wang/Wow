@@ -42,7 +42,8 @@ import org.junit.jupiter.api.Test
 
 /** The paths and operations of the document ([OpenApiPaths]): each route the edge serves, as it serves it. */
 class OpenApiPathsTest {
-    private val document = ManifestOpenApi.write(MANIFEST)
+    /** The document of a host that serves datasets: off by default, as [OpenApiOptions.datasets] says. */
+    private val document = ManifestOpenApi.write(MANIFEST, OpenApiOptions.of(datasets = true))
 
     @Test
     fun `a creation command should have a route with the id and one without`() {
@@ -216,6 +217,9 @@ class OpenApiPathsTest {
         val paths = document["paths"] as Map<String, Map<String, Map<String, Any?>>>
         val enable = paths.getValue("/shop/schedule/{id}/wow.schedule.enable-job").getValue("post")
         enable["operationId"].assert().isEqualTo("shop.schedule.wow.schedule.EnableJob")
+        // A job's instance shows no version a caller could name: no If-Match, no 412 (#8636).
+        parameters(enable).assert().doesNotContain("If-Match")
+        responses(enable).assert().doesNotContainKey("412")
         schemaOf(enable["requestBody"]).assert().isEqualTo("#/components/schemas/wow.schedule.EnableJob")
         paths.keys.assert().contains(
             "/shop/schedule/{id}/wow.schedule.reschedule-job",
@@ -242,6 +246,66 @@ class OpenApiPathsTest {
         (document.components("responses")["wow.job-command.400"] as Map<*, *>)["x-wow-error-codes"].assert()
             .isEqualTo(command + FrameworkCodes.SCHEDULE_JOB_INVALID)
         paths().keys.assert().noneMatch { it.contains("/wow.schedule.") }
+    }
+
+    @Test
+    fun `a built-in aggregate's command should take no If-Match, a lifecycle and a domain command should`() {
+        // The version a rebuild's or a job's If-Match would name is the built-in instance's, which no state read shows:
+        // the edge refuses it (#8636), so the document lists neither it nor its 412.
+        val rebuild = operation("post", "/shop/cart/wow.snapshot.rebuild-snapshot")
+        parameters(rebuild).assert().doesNotContain("If-Match").contains("Wow-Request-Id", "Wow-Scope")
+        responses(rebuild).assert().doesNotContainKey("412")
+        listOf(
+            operation("post", "/shop/cart/{id}/put-item"),
+            operation("post", "/shop/cart/{id}/wow.lifecycle.transfer-space"),
+        ).forEach { versioned ->
+            parameters(versioned).assert().contains("If-Match")
+            responses(versioned).assert().containsKey("412")
+        }
+    }
+
+    @Test
+    fun `the framework documents should take no Wow-Scope, which they do not read, and the space every route checks`() {
+        listOf("/wow/manifest", "/wow/openapi").forEach { path ->
+            parameters(operation("get", path)).assert().doesNotContain("Wow-Scope").contains("Wow-Space")
+        }
+        parameters(operation("get", "/shop/cart/{id}/state")).assert().contains("Wow-Scope", "Wow-Space")
+    }
+
+    @Test
+    fun `the dataset routes should be documented only for a host that serves them, each marked experimental`() {
+        paths("/wow/dataset", ManifestOpenApi.write(MANIFEST)).assert().isEmpty()
+        val datasets = listOf(
+            operation("get", "/wow/dataset"),
+            operation("post", "/wow/dataset/{context}/{dataset}/query"),
+            operation("get", "/wow/dataset/{context}/{dataset}/query"),
+        )
+        datasets.forEach { it["x-wow-experimental"].assert().isEqualTo(true) }
+        // A model's query is no experimental surface; only its kind `aggregate` is (its members and its answer).
+        operation("post", "/shop/cart/snapshot/query").assert().doesNotContainKey("x-wow-experimental")
+        operation("get", "/shop/cart/{id}/state").assert().doesNotContainKey("x-wow-experimental")
+    }
+
+    @Test
+    fun `a query's kind aggregate should be marked experimental, its members and its answer`() {
+        @Suppress("UNCHECKED_CAST")
+        val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
+        schemas.getValue(WowSchemas.AGGREGATION_RESULT)["x-wow-experimental"].assert().isEqualTo(true)
+
+        @Suppress("UNCHECKED_CAST")
+        val members = schemas.getValue(WowSchemas.QUERY_REQUEST)["properties"] as Map<String, Map<String, Any?>>
+        listOf("groupBy", "metrics", "having").forEach { name ->
+            members.getValue(name)["x-wow-experimental"].assert().describedAs(name).isEqualTo(true)
+        }
+        listOf("kind", "filter", "sort", "limit", "cursor").forEach { name ->
+            members.getValue(name).assert().describedAs(name).doesNotContainKey("x-wow-experimental")
+        }
+        members.getValue("kind")["description"].toString().assert().contains("`aggregate` is experimental")
+        listOf(WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT).forEach { name ->
+            schemas.getValue(name).assert().doesNotContainKey("x-wow-experimental")
+        }
+        OpenApiChecks.validate(document, WowSchemas.QUERY_REQUEST, """{"kind":"aggregate","groupBy":[{}]}""")
+            .assert().isEmpty()
     }
 
     @Test
@@ -619,6 +683,11 @@ class OpenApiPathsTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun paths(): Map<String, Map<String, Any?>> = document["paths"] as Map<String, Map<String, Any?>>
+
+    /** The paths of [of] that start with [prefix]. */
+    @Suppress("UNCHECKED_CAST")
+    private fun paths(prefix: String, of: Map<String, Any?>): List<String> =
+        (of["paths"] as Map<String, Any?>).keys.filter { it.startsWith(prefix) }
 
     @Suppress("UNCHECKED_CAST")
     private fun operation(method: String, path: String): Map<String, Any?> =

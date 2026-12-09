@@ -237,7 +237,11 @@ class ParkedRoutesTest {
         runBlocking {
             listOf("b", "a", "c").forEach { park(it) }
             val client = client(other)
-            client.list(""""after":"bm90LWEtY3Vyc29y"""").status.assert().isEqualTo(400)
+            // A cursor this listing did not write is the body's, as every other member that does not read (#8636).
+            client.list(""""after":"bm90LWEtY3Vyc29y"""").let {
+                it.assertMalformed()
+                it.body!!["detail"].asString().assert().isEqualTo("after is not a cursor of this listing.")
+            }
             client.list(""""limit":0""").status.assert().isEqualTo(400)
             client.list(""""limit":"x"""").status.assert().isEqualTo(400)
             client.list(""""after":1""").status.assert().isEqualTo(400)

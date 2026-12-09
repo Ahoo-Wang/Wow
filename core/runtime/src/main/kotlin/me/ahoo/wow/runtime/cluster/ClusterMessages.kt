@@ -48,44 +48,41 @@ import tools.jackson.databind.json.JsonMapper
  * causation, operator, replyTo }`. [type] is the command type's model name, which the receiver reads [body] by; the wait plan
  * does not travel, only a wait context does.
  *
- * [replyTo] is set only on a command a saga sends to another context (an addition within format 1):
- * where the target sends the receipt of a rejection, and, when it asks for one, of the commit. [operator] (an addition within format 1 too) is the
- * command's operator; a reader of an older version ignores it, and one reading an older writer's command has none.
+ * [replyTo] is set only on a command a saga sends to another context: where the target sends the receipt of a
+ * rejection, and, when it asks for one, of the commit. [operator] is the command's operator (null when omitted or
+ * anonymous).
  *
- * [caller] (an addition within format 1 too) is who sent the command, as admission resolved them ([Command.caller]):
- * the target's access policy compares its claims. A derived command has none, and neither does an older writer's
- * command nor one a producer wrote without one: under an access policy, a command that is not derived and has no
- * caller is refused. Its claims travel in the cluster channel's requests and stay in the command topic's records
- * for the topic's retention; they are never recorded in the log.
+ * [caller] is who sent the command, as admission resolved them ([Command.caller]): the target's access policy compares
+ * its claims. A derived command has none, and neither does one a producer wrote without one: under an access policy, a
+ * command that is not derived and has no caller is refused. Its claims travel in the cluster channel's requests and
+ * stay in the command topic's records for the topic's retention; they are never recorded in the log.
  *
- * [actingTenant] (an addition within format 1 too) is the tenant its sender sent it for: the caller's, when the
- * caller named no target; the execution's for a saga's command (its commit's, receipt's or job instance's); the
- * scheduling aggregate's for a timer's. The target decides the command's tenant from it and the tenant [ref] names, by
- * the one rule of every path (`TenantPolicy.tenantOf`): a ref naming its acting tenant names none, so a type the
- * target fixes to a tenant is in it. A command without one (an older writer's, a producer's, a caller's that named its
- * target) names the tenant of its ref.
+ * [actingTenant] is the tenant its sender sent it for: the caller's, when the caller named no target; the execution's
+ * for a saga's command (its commit's, receipt's or job instance's); the scheduling aggregate's for a timer's. The
+ * target decides the command's tenant from it and the tenant [ref] names, by the one rule of every path
+ * (`TenantPolicy.tenantOf`): a ref naming its acting tenant names none, so a type the target fixes to a tenant is in
+ * it. A command without one (a producer's, or a caller's that named its target) names the tenant of its ref.
  *
- * [target] (an addition within format 1 too) is the target a relayed caller's request named, as it named it (#7676):
- * its tenant, null for none, and its scope, null to keep the caller's own. A relayed command carries its [caller] as
- * the relaying node authenticated it, not moved to where it acts, and the target apart; the service that serves its
- * type admits it again by its own tenant policy and reserved targets, as its port admits that caller. A relaying
- * node of an older version writes no target and a caller moved to where it acts, which the target reads as acting in
- * its own scope. A reader of an older version ignores it.
+ * [target] is the target a relayed caller's request named, as it named it (#7676): its tenant, null for none, and its
+ * scope, null to keep the caller's own. A relayed command carries its [caller] as the relaying node authenticated it,
+ * not moved to where it acts, and the target apart; the service that serves its type admits it again by its own tenant
+ * policy and reserved targets, as its port admits that caller. A non-relayed or producer command carries no target and
+ * is admitted with its caller as written.
  *
- * [relayed] (an addition within format 1 too) says that a relaying node wrote it for a caller's request
+ * [relayed] says that a relaying node wrote it for a caller's request
  * ([me.ahoo.wow.runtime.admission.PeerCommands.relayOf] alone sets it): the target's intake answers such a record for
  * an internal command (`@InternalCommand`) as a command type it does not have, `wow.command.unhandled`, from its
  * command type before its body is read: the topic's counterpart of the 404 its public port gives a path with no route
  * (#7676). Any other command of such a record is authorized there by the target's command authorizers once its caller
  * is admitted, before its body is read, the caller told to be one a calling service vouches for (#7739); a record
  * without the mark, or a marked one that carries no caller, is not authorized there.
- * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
- * carry, and neither is a relaying node's of an older version.
+ * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked (defaulting to `false`
+ * when omitted by an external topic producer), whatever caller they carry.
  *
- * [assigned] (an addition within format 1 too) is [Command.assigned]: admission chose the id of a creation that named
- * none. A producer that sets it is answered, for a request committed on another aggregate, with that commit, after the
- * reach check, as by naming that aggregate. A reader of an older version ignores it, and an older writer's command
- * reads unmarked; a `null` makes the record undecodable, as [relayed]'s does.
+ * [assigned] is [Command.assigned]: admission chose the id of a creation that named none. A producer that sets it is
+ * answered, for a request committed on another aggregate, with that commit, after the reach check, as by naming that
+ * aggregate. Optional fields default to `null` or `false` when omitted by a caller or external producer; a `null` for
+ * [assigned] or [relayed] makes the record undecodable.
  */
 @InternalWowApi
 class CommandWire(
@@ -226,9 +223,8 @@ class CommandWire(
  * commit [ref]@[version] derived it, the [executionId] the saga's `@OnRejected` handler gets. The design's
  * `{context, subscription}` carries the commit too, so the receipt names the execution exactly.
  *
- * [committed] (an addition within format 1) asks for the success receipt too: the saga has an
- * `@OnCommitted` handler of the command, so the target sends the receipt of its commit there as well. A reader of an
- * older version ignores it and sends none; one reading an older writer's reply has it false.
+ * [committed] asks for the success receipt too: the saga has an `@OnCommitted` handler of the command, so the target
+ * sends the receipt of its commit there as well; defaults to `false` when omitted.
  *
  * A reply that cannot name its execution does not exist (#8133): its fields are those of an [ExecutionId], built once
  * here, so a context holding `.`, `:` or `%`, or a version below 1, is refused where the reply is read (inside a command
@@ -348,7 +344,12 @@ data class ForwardReply(
     }
 }
 
-/** Why a node refused a forwarded command. */
+/**
+ * Why a node refused a forwarded command.
+ *
+ * A refusal always means **not run**: the sender may execute the command locally before its deadline, even for a
+ * refusal code a newer minor adds that this node does not name here.
+ */
 @InternalWowApi
 object Refusal {
     /** The node neither owns the command's partition nor is about to. */
@@ -419,6 +420,15 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * this node writes, and refuses a message of another with an [UnknownFormatException]: a later format is a change this
  * node cannot read, and reading it as format 1 would act on what it misreads. The comparison is of integers already
  * read, nothing more on the path of a forward or a signal.
+ *
+ * **Adjacent-minor wire rule (#8637)**: nodes of `10.N` and `10.N+1` of one service run side by side during a rolling
+ * upgrade, and services of adjacent minors call each other; patch versions of one minor interoperate. The wire stays
+ * `@InternalWowApi`, never a documented public API, and evolves additively within 10.x:
+ * - every new member is optional (older readers ignore it, newer readers define its behaviour when absent);
+ * - a defaulted member is never written as `null`;
+ * - a removal or a change of meaning takes two minors (readers first, writers in the next);
+ * - a refusal always means "not run";
+ * - routes and header names are only added within 10.x.
  *
  * The mapper is Wow's ([WowJson]): it registers a fixed set of modules, the Kotlin module only, and
  * never discovers others on the class path, since the wire form is the protocol and must not depend on what a host

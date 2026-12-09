@@ -34,6 +34,7 @@ internal fun KSClassDeclaration.toName(problems: MutableList<String>): String {
     val subject = "aggregate ${simpleName.asString()}"
     ModelNameCheck.problem(subject, declared, derived)?.let { problems += it }
     ModelNameCheck.reservedAggregateProblem(subject, declared, derived)?.let { problems += it }
+    ModelNameCheck.aggregateNameProblem(subject, declared, derived)?.let { problems += it }
     return declared ?: derived
 }
 

@@ -487,7 +487,9 @@ class ServiceCallRoutesTest {
             user = null,
             headers = mapOf(WowHeaders.SERVICE to SERVICE),
         )
-        answer.status.assert().isEqualTo(401)
+        // Refused before any caller is resolved (#8636): no service's request is taken on the public port.
+        answer.status.assert().isEqualTo(403)
+        answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         node.commands.assert().isEmpty()
     }
 

@@ -91,8 +91,12 @@ class ContractClassLoader(parent: ClassLoader, vararg lists: String) : ClassLoad
         }
 }
 
+/** The list of a contract jar that generates the views [names], as the Wow Gradle plugin writes it. */
+fun views(vararg names: String): String =
+    (listOf(PeerContracts.STATE_VIEWS_MARK) + names).joinToString("\n", postfix = "\n")
+
 /** The list of a contract jar that generates [OrderView]. */
-val ORDER_VIEWS: String = OrderView::class.java.name + "\n"
+val ORDER_VIEWS: String = views(OrderView::class.java.name)
 
 /** A generated view of the aggregate `shop.customer`, whose state holds a `DISPLAY` and a `CONFIDENTIAL` field. */
 @StateView("shop.customer")

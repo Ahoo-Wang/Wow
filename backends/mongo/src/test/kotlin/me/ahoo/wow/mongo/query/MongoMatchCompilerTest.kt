@@ -295,7 +295,6 @@ class MongoMatchCompilerTest {
         val region = QueryField("access.region")
         val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
         val admitted = QueryAdmission.Trusted.list(ListQuery(pair), schema)
-        MongoMatchCompiler.hasDeclaredNulls(admitted.query.filter, admitted).assert().isTrue()
         MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = true).toBsonDocument().toJson()
             .assert().isEqualTo("""{"${'$'}and": [{"access_null": "region"}]}""")
         MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = false).toBsonDocument().toJson()

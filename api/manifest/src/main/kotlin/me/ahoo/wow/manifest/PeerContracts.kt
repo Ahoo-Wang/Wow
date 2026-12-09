@@ -36,14 +36,21 @@ object PeerContracts {
     const val RESOURCE: String = "META-INF/wow/contract.json"
 
     /**
-     * Where a contract jar lists the `<State>View`s generated from its contract ([viewsOf]), beside [RESOURCE]: one
-     * binary name a line, sorted, written by the task that generates the views, so a view is listed exactly when its
-     * class is in the jar. Each view's `@StateView` names the aggregate it views. It is not part of the Manifest, which
-     * every language reads: only a JVM consumer can load a view (#6550's rule). A reader takes every such resource
-     * on its class path and ignores blank lines and a name listed twice.
+     * Where a contract jar lists the `<State>View`s generated from its contract ([viewsOf]), beside [RESOURCE]: its
+     * format's mark ([STATE_VIEWS_MARK]) on the first line, then one binary name a line, sorted, written by the task
+     * that generates the views, so a view is listed exactly when its class is in the jar. Each view's `@StateView`
+     * names the aggregate it views. It is not part of the Manifest, which every language reads: only a JVM consumer
+     * can load a view (#6550's rule). A reader takes every such resource on its class path, refuses one whose first
+     * line is not the mark or that holds another mark (a line starting with `#`, which no binary name does), and
+     * ignores blank lines, the mark repeated (a shaded jar's concatenated lists carry one each) and a name listed
+     * twice.
      */
     @InternalWowApi
     const val STATE_VIEWS_RESOURCE: String = "META-INF/wow/state-views.txt"
+
+    /** The first line of a [STATE_VIEWS_RESOURCE], its format: 1, the one this version writes and reads. */
+    @InternalWowApi
+    const val STATE_VIEWS_MARK: String = "#format 1"
 
     /**
      * The contract of the contexts of [fragments], the completed Manifest fragments of a domain module: per context its

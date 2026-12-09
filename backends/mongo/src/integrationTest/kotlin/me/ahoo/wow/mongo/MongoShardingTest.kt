@@ -16,6 +16,8 @@ package me.ahoo.wow.mongo
 import com.mongodb.ConnectionString
 import com.mongodb.client.MongoClients
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -47,6 +49,7 @@ import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -232,6 +235,23 @@ class MongoShardingTest {
             .also { it.createSchema() }
         timers.put(timer(AggregateType(context, "order").ref("tenant", "o-1"))).assert().isTrue()
         keyOf("${MongoLogFixture.DATABASE}.${timers.collectionName("order")}").assert().isNull()
+    }
+
+    @Test
+    fun `sharding auto refuses a collection whose existing shard_key index differs from Wow's`() {
+        val context = MongoLogFixture.newContext()
+        MongoSnapshotStore(client, MongoLogFixture.DATABASE, context, sharding = MongoSharding.NONE)
+            .createCollection("order")
+        val collectionName = MongoSnapshotStore.collectionName(context, "order")
+        val collection = client.getDatabase(MongoLogFixture.DATABASE).getCollection(collectionName)
+        collection.createIndex(
+            Indexes.ascending("tenant_id", "aggregate_id"),
+            IndexOptions().name(MongoShards.SHARD_KEY),
+        )
+
+        assertThrows<IllegalStateException> {
+            MongoSnapshotStore(client, MongoLogFixture.DATABASE, context).createCollection("order")
+        }.message.assert().contains("The index shard_key of $collectionName", "its key is")
     }
 
     private fun keyOf(namespace: String): Document? =

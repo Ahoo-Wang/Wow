@@ -455,7 +455,7 @@ class ContractSourcesTest {
         File(output, "shop/api/OrderStateView.kt").readText().assert()
             .contains("@me.ahoo.wow.api.read.StateView(\"shop-ordering.order\")")
         // The jar lists the view it generates, and only it, by its binary name.
-        staleList.readText().assert().isEqualTo("shop.api.OrderStateView\n")
+        staleList.readText().assert().isEqualTo("#format 1\nshop.api.OrderStateView\n")
         // Without wow-query-api on the class path, no query field.
         ManifestTools.generateContractSources(listOf(contractFile), listOf(packages), emptyList(), output, resources)
         File(output, "shop/api/ShopOrderingContract.kt").readText().assert().doesNotContain("STATE__")

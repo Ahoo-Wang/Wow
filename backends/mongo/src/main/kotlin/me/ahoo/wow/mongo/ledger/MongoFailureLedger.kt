@@ -75,8 +75,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * its order, a subscription being its context and name. [due] reads by the key index ([LEDGER_KEY], a hint): a page of
  * what is due comes in the key's order, so an index on the partition and the next attempt would have each page read
  * and sort every due entry of the partitions again, a round's cost growing with the square of what is due. By the
- * key, a round reads each of the subscription's entries once. The store creates no such index; one an earlier build
- * created (`ledger_due`) is left in place, unread.
+ * key, a round reads each of the subscription's entries once. The store creates no such index.
  *
  * Calls run on [dispatcher], virtual threads by default.
  */

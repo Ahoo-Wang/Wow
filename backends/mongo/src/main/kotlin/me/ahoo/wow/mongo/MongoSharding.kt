@@ -23,7 +23,6 @@ import com.mongodb.client.model.Indexes
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
-import org.bson.conversions.Bson
 import org.slf4j.LoggerFactory
 
 /**
@@ -70,9 +69,12 @@ internal object MongoShards {
             database,
             collection,
             Document(PARTITION, 1),
-            Indexes.ascending(PARTITION, ID),
+            LOG_INDEX,
             (0 until partitions).map { Document(PARTITION, it) },
         )
+
+    /** Checks the `shard_key` index of a log collection when present (under `validate`, or `auto` without sharding). */
+    fun checkLog(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, LOG_INDEX)
 
     /**
      * Shards the timer collection [collection] of a log of [partitions] partitions by partition, as the
@@ -88,31 +90,29 @@ internal object MongoShards {
     ) =
         shardLog(client, database, collection, partitions)
 
+    /** Checks the `shard_key` index of a timer collection when present. */
+    fun checkTimers(collection: MongoCollection<Document>) = checkLog(collection)
+
     /**
      * Shards the snapshot collection [collection] by tenant, then the aggregate id's hash: new
      * aggregates spread over the shards, a load reads one, a query of one tenant that tenant's chunks.
      */
     fun shardSnapshots(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
-        shard(
-            client,
-            database,
-            collection,
-            Document(TENANT_ID, 1).append(AGGREGATE_ID, HASHED),
-            Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(AGGREGATE_ID)),
-        )
+        shard(client, database, collection, Document(TENANT_ID, 1).append(AGGREGATE_ID, HASHED), SNAPSHOT_INDEX)
+
+    /** Checks the `shard_key` index of a snapshot collection when present. */
+    fun checkSnapshots(collection: MongoCollection<Document>) = MongoFormat.indexIfPresent(collection, SNAPSHOT_INDEX)
 
     /**
      * Shards the reservation collection [collection] by tenant, then the key's hash, as the snapshots
      * are: every write names both, with the `_id` they derive from, so it routes to the one shard the key lives on.
      */
     fun shardReservations(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
-        shard(
-            client,
-            database,
-            collection,
-            Document(TENANT_ID, 1).append(KEY, HASHED),
-            Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(KEY)),
-        )
+        shard(client, database, collection, Document(TENANT_ID, 1).append(KEY, HASHED), RESERVATION_INDEX)
+
+    /** Checks the `shard_key` index of a reservation collection when the collection and index exist. */
+    fun checkReservations(database: MongoDatabase, collection: MongoCollection<Document>) =
+        MongoFormat.indexIfPresent(collection, RESERVATION_INDEX, database)
 
     /**
      * Shards the creation claims of one aggregate type's log, [collection], by tenant, then the request id's hash: a
@@ -120,28 +120,26 @@ internal object MongoShards {
      * on, and the `_id`'s uniqueness there holds one claim per request across the cluster.
      */
     fun shardClaims(client: MongoClient, database: MongoDatabase, collection: MongoCollection<Document>) =
-        shard(
-            client,
-            database,
-            collection,
-            Document(TENANT_ID, 1).append(REQUEST_ID, HASHED),
-            Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(REQUEST_ID)),
-        )
+        shard(client, database, collection, Document(TENANT_ID, 1).append(REQUEST_ID, HASHED), CLAIM_INDEX)
+
+    /** Checks the `shard_key` index of a creation-claims collection when the collection and index exist. */
+    fun checkClaims(database: MongoDatabase, collection: MongoCollection<Document>) =
+        MongoFormat.indexIfPresent(collection, CLAIM_INDEX, database)
 
     /**
-     * Shards [collection] by [key], whose index [index] it creates first; when [chunks] are given and the collection
-     * is new (empty, one chunk), splits it at each of them and spreads the chunks over the shards in turn.
+     * Shards [collection] by [key], whose index [index] it creates and compares first ([MongoFormat.createIndex]); when
+     * [chunks] are given and the collection is new (empty, one chunk), splits it at each of them and spreads the
+     * chunks over the shards in turn.
      */
     fun shard(
         client: MongoClient,
         database: MongoDatabase,
         collection: MongoCollection<Document>,
         key: Document,
-        index: Bson,
+        index: MongoIndexDefinition,
         chunks: List<Document> = emptyList(),
     ) {
-        // Sharding runs only for a store that creates its schema: the key's index is created as it is.
-        MongoTimeouts.ddl(collection).createIndex(index, IndexOptions().name(SHARD_KEY))
+        MongoFormat.createIndex(collection, index)
         val namespace = collection.namespace.fullName
         val admin = MongoTimeouts.ddl(client.getDatabase(ADMIN))
         try {
@@ -203,4 +201,18 @@ internal object MongoShards {
     private const val ID = "_id"
     private const val UUID = "uuid"
     private const val MONGOS = "isdbgrid"
+
+    private val LOG_INDEX = MongoIndexDefinition(Indexes.ascending(PARTITION, ID), IndexOptions().name(SHARD_KEY))
+    private val SNAPSHOT_INDEX = MongoIndexDefinition(
+        Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(AGGREGATE_ID)),
+        IndexOptions().name(SHARD_KEY),
+    )
+    private val RESERVATION_INDEX = MongoIndexDefinition(
+        Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(KEY)),
+        IndexOptions().name(SHARD_KEY),
+    )
+    private val CLAIM_INDEX = MongoIndexDefinition(
+        Indexes.compoundIndex(Indexes.ascending(TENANT_ID), Indexes.hashed(REQUEST_ID)),
+        IndexOptions().name(SHARD_KEY),
+    )
 }

@@ -69,20 +69,57 @@ object MongoFormat {
      * validating it checks that the collection has it as Wow creates it ([holds]). Under `ddl: auto`, an index of that
      * name and another definition fails the creation; it is then named the same way.
      */
-    internal fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
+    @InternalWowApi
+    fun index(collection: MongoCollection<Document>, definition: MongoIndexDefinition, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(collection)
-        ddl.ensure(
-            described(collection, definition),
-            create = {
-                try {
-                    definition.createIn(bounded)
-                } catch (conflict: MongoCommandException) {
-                    // An index of this name, or of these keys, with another definition: the check names it.
-                    if (conflict.code !in INDEX_CONFLICTS) throw conflict
-                }
-            },
-        ) {
+        ddl.ensure(described(collection, definition), create = { createQuietly(bounded, definition) }) {
             holds(collection, bounded.listIndexes().into(ArrayList()), definition)
+        }
+    }
+
+    /**
+     * Creates [definition] on [collection] when missing and compares what stands against it ([holds]): used by
+     * [MongoShards] when sharding a collection, where creation is already gated by `ddl.creates`.
+     */
+    internal fun createIndex(collection: MongoCollection<Document>, definition: MongoIndexDefinition) {
+        val bounded = MongoTimeouts.ddl(collection)
+        createQuietly(bounded, definition)
+        check(holds(collection, bounded.listIndexes().into(ArrayList()), definition)) {
+            "${described(collection, definition)} does not exist after its creation."
+        }
+    }
+
+    private fun createQuietly(collection: MongoCollection<Document>, definition: MongoIndexDefinition) {
+        try {
+            definition.createIn(collection)
+        } catch (conflict: MongoCommandException) {
+            // An index of this name, or of these keys, with another definition: the check names it.
+            if (conflict.code !in INDEX_CONFLICTS) throw conflict
+        }
+    }
+
+    /**
+     * Validates [definition] on [collection] when an index of its name already exists: used for an index a store only
+     * creates on some topologies (`shard_key` on a sharded cluster), so that one made by hand or changed since is
+     * refused under `validate` and `auto` while an unsharded collection (which has none) passes. When [database] is
+     * given, skips listing indexes when [collection] does not exist yet (for collections such as creation claims and
+     * reservations that have no other index and are created lazily on first write).
+     */
+    internal fun indexIfPresent(
+        collection: MongoCollection<Document>,
+        definition: MongoIndexDefinition,
+        database: MongoDatabase? = null,
+    ) {
+        if (database != null) {
+            val name = collection.namespace.collectionName
+            if (MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() == null) {
+                return
+            }
+        }
+        val bounded = MongoTimeouts.ddl(collection)
+        val indexes = bounded.listIndexes().into(ArrayList())
+        if (indexes.any { it.getString(NAME) == definition.name }) {
+            holds(collection, indexes, definition)
         }
     }
 

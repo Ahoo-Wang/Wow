@@ -58,8 +58,9 @@ internal object MongoAccess {
     fun key(tenantId: String, value: String): String = "${tenantId.length}:$tenantId$value"
 
     /**
-     * [document], a log stream's access sub-document, with each built-in attribute it leaves out put back as null,
-     * first, as a stream holds them; one written by an earlier version, which holds the nulls, reads the same.
+     * [document], a log stream's access sub-document, with each built-in attribute [log] left out (when null) put back
+     * as null, first, as a stream holds them; returns [document] as-is when both built-ins are already present
+     * (non-null in a stamped stream).
      */
     fun restored(document: Document): Document {
         if (BUILT_IN.all { it in document }) return document

@@ -300,4 +300,77 @@ class ModelNameRuleTest {
             ok.exitCode.assert().withFailMessage { ok.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         }
     }
+
+    @Test
+    fun `an aggregate name with two separators in a row should be refused, naming the run (#8632)`() {
+        val runs = listOf("cart__item" to "__", "cart--item" to "--", "cart-_item" to "-_", "cart_-item" to "_-")
+        runs.forEach { (name, run) ->
+            refused(cart(aggregate = name)).assert().describedAs(name)
+                .contains("Cart.kt:")
+                .contains("@Name(\"$name\") of aggregate Cart has two separators in a row (\"$run\"), which fold")
+                .contains("Write another name.")
+        }
+    }
+
+    @Test
+    fun `a class whose snake-case name has two separators in a row should take another with @Name (#8632)`() {
+        // Basket_Item is basket__item in snake case: the "_" of the class and the one before the upper-case I.
+        val source = """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.decide.Decision
+
+            @CreateAggregate
+            data class OpenBasket(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+            data class BasketOpened(val id: String)
+
+            @AggregateRoot
+            class Basket_Item {
+                fun onCommand(command: OpenBasket): Decision = Decision.events(BasketOpened(command.id))
+                fun onSourcing(event: BasketOpened) = Unit
+            }
+        """.trimIndent()
+        refused(SourceFile.kotlin("Basket.kt", source)).assert()
+            .contains("aggregate Basket_Item is named \"basket__item\" after its class, which has two separators")
+            .contains("Give it another name with @Name.")
+    }
+
+    @Test
+    fun `a name that is no name should be refused for that alone, whatever separators it holds (#8632)`() {
+        refused(cart(aggregate = "1__cart")).assert()
+            .contains("@Name(\"1__cart\") of aggregate Cart is not a name")
+            .doesNotContain("two separators in a row")
+    }
+
+    @Test
+    fun `two aggregates of one storage name should be refused, naming both (#8632)`() {
+        val basket = SourceFile.kotlin(
+            "Basket.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.Name
+            import me.ahoo.wow.api.decide.Decision
+
+            @CreateAggregate
+            data class OpenBasket(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+            data class BasketOpened(val id: String)
+
+            @AggregateRoot
+            @Name("CART")
+            class Basket {
+                fun onCommand(command: OpenBasket): Decision = Decision.events(BasketOpened(command.id))
+                fun onSourcing(event: BasketOpened) = Unit
+            }
+            """.trimIndent(),
+        )
+        refused(cart(), basket).assert()
+            .contains("takes the storage name \"cart\" of the aggregate orders.")
+            .contains("orders.cart", "orders.CART")
+            .contains("rename one")
+    }
 }

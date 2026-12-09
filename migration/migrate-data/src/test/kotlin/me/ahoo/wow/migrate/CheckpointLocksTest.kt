@@ -346,7 +346,11 @@ class CheckpointLocksTest {
         val lost = assertThrows<MigrationException> {
             leases(forgetful, tail).holding(setOf(CheckpointRole.IMPORT)) { lock ->
                 delay(TargetCheckpointLeases.RENEWAL + 1.seconds)
-                TargetCheckpointRepository(InMemoryCheckpointTable(), "order-service", lock).save(ImportCheckpoints())
+                TargetCheckpointRepository(
+                    InMemoryCheckpointTable(),
+                    "order-service",
+                    lock
+                ).save(ImportCheckpoints.EMPTY)
             }
         }
         lost.message.assert().isEqualTo(
@@ -577,7 +581,7 @@ class CheckpointLocksTest {
                 override fun load(name: String): StoredCheckpoints? = null
             }
             assertThrows<MigrationException> {
-                TargetCheckpointRepository(writeRefusedTable, "order-service", lock).save(ImportCheckpoints())
+                TargetCheckpointRepository(writeRefusedTable, "order-service", lock).save(ImportCheckpoints.EMPTY)
             }.message.assert().contains("table write refused")
 
             val keys = TargetImportedKeys(refusedTable, "order-service", lock)

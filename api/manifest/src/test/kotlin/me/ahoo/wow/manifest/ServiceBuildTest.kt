@@ -49,18 +49,18 @@ class ServiceBuildTest {
             contexts = listOf(ContextManifest("ledger"), ContextManifest("bank")),
         )
         ServiceBuild.treeOf(manifest).assert()
-            .isEqualTo(mapOf("name" to "bank-service", "contexts" to listOf("bank", "ledger")))
+            .isEqualTo(mapOf("format" to 1, "name" to "bank-service", "contexts" to listOf("bank", "ledger")))
         assertThrows<IllegalArgumentException> { ServiceBuild.treeOf(Manifest()) }
     }
 
     @Test
     fun `each build on the class path should be read, the same build once`() {
-        val text = """{"name":"bank-service","contexts":["bank"]}"""
+        val text = """{"format":1,"name":"bank-service","contexts":["bank"]}"""
         val builds = read(
             loader(
                 "bank" to text,
                 "copy" to text,
-                "ledger" to """{"name":"ledger-service","contexts":["ledger"],"later":true}""",
+                "ledger" to """{"format":1,"name":"ledger-service","contexts":["ledger"],"later":true}""",
             ),
         )
         builds.map { it.name to it.contexts }.assert()
@@ -75,10 +75,10 @@ class ServiceBuildTest {
             read(
                 loader(
                     "broken" to "{",
-                    "nameless" to """{"contexts":["bank"]}""",
-                    "blank" to """{"name":" ","contexts":[]}""",
-                    "contextless" to """{"name":"bank-service"}""",
-                    "numbers" to """{"name":"bank-service","contexts":[1]}""",
+                    "nameless" to """{"format":1,"contexts":["bank"]}""",
+                    "blank" to """{"format":1,"name":" ","contexts":[]}""",
+                    "contextless" to """{"format":1,"name":"bank-service"}""",
+                    "numbers" to """{"format":1,"name":"bank-service","contexts":[1]}""",
                 ),
             )
         }
@@ -93,13 +93,31 @@ class ServiceBuildTest {
             "array" to "[]",
             "text" to "\"bank-service\"",
             "null" to "null",
-            "number" to """{"name":1,"contexts":["bank"]}""",
+            "number" to """{"format":1,"name":1,"contexts":["bank"]}""",
         )
         val failure = assertThrows<ContractException> {
             ServiceBuild.load(loader) { bytes -> mapper.readValue(bytes, Any::class.java) }
         }
         failure.problems.size.assert().isEqualTo(4)
         failure.problems.forEach { it.assert().contains("names no service and its contexts") }
+    }
+
+    @Test
+    fun `a build of another format, or of none, should be refused, naming the file and the format read`() {
+        val failure = assertThrows<ContractException> {
+            read(
+                loader(
+                    "unmarked" to """{"name":"bank-service","contexts":["bank"]}""",
+                    "later" to """{"format":2,"name":"bank-service","contexts":["bank"]}""",
+                    "text" to """{"format":"1","name":"bank-service","contexts":["bank"]}""",
+                ),
+            )
+        }
+        failure.problems.assert().hasSize(3)
+        failure.problems[0].assert().startsWith("service build ").contains("unmarked/${ServiceBuild.RESOURCE}")
+            .endsWith(" is of format none; this version reads format 1")
+        failure.problems[1].assert().contains("later/").endsWith(" is of format 2; this version reads format 1")
+        failure.problems[2].assert().contains("text/").endsWith(" is of format \"1\"; this version reads format 1")
     }
 
     @Test

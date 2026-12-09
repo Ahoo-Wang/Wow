@@ -17,6 +17,7 @@ import com.mongodb.MongoCommandException
 import com.mongodb.ServerAddress
 import com.mongodb.client.FindIterable
 import com.mongodb.client.ListCollectionNamesIterable
+import com.mongodb.client.ListIndexesIterable
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.IndexOptions
@@ -82,6 +83,38 @@ class MongoFormatTest {
             val index = MongoIndexDefinition(Indexes.ascending("version"), IndexOptions().name("version_key"))
             MongoFormat.index(collection, index, Ddl.AUTO)
         }.code.assert().isEqualTo(UNAUTHORIZED)
+    }
+
+    @Test
+    fun `indexIfPresent passes when absent or matching, and refuses when the named index differs`() {
+        val definition = MongoIndexDefinition(Indexes.ascending("partition", "_id"), IndexOptions().name("shard_key"))
+        fun collectionOf(docs: List<Document>): MongoCollection<Document> {
+            val iterable = mockk<ListIndexesIterable<Document>> {
+                every { into(any<ArrayList<Document>>()) } answers {
+                    firstArg<ArrayList<Document>>().apply { addAll(docs) }
+                }
+            }
+            return mockk {
+                every { withTimeout(any(), any()) } answers { self as MongoCollection<Document> }
+                every { namespace } returns com.mongodb.MongoNamespace("wow.wow_log__shop__order")
+                every { listIndexes() } returns iterable
+            }
+        }
+        MongoFormat.indexIfPresent(collectionOf(listOf(Document("name", "_id_"))), definition)
+        MongoFormat.indexIfPresent(
+            collectionOf(
+                listOf(Document("name", "shard_key").append("key", Document("partition", 1).append("_id", 1))),
+            ),
+            definition,
+        )
+        assertThrows<IllegalStateException> {
+            MongoFormat.indexIfPresent(
+                collectionOf(listOf(Document("name", "shard_key").append("key", Document("partition", 1)))),
+                definition,
+            )
+        }.message.assert().contains(
+            "The index shard_key of wow_log__shop__order is not the one this version of Wow creates"
+        )
     }
 
     private companion object {

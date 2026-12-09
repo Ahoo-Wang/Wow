@@ -165,7 +165,7 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         val broken = mockk<EventLog>()
         coEvery { broken.append(any(), any()) } returns AppendOutcome.Unknown(IllegalStateException("timeout"))
         appendsOneByOne(broken)
-        checkpoints.save(ImportCheckpoints())
+        checkpoints.save(ImportCheckpoints.EMPTY)
         val failure = assertThrows<MigrationException> {
             importer(
                 InMemoryNineXEventSource(listOf(first)),
@@ -181,7 +181,7 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
         coEvery { unavailable.append(any(), any()) } returns
             AppendOutcome.Unknown(StorageUnavailableException("the log is down"))
         appendsOneByOne(unavailable)
-        checkpoints.save(ImportCheckpoints())
+        checkpoints.save(ImportCheckpoints.EMPTY)
         val stopped = assertThrows<MigrationException> {
             importer(InMemoryNineXEventSource(listOf(first)), ImportOptions(maxUnknownRetries = 1), unavailable)
                 .importAll(order)

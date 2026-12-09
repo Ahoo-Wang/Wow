@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
@@ -245,8 +246,15 @@ class HttpClusterChannelTest {
         post(InternalHttp.SIGNALS_PATH, json).statusCode().assert().isEqualTo(204)
         signals.assert().containsExactly(signal)
 
-        post(InternalHttp.SIGNALS_PATH, """{"waitId":" "}""").statusCode().assert().isEqualTo(400)
+        post(InternalHttp.SIGNALS_PATH, """{"waitId":" "}""").assertMalformedSignals()
         signals.assert().hasSize(1)
+    }
+
+    /** The 400 of a body of signals this node cannot read: a problem with its code (#8636), not a bare status. */
+    private fun HttpResponse<ByteArray>.assertMalformedSignals() {
+        statusCode().assert().isEqualTo(400)
+        headers().firstValue("Content-Type").orElse("").assert().startsWith("application/problem+json")
+        HttpJson.mapper.readTree(body())["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
     }
 
     @Test
@@ -256,8 +264,8 @@ class HttpClusterChannelTest {
             val signal = HttpJson.mapper.readTree(written) as ObjectNode
             val later = (signal.deepCopy() as ObjectNode).put("format", 2)
             val laterResult = (signal.deepCopy() as ObjectNode).also { (it["result"] as ObjectNode).put("format", 2) }
-            post(InternalHttp.SIGNALS_PATH, later.toString()).statusCode().assert().isEqualTo(400)
-            post(InternalHttp.SIGNALS_PATH, "[$signal,$laterResult]").statusCode().assert().isEqualTo(400)
+            post(InternalHttp.SIGNALS_PATH, later.toString()).assertMalformedSignals()
+            post(InternalHttp.SIGNALS_PATH, "[$signal,$laterResult]").assertMalformedSignals()
             signals.assert().isEmpty()
         }
 

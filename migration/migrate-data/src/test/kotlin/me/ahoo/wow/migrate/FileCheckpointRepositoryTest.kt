@@ -82,7 +82,7 @@ class FileCheckpointRepositoryTest {
         file.load().of(aggregate).assert().isEqualTo(checkpoint)
         // The default of the interface: a repository of its own.
         val plain = object : CheckpointRepository {
-            var kept = ImportCheckpoints()
+            var kept = ImportCheckpoints.EMPTY
 
             override suspend fun load(): ImportCheckpoints = kept
 

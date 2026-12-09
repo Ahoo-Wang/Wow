@@ -27,6 +27,9 @@ class HrwTest {
         Hrw.weight("node-2", 0).assert().isEqualTo(2095258359307605711L)
         Hrw.weight("node-3", 7).assert().isEqualTo(4354308686818417113L)
         Hrw.weight("10.0.0.1:7070", 31).assert().isEqualTo(8480216236261337056L)
+        Hrw.weight("[::1]:7070", 255).assert().isEqualTo(9055810079653919429L)
+        Hrw.weight("node-1", 1).assert().isEqualTo(-3955977779785158679L)
+        Hrw.weight("node-a/zone-1", 1024).assert().isEqualTo(4511210827148722486L)
     }
 
     @Test

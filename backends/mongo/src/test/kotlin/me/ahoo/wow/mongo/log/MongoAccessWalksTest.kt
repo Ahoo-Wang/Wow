@@ -15,17 +15,16 @@ package me.ahoo.wow.mongo.log
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.access.AccessWalk
-import org.bson.Document
 import org.junit.jupiter.api.Test
 
-/** A registry document's `access_walk`: a walk read back whole, or from its first fields alone. */
+/** A registry document's `access_walk`: a walk read back as written. */
 class MongoAccessWalksTest {
     @Test
-    fun `a walk reads back as written, and one of its first fields alone reads as just begun`() {
+    fun `a walk reads back as written, its cursor null too`() {
         val heads = mapOf(1 to 4L, 0 to 9L)
         val walk = AccessWalk("region:string", heads, cursor = "0/1:at", walked = 12, completed = true)
         MongoLogAccess.walkOf(MongoLogAccess.documentOf(walk)).assert().isEqualTo(walk)
-        val first = Document(MongoEventLog.SCHEMA, "").append(MongoEventLog.HEADS, Document("0", 3))
-        MongoLogAccess.walkOf(first).assert().isEqualTo(AccessWalk("", mapOf(0 to 3L)))
+        val begun = AccessWalk("region:string", mapOf(0 to 0L))
+        MongoLogAccess.walkOf(MongoLogAccess.documentOf(begun)).assert().isEqualTo(begun)
     }
 }

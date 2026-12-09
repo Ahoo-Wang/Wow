@@ -63,6 +63,10 @@ object CallHeader {
  * call did not run there. A reader that predates [request] requires a [causation], so it refuses a caller's request,
  * which names none, as malformed. A writer that predates it writes every root, a caller's request too, with a causation
  * and no request, which a reader of this release takes as the service's own call (#7692).
+ *
+ * Within 10.x, `Wow-Call` evolves additively across adjacent minors (#8637): new members are optional (older readers
+ * ignore them; newer readers define absent behaviour), defaulted members are never written as `null`, and removals or
+ * meaning changes take two minors (readers first, writers in the next).
  */
 @InternalWowApi
 data class CallWire(

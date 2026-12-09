@@ -18,20 +18,32 @@ import java.sql.SQLException
 
 /**
  * The shape of a store's tables as its schema statements make them, compared with the catalog: each column a
- * `CREATE TABLE` declares, by its type, its collation and whether it is `NOT NULL`, each `CHECK` constraint it
- * declares, by its definition (under whatever name), and each index a `CREATE INDEX`
+ * `CREATE TABLE` declares, by its type, its collation, whether it is `NOT NULL` and its default expression, each
+ * `CHECK` constraint it declares, by its definition (under whatever name), and each index a `CREATE INDEX`
  * makes, by its whole definition (`pg_get_indexdef`: its uniqueness, method, columns, their collations and operator
  * classes, and its predicate). The stores depend on each: a key column of another collation orders a cursor's pages,
- * and compares its keys, otherwise than the code reads them; a nullable column the code writes as never null, or an
- * index of another predicate, answers otherwise than the code expects. `CREATE TABLE IF NOT EXISTS` leaves a table
- * that exists as it is, so a table made by hand, or changed since, would pass unseen; [check] refuses it.
+ * and compares its keys, otherwise than the code reads them; a nullable column the code writes as never null, a
+ * missing or different column default (such as the ledger's `revision` or the snapshot registry's `removed` and
+ * `generation`, which inserts omit), or an index of another predicate, answers or writes otherwise than the code
+ * expects. `CREATE TABLE IF NOT EXISTS` leaves a table that exists as it is, so a table made by hand, or changed
+ * since, would pass unseen; [check] refuses it.
  *
  * The reference is the statements themselves: they are run again, in a transaction that is always rolled back, on
  * temporary tables of the same names ([reference]), and the catalog compares the two, so the comparison reads what
  * PostgreSQL makes of the statements, never a parse of their text. A temporary table takes no lock on the store's
- * tables, and needs only the `TEMPORARY` privilege, which PostgreSQL grants to every role by default. A column the
- * table has and the statements do not declare is not compared, nor is a unique key's index, which [PostgresKeys]
- * checks by its columns, under whatever name it was restored.
+ * tables, and needs only the `TEMPORARY` privilege, which PostgreSQL grants to every role by default.
+ *
+ * By design, the comparison checks what Wow's statements declare rather than forbidding additions:
+ * - **Extra columns** the table has beyond what the statements declare are not compared, so a rolling upgrade or
+ *   rollback within a format (where a newer version added an additive column) and operator-added auxiliary columns do
+ *   not refuse startup.
+ * - **Extra `CHECK` constraints** beyond those the statements declare pass for the same reason: a newer version within
+ *   a format, or an operator on an auxiliary column, may add one without breaking older nodes.
+ * - **Unique keys** are checked by [PostgresKeys] as sets of key columns (in any order, under whatever name they were
+ *   restored, with no predicate or expression), because uniqueness enforcement and `ON CONFLICT` index inference depend
+ *   only on the set of key columns.
+ * - **`wow_format` itself** is included by [PostgresFormat.schema], so its primary key and columns are checked beside
+ *   the store's own tables.
  */
 internal object PostgresShape {
     private val CREATE_TABLE =
@@ -44,15 +56,39 @@ internal object PostgresShape {
      */
     private val QUALIFIED_TABLE = Regex(""" ON (ONLY )?(?:"(?:[^"]|"")+"|[a-z_][a-z0-9_$]*)\.(?=\S+ USING )""")
 
+    /**
+     * The schema a `nextval` default qualifies its sequence with: the store's (when shadowed by the temporary table's
+     * own sequence during [reference]), or `pg_temp`, as `pg_get_expr` writes it
+     * (`nextval('[<schema>.]<sequence>'::regclass)`).
+     */
+    private val QUALIFIED_NEXTVAL =
+        Regex("""\bnextval\('(?:"(?:[^"]|"")+"|[a-z_][a-z0-9_$]*)\.(?=[^']+'::regclass\))""")
+
+    /** A default of literal `NULL` (with or without its type cast), equivalent to declaring no default. */
+    private val NULL_DEFAULT = Regex("""^NULL(?:::(?:"(?:[^"]|"")+"|[a-z0-9_ .\[\]()])+)?$""", RegexOption.IGNORE_CASE)
+
+    /**
+     * An integer literal cast to an integer type (`'0'::bigint`, `0::bigint`, `'-1'::integer`), which PostgreSQL's
+     * `pg_get_expr` writes differently from an uncast integer literal (`0`) even though the default is the same value.
+     */
+    private val INTEGER_CAST = Regex("""^'?(-?\d+)'?::(?:bigint|integer|smallint)$""", RegexOption.IGNORE_CASE)
+
+    /** A boolean literal cast to `boolean` (`'false'::boolean`, `'true'::boolean`). */
+    private val BOOLEAN_CAST = Regex("""^'?(true|false)'?::boolean$""", RegexOption.IGNORE_CASE)
+
     /** The SQLSTATE of a privilege the role lacks. */
     private const val INSUFFICIENT_PRIVILEGE = "42501"
 
-    /** A column as the catalog reads it: its type with its modifier, its collation ("" for none) and `NOT NULL`. */
-    data class Column(val type: String, val collation: String, val notNull: Boolean) {
+    /**
+     * A column as the catalog reads it: its type with its modifier, its collation ("" for none), `NOT NULL`, and its
+     * normalized default expression (null for none or literal `NULL`).
+     */
+    data class Column(val type: String, val collation: String, val notNull: Boolean, val default: String? = null) {
         override fun toString(): String = buildString {
             append(type)
             if (collation.isNotEmpty()) append(" COLLATE \"").append(collation).append('"')
             if (notNull) append(" NOT NULL")
+            if (default != null) append(" DEFAULT ").append(default)
         }
     }
 
@@ -174,8 +210,11 @@ internal object PostgresShape {
         oid ?: return emptyMap()
         return connection.prepareStatement(
             """
-            SELECT a.attname, format_type(a.atttypid, a.atttypmod), coalesce(c.collname, ''), a.attnotnull
-            FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid = a.attcollation
+            SELECT a.attname, format_type(a.atttypid, a.atttypmod), coalesce(c.collname, ''), a.attnotnull,
+                pg_get_expr(d.adbin, d.adrelid)
+            FROM pg_attribute a
+            LEFT JOIN pg_collation c ON c.oid = a.attcollation
+            LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum AND a.atthasdef
             WHERE a.attrelid = ?::oid AND a.attnum > 0 AND NOT a.attisdropped
             """.trimIndent(),
         ).use { query ->
@@ -183,11 +222,33 @@ internal object PostgresShape {
             query.executeQuery().use { rows ->
                 buildMap {
                     while (rows.next()) {
-                        put(rows.getString(1), Column(rows.getString(2), rows.getString(3), rows.getBoolean(4)))
+                        put(
+                            rows.getString(1),
+                            Column(
+                                rows.getString(2),
+                                rows.getString(3),
+                                rows.getBoolean(4),
+                                normalizeDefault(rows.getString(5)),
+                            ),
+                        )
                     }
                 }
             }
         }
+    }
+
+    /**
+     * Normalizes a column default as `pg_get_expr` writes it: a literal `NULL` default is equivalent to none, integer
+     * and boolean literal casts (`'0'::bigint`, `'false'::boolean`) normalize to their bare literals (`0`, `false`),
+     * and a schema qualifying a `nextval` sequence (which differs between the store's schema and `pg_temp`) is
+     * stripped.
+     */
+    internal fun normalizeDefault(expression: String?): String? {
+        val trimmed = expression?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (NULL_DEFAULT.matches(trimmed)) return null
+        INTEGER_CAST.matchEntire(trimmed)?.let { return it.groupValues[1] }
+        BOOLEAN_CAST.matchEntire(trimmed)?.let { return it.groupValues[1].lowercase() }
+        return trimmed.replace(QUALIFIED_NEXTVAL, "nextval('")
     }
 
     /** The `CHECK` constraints of the table [oid] as `pg_get_constraintdef` writes them, whatever their names. */

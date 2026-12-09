@@ -107,7 +107,7 @@ internal class DurableFilesTest {
         val path = directory.resolve("checkpoint.json")
         val aggregate = NineXAggregate("example-service", "order")
         val forced = mutableListOf<Forced>()
-        Files.writeString(path, WowJson.mapper.writeValueAsString(ImportCheckpoints()))
+        Files.writeString(path, WowJson.mapper.writeValueAsString(ImportCheckpoints.EMPTY))
         FileCheckpointRepository(path, recording(path, forced)).update {
             it.with(aggregate, AggregateCheckpoint(startedAt = 1))
         }
@@ -186,7 +186,7 @@ internal class DurableFilesTest {
         }
         DurableFiles().write(map, "{\"drafted\": true}")
         PosixFilePermissions.toString(Files.getPosixFilePermissions(map)).assert().describedAs(case).isEqualTo(expected)
-        checkpoints(directory).save(ImportCheckpoints())
+        checkpoints(directory).save(ImportCheckpoints.EMPTY)
         PosixFilePermissions.toString(Files.getPosixFilePermissions(directory.resolve("checkpoint.json"))).assert()
             .isEqualTo("rw-------")
     }
@@ -257,7 +257,7 @@ internal class DurableFilesTest {
         }
 
         private suspend fun save(files: DurableFiles, directory: Path) =
-            checkpoints(directory, files).save(ImportCheckpoints())
+            checkpoints(directory, files).save(ImportCheckpoints.EMPTY)
 
         private suspend fun update(files: DurableFiles, directory: Path) {
             save(DurableFiles(), directory)
