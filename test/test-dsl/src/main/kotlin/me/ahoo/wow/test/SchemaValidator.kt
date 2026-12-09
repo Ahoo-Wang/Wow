@@ -22,8 +22,8 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * Validates and redacts JSON values against the closed JSON Schema 2020-12 dialect that Wow's Manifest `$defs` emit:
  * `$ref` (with sibling keywords), `type`, `const`, `enum`, `properties`, `required`, `additionalProperties` (closed by
- * default whenever an object schema declares `properties` or `x-wow-class`), `items`, `prefixItems`, `allOf`, `anyOf`,
- * `oneOf`, `writeOnly`, and `x-wow-sensitive`.
+ * default whenever an object schema declares `properties`, or declares `x-wow-class` without delegating to
+ * `anyOf`/`oneOf`), `items`, `prefixItems`, `allOf`, `anyOf`, `oneOf`, `writeOnly`, and `x-wow-sensitive`.
  */
 internal class SchemaValidator(private val defs: Map<String, JsonNode>) {
     /** All schema violations found when checking [value] against [schema] at [path]; empty when valid. */
@@ -179,15 +179,18 @@ internal class SchemaValidator(private val defs: Map<String, JsonNode>) {
         val properties = LinkedHashMap<String, MutableList<JsonNode>>()
         val required = LinkedHashSet<String>()
         var explicitAdditional: JsonNode? = null
-        var hasClosedMarker = false
+        var hasProperties = false
+        var hasWowClass = false
+        var hasAlternatives = false
         for (part in parts) {
             part.objectField(PROPERTIES)?.let { props ->
-                hasClosedMarker = true
+                hasProperties = true
                 props.properties().forEach { (name, propSchema) ->
                     properties.getOrPut(name) { mutableListOf() }.add(propSchema)
                 }
             }
-            if (part.has(WOW_CLASS)) hasClosedMarker = true
+            if (part.has(WOW_CLASS)) hasWowClass = true
+            if (part.arrayField(ANY_OF) != null || part.arrayField(ONE_OF) != null) hasAlternatives = true
             part.arrayField(REQUIRED)?.forEach { req ->
                 if (req.isString) required += req.asString()
             }
@@ -195,6 +198,7 @@ internal class SchemaValidator(private val defs: Map<String, JsonNode>) {
                 explicitAdditional = chooseAdditional(explicitAdditional, add)
             }
         }
+        val hasClosedMarker = hasProperties || (hasWowClass && !hasAlternatives)
         val closed = explicitAdditional?.let(::isBooleanFalse) ?: hasClosedMarker
         return MergedObject(properties, required, closed, explicitAdditional?.takeIf { it.isObject })
     }

@@ -179,6 +179,83 @@ class SchemaValidatorTest {
                 "items": { "type": "string", "x-wow-sensitive": { "level": "confidential" } }
               },
               "FreeArray": { "type": "array" },
+              "SubA": {
+                "type": "object",
+                "properties": {
+                  "account": { "type": "string" },
+                  "apiKey": { "type": "string", "x-wow-sensitive": { "level": "confidential" } }
+                },
+                "required": ["account"],
+                "x-wow-class": "example.SubA"
+              },
+              "SubB": {
+                "type": "object",
+                "properties": { "code": { "type": "integer" } },
+                "required": ["code"],
+                "x-wow-class": "example.SubB"
+              },
+              "EmptySub": {
+                "type": "object",
+                "x-wow-class": "example.EmptySub"
+              },
+              "PolyAnyOf": {
+                "anyOf": [
+                  {
+                    "allOf": [
+                      { "${'$'}ref": "#/${'$'}defs/SubA" },
+                      { "type": "object", "properties": { "type": { "const": "A" } }, "required": ["type"] }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      { "${'$'}ref": "#/${'$'}defs/SubB" },
+                      { "type": "object", "properties": { "type": { "const": "B" } }, "required": ["type"] }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      { "${'$'}ref": "#/${'$'}defs/EmptySub" },
+                      { "type": "object", "properties": { "type": { "const": "EMPTY" } }, "required": ["type"] }
+                    ]
+                  }
+                ],
+                "x-wow-class": "example.PolyUnion"
+              },
+              "PolyOneOf": {
+                "oneOf": [
+                  {
+                    "allOf": [
+                      { "${'$'}ref": "#/${'$'}defs/SubA" },
+                      { "type": "object", "properties": { "type": { "const": "A" } }, "required": ["type"] }
+                    ]
+                  },
+                  {
+                    "allOf": [
+                      { "${'$'}ref": "#/${'$'}defs/SubB" },
+                      { "type": "object", "properties": { "type": { "const": "B" } }, "required": ["type"] }
+                    ]
+                  }
+                ],
+                "x-wow-class": "example.PolyOneOfUnion"
+              },
+              "WrappedPolyAllOf": {
+                "allOf": [
+                  { "${'$'}ref": "#/${'$'}defs/PolyAnyOf" }
+                ],
+                "x-wow-class": "example.OuterPolyUnion"
+              },
+              "PropsWithAnyOfConstraint": {
+                "type": "object",
+                "properties": {
+                  "a": { "type": "string" },
+                  "b": { "type": "integer" }
+                },
+                "anyOf": [
+                  { "required": ["a"] },
+                  { "required": ["b"] }
+                ],
+                "x-wow-class": "example.PropsWithAnyOfConstraint"
+              },
               "BoolDef": true,
               "MissingRef": { "${'$'}ref": "#/${'$'}defs/DoesNotExist" },
               "ExternalRef": { "${'$'}ref": "https://example.com/ext.json" },
@@ -352,5 +429,45 @@ class SchemaValidatorTest {
             .single().assert().contains("expected const")
         validator.validate(mapper.readTree(""""1.0""""), mapper.readTree("""{"const":1.0}"""))
             .single().assert().contains("expected const")
+    }
+
+    @Test
+    fun `validates polymorphic anyOf and oneOf wrappers carrying x-wow-class without closing outer wrapper (#8678)`() {
+        val validator = SchemaValidator(defs)
+
+        val validA = mapper.readTree("""{"type":"A","account":"sf-01","apiKey":"SECRET-KEY"}""")
+        validator.validate(validA, defs.getValue("PolyAnyOf")).assert().isEmpty()
+        validator.validate(mapper.readTree("""{"type":"B","code":42}"""), defs.getValue("PolyAnyOf"))
+            .assert().isEmpty()
+        validator.validate(mapper.readTree("""{"type":"EMPTY"}"""), defs.getValue("PolyAnyOf"))
+            .assert().isEmpty()
+
+        val redactedA = validator.redact(validA, defs.getValue("PolyAnyOf"))
+        redactedA.get("account").asString().assert().isEqualTo("sf-01")
+        redactedA.get("apiKey").isNull.assert().isTrue()
+
+        // Undeclared properties on any branch are still rejected by that branch's closed object schema.
+        validator.validate(mapper.readTree("""{"type":"A","account":"sf-01","extra":1}"""), defs.getValue("PolyAnyOf"))
+            .single().assert().contains("did not match any anyOf alternative", "$.extra: undeclared property")
+        validator.validate(mapper.readTree("""{"type":"EMPTY","extra":1}"""), defs.getValue("PolyAnyOf"))
+            .single().assert().contains("did not match any anyOf alternative", "$.extra: undeclared property")
+
+        // oneOf carrying x-wow-class behaves identically.
+        validator.validate(mapper.readTree("""{"type":"A","account":"sf-01"}"""), defs.getValue("PolyOneOf"))
+            .assert().isEmpty()
+        validator.validate(mapper.readTree("""{"type":"B","code":7,"extra":true}"""), defs.getValue("PolyOneOf"))
+            .single().assert().contains("did not match any oneOf alternative", "$.extra: undeclared property")
+
+        // An allOf wrapper carrying x-wow-class around a polymorphic union also leaves closure to the branches.
+        validator.validate(mapper.readTree("""{"type":"B","code":9}"""), defs.getValue("WrappedPolyAllOf"))
+            .assert().isEmpty()
+        validator.validate(mapper.readTree("""{"type":"B","code":9,"extra":"x"}"""), defs.getValue("WrappedPolyAllOf"))
+            .single().assert().contains("did not match any anyOf alternative", "$.extra: undeclared property")
+
+        // A schema declaring top-level properties alongside constraint-only anyOf remains closed to undeclared fields.
+        validator.validate(mapper.readTree("""{"a":"ok"}"""), defs.getValue("PropsWithAnyOfConstraint"))
+            .assert().isEmpty()
+        validator.validate(mapper.readTree("""{"a":"ok","extra":1}"""), defs.getValue("PropsWithAnyOfConstraint"))
+            .single().assert().contains("$.extra: undeclared property")
     }
 }
