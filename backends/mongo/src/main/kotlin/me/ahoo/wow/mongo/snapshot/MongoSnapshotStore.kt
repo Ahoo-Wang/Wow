@@ -473,6 +473,25 @@ class MongoSnapshotStore(
         collectionOf(ref.type.name)?.find(keyFilter(ref))?.first()?.let { snapshotOf(ref.type, it) }
     }
 
+    /**
+     * The snapshots of [refs] with one `find` a type: `_id` in the batch's keys, each document kept only for a ref asked,
+     * as [load]'s filter checks its tenant and id.
+     */
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+        dispatcher.mongoRead {
+            val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
+            LinkedHashSet(refs).groupBy { it.type }.forEach { (type, theirs) ->
+                require(type.context == context) { "$type is not in context $context." }
+                val collection = collectionOf(type.name) ?: return@forEach
+                val asked = theirs.toSet()
+                collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEach { document ->
+                    val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
+                    if (ref in asked) found[ref] = snapshotOf(type, document)
+                }
+            }
+            found
+        }
+
     private fun keyFilter(ref: AggregateRef): Bson = Filters.and(
         Filters.eq(ID, keyOf(ref)),
         Filters.eq(TENANT_ID, ref.tenantId),

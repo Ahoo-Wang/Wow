@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.CallClock
 import me.ahoo.wow.runtime.log.HandoffLog
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.snapshot.SnapshotWriteCounts
+import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.BeanFactory
@@ -70,6 +71,9 @@ import java.util.concurrent.TimeUnit
  *   again alone among it), `complete` to its saves ended; on PostgreSQL the transaction's commit is in `release`. Of
  *   the entries handled without a view, the `loads` of their snapshots in `loadCalls` of the store, and the `tails`,
  *   the log's reads of a rebuild or of an aggregate's first stream: the round trips a snapshot written cost.
+ * - `views`, of the snapshot subscriptions' shared states (#8687): the views `held` and the `bytes` they hold now, and
+ *   cumulative from the node's start the views evicted over the capacity (`evictedCapacity`), over the bytes
+ *   (`evictedBytes`), past their age (`evictedTtl`) and once every reader passed them (`evictedPassed`).
  * - `handoff`, cumulative from the node's start: the entries the tails `delivered` from memory and their `storeReads`.
  * - `window` and `windowMax`, now, per subscription: the entries its workers took above their watermarks, summed over
  *   the partitions and the largest one partition's, against its in-flight bound (`wow.subscription.max-in-flight`).
@@ -192,6 +196,7 @@ class BenchPipeline(private val sections: () -> Map<String, Map<String, Number>>
                 "snapshotClock" to snapshotClockOf(
                     node.contexts.values.flatMap { it.snapshotSubscriptions }.map { it.writeCounts() },
                 ),
+                "views" to viewsOf(node.contexts.values.flatMap { it.snapshotSubscriptions }.map { it.views }.distinct()),
                 "handoff" to if (handoffs.isEmpty()) {
                     emptyMap()
                 } else {
@@ -233,6 +238,16 @@ class BenchPipeline(private val sections: () -> Map<String, Map<String, Number>>
             }
 
         /** The snapshot writes' [counts], summed over the subscriptions; none while no write was clocked. */
+        /** The `views` section: what the snapshot subscriptions' shared states hold now, and what they evicted, by why. */
+        internal fun viewsOf(views: List<SharedStates>): Map<String, Number> = linkedMapOf(
+            "held" to views.sumOf { it.size },
+            "bytes" to views.sumOf { it.bytes },
+            "evictedCapacity" to views.sumOf { it.evictions.capacity },
+            "evictedBytes" to views.sumOf { it.evictions.bytes },
+            "evictedTtl" to views.sumOf { it.evictions.ttl },
+            "evictedPassed" to views.sumOf { it.evictions.passed },
+        )
+
         internal fun snapshotClockOf(counts: List<SnapshotWriteCounts>): Map<String, Number> =
             clockOf(counts.map { it.clock }).takeIf { it.isNotEmpty() }?.let { clock ->
                 linkedMapOf<String, Number>(

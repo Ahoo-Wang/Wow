@@ -179,6 +179,10 @@ class SnapshotBackfillTest {
         val counting = object : SnapshotStore by memory {
             override suspend fun load(ref: AggregateRef): SnapshotRecord? =
                 memory.load(ref).also { loads.incrementAndGet() }
+
+            // The subscription reads the entries without a view together (SnapshotLoads): each ref is a load.
+            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+                memory.loadAll(refs).also { loads.addAndGet(refs.size) }
         }
         val refs = listOf(commit("a"), commit("b"))
         // Snapshots at the entries' versions: a write that runs loads one and finds nothing to save.

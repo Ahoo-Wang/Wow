@@ -422,4 +422,43 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
         store.rebuild.pending(type, 1, limit = 10).assert().containsExactly(type.ref("t1", "current"))
         store.rebuild.pending(AggregateType(context, "none"), 1, limit = 10).assert().isEmpty()
     }
+
+    @Test
+    fun `several snapshots load back together as each loads alone, a key twice once, an absent one left out`(): Unit =
+        runBlocking {
+            val store = createStore()
+            val other = AggregateType(context, "other")
+            val saved = listOf(
+                snapshot("a", 2),
+                snapshot("a", 5, tenant = "t2"),
+                snapshot("b", 1, deleted = true),
+                snapshot("c", 3, aggregate = other),
+            )
+            saved.forEach { store.save(it).assert().isTrue() }
+            val absent = type.ref("tenant", "absent")
+            val unwritten = AggregateType(context, "unwritten").ref("tenant", "a")
+            val refs = saved.map { it.ref } + absent + unwritten + saved[0].ref
+            val loaded = store.loadAll(refs)
+            loaded.keys.assert().containsExactlyInAnyOrderElementsOf(saved.map { it.ref })
+            saved.forEach { snapshot ->
+                loaded[snapshot.ref].assertSameAs(snapshot)
+                store.load(snapshot.ref).assertSameAs(loaded.getValue(snapshot.ref))
+            }
+        }
+
+    @Test
+    fun `no refs load nothing together`(): Unit = runBlocking {
+        val store = createStore()
+        store.save(snapshot("a", 1)).assert().isTrue()
+        store.loadAll(emptyList()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a snapshot loaded together is the highest version saved`(): Unit = runBlocking {
+        val store = createStore()
+        store.save(snapshot("a", 1)).assert().isTrue()
+        store.save(snapshot("a", 3)).assert().isTrue()
+        store.save(snapshot("a", 2)).assert().isFalse()
+        store.loadAll(listOf(type.ref("tenant", "a")))[type.ref("tenant", "a")].assertSameAs(snapshot("a", 3))
+    }
 }

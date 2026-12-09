@@ -98,7 +98,9 @@ internal class SnapshotTailReads(
  * counted as timed out, so a store that stops answering costs a replay, not the command's wait. Cancellation from
  * the caller still propagates. A load the store's gate skipped ([SnapshotLoadSkippedException]: the store does not
  * answer lately) is none at once, counted as skipped. Each failure is counted with [ObservedEvent.StoreFellBack], and
- * the first of each outage is logged as a warning ([OutageWarnings]): a store that is down fails every load.
+ * the first of each outage is logged as a warning ([OutageWarnings]): a store that is down fails every load. A
+ * [loadAll] is one call under one [timeout], and a call that fails, times out or is skipped is none for each of its
+ * refs, each counted as its own load would be.
  */
 internal class TolerantSnapshots(
     private val store: SnapshotStore,
@@ -133,6 +135,52 @@ internal class TolerantSnapshots(
         }
     }
 
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> = try {
+        // Null only when this call's own deadline passed: a caller's cancellation is thrown on.
+        val loaded = withTimeoutOrNull(timeout) { LoadedAll(store.loadAll(refs)) }
+        if (loaded == null) {
+            fellBack(refs, ObservedEvent.StoreFellBack.Reason.TIMED_OUT, null) {
+                "Loading the snapshots of ${refs.size} aggregates gave no answer within $timeout; replaying their logs."
+            }
+        } else {
+            warnings.answered()
+            loaded.snapshots
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (skipped: SnapshotLoadSkippedException) {
+        fellBack(refs, ObservedEvent.StoreFellBack.Reason.SKIPPED, null) {
+            "Loading the snapshots of ${refs.size} aggregates was skipped (${skipped.message}); replaying their logs."
+        }
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever the store throws, the log still holds the states.
+        failure: Exception,
+    ) {
+        fellBack(refs, ObservedEvent.StoreFellBack.Reason.FAILED, failure) {
+            "Loading the snapshots of ${refs.size} aggregates failed; replaying their logs."
+        }
+    }
+
+    /** No snapshots: [failure] counted for each of [refs], as their loads would be, and warned of once. */
+    private fun fellBack(
+        refs: Collection<AggregateRef>,
+        reason: ObservedEvent.StoreFellBack.Reason,
+        failure: Exception?,
+        message: () -> String,
+    ): Map<AggregateRef, SnapshotRecord> {
+        refs.distinct().forEach { ref ->
+            observer.observed(
+                ObservedEvent.StoreFellBack(
+                    ref.type.context,
+                    ObservedEvent.StoreFellBack.Capability.SNAPSHOT_LOAD,
+                    reason
+                ),
+            )
+        }
+        warnings.failed(failure, message)
+        return emptyMap()
+    }
+
     /** No snapshot: [failure] counted, and logged as a warning when it is this outage's first. */
     private fun fellBack(
         ref: AggregateRef,
@@ -149,6 +197,9 @@ internal class TolerantSnapshots(
 
     /** A load's answer, null when there is no snapshot: told apart from a load that gave none in time. */
     private class Loaded(val snapshot: SnapshotRecord?)
+
+    /** A [loadAll]'s answer: told apart from a call that gave none in time. */
+    private class LoadedAll(val snapshots: Map<AggregateRef, SnapshotRecord>)
 }
 
 /**

@@ -31,10 +31,11 @@ import kotlin.coroutines.cancellation.CancellationException
  *   wrote. A store with [rebuilds] marks the stored snapshot stale instead, so the rebuild brings it up to the version
  *   the log holds;
  * - [saveAll] saves several, each as [save] would, and says how each ended;
+ * - [loadAll] loads several, each as [load] would;
  * - there is no delete: a deleted aggregate keeps its snapshot with [SnapshotRecord.deleted] set.
  *
- * What a backend must implement are the abstract members; [saveAll] is an optional optimization whose default is
- * correct, and the rebuild control plane is an optional capability of its own port, [rebuilds].
+ * What a backend must implement are the abstract members; [saveAll] and [loadAll] are optional optimizations whose
+ * defaults are correct, and the rebuild control plane is an optional capability of its own port, [rebuilds].
  */
 @WowSpi
 interface SnapshotStore {
@@ -71,6 +72,21 @@ interface SnapshotStore {
      * interrupt its read, else when the server answers or at the client's own timeout.
      */
     suspend fun load(ref: AggregateRef): SnapshotRecord?
+
+    /**
+     * The snapshots of [refs], by ref: each exactly as [load] would read it, a ref with no snapshot absent from the
+     * result, a ref given more than once read once. The snapshot subscription reads the snapshots of the entries it holds
+     * no view of with one call, so a backend may read them together to share the round trips (MongoDB's one `find` a
+     * type, PostgreSQL's one statement a type; Elasticsearch could with `_mget`). A failure of the call is thrown, and a
+     * cancelled call ends as [load] does. By default they are loaded one by one.
+     */
+    suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
+        val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
+        for (ref in LinkedHashSet(refs)) {
+            load(ref)?.let { found[ref] = it }
+        }
+        return found
+    }
 
     /**
      * The store's snapshot rebuild control plane: an optional capability, null by default, for a store

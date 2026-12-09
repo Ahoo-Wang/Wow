@@ -266,6 +266,28 @@ class SharedStatesTest {
     }
 
     @Test
+    fun `each eviction should be counted by why, the capacity, the bytes, the age or every reader passing`() {
+        val capped = views(capacity = 1)
+        capped.put(alice, view(1))
+        capped.put(bob, view(1))
+        capped.evictions.capacity.assert().isEqualTo(1L)
+
+        val aged = views(ttl = 10.seconds)
+        aged.put(alice, view(1))
+        time += 12.seconds
+        aged.put(bob, view(1))
+        aged.evictions.ttl.assert().isEqualTo(1L)
+
+        val bounded = SharedStates(codec, mapOf(SNAPSHOT to setOf(CART)), SharedStateOptions(maxBytes = 40), time)
+        bounded.put(alice, SerializedState(1, "x".repeat(8)))
+        bounded.put(bob, SerializedState(1, "x".repeat(8)))
+        bounded.put(alice, SerializedState(2, "x".repeat(8)))
+        bounded.evictions.bytes.assert().isEqualTo(1L)
+        bounded.pass(SNAPSHOT, bob, 2)
+        bounded.evictions.passed.assert().isEqualTo(1L)
+    }
+
+    @Test
     fun `the views should be bounded by the bytes of their states, oldest first, the last one kept`() {
         val views = SharedStates(
             codec,
