@@ -2,6 +2,7 @@
   "schema": "wow-headline/1",
   "report": "m5max-recovery",
   "environment": "m5max",
+  "mode": "diagnostic",
   "figures": [
     {
       "id": "lost-leases.base",

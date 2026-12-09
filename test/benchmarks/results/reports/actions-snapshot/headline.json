@@ -2,6 +2,7 @@
   "schema": "wow-headline/1",
   "report": "actions-snapshot",
   "environment": "actions",
+  "mode": "diagnostic",
   "figures": [
     {
       "id": "cliff.mongo.E3.50",

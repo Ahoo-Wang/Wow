@@ -2,6 +2,7 @@
   "schema": "wow-headline/1",
   "report": "m5max-axon",
   "environment": "m5max",
+  "mode": "diagnostic",
   "figures": [
     {
       "id": "axon.m5max-axon-contention-e1-hot.e1-hot.peak",

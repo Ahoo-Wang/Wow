@@ -59,4 +59,65 @@ class AllocationsTest {
         // Closed, the connection that holds the call is closed too.
         closed.count.assert().isZero()
     }
+
+    @Test
+    fun `the collectors should be read over the same connection, a failed read saying why`() {
+        val gc = Allocations.Gc(mapOf("G1 Young Generation" to (3L to 40L)), 100L, 200L)
+        Allocations.Reader(connector, { 1L }, { gc }).use { it.readGc().assert().isEqualTo(gc) }
+        Allocations.Reader(connector, { 1L }).use { reader ->
+            reader.readGc().assert().isNull()
+            reader.missing.assert().contains("cannot read the collectors").contains("no collector beans")
+        }
+    }
+
+    @Test
+    fun `the collectors' work between two reads should be in jstat's terms, ZGC's cycles left out`() {
+        val before = Allocations.Gc(
+            mapOf(
+                "G1 Young Generation" to (10L to 100L),
+                "G1 Old Generation" to (0L to 0L),
+                "G1 Concurrent GC" to (2L to 5L)
+            ),
+            0L,
+            0L,
+        )
+        val after = Allocations.Gc(
+            mapOf(
+                "G1 Young Generation" to (14L to 160L),
+                "G1 Old Generation" to (1L to 250L),
+                "G1 Concurrent GC" to (4L to 9L)
+            ),
+            0L,
+            0L,
+        )
+        Allocations.gcDelta(before, after).assert().isEqualTo(
+            mapOf(
+                "YGC" to 4.0,
+                "YGCT" to 0.06,
+                "FGC" to 1.0,
+                "FGCT" to 0.25,
+                "CGC" to 2.0,
+                "CGCT" to 0.004,
+                "GCT" to 0.06 + 0.25 + 0.004,
+            ),
+        )
+        // ZGC: the pauses count, the cycles (whole concurrent cycles, not pauses) do not; a collector new since the
+        // first read counts from zero.
+        val z = Allocations.Gc(
+            mapOf(
+                "ZGC Minor Pauses" to (6L to 3L),
+                "ZGC Major Pauses" to (2L to 1L),
+                "ZGC Minor Cycles" to (3L to 900L),
+                "ZGC Major Cycles" to (1L to 2_000L),
+            ),
+            0L,
+            0L,
+        )
+        Allocations.gcDelta(Allocations.Gc(emptyMap(), 0L, 0L), z).let {
+            it["YGC"].assert().isEqualTo(6.0)
+            it["FGC"].assert().isEqualTo(2.0)
+            it["CGC"].assert().isEqualTo(0.0)
+            it["GCT"].assert().isEqualTo(0.004)
+        }
+    }
 }

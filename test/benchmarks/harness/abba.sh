@@ -20,7 +20,7 @@
 #
 # Each arm is its name, the server's install (empty: this tree's) and its servers' arguments, `|` between them. For
 # each sweep the arms run in turn, the order reversed every other sweep (A B, B A, ...), each a fresh `bench.sh
-# saturate` (empty stores, seeded and checked) at the given steps, its servers with the `bench-pipeline` line on, into
+# saturate` (empty stores, seeded and checked) at the given steps, its servers with the `bench-pipeline` line on (--mode=diagnostic, the default; --mode=clean leaves it off), into
 # <root>/<sweep>-<arm>-<backend>/sweep with its output stamped (each line's epoch seconds), so each step's window
 # can be read from the line. Every other option goes to each sweep, the harness's own (--prime, --seed-concurrency,
 # --nodes, --heap, ...) and the load generator's alike; one a sweep cannot take from abba is refused, named: --install
@@ -50,7 +50,7 @@ abba() {
   for argument in "$@"; do
     case "$argument" in
       --arm=* | --sweeps=* | --scenario=* | --concurrencies=* | --step=* | --warm-up=* | --accounts=*) ;;
-      --backend=* | --out=* | --force | --force=* | --wait | --wait=* | --profile=*) ;;
+      --backend=* | --out=* | --force | --force=* | --wait | --wait=* | --profile=* | --mode=*) ;;
       --install=* | --server-args=*)
         log "abba does not take ${argument%%=*}: each --arm='name|install|server args' names its own"; exit 2 ;;
       --reuse | --reuse=*) log "abba does not take --reuse: each sweep is a fresh saturate"; exit 2 ;;
@@ -62,6 +62,15 @@ abba() {
       *) rest+=("$argument") ;;
     esac
   done
+  # The measurement mode (#8669): diagnostic by default, since the table reads the servers' bench-pipeline line; with
+  # --mode=clean the servers run without it, and the table has the throughput, the latencies and the cores alone.
+  local mode; mode=$(opt mode diagnostic)
+  local pipeline=""
+  case "$mode" in
+    diagnostic) pipeline="--bench.pipeline.enabled=true" ;;
+    clean) ;;
+    *) log "--mode is clean or diagnostic, not $mode"; exit 2 ;;
+  esac
   # The batch lock first, held for the whole batch (lock.sh); --wait queues behind another batch.
   local owner="abba-$$"
   lock_take "$owner" "$$" "$(lock_wait_option)" || exit 2
@@ -112,7 +121,7 @@ abba() {
       "$HARNESS/bench.sh" saturate --backend="$BACKEND" --scenario="$scenario" \
         --concurrencies="$(opt concurrencies "")" --step="$(opt step 30)" --warm-up="$(opt warm-up 10)" \
         --accounts="$(opt accounts 100000)" ${install:+--install="$install"} \
-        --server-args="$args --bench.pipeline.enabled=true" --out="$out" ${pinned[@]+"${pinned[@]}"} \
+        --server-args="$args${pipeline:+ $pipeline}" --mode="$mode" --out="$out" ${pinned[@]+"${pinned[@]}"} \
         ${rest[@]+"${rest[@]}"} 2>&1 |
         while IFS= read -r line; do printf '%s %s\n' "$(date +%s)" "$line"; done >"$out/saturate.log"
       status=${PIPESTATUS[0]}

@@ -99,6 +99,36 @@ class SamplesTest {
     }
 
     @Test
+    fun `an edge reader's cgroup line should be parsed and two edges give each container's average`() {
+        Samples.cgroup("cgroup|abc|1500000|2097152|4194304").assert()
+            .isEqualTo(Samples.Cgroup("abc", 1_500_000, 2_097_152, 4_194_304))
+        val unknownPeak = Samples.Cgroup("abc", 1_500_000, 2_097_152, -1)
+        Samples.cgroup("cgroup|abc|1500000|2097152|").assert().isEqualTo(unknownPeak)
+        Samples.cgroup("1764140000 1 2 3").assert().isNull()
+        Samples.cgroup("cgroup|abc|x|1|1").assert().isNull()
+        val ids = mapOf("wow-e2e-bench-mongo" to "m", "wow-e2e-bench-kafka" to "k", "gone" to "g")
+        val before = mapOf("m" to Samples.Cgroup("m", 10_000_000, 0, 0), "k" to Samples.Cgroup("k", 1_000_000, 0, 0))
+        val after = mapOf(
+            "m" to Samples.Cgroup("m", 50_000_000, 104_857_600, 209_715_200),
+            "k" to Samples.Cgroup("k", 3_000_000, 52_428_800, -1),
+        )
+        // 40 core-seconds over 40 s: one core, 100% as docker stats would say; a container missing at an edge is left out.
+        Samples.cgroupContainers(ids, before, after, 1_000L, 41_000L).assert().isEqualTo(
+            mapOf(
+                "wow-e2e-bench-mongo" to mapOf(
+                    "source" to "cgroup at the edges", "cpuPercentAverage" to 100.0, "cpuCoreSeconds" to 40.0,
+                    "spanSeconds" to 40.0, "memoryEndMb" to 100.0, "memoryPeakMb" to 200.0,
+                ),
+                "wow-e2e-bench-kafka" to mapOf(
+                    "source" to "cgroup at the edges", "cpuPercentAverage" to 5.0, "cpuCoreSeconds" to 2.0,
+                    "spanSeconds" to 40.0, "memoryEndMb" to 50.0, "memoryPeakMb" to null,
+                ),
+            ),
+        )
+        Samples.cgroupContainers(ids, before, after, 1_000L, 1_000L).assert().isEqualTo(emptyMap<String, Any?>())
+    }
+
+    @Test
     fun `whole keeps counters integral`() {
         Samples.whole(12.0).assert().isEqualTo(12L)
         Samples.whole(1.5).assert().isEqualTo(1.5)

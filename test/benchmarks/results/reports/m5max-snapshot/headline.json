@@ -2,6 +2,7 @@
   "schema": "wow-headline/1",
   "report": "m5max-snapshot",
   "environment": "m5max",
+  "mode": "diagnostic",
   "figures": [
     {
       "id": "sweep.mongo.1.e1-hot-sweep",

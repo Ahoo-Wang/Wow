@@ -647,10 +647,46 @@ function range(values) {
   return [round(Math.min(...numbers), 0), round(Math.max(...numbers), 0)];
 }
 
-/** A report's headline: its name, its environment, and its figures, each with its build, CPU model and source. */
+/**
+ * The measurement modes of a report's raw data (#8669): each suite's (`suite.json`'s `measurement`) and each
+ * summary's (`summary.json`'s `mode`); data from before the modes is diagnostic.
+ */
+export function reportModes(root, report) {
+  const modes = new Set();
+  const walk = (dir, depth) => {
+    if (depth > 4 || !existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path, depth + 1);
+      else if (entry.name === 'suite.json')
+        modes.add(readJson(path).measurement ?? 'diagnostic');
+      else if (entry.name === 'summary.json')
+        modes.add(readJson(path).mode ?? 'diagnostic');
+    }
+  };
+  walk(join(root, REPORTS_DIR, report), 0);
+  return modes.size > 0 ? [...modes].sort() : ['diagnostic'];
+}
+
+/**
+ * A report's headline: its name, its environment, its measurement mode, and its figures, each with its build, CPU
+ * model and source. A report whose data mixes modes is refused by name: its figures would compare two (#8669).
+ */
 export function headlineOf(root, report) {
   const { environment, read } = REPORTS[report];
-  return { schema: SCHEMA, report, environment, figures: read(root, report) };
+  const modes = reportModes(root, report);
+  if (modes.length > 1) {
+    throw new Error(
+      `${report} mixes measurement modes (${modes.join(', ')}): a report's figures are of one mode`,
+    );
+  }
+  return {
+    schema: SCHEMA,
+    report,
+    environment,
+    mode: modes[0],
+    figures: read(root, report),
+  };
 }
 
 /** Where a report's headline is, under the repository's root. */

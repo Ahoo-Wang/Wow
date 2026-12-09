@@ -28,7 +28,7 @@
 #                  and the pids of the JVMs that are neither this benchmark's nor allowed; last, each of the
 #                  benchmark's containers' cumulative CPU (`name=usec`, its cgroup's `usage_usec`), from which
 #                  summarize.py gives each container's cores over a step
-#   mongo-stats.tsv  with the session's MongoDB, its counters every second over the measurement (`mongo_stats`):
+#   mongo-stats.tsv  diagnostic mode, with the session's MongoDB: its counters every second over the measurement (`mongo_stats`):
 #                  the journal's syncs and their time, the write concern's majority waits and their time, the writes'
 #                  and transactions' operations and latency, the transactions aborted, the retried commands, the write
 #                  conflicts, all cumulative, and the write tickets in use; summarize.py gives each step's waits
@@ -72,6 +72,21 @@ SAMPLE_SECONDS=10
 # the servers some CPU (about 1% with `default`, more with `profile`), so a sweep recorded with it is not compared with
 # one without; environment.txt records the setting.
 STEP_JFR="${STEP_JFR:-}"
+# The measurement mode (#8669): clean (the default, what the performance pages quote) reads nothing beside the
+# measurement in a step but the host's load every SAMPLE_SECONDS (the disturbed and void guard, outside every
+# container); diagnostic adds MongoDB's serverStatus each second (mongo-stats.tsv) and allows STEP_JFR and
+# PostgreSQL's pg_stat_statements. environment.txt records it, and bench.sh runs in it.
+MODE="${MODE:-clean}"
+case "$MODE" in
+  clean)
+    if [ -n "$STEP_JFR" ] || [ -n "${WOW_BENCH_PG_PRELOAD:-}" ]; then
+      echo "MODE=clean refuses STEP_JFR and WOW_BENCH_PG_PRELOAD: each reads inside a step; set MODE=diagnostic" >&2
+      exit 2
+    fi
+    ;;
+  diagnostic) ;;
+  *) echo "MODE is clean or diagnostic, not $MODE" >&2; exit 2 ;;
+esac
 # A measurement voided or disturbed runs again at most RERUNS times, once the host was quiet for QUIET_SAMPLES samples in
 # a row: no JVM but this benchmark's and the allowed ones, those under VOID_JVM_CPU (stricter than a step's rule, which
 # lets one sample over it pass), the other processes under
@@ -194,6 +209,7 @@ record_environment() {
     echo "engine: OrbStack $(orb version 2>/dev/null | sed -n "s/^Version: //p")"
     echo "docker: $(docker version --format '{{.Server.Version}}'), $(docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes')"
     echo "jdk: $("$JAVA_HOME/bin/java" -version 2>&1 | sed -n 2p)"
+    echo "mode: $MODE"
     echo "step JFR: ${STEP_JFR:-off}"
     echo "allowed JVMs (pid, %cpu, rss KB, started, command): ${ALLOW_JVM_PIDS:-none}"
     if [ -n "${ALLOW_JVM_PIDS:-}" ]; then
@@ -243,17 +259,57 @@ host_record() {
   } >>"$1"
 }
 
-# Each of the benchmark's containers' cumulative CPU, `name=usec` comma-separated: its cgroup's `usage_usec` (the
-# containers have no CPU limit).
-bench_container_usage() {
-  local name
+# The benchmark's containers' cumulative CPU, each cgroup's `usage_usec` (the containers have no CPU limit), read from
+# the host's side by one reader beside them, never by an exec into one (#8669): wow-e2e-bench-usage, from the image of
+# a container already there, `--cgroupns=host` so the host's cgroup tree is in view, on the VM's last CPU, writes
+# `@<epoch ms>,name=usec,...` to $1/bench-usage.txt every SAMPLE_SECONDS until usage_stop: the stamp is its own clock
+# when it read the counters (GNU date, else busybox's adjtimex), which hostload.py divides by, not the row's epoch.
+USAGE_FILE=""
+usage_start() {
+  local name id image pairs=()
   for name in $(docker ps --format '{{.Names}}' --filter name=wow-e2e-bench-); do
-    printf '%s=%s\n' "$name" "$(docker exec "$name" sh -c "sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat" 2>/dev/null)"
-  done | grep -E '=[0-9]+$' | paste -sd, -
+    [ "$name" != wow-e2e-bench-usage ] || continue
+    id=$(docker inspect -f '{{.Id}}' "$name" 2>/dev/null) && pairs+=("$name=$id")
+  done
+  [ ${#pairs[@]} -gt 0 ] || return 0
+  image=$(docker inspect -f '{{.Image}}' "${pairs[0]%%=*}")
+  USAGE_FILE="$1/bench-usage.txt"
+  docker rm -f wow-e2e-bench-usage >/dev/null 2>&1 || true
+  # shellcheck disable=SC2016 # the reader's own shell expands its variables
+  docker run -d --rm --name wow-e2e-bench-usage --cgroupns=host \
+    --cpuset-cpus="$(($(docker info --format '{{.NCPU}}') - 1))" -v "$1:/out" --entrypoint sh "$image" -c '
+      now() { t=$(date +%s%3N 2>/dev/null); if [ ${#t} -eq 13 ]; then echo "$t"; else
+        a=$(busybox adjtimex 2>/dev/null); s=$(echo "$a" | sed -n "s/.*tv_sec: *//p")
+        u=000000$(echo "$a" | sed -n "s/.*tv_usec: *//p"); u=${u#"${u%??????}"}; echo "$s${u%???}"; fi; }
+      dirs=""
+      for pair in "$@"; do
+        dirs="$dirs ${pair%%=*}=$(find /sys/fs/cgroup -maxdepth 5 -type d -name "*${pair#*=}*" | head -1)"
+      done
+      while :; do
+        line="@$(now)"
+        for pair in $dirs; do
+          usec=$(sed -n "s/^usage_usec //p" "${pair#*=}/cpu.stat" 2>/dev/null)
+          [ -n "$usec" ] && line="$line,${pair%%=*}=$usec"
+        done
+        echo "$line" >/out/.bench-usage.tmp && mv /out/.bench-usage.tmp /out/bench-usage.txt
+        sleep "$0"
+      done' "$SAMPLE_SECONDS" "${pairs[@]}" >/dev/null
+}
+
+usage_stop() {
+  docker rm -f wow-e2e-bench-usage >/dev/null 2>&1 || true
+  [ -z "$USAGE_FILE" ] || rm -f "$USAGE_FILE"
+  USAGE_FILE=""
+}
+
+# The containers' cumulative CPU as the usage reader last wrote it (usage_start).
+bench_container_usage() {
+  [ -n "$USAGE_FILE" ] && [ -f "$USAGE_FILE" ] && cat "$USAGE_FILE"
 }
 
 # Samples the host into $1 every SAMPLE_SECONDS until sampler_stop.
 sampler_start() {
+  usage_start "$(dirname "$1")"
   printf 'epoch\tload1\tload5\tload15\tforeignCpu\ttopForeign\tforeignContainers\thostCpu\tgeneratorThread\tallowedJvmCpu\tforeignJvms\tbenchContainersUsec\n' >"$1"
   (
     while :; do
@@ -281,6 +337,7 @@ sampler_stop() {
     wait "$SAMPLER" 2>/dev/null
   fi
   SAMPLER=""
+  usage_stop
 }
 
 # The server JVMs of the session, `<node> <pid>` a line: the java processes started with --wow.node.id=node-<n>.
@@ -386,7 +443,7 @@ measure() {
   pg_statements reset
   host_record "$out/host.txt" begin
   sampler_start "$out/host-load.tsv"
-  mongo_stats_start "$out"
+  if [ "$MODE" = diagnostic ]; then mongo_stats_start "$out"; fi
   if [ "$command" = saturate ]; then
     local step argument
     step=30
@@ -395,10 +452,10 @@ measure() {
     done
     step_jfr_start "$out" "$step"
   fi
-  "$B" "$command" --reuse "$@" --out="$out" 2>&1 | stamp >"$out/$log"
+  "$B" "$command" --reuse "$@" --mode="$MODE" --out="$out" 2>&1 | stamp >"$out/$log"
   local status=${PIPESTATUS[0]}
   step_jfr_stop "$out"
-  mongo_stats_stop
+  if [ "$MODE" = diagnostic ]; then mongo_stats_stop; fi
   sampler_stop
   host_record "$out/host.txt" end
   pg_statements "$out/pg-statements.txt"
@@ -482,7 +539,7 @@ session_up() {
   for attempt in 1 2; do
     say "up $(basename "$dir") (attempt $attempt): $*"
     host_record "$dir/host.txt" "up, attempt $attempt"
-    if "$B" up "$@" --prime --seed-concurrency=128 >"$dir/up.log" 2>&1; then
+    if "$B" up "$@" --prime --seed-concurrency=128 --mode="$MODE" >"$dir/up.log" 2>&1; then
       # shellcheck disable=SC1090
       SESSION_OUT=$(. "$SESSION_FILE" && echo "$S_OUT")
       cp "$SESSION_OUT/prime.json" "$dir/up-prime.json" 2>/dev/null || true

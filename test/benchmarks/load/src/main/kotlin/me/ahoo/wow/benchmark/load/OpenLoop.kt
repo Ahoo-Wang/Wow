@@ -37,6 +37,10 @@ import kotlin.math.ceil
  * Operation `i` runs the scenario [mix] picks for it; a mix also records each scenario's latencies and errors apart.
  * The operations go round robin to the [targets] that are up ([Targets]): a node that refuses a connection, such as one
  * a hand-over run stopped, is left out for a moment, and an operation it refused runs on the next node.
+ *
+ * [onPhase] hears `warm-up`, then `edge` [edgeLeadSeconds] before the measured phase (at once when the warm-up is
+ * shorter), where the clean mode reads the phase's start edge before its clock starts ([Resources.edge]), then
+ * `measure` and `drain`.
  */
 class OpenLoop(
     private val client: Client,
@@ -47,6 +51,7 @@ class OpenLoop(
     private val warmUpSeconds: Int,
     private val measureSeconds: Int,
     private val inFlight: InFlightCap = InFlightCap.of(rate, TransferApi.REQUEST_TIMEOUT, targets.size),
+    private val edgeLeadSeconds: Int = EDGE_LEAD_SECONDS,
     private val onPhase: (String) -> Unit = {},
 ) {
     init {
@@ -117,16 +122,12 @@ class OpenLoop(
         val outstanding = AtomicLong(1)
         val start = System.nanoTime() + START_DELAY_NANOS
         onPhase("warm-up")
-        var measuring = false
+        val phases = Phases(edgeAt = warmUpEnd - edgeLeadSeconds * NANOS_PER_SECOND, measureAt = warmUpEnd)
         for (i in 0 until total) {
             val offset = (i * interval).toLong()
             val scheduled = start + offset
             waitUntil(scheduled)
-            val inMeasure = offset >= warmUpEnd
-            if (inMeasure && !measuring) {
-                measuring = true
-                onPhase("measure")
-            }
+            val inMeasure = phases.at(offset)
             if (inMeasure) {
                 measured.scheduled.incrementAndGet()
                 measured.maxSendLagNanos.accumulateAndGet(System.nanoTime() - scheduled, ::maxOf)
@@ -155,6 +156,25 @@ class OpenLoop(
         return measured
     }
 
+    /** Says `edge` and then `measure` once each, as the scheduled offsets reach them. */
+    private inner class Phases(private val edgeAt: Long, private val measureAt: Long) {
+        private var edged = false
+        private var measuring = false
+
+        /** Whether [offset] lies in the measured phase, after saying any phase it reached. */
+        fun at(offset: Long): Boolean {
+            if (!edged && offset >= edgeAt) {
+                edged = true
+                onPhase("edge")
+            }
+            if (!measuring && offset >= measureAt) {
+                measuring = true
+                onPhase("measure")
+            }
+            return offset >= measureAt
+        }
+    }
+
     private fun waitUntil(deadline: Long) {
         while (true) {
             val remaining = deadline - System.nanoTime()
@@ -168,6 +188,9 @@ class OpenLoop(
         const val NANOS_PER_SECOND = 1_000_000_000L
         const val NANOS_PER_MICRO = 1_000L
         private const val START_DELAY_NANOS = 100_000_000L
+
+        /** How long before the measured phase the `edge` phase comes: time for the clean mode's start-edge reads. */
+        const val EDGE_LEAD_SECONDS = 5
         private const val SPIN_NANOS = 100_000L
         private const val DRAIN_MARGIN_SECONDS = 5L
 

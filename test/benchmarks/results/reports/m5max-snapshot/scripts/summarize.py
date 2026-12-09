@@ -412,9 +412,13 @@ def builds(directory):
 
 def main(root, json_path=None):
     print(f"# {os.path.basename(os.path.abspath(root))}: measurements\n")
+    # The measurement mode environment.txt records (#8669); a session from before the modes was diagnostic.
+    mode = "diagnostic"
     try:
         with open(os.path.join(root, "environment.txt"), encoding="utf-8") as file:
-            print("```text\n" + file.read().strip() + "\n```\n")
+            text = file.read().strip()
+        print("```text\n" + text + "\n```\n")
+        mode = next((line.split(":", 1)[1].strip() for line in text.splitlines() if line.startswith("mode:")), mode)
     except OSError:
         pass
     print(f"| Measurement | Peak (failed {FAILED_SHARE:.0%} or less) or result | Sustainable | Failed more than "
@@ -453,7 +457,8 @@ def main(root, json_path=None):
     if json_path:
         with open(json_path, "w", encoding="utf-8") as file:
             json.dump({"schema": "wow-m5max-snapshot/summary/1", "sustainableP99Ms": SUSTAINABLE_P99_MS,
-                       "failedShare": FAILED_SHARE, "measurements": data}, file, indent=2, sort_keys=True)
+                       "failedShare": FAILED_SHARE, "mode": mode, "measurements": data}, file, indent=2,
+                      sort_keys=True)
             file.write("\n")
 
 

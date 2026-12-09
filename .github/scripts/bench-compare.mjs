@@ -91,22 +91,25 @@ export function readSessions(root) {
       const [, round, arm, backend] = SESSION.exec(entry.name);
       const dir = join(root, entry.name);
       const phases = {};
+      // Each phase's measurement mode (#8669): its result's, or diagnostic for one from before the modes.
+      const modes = {};
       for (const phase of readdirSync(dir, { withFileTypes: true }).filter(it =>
         it.isDirectory(),
       )) {
         const at = join(dir, phase.name);
         let metrics;
+        let data;
         if (existsSync(join(at, 'result.json'))) {
-          metrics = runMetrics(
-            JSON.parse(readFileSync(join(at, 'result.json'), 'utf8')),
-          );
+          data = JSON.parse(readFileSync(join(at, 'result.json'), 'utf8'));
+          metrics = runMetrics(data);
         } else if (existsSync(join(at, 'saturation.json'))) {
-          metrics = sweepMetrics(
-            JSON.parse(readFileSync(join(at, 'saturation.json'), 'utf8')),
-          );
+          data = JSON.parse(readFileSync(join(at, 'saturation.json'), 'utf8'));
+          metrics = sweepMetrics(data);
         } else {
           continue;
         }
+        modes[phase.name] =
+          data?.resources?.mode ?? data?.meta?.mode ?? 'diagnostic';
         const histogram = join(dir, `${phase.name}.hist`);
         if (existsSync(histogram))
           metrics['states cached'] = cachedStates(
@@ -114,7 +117,7 @@ export function readSessions(root) {
           );
         phases[phase.name] = metrics;
       }
-      return { round: Number(round), arm, backend, phases };
+      return { round: Number(round), arm, backend, phases, modes };
     });
 }
 
@@ -154,10 +157,21 @@ export function renderTables(sessions) {
       const names = [
         ...new Set(columns.flatMap(it => Object.keys(it.phases[phase]))),
       ];
-      const ratios = arms
-        .slice(1)
-        .filter(arm => columns.some(it => it.arm === arm));
+      // Sessions measured in different modes are named and not compared (#8669): no ratio columns.
+      const modes = columns.map(
+        it => `${it.arm} (${it.round}) ${it.modes?.[phase] ?? 'diagnostic'}`,
+      );
+      const mixed =
+        new Set(columns.map(it => it.modes?.[phase] ?? 'diagnostic')).size > 1;
+      const ratios = mixed
+        ? []
+        : arms.slice(1).filter(arm => columns.some(it => it.arm === arm));
       lines.push(`### ${backend}, ${phase}`, '');
+      if (mixed)
+        lines.push(
+          `**Modes differ** (${modes.join(', ')}): measured in different modes, so not compared; no ratios.`,
+          '',
+        );
       lines.push(
         `| | ${columns.map(it => `${it.arm} (${it.round})`).join(' | ')} |` +
           ratios.map(arm => ` ${arm}/${arms[0]} |`).join(''),

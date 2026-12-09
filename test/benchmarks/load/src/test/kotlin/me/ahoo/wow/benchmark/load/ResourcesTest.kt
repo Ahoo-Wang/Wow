@@ -15,6 +15,7 @@ package me.ahoo.wow.benchmark.load
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class ResourcesTest {
     @Test
@@ -33,5 +34,47 @@ class ResourcesTest {
             mapOf("other" to mapOf(0 to 7L), "wow.transfer.account.state" to mapOf(0 to 15L, 1 to 0L, 2 to 3L)),
         )
         Resources.perTopic(delta).assert().isEqualTo(mapOf("other" to 7L, "wow.transfer.account.state" to 18L))
+    }
+
+    @Test
+    fun `the mode should be clean unless diagnostic is asked for, anything else refused by name`() {
+        Resources.Mode.of(null).assert().isEqualTo(Resources.Mode.CLEAN)
+        Resources.Mode.of("clean").assert().isEqualTo(Resources.Mode.CLEAN)
+        Resources.Mode.of("diagnostic").assert().isEqualTo(Resources.Mode.DIAGNOSTIC)
+        assertThrows<IllegalArgumentException> { Resources.Mode.of("light") }.message.assert()
+            .isEqualTo("--mode is clean or diagnostic, not 'light'.")
+    }
+
+    @Test
+    fun `a clean run's report should say its mode and each thing it did not read, a diagnostic one neither`() {
+        val clean = mapOf("mode" to "clean", "notRead" to Resources.NOT_READ_IN_CLEAN)
+        Report.notReadLines(clean).assert().hasSize(Resources.NOT_READ_IN_CLEAN.size)
+            .contains("Not read in clean mode: the stores' counters each second (their series).")
+            .contains(
+                "Not read in clean mode: the published stream in the warm-up and the measured phase (its rates, " +
+                    "series and lags there).",
+            )
+        Report.notReadLines(mapOf("mode" to "diagnostic")).assert().isEmpty()
+    }
+
+    @Test
+    fun `a start edge read late and a container whose cgroup was not found should be anomalies by name`() {
+        Resources.edgeAnomalies(9_000L, 10_000L, emptyList()).assert().isEmpty()
+        val anomalies = Resources.edgeAnomalies(11_250L, 10_000L, listOf("wow-e2e-bench-kafka"))
+        anomalies.assert().isEqualTo(
+            listOf(
+                mapOf(
+                    "kind" to "start edge late",
+                    "detail" to "the start edge's read finished 1.25 s after the measured clock started",
+                ),
+                mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: wow-e2e-bench-kafka"),
+            ),
+        )
+        Resources.edgeAnomalies(null, 10_000L, emptyList()).assert()
+            .isEqualTo(listOf(mapOf("kind" to "start edge missing", "detail" to "no start edge was read")))
+        Report.notReadLines(mapOf("anomalies" to anomalies)).assert().containsExactly(
+            "Anomaly: the start edge's read finished 1.25 s after the measured clock started.",
+            "Anomaly: container CPU not read: wow-e2e-bench-kafka.",
+        )
     }
 }

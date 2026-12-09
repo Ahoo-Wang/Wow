@@ -50,6 +50,13 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * [samplerCpus] when set, and outside [containers], so neither its CPU nor its CPU set is the store's (#8659). What
  * the store does to answer them is the store's, in both arms of a pair alike.
  *
+ * Two modes ([Mode], #8669). **Diagnostic** is all of the below. **Clean**, the default, reads nothing during the
+ * warm-up and the measured phase: at the `edge` phase ([edge], before the measured clock starts) and at the stop, one
+ * reader beside the store reads every container's cgroup counters (CPU used, memory) from the host's side and the
+ * store's counters once, the servers' CPU, allocations and collectors are read once, and the published stream is read
+ * only from the drain on, so its lag at the drain and its catch-up stay. What clean cannot give (the per-second
+ * series, the peaks, the published stream in the measured phase) is absent from its results, named in `notRead`.
+ *
  * Nothing starts inside the measured phase (B.O-2): [prepare], at the warm-up, starts every sampling process, opens
  * the allocation connections and reads the Kafka offsets once (`kafka-get-offsets` is a JVM of its own); [start] and
  * [stop] only read what is already running, and [complete], after the drain, waits for the published stream to catch
@@ -71,7 +78,26 @@ class Resources(
     private val published: PublishedStream? = null,
     private val samplerCpus: String? = null,
     private val catchUpLimitSeconds: Int = DEFAULT_CATCH_UP_LIMIT_SECONDS,
+    private val mode: Mode = Mode.CLEAN,
 ) {
+    /** How much a run reads beside its measurement (#8669). */
+    enum class Mode(val label: String) {
+        CLEAN("clean"),
+        DIAGNOSTIC("diagnostic"),
+        ;
+
+        companion object {
+            /** `--mode=clean|diagnostic`; clean when not given. */
+            fun of(option: String?): Mode = when (option) {
+                null, "clean" -> CLEAN
+                "diagnostic" -> DIAGNOSTIC
+                else -> throw IllegalArgumentException("--mode is clean or diagnostic, not '$option'.")
+            }
+        }
+    }
+
+    private val clean = mode == Mode.CLEAN
+
     private val psSamples = mutableListOf<Map<String, Any>>()
     private val gcLines = processes.keys.associateWith { mutableListOf<Pair<Long, String>>() }
     private val dockerLines = mutableListOf<Pair<Long, String>>()
@@ -98,6 +124,12 @@ class Resources(
     private var loadCpuBefore: Map<Long, Double> = emptyMap()
     private var cpuBefore: Map<String, Double> = emptyMap()
     private var allocatedBefore: Map<String, Long?> = emptyMap()
+    private var gcBefore: Map<String, Allocations.Gc?> = emptyMap()
+
+    /** The clean mode's edges: when each was read, and every container's cgroup counters then. */
+    private var edgeStart: Edge? = null
+    private var cpuBeforeAt = 0L
+    private var containerIds: Map<String, String> = emptyMap()
 
     /** What [stop] captured, once it has; [complete] adds the published stream and the Kafka offsets. */
     val stopped = AtomicReference<Map<String, Any?>>()
@@ -109,6 +141,15 @@ class Resources(
      */
     fun prepare() {
         preparedAt = System.currentTimeMillis()
+        containerIds = containers.mapNotNull { name ->
+            execute("docker", "inspect", "-f", "{{.Id}}", name)?.trim()?.ifEmpty { null }?.let { name to it }
+        }.toMap()
+        if (clean) {
+            allocations = processes.mapValues { (_, pid) -> Allocations.connect(pid) }
+            readyAt = System.currentTimeMillis()
+            kafkaBefore = kafkaContainer?.let { System.currentTimeMillis() to kafkaOffsets(it) }
+            return
+        }
         processes.forEach { (name, pid) ->
             stream(listOf(JSTAT, "-gc", "-t", pid.toString(), GC_SAMPLE_MILLIS.toString())) { line ->
                 synchronized(gcLines) { gcLines.getValue(name) += System.currentTimeMillis() to line }
@@ -147,9 +188,33 @@ class Resources(
         kafkaBefore = kafkaContainer?.let { System.currentTimeMillis() to kafkaOffsets(it) }
     }
 
+    /**
+     * The clean mode's start edge, before the measured clock starts: the servers' CPU, allocations and collectors, and
+     * every container's cgroup counters and the store's counters from one reader beside the store. Nothing in the
+     * diagnostic mode, whose samplers run all along.
+     */
+    fun edge() {
+        if (!clean) {
+            // The containers' cgroup counters at the edges in diagnostic too, so both modes give one CPU figure.
+            edgeStart = readEdge(withStore = false)
+            return
+        }
+        allocatedBefore = allocations.mapValues { (_, reader) -> reader?.read() }
+        gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
+        cpuBefore = cpuSeconds()
+        cpuBeforeAt = System.currentTimeMillis()
+        edgeStart = readEdge()
+    }
+
     /** The measured phase starts: reads what [prepare] started, and launches nothing. */
     fun start() {
+        if (clean) {
+            startedAt = System.currentTimeMillis()
+            loadCpuBefore = ProcessTreeCpu.snapshot()
+            return
+        }
         allocatedBefore = allocations.mapValues { (_, reader) -> reader?.read() }
+        gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
         startedAt = System.currentTimeMillis()
         loadCpuBefore = ProcessTreeCpu.snapshot()
         cpuBefore = cpuSeconds()
@@ -166,12 +231,15 @@ class Resources(
 
     /** The measured phase ends: gives back what the samplers captured over it, for the results. */
     fun stop(): Map<String, Any?> {
+        if (clean) return stopClean()
         sampling = false
         stoppedAt = System.currentTimeMillis()
         val seconds = (stoppedAt - startedAt) / MILLIS_PER_SECOND.toDouble()
         val cpuAfter = cpu().mapValues { (it.value["cpuSeconds"] as Number).toDouble() }
         val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
         val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
+        val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
+        val endEdge = readEdge(withStore = false)
         psThread?.join()
         // One more sample of each store after the edge, then the sampling processes stop.
         Thread.sleep(SAMPLE_MILLIS + SAMPLE_MILLIS / 2)
@@ -179,6 +247,7 @@ class Resources(
         allocations.values.forEach { it?.close() }
         val window = startedAt..stoppedAt
         return mapOf(
+            "mode" to mode.label,
             "seconds" to seconds,
             "processes" to processes.mapValues { (name, pid) ->
                 val samples = synchronized(psSamples) { psSamples.filter { it["process"] == name } }
@@ -194,7 +263,8 @@ class Resources(
                     "allocationsMissing" to if (allocated == null) reader?.missing ?: "the attach failed" else null,
                     "rssMaxMb" to (samples.maxOfOrNull { it["rssMb"] as Double } ?: 0.0),
                     "samples" to samples.map { mapOf("t" to it["t"], "cpuSeconds" to it["cpuSeconds"], "rssMb" to it["rssMb"]) },
-                    "gc" to gc(synchronized(gcLines) { gcLines.getValue(name).toList() }, window),
+                    "gc" to gcOf(gcBefore[name], gcAfter[name]) +
+                        heap(synchronized(gcLines) { gcLines.getValue(name).toList() }, window),
                 )
             },
             // The load generator's CPU, its samplers' among it (ProcessTreeCpu), to tell a run it could not drive from one
@@ -205,6 +275,10 @@ class Resources(
                 "availableProcessors" to Runtime.getRuntime().availableProcessors(),
             ),
             "containers" to containers(synchronized(dockerLines) { Samples.within(dockerLines.toList(), window) }),
+            // The same containers from their cgroups at the edges, as the clean mode gives them.
+            "containersAtEdges" to edgeStart?.let {
+                Samples.cgroupContainers(containerIds, it.cgroups, endEdge.cgroups, it.at, endEdge.at)
+            },
             "stores" to stores(window),
             "postgresSeries" to synchronized(postgresSamples) {
                 Samples.perSecond(postgresSamples.toList(), window, POSTGRES_SERIES)
@@ -219,12 +293,156 @@ class Resources(
             },
             // Whether every sampler was up before the measured phase began, and how long before.
             "samplersReadyBeforeMeasureSeconds" to (startedAt - readyAt) / MILLIS_PER_SECOND.toDouble(),
-            "samplers" to "${if (procAvailable) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; " +
-                "jstat -gc -t <pid> $GC_SAMPLE_MILLIS per JVM (its deltas scaled to the phase from the samples nearest " +
-                "its edges); one docker stats stream; one mongosh and one psql session sampling every " +
-                "${SAMPLE_MILLIS}ms, each in a container beside its store's; " +
-                "/proc/diskstats every ${SAMPLE_MILLIS}ms on Linux; " +
-                "allocations over JMX connections opened at the warm-up; all started at the warm-up",
+            "samplers" to diagnosticSamplers(),
+        )
+    }
+
+    /** What the diagnostic mode's samplers were, for the results. */
+    private fun diagnosticSamplers(): String =
+        "${if (procAvailable) "/proc" else "ps"} every ${SAMPLE_MILLIS}ms; " +
+            "collectors over the JMX connection at the phase's edges, the heap from jstat -gc -t <pid> " +
+            "$GC_SAMPLE_MILLIS per JVM; one docker stats stream; one mongosh and one psql session sampling every " +
+            "${SAMPLE_MILLIS}ms, each in a container beside its store's; /proc/diskstats every ${SAMPLE_MILLIS}ms on " +
+            "Linux; allocations over JMX connections opened at the warm-up; all started at the warm-up"
+
+    /**
+     * The clean mode's stop: the end edge read at once, after the measured clock stopped, then the published stream's
+     * reader started (the drain is not measured). Its results have no series and no peaks; `notRead` names them.
+     */
+    private fun stopClean(): Map<String, Any?> {
+        stoppedAt = System.currentTimeMillis()
+        val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
+        val end = readEdge()
+        val cpuAfter = cpu()
+        val cpuAfterAt = System.currentTimeMillis()
+        val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
+        val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
+        published?.let(::samplePublished)
+        allocations.values.forEach { it?.close() }
+        val seconds = (stoppedAt - startedAt) / MILLIS_PER_SECOND.toDouble()
+        val start = edgeStart
+        // The containers' CPU over the span between the cgroup reads (Samples.cgroupContainers), the servers' over
+        // their own reads' span: each holds the measured phase.
+        val serverSpan = (cpuAfterAt - cpuBeforeAt) / MILLIS_PER_SECOND.toDouble()
+        val containerFigures = if (start != null) {
+            Samples.cgroupContainers(containerIds, start.cgroups, end.cgroups, start.at, end.at)
+        } else {
+            emptyMap()
+        }
+        return mapOf(
+            "mode" to mode.label,
+            "seconds" to seconds,
+            "edges" to edgesOf(start, end),
+            "anomalies" to edgeAnomalies(start?.finished, startedAt, containers - containerFigures.keys),
+            "processes" to processes.mapValues { (name, pid) ->
+                val after = cpuAfter[name]
+                val cpu = ((after?.get("cpuSeconds") as Number?)?.toDouble() ?: 0.0) - (cpuBefore[name] ?: 0.0)
+                val allocated = allocatedBefore[name]?.let { before -> allocatedAfter[name]?.minus(before) }
+                mapOf(
+                    "pid" to pid,
+                    "cpuSeconds" to cpu,
+                    "averageCores" to if (serverSpan > 0) cpu / serverSpan else 0.0,
+                    "allocatedBytes" to allocated,
+                    "allocationsMissing" to if (allocated == null) allocations[name]?.missing ?: "the attach failed" else null,
+                    "rssEndMb" to after?.get("rssMb"),
+                    "gc" to gcOf(gcBefore[name], gcAfter[name]),
+                )
+            },
+            "loadGenerator" to mapOf(
+                "cpuSeconds" to loadCpu,
+                "averageCores" to loadCpu / seconds,
+                "availableProcessors" to Runtime.getRuntime().availableProcessors(),
+            ),
+            "containers" to containerFigures,
+            "stores" to stores(startedAt..stoppedAt),
+            "notRead" to NOT_READ_IN_CLEAN,
+            "samplers" to "clean: at the edge phase (before the measured clock) and at the stop, one reader beside the " +
+                "store read every container's cgroup counters and the store's counters once; the servers' CPU " +
+                "(${if (procAvailable) "/proc" else "ps"}), allocations and collectors (JMX) once each; nothing in between",
+        )
+    }
+
+    /**
+     * One edge: when its cgroup counters were read, by the reader's own clock ([at], epoch milliseconds), each
+     * container's counters (id to usage µs, memory now, memory peak), and when the read began and finished on this
+     * machine's clock.
+     */
+    private class Edge(val at: Long, val cgroups: Map<String, Samples.Cgroup>, val began: Long, val finished: Long)
+
+    /** The edges' times against the measured phase's start, in seconds: when each was read and how long its read took. */
+    private fun edgesOf(start: Edge?, end: Edge): Map<String, Any?> {
+        fun second(at: Long) = (at - startedAt) / MILLIS_PER_SECOND.toDouble()
+        fun took(edge: Edge) = (edge.finished - edge.began) / MILLIS_PER_SECOND.toDouble()
+        return mapOf(
+            "startSecond" to start?.let { second(it.at) },
+            "startReadSeconds" to start?.let(::took),
+            "startReadDoneSecond" to start?.let { second(it.finished) },
+            "endSecond" to second(end.at),
+            "endReadSeconds" to took(end),
+            "spanSeconds" to start?.let { (end.at - it.at) / MILLIS_PER_SECOND.toDouble() },
+        )
+    }
+
+    /**
+     * The clean mode's edge read: one short-lived container beside the store (its image, its network, `--cgroupns=host`
+     * so the host's cgroup tree is in view, on [samplerCpus]) prints every container's cgroup counters, read from the
+     * host's side and not from within the container, then the store's counters once, as its sampler prints them.
+     */
+    private fun readEdge(withStore: Boolean = true): Edge {
+        val began = System.currentTimeMillis()
+        val none = { Edge(began, emptyMap(), began, System.currentTimeMillis()) }
+        val store = postgresContainer ?: mongoContainer ?: containers.firstOrNull() ?: return none()
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null } ?: return none()
+        val client = if (withStore) edgeClient(store) else "true"
+        val read = if (postgresContainer != null) postgresQuery(postgresDatabase) else MONGO_ONCE
+        val script = "$READER_CLOCK; echo \"time|\$(now)\"; for id in \"\$@\"; do d=\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\$id*\" | head -1); " +
+            "[ -n \"\$d\" ] && echo \"cgroup|\$id|\$(sed -n 's/^usage_usec //p' \"\$d/cpu.stat\")|" +
+            "\$(cat \"\$d/memory.current\")|\$(cat \"\$d/memory.peak\" 2>/dev/null || echo -1)\"; done; $client"
+        val command = listOf("docker", "run", "--rm", "--cgroupns=host", "--network", "container:$store") +
+            samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+            listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + containerIds.values
+        val output = execute(*command.toTypedArray(), timeoutSeconds = EDGE_TIMEOUT_SECONDS).orEmpty()
+        val finished = System.currentTimeMillis()
+        val cgroups = output.lineSequence().mapNotNull(Samples::cgroup).associateBy { it.id }
+        // The reader's own time of its cgroup reads; this machine's when its clock line is missing.
+        val at = output.lineSequence().firstNotNullOfOrNull { line ->
+            line.takeIf { it.startsWith("time|") }?.substringAfter('|')?.trim()?.toLongOrNull()
+        } ?: began
+        if (withStore) output.lineSequence().forEach(::keepStoreSample)
+        return Edge(at, cgroups, began, finished)
+    }
+
+    /** The store's client line of an edge reader: one read of its counters, from the `WOW_READ` variable. */
+    private fun edgeClient(store: String): String = when {
+        postgresContainer != null -> {
+            val password = execute("docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", store)
+                ?.lineSequence()?.firstOrNull { it.startsWith("POSTGRES_PASSWORD=") }?.substringAfter('=')
+            "PGPASSWORD='${password.orEmpty()}' psql -h 127.0.0.1 -U postgres -d $postgresDatabase -XqtA -c \"\$WOW_READ\""
+        }
+        mongoContainer != null -> "mongosh --quiet --port $mongoPort --eval \"\$WOW_READ\""
+        else -> "true"
+    }
+
+    /** One line of an edge reader, kept when it is the store's counters, as its sampler would print them. */
+    private fun keepStoreSample(line: String) {
+        if (postgresContainer != null) {
+            Samples.columns(line, POSTGRES_COLUMNS, '|')
+                ?.let { synchronized(postgresSamples) { postgresSamples += Samples.at(it) to it } }
+        } else if (mongoContainer != null) {
+            Samples.columns(line, MONGO_COLUMNS, ' ')
+                ?.let { synchronized(mongoSamples) { mongoSamples += Samples.at(it) to it } }
+        }
+    }
+
+    /** The collectors' work between two JMX reads ([Allocations.gcDelta]), and the heap at both. */
+    private fun gcOf(before: Allocations.Gc?, after: Allocations.Gc?): Map<String, Any?> {
+        if (before == null || after == null) return mapOf("samples" to 0, "missing" to "a collector read failed")
+        return mapOf(
+            "source" to "jmx at the edges",
+            "delta" to Allocations.gcDelta(before, after),
+            "heapUsedStartMb" to before.heapUsed / BYTES_PER_MB,
+            "heapUsedEndMb" to after.heapUsed / BYTES_PER_MB,
+            "heapCapacityMb" to after.heapCommitted / BYTES_PER_MB,
         )
     }
 
@@ -266,6 +484,9 @@ class Resources(
 
     /** The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's. */
     private fun samplePublished(stream: PublishedStream) {
+        // Its session counts as answering from its start, so a reader started at the drain (clean mode) has the time
+        // its container takes to start before awaitPublished takes it for stopped.
+        publishedReadAt = System.currentTimeMillis()
         val onLine: (String) -> Unit = { line ->
             PublishedStream.parse(line)?.let {
                 synchronized(publishedSamples) { publishedSamples += it }
@@ -344,7 +565,7 @@ class Resources(
         }
         stopPublished()
         return mapOf("stream" to stream.toString(), "subscription" to stream.subscription) +
-            PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt) +
+            PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt, measured = !clean) +
             ("catchUpLimitSeconds" to catchUpLimitSeconds) +
             // Where its client ran: a container beside the store's, on these CPUs (null: wherever Docker put it).
             ("sampler" to mapOf("container" to "${postgresContainer ?: mongoContainer}-published", "cpus" to samplerCpus))
@@ -451,33 +672,27 @@ class Resources(
      * `GCT`). jstat prints its header once, at its start in the warm-up.
      */
     /**
-     * A server's collector and heap over [window] from its `jstat` lines: the samples from the last at or before the
-     * phase's start to the first at or after its end (else the last), its counters' deltas between those two scaled to
-     * the phase's length (a sample every [GC_SAMPLE_MILLIS], so the two lie up to that far outside or inside it).
+     * A server's heap over [window] from its `jstat` lines (diagnostic): the most and the mean used over the samples
+     * from the last at or before the phase's start to the first at or after its end. Its collectors come from JMX.
      */
-    private fun gc(lines: List<Pair<Long, String>>, window: LongRange): Map<String, Any?> {
+    private fun heap(lines: List<Pair<Long, String>>, window: LongRange): Map<String, Any?> {
         val header = synchronized(gcLines) {
             gcLines.values.asSequence().flatten().map { it.second }.firstOrNull { it.trim().startsWith("Timestamp") }
-        }?.trim()?.split(Regex("\\s+")) ?: return mapOf("samples" to 0)
+        }?.trim()?.split(Regex("\\s+")) ?: return emptyMap()
         val parsed = lines.filterNot { it.second.trim().startsWith("Timestamp") || it.second.isBlank() }
             .mapNotNull { (at, line) ->
                 val values = line.trim().split(Regex("\\s+"))
                 if (values.size != header.size) null else at to header.zip(values).toMap()
             }
-        val first = Samples.atOrBefore(parsed, window.first) ?: return mapOf("samples" to 0)
-        val last = Samples.atOrAfter(parsed, window.last) ?: return mapOf("samples" to 0)
+        val first = Samples.atOrBefore(parsed, window.first) ?: return emptyMap()
+        val last = Samples.atOrAfter(parsed, window.last) ?: return emptyMap()
         val rows = parsed.filter { it.first in first.first..last.first }.map { it.second }
         fun Map<String, String>.number(key: String): Double = this[key]?.toDoubleOrNull() ?: 0.0
         val heapUsed = rows.map { row -> HEAP_USED.sumOf { row.number(it) } / KB_PER_MB }
-        val span = last.first - first.first
-        val scale = if (span > 0) (window.last - window.first).toDouble() / span else 1.0
         return mapOf(
             "samples" to rows.size,
-            "spanSeconds" to span / MILLIS_PER_SECOND.toDouble(),
             "heapUsedMaxMb" to heapUsed.max(),
             "heapUsedAverageMb" to heapUsed.average(),
-            "heapCapacityMb" to HEAP_CAPACITY.sumOf { last.second.number(it) } / KB_PER_MB,
-            "delta" to GC_COUNTERS.associateWith { (last.second.number(it) - first.second.number(it)) * scale },
         )
     }
 
@@ -561,8 +776,54 @@ class Resources(
         private const val DEFAULT_CLOCK_TICKS = 100.0
         private const val DEFAULT_PAGE_BYTES = 4_096.0
         private val HEAP_USED = listOf("S0U", "S1U", "EU", "OU")
-        private val HEAP_CAPACITY = listOf("S0C", "S1C", "EC", "OC")
-        private val GC_COUNTERS = listOf("YGC", "YGCT", "FGC", "FGCT", "CGC", "CGCT", "GCT")
+
+        /**
+         * The edge reader's clock, `now`: epoch milliseconds from GNU date (MongoDB's image), else from busybox's
+         * adjtimex query (the PostgreSQL image's busybox date has no fraction of a second).
+         */
+        private const val READER_CLOCK =
+            "now() { t=\$(date +%s%3N 2>/dev/null); if [ \${#t} -eq 13 ]; then echo \"\$t\"; else " +
+                "a=\$(busybox adjtimex 2>/dev/null); s=\$(echo \"\$a\" | sed -n 's/.*tv_sec: *//p'); " +
+                "u=000000\$(echo \"\$a\" | sed -n 's/.*tv_usec: *//p'); u=\${u#\"\${u%??????}\"}; " +
+                "echo \"\$s\${u%???}\"; fi; }"
+
+        /**
+         * What a clean run's edges make of it, by name: no start edge, or one whose read finished ([startFinished])
+         * after the measured clock started ([startedAt]), its read then inside the phase; and each container whose
+         * cgroup was not found at an edge ([unread]).
+         */
+        fun edgeAnomalies(startFinished: Long?, startedAt: Long, unread: List<String>): List<Map<String, String>> =
+            buildList {
+                if (startFinished == null) {
+                    add(mapOf("kind" to "start edge missing", "detail" to "no start edge was read"))
+                } else if (startFinished > startedAt) {
+                    val late = (startFinished - startedAt) / MILLIS_PER_SECOND.toDouble()
+                    add(
+                        mapOf(
+                            "kind" to "start edge late",
+                            "detail" to "the start edge's read finished %.2f s after the measured clock started"
+                                .format(late),
+                        ),
+                    )
+                }
+                for (name in unread) {
+                    add(mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: $name"))
+                }
+            }
+
+        /** How long an edge read may take, its container's start included. */
+        private const val EDGE_TIMEOUT_SECONDS = 20L
+        private const val BYTES_PER_MB = 1_048_576.0
+
+        /** What a clean run does not read, so its results do not hold (#8669). */
+        val NOT_READ_IN_CLEAN = listOf(
+            "the containers' CPU and memory each second, and their peaks",
+            "the stores' counters each second (their series)",
+            "the servers' CPU and resident memory each second, and their peaks",
+            "the servers' heap each second (its peak and mean)",
+            "the disks' writes and flushes each second",
+            "the published stream in the warm-up and the measured phase (its rates, series and lags there)",
+        )
 
         /**
          * MongoDB's operation counters and its waits once a second, as `<epoch> <insert> <query> ...`, every one
@@ -578,7 +839,12 @@ class Resources(
             "log_sync", "log_sync_time_us", "log_write", "transactions_committed",
             "wtime_waits", "wtime_ms", "write_ops", "write_latency_us", "transaction_ops", "transaction_latency_us",
             "transactions_aborted", "retried_commands", "write_conflicts",
+            // The serverStatus commands MongoDB answered: the product sends none, so between two edges they are the
+            // harness's own reads (#8669).
+            "server_status_commands",
         )
+        private val MONGO_ONCE get() = MONGO_LOOP.removePrefix("while (true) ").removeSuffix(" sleep(1000); }") + " }"
+
         private const val MONGO_LOOP =
             "while (true) { const s = db.serverStatus(), o = s.opcounters, l = s.wiredTiger.log, " +
                 "t = s.wiredTiger.transaction, w = s.metrics?.getLastError?.wtime ?? {}, " +
@@ -588,7 +854,8 @@ class Resources(
                 "t['transactions committed'], w.num ?? 0, w.totalMillis ?? 0, lat.writes?.ops ?? 0, " +
                 "lat.writes?.latency ?? 0, lat.transactions?.ops ?? 0, lat.transactions?.latency ?? 0, " +
                 "x.totalAborted ?? 0, x.retriedCommandsCount ?? 0, " +
-                "s.metrics?.operation?.writeConflicts ?? 0].map(Number).join(' ')); sleep(1000); }"
+                "s.metrics?.operation?.writeConflicts ?? 0, s.metrics?.commands?.serverStatus?.total ?? 0]" +
+                ".map(Number).join(' ')); sleep(1000); }"
 
         /**
          * The per-second series kept of MongoDB's samples: its writes and commands, its journal's syncs, and the
