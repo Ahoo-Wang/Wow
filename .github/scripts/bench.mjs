@@ -1098,13 +1098,6 @@ export function anomaliesOf(run, { overload = false, noise } = {}) {
   // A clean run's edges, as its load generator named them (a start edge read late, a container's CPU not read).
   for (const { kind, detail } of run.metrics?.edgeAnomalies ?? [])
     found.push({ kind, detail });
-  // The store's own maintenance inside the measured window: a bimodal store state can decide a pair's ratio.
-  const maintenance = Object.entries(run.metrics?.storeMaintenance ?? {});
-  if (maintenance.length > 0)
-    found.push({
-      kind: 'store maintenance in the window',
-      detail: maintenance.map(([key, n]) => `${key} ${n}`).join(', '),
-    });
   if (run.status !== 'ok') {
     found.push({
       kind: 'run failed',
@@ -1216,6 +1209,7 @@ export function anomalies(suite, noise = {}) {
     `${labelOf(suite)}'s runs`,
   );
   return [
+    ...checkpointPairs(suite),
     ...(refusal
       ? [
           {
@@ -1229,6 +1223,46 @@ export function anomalies(suite, noise = {}) {
       : []),
     ...suiteAnomalies(suite, noise),
   ];
+}
+
+/** A run's store checkpoints inside its measured window (storeMaintenance), PostgreSQL's or MongoDB's. */
+const checkpointsOf = run =>
+  Object.entries(run.metrics?.storeMaintenance ?? {})
+    .filter(([key]) => key.includes('checkpoints'))
+    .reduce((sum, [, n]) => sum + n, 0);
+
+/**
+ * The pairs of a suite whose arms differ in store checkpoints inside the measured window (#8666): one arm's window held
+ * one and the other's did not, which can decide the pair's ratio. Checkpoints both or neither, and autovacuums and
+ * autoanalyzes (in every window under load), are shown in the run table, never an anomaly.
+ */
+export function checkpointPairs(suite) {
+  const [a, b] = (suite.arms ?? []).map(arm => arm.id);
+  if (!a || !b) return [];
+  const ok = (suite.runs ?? []).filter(run => run.status === 'ok');
+  return ok
+    .filter(run => run.arm === a)
+    .flatMap(first => {
+      const second = ok.find(
+        run =>
+          run.arm === b &&
+          run.round === first.round &&
+          (run.mode ?? '') === (first.mode ?? ''),
+      );
+      if (!second) return [];
+      const [x, y] = [checkpointsOf(first), checkpointsOf(second)];
+      return x > 0 === y > 0
+        ? []
+        : [
+            {
+              suite: labelOf(suite),
+              run: `${first.name}/${second.name}`,
+              context: 'pairs',
+              kind: "store checkpoint in one arm's window",
+              detail: `${first.name} ${x} checkpoint(s), ${second.name} ${y}`,
+            },
+          ];
+    });
 }
 
 function suiteAnomalies(suite, noise) {
@@ -2592,13 +2626,13 @@ function clusterTable(suite) {
 
 function runTable(runs) {
   const lines = [
-    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Published stream | Errors |`,
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Published stream | Store maintenance | Errors |`,
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const run of runs) {
     if (run.status !== 'ok') {
       lines.push(
-        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | | |`,
+        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | | | |`,
       );
       continue;
     }
@@ -2614,7 +2648,7 @@ function runTable(runs) {
         `${Number.isFinite(m.loadGeneratorCores) ? `${num(m.loadGeneratorCores, 2)} of ${m.loadGeneratorCpus}` : '-'} | ` +
         `${m.bottleneck && !run.handover ? `${m.bottleneck.side} ${num(m.bottleneck.cores, 2)}` : '-'} | ` +
         `${run.handover ? '-' : num(m.cpuMsPerOp, 2)} | ${bytes(m.allocatedBytesPerOp)} | ${m.busy || '-'} | ` +
-        `${queryLimitsText(run.queryLimits)} | ${PUBLISHED_TEXT[m.published] ?? '-'} | ${errorsText(otherErrors(m.errors))} |`,
+        `${queryLimitsText(run.queryLimits)} | ${PUBLISHED_TEXT[m.published] ?? '-'} | ${maintenanceText(m.storeMaintenance)} | ${errorsText(otherErrors(m.errors))} |`,
     );
   }
   return lines;
@@ -2636,6 +2670,12 @@ export function publishedNote(runs) {
     '',
   ];
 }
+
+// A run's store maintenance inside its measured window in the run table: '-' for none.
+const maintenanceText = maintenance =>
+  Object.entries(maintenance ?? {})
+    .map(([key, n]) => `${key} ${n}`)
+    .join(', ') || '-';
 
 // A run's published stream in the run table: '-' where none was asked for.
 const PUBLISHED_TEXT = { sampled: 'sampled', missing: '**not sampled**' };

@@ -236,6 +236,9 @@ class Resources(
         usageReaderBase?.let { execute("docker", "rm", "-f", "$it-usage") }
     }
 
+    /** The store's container, which the settle waits for; the others it reads are recorded. */
+    val storeName: String? get() = postgresContainer ?: mongoContainer
+
     /** The container whose image and name the settle's reader takes: the store's, else the first. */
     private val usageReaderBase: String? get() = postgresContainer ?: mongoContainer ?: containers.firstOrNull()
 

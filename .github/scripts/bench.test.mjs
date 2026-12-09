@@ -43,6 +43,7 @@ import {
   halves,
   noiseLabel,
   publishedNote,
+  checkpointPairs,
   measurementOf,
   suiteMeasurement,
   measurementRefusal,
@@ -699,16 +700,61 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     'PostgreSQL checkpoints (timed)': 1,
     'PostgreSQL autovacuums': 2,
   });
+  // Maintenance alone is never an anomaly of a run.
   assert.deepEqual(
-    anomaliesOf({ name: 'r', status: 'failed', metrics: maintained }).filter(
-      a => a.kind === 'store maintenance in the window',
+    anomaliesOf({ name: 'r', status: 'failed', metrics: maintained }).map(
+      a => a.kind,
+    ),
+    ['run failed'],
+  );
+  // A pair whose arms differ in checkpoints inside the window is; both or neither, or autovacuums alone, are not.
+  const pairOf = (base, head) => ({
+    name: 'e1-pg-uniform',
+    dataset: '100k',
+    arms: [{ id: 'base' }, { id: 'head' }],
+    runs: [
+      {
+        name: 'r1-base',
+        arm: 'base',
+        round: 1,
+        status: 'ok',
+        metrics: { storeMaintenance: base },
+      },
+      {
+        name: 'r1-head',
+        arm: 'head',
+        round: 1,
+        status: 'ok',
+        metrics: { storeMaintenance: head },
+      },
+    ],
+  });
+  assert.deepEqual(
+    checkpointPairs(
+      pairOf(
+        { 'PostgreSQL checkpoints (timed)': 1 },
+        { 'PostgreSQL autovacuums': 3 },
+      ),
     ),
     [
       {
-        kind: 'store maintenance in the window',
-        detail: 'PostgreSQL checkpoints (timed) 1, PostgreSQL autovacuums 2',
+        suite: 'e1-pg-uniform@100k',
+        run: 'r1-base/r1-head',
+        context: 'pairs',
+        kind: "store checkpoint in one arm's window",
+        detail: 'r1-base 1 checkpoint(s), r1-head 0',
       },
     ],
+  );
+  assert.deepEqual(
+    checkpointPairs(
+      pairOf({ 'MongoDB checkpoints': 1 }, { 'MongoDB checkpoints': 1 }),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    checkpointPairs(pairOf({ 'PostgreSQL autovacuums': 4 }, {})),
+    [],
   );
   assert.deepEqual(
     metrics({ resources: { stores: { mongo: { delta: { checkpoints: 0 } } } } })
@@ -757,7 +803,7 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     ['r2-base'],
   );
   const rendered = renderSuite(suite);
-  assert.match(rendered, /\| Query bound \| Published stream \| Errors \|/);
+  assert.match(rendered, /\| Query bound \| Published stream \| Store maintenance \| Errors \|/);
   // The suite's mode, clean by default (#8669).
   assert.equal(suite.measurement, 'clean');
   assert.match(rendered, /\nMode: clean\.\n/);
@@ -767,11 +813,11 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   );
   assert.match(
     rendered,
-    /\| r2-base \| base \| [^\n]*\| \*\*not sampled\*\* \| [^|]* \|\n/,
+    /\| r2-base \| base \| [^\n]*\| \*\*not sampled\*\* \| - \| [^|]* \|\n/,
   );
   assert.match(
     rendered,
-    /\| r1-head \| head \| [^\n]*\| sampled \| [^|]* \|\n/,
+    /\| r1-head \| head \| [^\n]*\| sampled \| - \| [^|]* \|\n/,
   );
   // Every row of each run table has its header's cells.
   const lines = rendered.split('\n');

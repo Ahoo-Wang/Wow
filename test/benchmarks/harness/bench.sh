@@ -55,7 +55,7 @@
 #          servers and the containers on the others), --store-cpus=<list> and --bus-cpus=<list> (the store's and
 #          Kafka's containers on CPUs of their own, else on the --server-cpus; the stores' sampling sessions' containers
 #          on the --load-cpus, else on Docker's CPUs none of these name), --prime (an untimed pass over every account before the run,
-#          then a wait until the nodes are quiet again),
+#          then a wait until the nodes and the store are quiet again; the bus's CPU is recorded, not waited for),
 #          --jfr-settings=<.jfc> (with --jfr; on PostgreSQL --jfr also dumps pg_stat_statements and checkpoints),
 #          --mode=clean|diagnostic (#8669: clean, the default, reads nothing beside the measurement in the warm-up
 #          and the measured phase but its edges, and refuses --jfr, --dump-every and the servers' bench.pipeline line;
@@ -486,8 +486,8 @@ setup() {
       --concurrency="$(opt seed-concurrency 256)" --out="$OUT" | tee "$OUT/prime.log" >&2
     primed=true
     prime_seconds=$((SECONDS - prime_started))
-    # The prime leaves the nodes a backlog (roadmap §6, performance item 2): wait until they are quiet again, so the
-    # warm-up starts from the steady state rather than from that backlog.
+    # The prime leaves the nodes and the store a backlog (roadmap §6, performance item 2): wait until they are quiet
+    # again (the bus's CPU recorded, not waited for), so the warm-up starts from the steady state, not that backlog.
     local settle_pids="" settle_started=$SECONDS
     for n in $(seq 1 "$NODES"); do settle_pids="${settle_pids}node-$n:${SERVER_PIDS[$((n - 1))]},"; done
     load settle --targets="$TARGET_LIST" --pids="${settle_pids%,}" --out="$OUT" --containers="$CONTAINERS" "$STORE_OPTION" \
@@ -553,7 +553,7 @@ resume() {
   PIDS=""
   for n in $(seq 1 "$NODES"); do PIDS="${PIDS}node-$n:${SERVER_PIDS[$((n - 1))]},"; done
   PIDS=${PIDS%,}
-  # The run before may have left the nodes a backlog, as a prime does: wait until they are quiet.
+  # The run before may have left the nodes and the store a backlog, as a prime does: wait until they are quiet.
   local settle_started=$SECONDS
   load settle --targets="$TARGET_LIST" --pids="$PIDS" --out="$OUT" --containers="$CONTAINERS" "$STORE_OPTION" \
     ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} | tee "$OUT/settle.log" >&2
