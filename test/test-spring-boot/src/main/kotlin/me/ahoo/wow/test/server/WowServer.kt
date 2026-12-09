@@ -222,10 +222,11 @@ private object OwnEventLoops : BeanPostProcessor {
 
 /**
  * A Wow application a test started ([wowServer]): its [context], the [publicPort] and [internalPort] it bound, and
- * clients of them. A test drives the service as its users do, with the typed clients of the public port: [commands]
- * sends command objects and [queries] reads states, both as a caller, through the `wow-client` a peer calls with. The
- * JSON clients ([http], [internal]) are for what the wire itself must show: a route's shape, a header, a problem's
- * members ([Answer.problem]). Closing it closes the application and every client.
+ * clients of them. A test drives the service as its users do, with the typed clients of the public port ([commands]
+ * and [queries]), or as a peer service calling its internal port ([serviceCommands] and [serviceQueries]), both
+ * through the `wow-client` a peer calls with. The JSON clients ([http], [internal]) are for what the wire itself must
+ * show: a route's shape, a header, a problem's members ([Answer.problem]). Closing it closes the application and every
+ * client.
  *
  * ```kotlin
  * val alice = Caller.owner("alice")
@@ -245,11 +246,13 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
     /** A client of the public port. */
     val http: WowHttp = WowHttp(URI.create("http://$LOOPBACK:$publicPort"))
 
+    private val internalBase: URI = URI.create("http://$LOOPBACK:$internalPort")
+
     private var internalHttp: WowHttp? = null
 
     /** A client of the internal port, made on first use. */
     val internal: WowHttp
-        get() = internalHttp ?: WowHttp(URI.create("http://$LOOPBACK:$internalPort")).also { internalHttp = it }
+        get() = internalHttp ?: WowHttp(internalBase).also { internalHttp = it }
 
     /**
      * The typed clients of the public port, one per credential, each made on first use: they name the commands and
@@ -257,11 +260,26 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
      */
     private val clients = ConcurrentHashMap<UserCredential, WowClient>()
 
+    /**
+     * The typed clients of the internal port, one per calling service name, each made on first use: they name the
+     * commands and models of the contracts the node read, and send to its own contexts alone.
+     */
+    private val serviceClients = ConcurrentHashMap<String, WowClient>()
+
     private fun clientOf(credential: UserCredential): WowClient = clients.computeIfAbsent(credential) {
         val contracts = bean<ContractDirectory>()
         WowClient.openUser(
             credential,
             EndpointResolver.of(contracts.localContexts.associateWith { http.base }),
+            contracts = contracts.fragments,
+        )
+    }
+
+    private fun serviceClientOf(serviceName: String): WowClient = serviceClients.computeIfAbsent(serviceName) {
+        val contracts = bean<ContractDirectory>()
+        WowClient.openService(
+            serviceName,
+            EndpointResolver.of(emptyMap(), contracts.localContexts.associateWith { internalBase }),
             contracts = contracts.fragments,
         )
     }
@@ -288,6 +306,27 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
     fun queries(caller: Caller, credential: UserCredential = UserCredential.DEVELOPMENT): Queries =
         clientOf(credential).queries.of(caller)
 
+    /**
+     * The command client of the internal port, calling as the service named [serviceName] (`Wow-Service`) for [caller]:
+     * the `wow-client` a peer calls with, in service mode. It sends the commands of the contexts the server serves as
+     * objects (including internal and system commands permitted by `wow.callers.<serviceName>.commands`), asserting
+     * [caller] as the root context (`Wow-Call`), and throws a rejection as a `CommandRejectedException`, any other
+     * problem as a `WowProblemException`, each with its error code; a command of another context fails, as no endpoint
+     * is known for it.
+     *
+     * Each [serviceName] has a client of its own, reused across calls and closed with this server.
+     */
+    fun serviceCommands(serviceName: String, caller: Caller): CommandClient =
+        serviceClientOf(serviceName).commands.of(caller)
+
+    /**
+     * The queries of the internal port as the service named [serviceName] (`Wow-Service`) for [caller], sent as
+     * [serviceCommands] sends: the states, snapshots, events and datasets of the contexts the server serves, by their
+     * state classes, read as that service (`wow.callers.<serviceName>.reads`) and caller may.
+     */
+    fun serviceQueries(serviceName: String, caller: Caller): Queries =
+        serviceClientOf(serviceName).queries.of(caller)
+
     /** The application's bean of [type]. */
     fun <T : Any> bean(type: Class<T>): T = context.getBean(type)
 
@@ -301,6 +340,7 @@ class WowServer(val context: ConfigurableApplicationContext) : AutoCloseable {
             http.close()
             internalHttp?.close()
             clients.values.forEach { it.close() }
+            serviceClients.values.forEach { it.close() }
         }
     }
 }
