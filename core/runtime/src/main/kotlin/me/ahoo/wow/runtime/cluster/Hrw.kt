@@ -22,18 +22,14 @@ import me.ahoo.wow.spi.log.Partitioner
  * of members moves only the partitions the joining node wins or the leaving node held, about P/N of them.
  *
  * The weight is part of the cluster protocol, so nodes of adjacent versions agree: the 64-bit FNV-1a hash the
- * log partitions by ([Partitioner.hash]) of `node/partition`, finished with MurmurHash3's 64-bit mixer so that
- * keys differing only in their last characters still spread over all bits. Weights compare as unsigned numbers; a
- * tie goes to the smaller node id.
+ * log partitions by ([Partitioner.hash]) of `node/partition`, finished with MurmurHash3's 64-bit mixer
+ * ([Partitioner.mix]) so that keys differing only in their last characters still spread over all bits. Weights compare
+ * as unsigned numbers; a tie goes to the smaller node id.
  */
 @InternalWowApi
 object Hrw {
-    private const val MIX_1 = -0xae502812aa7333L // 0xff51afd7ed558ccd
-    private const val MIX_2 = -0x3b314601e57a13adL // 0xc4ceb9fe1a85ec53
-    private const val SHIFT = 33
-
     /** The weight of [node] for [partition]. */
-    fun weight(node: String, partition: Int): Long = mix(Partitioner.hash("$node/$partition"))
+    fun weight(node: String, partition: Int): Long = Partitioner.mix(Partitioner.hash("$node/$partition"))
 
     /** The owner of [partition] among [nodes], or null when there is none. */
     fun owner(partition: Int, nodes: Collection<String>): String? {
@@ -57,15 +53,4 @@ object Hrw {
     /** The owner of every partition among [partitions] when [nodes] are the members. */
     fun assignment(nodes: Collection<String>, partitions: Int): Map<Int, String> =
         (0 until partitions).mapNotNull { partition -> owner(partition, nodes)?.let { partition to it } }.toMap()
-
-    /** MurmurHash3's fmix64. */
-    private fun mix(hash: Long): Long {
-        var h = hash
-        h = h xor (h ushr SHIFT)
-        h *= MIX_1
-        h = h xor (h ushr SHIFT)
-        h *= MIX_2
-        h = h xor (h ushr SHIFT)
-        return h
-    }
 }

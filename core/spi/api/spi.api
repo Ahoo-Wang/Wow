@@ -748,6 +748,7 @@ public final class me/ahoo/wow/spi/log/Partitioner {
 	public final fun hash (Ljava/lang/String;)J
 	public final fun isValidPartitions (I)Z
 	public final fun key (Lme/ahoo/wow/api/aggregate/AggregateRef;)Ljava/lang/String;
+	public final fun mix (J)J
 	public final fun partitionOf (Lme/ahoo/wow/api/aggregate/AggregateRef;I)I
 	public final fun partitionOfRequest (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;I)I
 	public final fun requirePartitions (I)I

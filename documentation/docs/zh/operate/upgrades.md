@@ -168,6 +168,8 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 ### 存储与格式 {#stores-and-formats}
 
+**分区哈希改以 MurmurHash3 的 `fmix64` 收尾。** 每个聚合的槽位与分区、以及每个创建请求的分区都会改变：预发布版写下的存储（日志、定时器、失败账本、检查点）以及命令主题和状态主题都不能沿用——请在空的存储与主题上启动本版本。向命令主题写入的外部生产者把它的分区哈希更新为在 64 位 FNV-1a 之后加上 `fmix64`（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
+
 `ddl: validate` 或 `ddl: none` 下的存储（`wow.ddl`，或某个存储的 `wow.stores.<name>.ddl`）会把每个日志或定时器的表或集合记录在登记表 `wow_log_aggregate` 或 `wow_timer_aggregate` 中，缺少这条记录就不再继续。在 PostgreSQL 上，`validate` 下账户无权插入缺失记录的节点被拒绝，并指明表、登记表和那一行：存储为其提供事件查询的类型在启动时，其他类型在第一次追加或读取时；`none` 下，这张表第一次追加、读取或定时时同样被拒绝。在 MongoDB 上，这样的集合第一次追加或第一次定时会失败，并指明要插入的文档。预发布版则照常启动并丢失投递：别的节点的尾部读不到这张表，它的定时器也永远不会到期。为存储的账户授予两个登记表的 `INSERT`，或者插入拒绝信息指明的每条记录。在 MongoDB 上，存储先读登记表再写：账号对两个登记表需要 `find`，只有写入缺失的记录才需要 `insert`，每当日志有访问遍历要做时还需要对 `wow_log_aggregate` 和日志集合（`wow_log__<context>__<aggregate>`，每次访问盖章都会更新其中的事件流）的 `update`；由 `ddl: auto` 创建的 schema 已经有这些记录（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)）。MongoDB 存储还会在 `ddl: validate` 和 `ddl: auto` 下，把每个与 Wow 的索引同名的索引（`version_key`、`request_key`、`timer_due` 等）与本版本创建的定义比较：手工或由工具建立、键或键的顺序不同、缺少 `unique`、稀疏、部分过滤条件不同或带排序规则的索引会让启动失败，并指明每处差异。删掉它并以 `ddl: auto` 启动一次，或者按消息给出的定义创建它；删掉一个并不唯一的唯一键之前，先检查集合中被它放进来的重复项。
 
 **PostgreSQL：启动时检查 Wow 各表的键。** 在 `wow.ddl: auto` 与 `validate` 下，PostgreSQL 存储拒绝缺少 Wow schema 中唯一键的表（日志表的版本键或请求键、任何表的主键），并指出表和键；在 `validate` 下也拒绝缺少 Wow schema 中索引的表，并指出该索引。由 Wow 创建的 schema 照常通过；手工应用的 schema 必须保留 Wow 语句中的每个 `PRIMARY KEY` 与 `UNIQUE`。
