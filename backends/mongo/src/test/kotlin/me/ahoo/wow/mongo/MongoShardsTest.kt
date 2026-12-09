@@ -17,6 +17,8 @@ import com.mongodb.MongoCommandException
 import com.mongodb.MongoNamespace
 import com.mongodb.ServerAddress
 import com.mongodb.client.FindIterable
+import com.mongodb.client.ListCollectionNamesIterable
+import com.mongodb.client.ListIndexesIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
@@ -77,12 +79,44 @@ class MongoShardsTest {
         every { getDatabase("admin") } returns admin
         every { getDatabase("config") } returns config
     }
-    private val database = mockk<MongoDatabase> { every { name } returns "wow" }
+    private var collectionExists = true
+    private val database: MongoDatabase = mockk {
+        every { name } returns "wow"
+        every { withTimeout(any(), any()) } answers { self as MongoDatabase }
+        every { listCollectionNames() } answers {
+            mockk<ListCollectionNamesIterable> {
+                every { filter(any()) } returns this
+                every { first() } answers { if (collectionExists) "wow_log__shop__order" else null }
+            }
+        }
+    }
     private val index = slot<Bson>()
+    private var listedIndexes: List<Document>? = null
+    private var createConflict: Int? = null
     private val collection: MongoCollection<Document> = mockk {
         every { withTimeout(any(), any()) } answers { self as MongoCollection<Document> }
         every { namespace } returns MongoNamespace(NAMESPACE)
-        every { createIndex(capture(index), any<IndexOptions>()) } returns MongoShards.SHARD_KEY
+        every { createIndex(capture(index), any<IndexOptions>()) } answers {
+            createConflict?.let { code ->
+                throw MongoCommandException(
+                    BsonDocument("ok", BsonInt32(0)).append("code", BsonInt32(code))
+                        .append("errmsg", BsonString("index conflict")),
+                    ServerAddress(),
+                )
+            }
+            MongoShards.SHARD_KEY
+        }
+        every { listIndexes() } answers {
+            val docs = listedIndexes ?: listOf(
+                Document("name", "_id_").append("key", Document("_id", 1)),
+                Document("name", MongoShards.SHARD_KEY).append("key", Document.parse(index.captured.toBsonDocument().toJson())),
+            )
+            mockk<ListIndexesIterable<Document>> {
+                every { into(any<ArrayList<Document>>()) } answers {
+                    firstArg<ArrayList<Document>>().apply { addAll(docs) }
+                }
+            }
+        }
         every { estimatedDocumentCount() } answers { documents }
     }
 
@@ -179,6 +213,72 @@ class MongoShardsTest {
             .message().contains("cannot be sharded by")
     }
 
+    @Test
+    fun `shard refuses an existing shard_key index with wrong keys or options before calling shardCollection`() {
+        createConflict = INDEX_OPTIONS_CONFLICT
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY)
+                .append("key", Document("tenant_id", 1).append("aggregate_id", 1))
+                .append("unique", true),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.shardSnapshots(client, database, collection) }
+            .message()
+            .contains("The index shard_key of wow_log__shop__order is not the one this version of Wow creates")
+            .contains("its key is")
+            .contains("it is unique, and Wow's is not")
+        commands.filter { it.containsKey("shardCollection") }.assert().isEmpty()
+    }
+
+    @Test
+    fun `check helpers pass when collection or shard_key is absent or matches, and refuse when it differs`() {
+        collectionExists = false
+        MongoShards.checkReservations(database, collection)
+        MongoShards.checkClaims(database, collection)
+        verify(exactly = 0) { collection.listIndexes() }
+
+        collectionExists = true
+        listedIndexes = listOf(Document("name", "_id_").append("key", Document("_id", 1)))
+        MongoShards.checkLog(collection)
+        MongoShards.checkTimers(collection)
+        MongoShards.checkSnapshots(collection)
+        MongoShards.checkReservations(database, collection)
+        MongoShards.checkClaims(database, collection)
+
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("partition", 1).append("_id", 1)),
+        )
+        MongoShards.checkLog(collection)
+        MongoShards.checkTimers(collection)
+
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("partition", 1)),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.checkLog(collection) }
+            .message().contains(
+                "The index shard_key of wow_log__shop__order is not the one this version of Wow creates",
+            )
+        assertThrownBy<IllegalStateException> { MongoShards.checkTimers(collection) }
+            .message().contains("its key is")
+
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("tenant_id", 1).append("aggregate_id", 1)),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.checkSnapshots(collection) }
+            .message().contains("its key is")
+
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("tenant_id", 1).append("key", 1)),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.checkReservations(database, collection) }
+            .message().contains("its key is")
+
+        listedIndexes = listOf(
+            Document("name", MongoShards.SHARD_KEY).append("key", Document("tenant_id", 1).append("request_id", 1)),
+        )
+        assertThrownBy<IllegalStateException> { MongoShards.checkClaims(database, collection) }
+            .message().contains("its key is")
+    }
+
     private fun error(name: String) = BsonDocument("ok", BsonInt32(0))
         .append("code", BsonInt32(ALREADY_INITIALIZED))
         .append("errmsg", BsonString("$name refused"))
@@ -186,5 +286,6 @@ class MongoShardsTest {
     private companion object {
         const val NAMESPACE = "wow.wow_log__shop__order"
         const val ALREADY_INITIALIZED = 23
+        const val INDEX_OPTIONS_CONFLICT = 85
     }
 }

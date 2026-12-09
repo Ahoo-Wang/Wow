@@ -25,6 +25,7 @@ import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.Updates
 import me.ahoo.wow.mongo.MongoFormat
+import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
@@ -232,7 +233,7 @@ internal class MongoCheckpointTable(
 
     /**
      * Makes sure of the two collections and the keys' index as [ddl] says: creates what is missing, or refuses a
-     * target missing any of them, naming what to create.
+     * target missing any of them or holding the keys' index with another definition, naming what to create or fix.
      */
     fun createSchema() {
         listOf(CHECKPOINTS, KEYS).forEach { MongoFormat.claim(database, it, FORMAT, ddl) }
@@ -241,26 +242,23 @@ internal class MongoCheckpointTable(
                 if (CHECKPOINTS !in database.listCollectionNames()) {
                     createCollection()
                 }
-                keys.createIndex(KEYS_KEY, IndexOptions().name(KEYS_INDEX))
+                MongoFormat.index(keys, KEYS_INDEX_DEF, ddl)
             }
 
-            Ddl.VALIDATE -> if (!complete()) {
-                throw MigrationException(
-                    "The target lacks the checkpoint collections, and ddl validate only checks them: create " +
-                        "$CHECKPOINTS, and $KEYS with the index $KEYS_INDEX on { $CHECKPOINT: 1, $PREPARE_KEY: 1, " +
-                        "$ID: 1 }.",
-                )
+            Ddl.VALIDATE -> {
+                val names = database.listCollectionNames().toSet()
+                if (CHECKPOINTS !in names || KEYS !in names) {
+                    throw MigrationException(
+                        "The target lacks the checkpoint collections, and ddl validate only checks them: create " +
+                            "$CHECKPOINTS, and $KEYS with the index $KEYS_INDEX on { $CHECKPOINT: 1, $PREPARE_KEY: 1, " +
+                            "$ID: 1 }.",
+                    )
+                }
+                MongoFormat.index(keys, KEYS_INDEX_DEF, ddl)
             }
 
             Ddl.NONE -> Unit
         }
-    }
-
-    /** Whether both collections and the keys' index exist. */
-    private fun complete(): Boolean {
-        val names = database.listCollectionNames().toSet()
-        return CHECKPOINTS in names && KEYS in names &&
-            keys.listIndexes().any { it.getString("name") == KEYS_INDEX }
     }
 
     /** Creates the checkpoints' collection; another run creating it at once creates it too. */
@@ -380,7 +378,10 @@ internal class MongoCheckpointTable(
         private const val CHECKPOINT = "checkpoint"
         private const val PREPARE_KEY = "prepare_key"
         private const val IMPORTED_KEY = "imported_key"
-        private val KEYS_KEY = Indexes.ascending(CHECKPOINT, PREPARE_KEY, ID)
+        private val KEYS_INDEX_DEF = MongoIndexDefinition(
+            Indexes.ascending(CHECKPOINT, PREPARE_KEY, ID),
+            IndexOptions().name(KEYS_INDEX),
+        )
     }
 }
 

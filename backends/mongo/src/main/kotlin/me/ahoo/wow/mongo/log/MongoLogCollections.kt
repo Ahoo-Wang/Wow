@@ -228,6 +228,9 @@ internal class MongoLogCollections(
             // the request.
             MongoShards.shardLog(client, database, log, partitions)
             MongoShards.shardClaims(client, database, collection.claims)
+        } else if (ddl.checks) {
+            MongoShards.checkLog(log)
+            MongoShards.checkClaims(database, collection.claims)
         }
         record(collection, aggregate)
         return collection

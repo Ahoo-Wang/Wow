@@ -175,6 +175,8 @@ class MongoTimerStore(
         MongoTimerIndexes.ALL.forEach { MongoFormat.index(timers, it, ddl) }
         if (sharded) {
             MongoShards.shardTimers(client, database, timers, partitions)
+        } else if (ddl.checks) {
+            MongoShards.checkTimers(timers)
         }
         record(collection, aggregate)
         return collection

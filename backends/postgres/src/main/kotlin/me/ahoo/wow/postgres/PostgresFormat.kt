@@ -60,8 +60,9 @@ object PostgresFormat {
      * Makes sure of [structures] (each a table and its format version), made by [statements], as [ddl] says
      * ([Ddl.ensure]): creating them claims them, runs [statements] through [PostgresSchema.execute] (so that a current
      * schema takes no table lock), then [create], in one transaction ([creating]); validating checks that each is
-     * recorded at its version and exists ([validate]), and that the tables have the keys and indexes [statements]
-     * declare ([PostgresKeys.check]): `auto` validates what it created or found too.
+     * recorded at its version and exists ([validate]), and that `wow_format` and the tables have the keys, columns,
+     * defaults, `CHECK` constraints and indexes [statements] declare ([PostgresKeys.check]): `auto` validates what it
+     * created or found too.
      */
     fun schema(
         connection: Connection,
@@ -83,7 +84,7 @@ object PostgresFormat {
         ) {
             val exists = structures.map { (structure, version) -> validate(connection, structure, version) }.all { it }
             if (exists) {
-                PostgresKeys.check(connection, statements)
+                PostgresKeys.check(connection, listOf(FORMAT_TABLE) + statements)
             }
             exists
         }

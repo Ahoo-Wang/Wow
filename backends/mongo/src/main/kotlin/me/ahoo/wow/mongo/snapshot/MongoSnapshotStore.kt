@@ -177,6 +177,8 @@ class MongoSnapshotStore(
             if (sharded) {
                 // Sharded by tenant, then the aggregate id's hash, so new aggregates spread over the shards.
                 MongoShards.shardSnapshots(client, database, collection)
+            } else if (ddl.checks) {
+                MongoShards.checkSnapshots(collection)
             }
         }
 
