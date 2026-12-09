@@ -170,9 +170,13 @@ internal object SchemaWords {
     /**
      * The getter or Java record component accessor of [member]'s property; null for a field without one.
      */
-    private fun getterOf(member: MemberScope<*, *>): Method? =
-        KotlinMembers.getterOf(member) ?: (member as? FieldScope)?.takeIf { it.declaringType.erasedType.isRecord }
-            ?.let { OverriddenMembers.getterAmong(it.declaringType.erasedType.declaredMethods.asList(), it.declaredName) }
+    private fun getterOf(member: MemberScope<*, *>): Method? = when (member) {
+        is FieldScope -> KotlinMembers.getterOf(member)
+            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
+                ?.let { OverriddenMembers.getterAmong(it.declaredMethods.asList(), member.declaredName) }
+
+        else -> KotlinMembers.getterOf(member)
+    }
 
     /**
      * The annotations of [member]'s property on its declaring class, wherever a language puts one: the Kotlin
@@ -203,7 +207,7 @@ internal object SchemaWords {
         val overridden = OverriddenMembers.getterAmong(type.declaredMethods.asList(), getterName)
             ?: return emptyList()
         val backing = fieldName?.let { name ->
-            runCatching { type.getDeclaredField(name) }.getOrNull()?.takeIf { !Modifier.isStatic(it.modifiers) }
+            type.declaredFields.firstOrNull { it.name == name && !Modifier.isStatic(it.modifiers) }
         }
         return backing?.annotations.orEmpty().asList() + overridden.annotations.asList()
     }
@@ -224,13 +228,11 @@ internal object SchemaWords {
     /**
      * What only Kotlin reflection finds of [property] on [owner]: the annotations of the property itself, where Kotlin
      * puts Wow's own, and of its parameter in the primary constructor, where it puts a bare `@Schema` of a constructor
-     * property. None when [property] is null or Kotlin reflection cannot read the constructor.
+     * property. None when [property] is null.
      */
     private fun kotlinAnnotations(owner: Class<*>, property: KProperty<*>?): List<Annotation> {
         property ?: return emptyList()
-        val parameter = runCatching {
-            owner.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == property.name }
-        }.getOrNull()
+        val parameter = owner.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == property.name }
         return property.annotations + parameter?.annotations.orEmpty()
     }
 

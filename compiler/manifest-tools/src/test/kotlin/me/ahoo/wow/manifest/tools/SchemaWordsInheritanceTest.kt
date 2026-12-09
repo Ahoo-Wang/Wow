@@ -214,6 +214,10 @@ class SchemaWordsInheritanceTest {
         @Schema(title = "Constructor title", description = "On superclass primary constructor.")
         open val ctorProp: String,
     ) {
+        @JvmField
+        @Summary("JvmField summary")
+        val jvmFieldProp: String = ""
+
         @field:Summary("Field summary")
         @field:Description("On superclass backing field.")
         open val fieldProp: String = ""
@@ -235,6 +239,8 @@ class SchemaWordsInheritanceTest {
             .isEqualTo("Constructor title" to "On superclass primary constructor.")
         words(property(WordedSubclass::class.java, "fieldProp")).assert()
             .isEqualTo("Field summary" to "On superclass backing field.")
+        words(property(WordedSubclass::class.java, "jvmFieldProp")).assert()
+            .isEqualTo("JvmField summary" to null)
         words(property(WordedSubclass::class.java, "shadowed")).assert().isEqualTo(null to null)
     }
 
@@ -304,10 +310,19 @@ class SchemaWordsInheritanceTest {
             .isEqualTo("Direct code" to "Declared on Java superinterface.")
         words(property(KotlinImplementingJava::class.java, "isActive")).assert()
             .isEqualTo("Active" to "Declared on Java boolean getter.")
+        // Field-backed Java class implementing DirectCoded must also ignore the static interface field `code`.
+        words(property(JavaWordedContracts.JavaImplementingDirectCoded::class.java, "code")).assert()
+            .isEqualTo("Direct code" to "Declared on Java superinterface.")
+        words(property(JavaWordedContracts.JavaImplementingDirectCoded::class.java, "active")).assert()
+            .isEqualTo("Active" to "Declared on Java boolean getter.")
 
         // Java subclass overriding getter on inherited field wins for title while inheriting field description.
         words(property(JavaWordedContracts.SubItem::class.java, "label")).assert()
             .isEqualTo("Sub getter label" to "Declared on Java superclass field.")
+
+        // Java subclass declaring its own backing field and overriding getter inherits superclass backing field words.
+        words(property(JavaWordedContracts.RedeclaredFieldSubItem::class.java, "label")).assert()
+            .isEqualTo("Base label" to "Declared on Java superclass field.")
 
         // Java class implementing a Kotlin interface inherits @Summary/@Description including boolean isActive().
         words(property(JavaWordedContracts.JavaImplementingKotlin::class.java, "title")).assert()

@@ -31,6 +31,7 @@ public final class JavaWordedContracts {
     }
 
     public interface DirectCoded extends BaseCoded {
+        @Summary("Static constant ignored")
         String code = "STATIC_CONSTANT_IGNORED";
 
         @Override
@@ -38,13 +39,33 @@ public final class JavaWordedContracts {
         String getCode();
     }
 
+    public static class JavaImplementingDirectCoded implements DirectCoded {
+        private final String code;
+        private final boolean active;
+
+        public JavaImplementingDirectCoded(String code, boolean active) {
+            this.code = code;
+            this.active = active;
+        }
+
+        @Override
+        public String getCode() {
+            return code;
+        }
+
+        @Override
+        public boolean isActive() {
+            return active;
+        }
+    }
+
     public static class BaseItem {
+        @Summary("Base secret")
+        private String hidden;
+
         @Summary("Base label")
         @Description("Declared on Java superclass field.")
         protected String label;
-
-        @Summary("Base secret")
-        private String hidden;
 
         public BaseItem(String label, String hidden) {
             this.label = label;
@@ -69,6 +90,20 @@ public final class JavaWordedContracts {
         @Schema(title = "Sub getter label")
         public String getLabel() {
             return super.getLabel();
+        }
+    }
+
+    public static class RedeclaredFieldSubItem extends BaseItem {
+        private final String label;
+
+        public RedeclaredFieldSubItem(String label, String hidden) {
+            super(label, hidden);
+            this.label = label;
+        }
+
+        @Override
+        public String getLabel() {
+            return label;
         }
     }
 
