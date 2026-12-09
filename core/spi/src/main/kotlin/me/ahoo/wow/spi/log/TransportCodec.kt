@@ -35,8 +35,10 @@ import tools.jackson.databind.module.SimpleModule
  * `{"wait":{"waitId","origin":{"node","service"},"remaining":[{"stage","context","subscription"}],
  * "deadline"},"reservations":[{"namespace","key","system"}],"trace":{…},"releases":[…]}`: an absent wait, empty lists
  * and an empty trace are left out, and so is a key's `system` when false. The bytes are UTF-8 JSON. A reader ignores the fields it does not know,
- * so the next minor version may add one within format 1, and reads a hop's stage it does not know as
- * [me.ahoo.wow.api.result.Stage.UNKNOWN] ([WowJson.readerBuilder]), so it may add a stage too; a backend never reads
+ * so the next minor version may add one within format 1 (a defaulted member is never written as `null`, and a removal
+ * or meaning change takes two minors), and reads a hop's stage it does not know as
+ * [me.ahoo.wow.api.result.Stage.UNKNOWN] ([WowJson.readerBuilder]), which is dropped by subscriptions and wait hops so
+ * a wait on a new stage times out until every node knows it — never a wrong answer (#8637); a backend never reads
  * the bytes, so a field it does not know reaches the runtime that reads the entry unchanged.
  *
  * The wait context is the wire record every Wow wire carries it as ([WaitWire]), so its form is defined once. Its

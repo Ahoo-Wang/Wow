@@ -26,8 +26,10 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.client.sendable
 import me.ahoo.wow.api.client.targetTenantOf
 import me.ahoo.wow.api.client.typeOf
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.admission.CommandBody
@@ -114,12 +116,24 @@ class InProcessCommandClient @InternalWowApi constructor(
             else -> throw problemOf(result, statusOf)
         }
 
-        /** The problem of [result], a command that failed. */
+        /** The problem of [result], a command that failed or answered a status this node does not know. */
         @InternalWowApi
         fun problemOf(
             result: CommandResult,
             statusOf: (code: String, context: String?) -> Int? = { _, _ -> null },
         ): WowProblemException {
+            check(result.status != CommandResult.Status.SUCCEEDED) { "A result that did not succeed has an error." }
+            if (result.status == CommandResult.Status.UNKNOWN) {
+                return WowProblemException(
+                    FrameworkCodes.COMMAND_FAILED,
+                    NEWER_PEER_STATUS,
+                    RetryAdvice.NONE,
+                    null,
+                    "${result.ref} was answered with a status this node does not know: a peer is newer than " +
+                        "this node, so upgrade it.",
+                    result,
+                )
+            }
             val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
             val message = "${result.ref} did not take the command: ${error.code} ${error.message}"
             val problem = problemOf(result, message)
@@ -139,8 +153,14 @@ class InProcessCommandClient @InternalWowApi constructor(
 
         /** The problem of [result], a command that failed, said as [message], from [cause] when it is known. */
         internal fun problemOf(result: CommandResult, message: String, cause: Throwable? = null): WowProblemException {
+            if (result.status == CommandResult.Status.UNKNOWN) {
+                return FrameworkErrors.problemOf(FrameworkCodes.COMMAND_UNKNOWN, message, result, cause)
+            }
             val code = checkNotNull(result.error) { "A result that did not succeed has an error." }.code
             return FrameworkErrors.problemOf(code, message, result, cause)
         }
+
+        /** The status of a result whose status this node does not know: a bad gateway, as the HTTP client answers. */
+        private const val NEWER_PEER_STATUS = 502
     }
 }

@@ -588,12 +588,13 @@ class CommandIntake internal constructor(
  */
 internal fun failureOf(id: String, ref: AggregateRef, settlement: Settlement): WowProblemException {
     val error = settlement.committed.error
-    return InProcessCommandClient.problemOf(
-        settlement.committed,
+    val message = if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
+        "The command $id on $ref ended with a status this node does not know: whether it committed is unknown."
+    } else {
         "The command $id on $ref failed: ${error?.code} ${error?.message}" +
-            settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty(),
-        settlement.failure,
-    )
+            settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
+    }
+    return InProcessCommandClient.problemOf(settlement.committed, message, settlement.failure)
 }
 
 /**

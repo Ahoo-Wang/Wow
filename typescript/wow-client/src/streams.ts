@@ -28,6 +28,16 @@ export const END_EVENT = 'end';
 /** The `end` event's reason that says a command stream is whole. */
 const COMPLETE = 'complete';
 
+/** The `CommandResult` format version this client reads (`CommandResult.FORMAT`). */
+const COMMAND_RESULT_FORMAT = 1;
+
+/** Whether `data` names a `CommandResult` format other than {@link COMMAND_RESULT_FORMAT}. */
+function hasUnsupportedResultFormat(data: unknown): boolean {
+  if (!isObject(data)) return false;
+  const format = (data as { format?: unknown }).format;
+  return format !== undefined && format !== COMMAND_RESULT_FORMAT;
+}
+
 /**
  * The results of a command's event stream (`Accept: text/event-stream`), one
  * per hop, each event named by its stage. A rejection or a failure after
@@ -193,6 +203,14 @@ export function commandResults<R>(
         controller.close();
         return;
       }
+      if (hasUnsupportedResultFormat(data)) {
+        bound.clear();
+        await reader.cancel().catch(() => undefined);
+        throw unknownOutcome(
+          "The command's event stream sent a result of a format this client does not read: whether it committed is unknown.",
+          requestId,
+        );
+      }
       controller.enqueue(data as CommandResult<R>);
     },
     cancel(reason) {
@@ -346,6 +364,18 @@ export function describeInvalidResultShape(data: unknown): string | undefined {
   const result = data as Record<string, unknown>;
   const missing: string[] = [];
   const wrongType: string[] = [];
+  if (
+    Object.prototype.hasOwnProperty.call(result, 'format') &&
+    result.format !== undefined
+  ) {
+    if (typeof result.format !== 'number') {
+      wrongType.push(
+        `format (expected number, got ${jsonKindOf(result.format)})`,
+      );
+    } else if (result.format !== COMMAND_RESULT_FORMAT) {
+      return `Unsupported result format (expected ${COMMAND_RESULT_FORMAT}). ${RESULT_FIXTURE_HINT}`;
+    }
+  }
   for (const [key, expected] of REQUIRED_RESULT_FIELDS) {
     if (
       !Object.prototype.hasOwnProperty.call(result, key) ||

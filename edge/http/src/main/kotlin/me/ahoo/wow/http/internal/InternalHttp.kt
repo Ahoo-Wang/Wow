@@ -27,6 +27,10 @@ import kotlin.time.toJavaDuration
  * The internal port: the cluster channel and the wait signal entry of a node, served apart from
  * its public port, over HTTP/1.1 and h2c. A node names its service on each request (`Wow-Service`);
  * the port is reachable by the platform's own pods alone, a NetworkPolicy's boundary, not a token's.
+ *
+ * **Adjacent-minor wire rule (#8637)**: this port is internal (`@InternalWowApi`), and nodes of adjacent minors
+ * (`10.N` and `10.N+1`) interoperate across it. Routes and header names are only added within 10.x, and unknown
+ * `Wow-` headers are ignored rather than refused so a `10.N` node takes requests from a `10.N+1` peer.
  */
 @InternalWowApi
 object InternalHttp {

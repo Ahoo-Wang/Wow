@@ -221,11 +221,7 @@ object Problems {
     )
     private val EMPTY_HEADERS: HttpHeaders = HttpHeaders.of(emptyMap()) { _, _ -> true }
 
-    private fun resultOf(node: JsonNode): CommandResult? = try {
-        ClientJson.mapper.treeToValue(node, CommandResult::class.java)
-    } catch (_: JacksonException) {
-        null
-    }
+    private fun resultOf(node: JsonNode): CommandResult? = CommandResults.readOrNull(node)
 
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
 

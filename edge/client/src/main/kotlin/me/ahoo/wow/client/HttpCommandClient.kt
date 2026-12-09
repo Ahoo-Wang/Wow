@@ -396,9 +396,10 @@ internal class HttpCommandClient(
         private const val NEWER_PEER_STATUS = 502
 
         /**
-         * The result [body] holds, the answer to [what]. An answer that holds none is the wire's or the peer's fault, as
-         * an answer that never came is: `wow.command.unknown`, whether the command committed unknown, which the same
-         * request id may be sent again for.
+         * The result [body] holds, the answer to [what]. An answer that holds none, or holds one of a format this
+         * client does not read, is the wire's or the peer's fault, as an answer that never came is:
+         * `wow.command.unknown`, whether the command committed unknown, which the same request id may be sent again
+         * for.
          */
         fun decode(what: String, body: ByteArray): CommandResult = try {
             CommandResults.read(body)
@@ -407,6 +408,13 @@ internal class HttpCommandClient(
                 FrameworkCodes.COMMAND_UNKNOWN,
                 "The answer holds no result (${invalid.javaClass.name}): whether the command committed is unknown.",
                 invalid,
+            ).exception(what)
+        } catch (unsupported: IllegalArgumentException) {
+            throw PeerProblem.of(
+                FrameworkCodes.COMMAND_UNKNOWN,
+                "The answer holds a result of a format this client does not read (${unsupported.message}): " +
+                    "whether the command committed is unknown.",
+                unsupported,
             ).exception(what)
         }
     }

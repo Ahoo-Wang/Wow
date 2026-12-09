@@ -520,5 +520,71 @@ describe('CommandClient', () => {
         'Missing required field: commandId.',
       );
     });
+
+    it('rejects an unsupported CommandResult format on wait, send, whole stream and SSE stream with wow.command.unknown (M3)', async () => {
+      const format2 = { ...result(), format: 2 };
+      expect(isResultShaped(format2)).toBe(false);
+      expect(describeInvalidResultShape(format2)).toContain(
+        'Unsupported result format (expected 1).',
+      );
+      expect(
+        describeInvalidResultShape({ ...result(), format: '2' }),
+      ).toContain('format (expected number, got string)');
+
+      // wait() with format 2 -> wow.command.unknown, retry: same-request, keeping requestId
+      const waitFailure = await rejectWith(format2);
+      expect(waitFailure.code).toBe(FrameworkErrorCodes.COMMAND_UNKNOWN);
+      expect(waitFailure.retry).toBe('same-request');
+
+      // send() with format 2
+      stubFetch(() => jsonResponse(format2));
+      const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+      const sendFailure = await commands
+        .send({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'r-send-f2',
+        })
+        .then(
+          () => {
+            throw new Error('expected send() to reject');
+          },
+          (error: unknown) => error as WowProblemError,
+        );
+      expect(sendFailure).toBeInstanceOf(WowProblemError);
+      expect(sendFailure.code).toBe(FrameworkErrorCodes.COMMAND_UNKNOWN);
+      expect(sendFailure.retry).toBe('same-request');
+      expect(requestIdOf(sendFailure)).toBe('r-send-f2');
+
+      // stream() receiving non-SSE whole JSON with format 2
+      stubFetch(() => jsonResponse(format2));
+      const wholeStream = await commands.stream({
+        command: 'c.a.X',
+        aggregateId: '1',
+        requestId: 'r-whole-f2',
+      });
+      await expect(readAll(wholeStream)).rejects.toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        retry: 'same-request',
+        requestId: 'r-whole-f2',
+      });
+
+      // stream() receiving SSE event with format 2
+      stubFetch(() =>
+        sseResponse(
+          `event:committed\ndata:${JSON.stringify(format2)}\n\n${END}`,
+        ),
+      );
+      const sseStream = await commands.stream({
+        command: 'c.a.X',
+        aggregateId: '1',
+        requestId: 'r-sse-f2',
+      });
+      await expect(readAll(sseStream)).rejects.toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        retry: 'same-request',
+        requestId: 'r-sse-f2',
+      });
+    });
   });
 });

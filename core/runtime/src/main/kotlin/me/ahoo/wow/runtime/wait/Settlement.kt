@@ -59,8 +59,13 @@ data class Settlement(
         get() = committed.error?.takeIf { committed.status == CommandResult.Status.REJECTED }
             ?.let { Rejection(it.code, it.message, it.extensions) }
 
-    /** Whether [committed] is FAILED: a technical failure, such as contention, an unknown outcome or a busy lane. */
-    val failed: Boolean get() = committed.status == CommandResult.Status.FAILED
+    /**
+     * Whether [committed] is FAILED or [CommandResult.Status.UNKNOWN]: a technical failure (such as contention, an
+     * unknown outcome or a busy lane), or a status from a newer owner this node does not know, which is never a
+     * success and never a business rejection.
+     */
+    val failed: Boolean
+        get() = committed.status == CommandResult.Status.FAILED || committed.status == CommandResult.Status.UNKNOWN
 }
 
 /**
