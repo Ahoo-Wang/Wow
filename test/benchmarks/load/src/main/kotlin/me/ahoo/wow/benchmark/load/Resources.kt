@@ -42,7 +42,9 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  *   session that prints them every second, and the end offsets of every Kafka topic and partition ([kafkaContainer]);
  * - a [published] stream: its partitions' heads, the transport sink's checkpoints and the oldest commit waiting above
  *   them, every second from one more session of the store's ([PublishedStream]; on MongoDB in [mongoDatabase]), which
- *   goes on after the measured phase until the stream caught up or [catchUpLimitSeconds] passed since the drain.
+ *   goes on after the measured phase until the stream caught up or [catchUpLimitSeconds] passed since the drain. Its
+ *   client runs in a container of its own beside the store's (the store's image, on the store's network), on
+ *   [publishedCpus] when set, so neither its CPU nor its CPU set is the store's.
  *
  * Nothing starts inside the measured phase (B.O-2): [prepare], at the warm-up, starts every sampling process, opens
  * the allocation connections and reads the Kafka offsets once (`kafka-get-offsets` is a JVM of its own); [start] and
@@ -50,8 +52,8 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * up and reads the Kafka offsets again. The stores' counters at the phase's edges are the samples nearest to them;
  * PostgreSQL's also give a per-second series of commits and WAL writes and flushes (B.O-3), and MongoDB's one of its
  * writes and journal syncs. The samplers are a few percent of a core; the results say what they were. The published
- * stream's reads count among the store's own: on PostgreSQL one statement a second, on MongoDB two queries a partition
- * and one of the checkpoints a second.
+ * stream's reads are the store's to answer (on PostgreSQL one statement a second, on MongoDB two queries a partition
+ * and one of the checkpoints a second); its client's work is not counted in the store container's CPU.
  */
 class Resources(
     private val processes: Map<String, Long>,
@@ -62,6 +64,7 @@ class Resources(
     private val kafkaContainer: String?,
     private val mongoDatabase: String = DEFAULT_DATABASE,
     private val published: PublishedStream? = null,
+    private val publishedCpus: String? = null,
     private val catchUpLimitSeconds: Int = DEFAULT_CATCH_UP_LIMIT_SECONDS,
 ) {
     private val psSamples = mutableListOf<Map<String, Any>>()
@@ -227,7 +230,7 @@ class Resources(
     fun complete() {
         var completed = stopped.get() ?: run {
             // No stop's reads to add to: the published stream's session ends all the same.
-            publishedSamplers.forEach { it.destroy() }
+            stopPublished()
             return
         }
         published?.let { completed = completed + ("publishedStream" to awaitPublished(it)) }
@@ -253,30 +256,53 @@ class Resources(
         stopped.set(completed)
     }
 
-    /** The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's. */
+    /**
+     * The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's, whose client
+     * runs in a container of its own ([publishedContainer]): the store's image, so the same `psql` or `mongosh`, on the
+     * store's network, so it reaches the store at localhost as a `docker exec` would, and on [publishedCpus] when set.
+     * `docker stats` samples only [containers], so its CPU is not the store's.
+     */
     private fun samplePublished(stream: PublishedStream) {
+        val store = postgresContainer ?: mongoContainer ?: return
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null } ?: return
+        val name = publishedContainer ?: return
+        execute("docker", "rm", "-f", name)
+        val run = listOf("docker", "run", "--rm", "-i", "--name", name, "--network", "container:$store") +
+            publishedCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty()
         val onLine: (String) -> Unit = { line ->
             PublishedStream.parse(line)?.let {
                 synchronized(publishedSamples) { publishedSamples += it }
                 publishedReadAt = System.currentTimeMillis()
             }
         }
-        when {
-            postgresContainer != null -> stream(
-                listOf("docker", "exec", "-i", postgresContainer, "psql", "-U", "postgres", "-d", postgresDatabase, "-XqtA"),
+        if (postgresContainer != null) {
+            val password = execute("docker", "inspect", "-f", "{{range .Config.Env}}{{println .}}{{end}}", store)
+                ?.lineSequence()?.firstOrNull { it.startsWith("POSTGRES_PASSWORD=") }?.substringAfter('=')
+            stream(
+                run + listOf("-e", "PGPASSWORD=${password.orEmpty()}", "--entrypoint", "psql", image) +
+                    listOf("-h", "127.0.0.1", "-U", "postgres", "-d", postgresDatabase, "-XqtA"),
                 input = "${stream.postgresQuery()}\n\\watch ${SAMPLE_MILLIS / MILLIS_PER_SECOND}\n",
                 into = publishedSamplers,
                 onLine = onLine,
             )
-            mongoContainer != null -> stream(
-                listOf(
-                    "docker", "exec", mongoContainer, "mongosh", "--quiet", "--port", mongoPort, mongoDatabase,
-                    "--eval", stream.mongoLoop(),
-                ),
+        } else {
+            stream(
+                run + listOf("--entrypoint", "mongosh", image) +
+                    listOf("--quiet", "--port", mongoPort, mongoDatabase, "--eval", stream.mongoLoop()),
                 into = publishedSamplers,
                 onLine = onLine,
             )
         }
+    }
+
+    /** The published stream's sampling container, named after the store's: one a store, left over from no earlier run. */
+    private val publishedContainer = (postgresContainer ?: mongoContainer)?.let { "$it-published" }
+
+    /** Stops the published stream's session, and its container should the client's stop not reach it. */
+    private fun stopPublished() {
+        publishedSamplers.forEach { it.destroy() }
+        publishedSamplers.forEach { it.waitFor(STOP_SECONDS, TimeUnit.SECONDS) }
+        publishedContainer?.let { execute("docker", "rm", "-f", it) }
     }
 
     /**
@@ -294,10 +320,12 @@ class Resources(
         ) {
             Thread.sleep(SAMPLE_MILLIS / 4)
         }
-        publishedSamplers.forEach { it.destroy() }
+        stopPublished()
         return mapOf("stream" to stream.toString(), "subscription" to stream.subscription) +
             PublishedStream.summary(samples(), startedAt, stoppedAt, drainedAt) +
-            ("catchUpLimitSeconds" to catchUpLimitSeconds)
+            ("catchUpLimitSeconds" to catchUpLimitSeconds) +
+            // Where its client ran: a container beside the store's, on these CPUs (null: wherever Docker put it).
+            ("sampler" to mapOf("container" to publishedContainer, "cpus" to publishedCpus))
     }
 
     private fun stores(window: LongRange): Map<String, Any?> = buildMap {
@@ -455,6 +483,9 @@ class Resources(
 
         /** A published stream's session whose newest read is older than this has stopped answering. */
         private const val STALE_MILLIS = 5_000L
+
+        /** How long the published stream's client is given to end on its stop before its container is removed. */
+        private const val STOP_SECONDS = 5L
 
         /** `kafka-get-offsets`' lines, `<topic>:<partition>:<offset>`, as each topic's end offset of each partition. */
         fun kafkaOffsetsOf(output: String): Map<String, Map<Int, Long>> = output.lines()

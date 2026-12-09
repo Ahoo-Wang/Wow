@@ -53,7 +53,8 @@
 #          costs, to measure: no scenario can address such accounts, so the session is checked, primed and run no more),
 #          --load-cpus=<list> and --server-cpus=<list> (Linux, taskset lists: the load generator on its own CPUs, the
 #          servers and the containers on the others), --store-cpus=<list> and --bus-cpus=<list> (the store's and
-#          Kafka's containers on CPUs of their own, else on the --server-cpus), --prime (an untimed pass over every account before the run,
+#          Kafka's containers on CPUs of their own, else on the --server-cpus; the published stream's sampling container
+#          on the --load-cpus, else on Docker's CPUs none of these name), --prime (an untimed pass over every account before the run,
 #          then a wait until the nodes are quiet again),
 #          --jfr-settings=<.jfc> (with --jfr; on PostgreSQL --jfr also dumps pg_stat_statements and checkpoints),
 #          --dump-every=<s> (saturate, a diagnostic: every <s> seconds of the sweep, each server's threads and the store's
@@ -195,14 +196,43 @@ volume_disk() {
 
 # What the load generator samples of the containers beside the servers (its --containers, --kafka and --published):
 # the store's $1, and unless --no-bus Kafka's and the account's published stream, the transport sink's lag behind the
-# log (Resources.kt, Published.kt).
+# log (Resources.kt, Published.kt). The published stream's session runs in a container of its own, $1's
+# wow-e2e-bench-<store>-published, outside CONTAINERS, on the CPUs published_cpus gives.
 containers() {
   CONTAINERS="wow-e2e-bench-$1"
   KAFKA_OPTION=()
   if uses_bus; then
     CONTAINERS="wow-e2e-bench-kafka,$CONTAINERS"
     KAFKA_OPTION=(--kafka=wow-e2e-bench-kafka --published=transfer.account)
+    local cpus; cpus=$(published_cpus)
+    if [ -n "$cpus" ]; then KAFKA_OPTION+=("--published-cpus=$cpus"); fi
   fi
+}
+
+# The CPUs of the published stream's sampling container: the --load-cpus when set (its reads are the load
+# generator's work), else, when any of --store-cpus, --bus-cpus or --server-cpus is set, Docker's CPUs outside all of
+# them, so it takes none of the store's; else none, wherever Docker puts it. Empty too when nothing is left over.
+published_cpus() {
+  local load; load=$(opt load-cpus "")
+  if [ -n "$load" ]; then echo "$load"; return; fi
+  local server; server=$(opt server-cpus "")
+  local taken; taken="$(opt store-cpus "$server"),$(opt bus-cpus "$server"),$server"
+  if [ "$taken" = ",," ]; then return; fi
+  local total; total=$(docker info --format '{{.NCPU}}' 2>/dev/null) || return 0
+  local used=" " range low high cpu left=""
+  local IFS=,
+  for range in $taken; do
+    [ -n "$range" ] || continue
+    low=${range%-*}; high=${range#*-}
+    cpu=$low
+    while [ "$cpu" -le "$high" ]; do used="$used$cpu "; cpu=$((cpu + 1)); done
+  done
+  cpu=0
+  while [ "$cpu" -lt "$total" ]; do
+    case "$used" in *" $cpu "*) ;; *) left="$left,$cpu" ;; esac
+    cpu=$((cpu + 1))
+  done
+  echo "${left#,}"
 }
 
 build() {
@@ -225,6 +255,8 @@ down() {
   stop_nodes ${SERVER_PIDS[@]+"${SERVER_PIDS[@]}"} $adopted
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$CLICKHOUSE" "$ELASTICSEARCH" >/dev/null 2>&1 || true
+  # The published stream's sampling container, should a load generator that ended unasked have left it (Resources.kt).
+  docker rm -f wow-e2e-bench-mongo-published wow-e2e-bench-postgres-published >/dev/null 2>&1 || true
 }
 
 # The --name=value options, one name=value per line in OPTIONS (bash 3.2 has no associative arrays); the ones the
