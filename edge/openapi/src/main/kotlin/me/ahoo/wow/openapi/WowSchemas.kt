@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.ManifestSchema
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.openapi.Json.array
+import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.map
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
@@ -290,10 +291,12 @@ internal object WowSchemas {
             "One page of a cursor; `nextCursor` is null after the last.",
         ),
         COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count")),
-        AGGREGATION_RESULT to objectSchema(
-            mapOf("rows" to array(type("object"))),
-            listOf("rows"),
-            "The groups and metrics of an aggregation, one row per group.",
+        AGGREGATION_RESULT to experimental(
+            objectSchema(
+                mapOf("rows" to array(type("object"))),
+                listOf("rows"),
+                "The groups and metrics of an aggregation, one row per group: experimental, as `kind: aggregate` is.",
+            ),
         ),
         QUERY_DESCRIPTOR to type(
             "object",
@@ -476,7 +479,12 @@ internal object WowSchemas {
 
     private fun queryRequest(): Map<String, Any?> = objectSchema(
         linkedMapOf(
-            "kind" to obj("type" to "string", "enum" to WowHttpContract.QUERY_KINDS),
+            "kind" to obj(
+                "type" to "string",
+                "enum" to WowHttpContract.QUERY_KINDS,
+                "description" to "The query's kind; `aggregate` is experimental: it, `groupBy`, `metrics`, `having` " +
+                    "and its answer may still change in a 10.x minor.",
+            ),
             "filter" to objectSchema(mapOf("op" to STRING), listOf("op"), "A filter expression of the query protocol."),
             "projection" to objectSchema(mapOf("include" to array(STRING), "exclude" to array(STRING))),
             "sort" to array(
@@ -491,9 +499,9 @@ internal object WowSchemas {
             "size" to INTEGER,
             "cursor" to NULLABLE_STRING,
             "elements" to array(type("object")),
-            "groupBy" to array(type("object")),
-            "metrics" to array(type("object")),
-            "having" to type("object", nullable = true),
+            "groupBy" to experimental(array(type("object"))),
+            "metrics" to experimental(array(type("object"))),
+            "having" to experimental(type("object", nullable = true)),
         ),
         listOf("kind"),
         "A query: its `kind`, and the members of that kind's query.",

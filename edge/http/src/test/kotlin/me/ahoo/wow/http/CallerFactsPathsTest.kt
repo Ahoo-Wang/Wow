@@ -39,10 +39,10 @@ class CallerFactsPathsTest {
         Caller(TENANT, Scope("alice"), subject = "alice", attributes = mapOf(Caller.APP to listOf("app-a")))
 
     // The client's address and User-Agent are the public port's alone: off, so that only the caller's facts remain.
-    // The host lists `app_id` among its request facts, as a host that tried to take it from a header would.
+    // A request still sends an `app_id` header, which no host may list (WowHttpOptions refuses it).
     private val node = HttpNode(
         callers = CallerResolver { caller },
-        options = WowHttpOptions(requestFacts = setOf(RequestFacts.APP_ID), clientFacts = false),
+        options = WowHttpOptions(clientFacts = false),
     )
 
     private val forged = mapOf(RequestFacts.APP_ID to "forged")

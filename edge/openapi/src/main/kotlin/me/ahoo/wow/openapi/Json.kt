@@ -19,6 +19,15 @@ internal object Json {
     const val PARAMETERS: String = "parameters"
     const val HEADERS: String = "headers"
     const val REF: String = "\$ref"
+
+    /**
+     * The extension that marks what may still change in a 10.x minor (`@ExperimentalWowApi` on the Kotlin side): an
+     * operation or a schema with `"x-wow-experimental": true`. A client generator may leave it out or flag it.
+     */
+    const val EXPERIMENTAL: String = "x-wow-experimental"
+
+    /** [schema] marked [EXPERIMENTAL]. */
+    fun experimental(schema: Map<String, Any?>): Map<String, Any?> = schema + (EXPERIMENTAL to true)
     private const val COMPONENTS = "#/components/"
 
     /** A JSON object of the non-null [entries], in their order. */

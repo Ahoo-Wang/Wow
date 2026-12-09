@@ -33,8 +33,11 @@ internal object OpenApiParameters {
     const val DATASET_CONTEXT: String = "context"
     const val DATASET: String = "dataset"
 
-    /** The headers every command route reads, in order, whether its path names the aggregate's id or not. */
-    fun commandHeaders(options: OpenApiOptions): List<Map<String, Any?>> = listOf(
+    /**
+     * The headers every command route reads, in order, whether its path names the aggregate's id or not; `If-Match` with
+     * [ifMatch], on every command but a built-in aggregate's.
+     */
+    fun commandHeaders(options: OpenApiOptions, ifMatch: Boolean = true): List<Map<String, Any?>> = listOfNotNull(
         ref(Http.REQUEST_ID_HEADER),
         ref(Http.WAIT_HEADER),
         ref(Http.WAIT_TIMEOUT_HEADER),
@@ -43,7 +46,7 @@ internal object OpenApiParameters {
         ref(Http.TRACEPARENT_HEADER),
         ref(Http.TRACESTATE_HEADER),
         ref(Http.BAGGAGE_HEADER),
-        ref(Http.IF_MATCH_HEADER),
+        ref(Http.IF_MATCH_HEADER).takeIf { ifMatch },
     )
 
     fun ref(name: String): Map<String, Any?> = Json.ref(Json.PARAMETERS, name)
@@ -72,17 +75,18 @@ internal object OpenApiParameters {
 
     /**
      * The command headers the host adds, each a parameter of every command: the request id headers beside
-     * `Wow-Request-Id` ([OpenApiOptions.requestIdHeaders]), then the request facts ([OpenApiOptions.requestFacts]).
+     * `Wow-Request-Id` ([OpenApiOptions.requestIdHeaders]), then, with [facts], the request facts
+     * ([OpenApiOptions.requestFacts]); a service route reads the request id headers alone.
      * Header names compare ignoring case, as HTTP compares them: a name a framework parameter or the host's space header
      * already has, or one an earlier header of the host has, is left to it, so no operation lists a header twice.
      */
-    fun host(options: OpenApiOptions): List<HostParameter> {
+    fun host(options: OpenApiOptions, facts: Boolean = true): List<HostParameter> {
         val framework = all(options)
         val taken = framework.values.mapNotNull { it as? Map<*, *> }.filter { it["in"] == "header" }
             .mapTo(mutableSetOf()) { it["name"].toString().lowercase(Locale.ROOT) }
         taken += options.spaceHeader.lowercase(Locale.ROOT)
         val named = options.requestIdHeaders.map { it to REQUEST_ID_DESCRIPTION } +
-            options.requestFacts.map { it to FACT_DESCRIPTION }
+            options.requestFacts.takeIf { facts }.orEmpty().map { it to FACT_DESCRIPTION }
         return named.filter { (name, _) -> taken.add(name.lowercase(Locale.ROOT)) }.map { (name, description) ->
             HostParameter(name.takeIf { COMPONENT_KEY.matches(it) && it !in framework }, header(name, description))
         }

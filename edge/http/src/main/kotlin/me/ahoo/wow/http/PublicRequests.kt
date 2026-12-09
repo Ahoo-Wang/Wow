@@ -39,7 +39,8 @@ import java.util.TreeSet
  * - **A Wow header given twice** (400 `wow.request.malformed`, naming it): a proxy that appends a line must not choose
  *   the value. `Wow-Scope` alone is a dictionary whose lines are read as one, joined by commas (RFC 8941), as
  *   `If-Match`'s are a list (RFC 9110 §5.3).
- * - **`Wow-Call`** (403 `wow.auth.forbidden`), whatever the request's credential: a service's call is taken on the
+ * - **The internal port's headers**, `Wow-Call`, `Wow-Reveal` and `Wow-Service` (403 `wow.auth.forbidden`), whatever
+ *   the request's credential: a service's call, its revealed read and the service a request names are taken on the
  *   internal port alone, on every route.
  * - **Matrix parameters** in the path (`/shop/cart/c-1;x=1/add-item`, 400 `wow.request.malformed`), as the internal
  *   port's call routes refuse them too ([MatrixParameters]).
@@ -107,6 +108,12 @@ internal class PublicRequests(
                 "a caller's, whose DISPLAY values are masked.",
         )
 
+        name.equals(WowHeaders.SERVICE, ignoreCase = true) -> statuses.problemOf(
+            FrameworkCodes.AUTH_FORBIDDEN,
+            "${WowHeaders.SERVICE} names the service a request to the internal port comes from: the public port takes no " +
+                "service's request.",
+        )
+
         name.equals(WowHeaders.SPACE, ignoreCase = true) && !spaceHeader.equals(WowHeaders.SPACE, ignoreCase = true) ->
             malformed("${WowHeaders.SPACE} is not read on this host: send $spaceHeader instead.")
 
@@ -123,6 +130,18 @@ internal class PublicRequests(
     private fun malformed(detail: String): Problem = statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail)
 
     companion object {
+        /**
+         * The filter of a router on the public port as the host's [options] configure it: the request facts and request
+         * id headers it lists are known, and [parameters] says which query parameters each route reads (none, without
+         * it). Every router of the public port, the operator's among them, is filtered by one.
+         */
+        fun of(
+            statuses: ErrorStatuses,
+            options: WowHttpOptions,
+            parameters: RouteParameters = RouteParameters(),
+        ): PublicRequests =
+            PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader)
+
         /** The prefix of Wow's headers, which no other header may take on the public port. */
         const val PREFIX: String = "Wow-"
 
@@ -133,7 +152,6 @@ internal class PublicRequests(
             WowHeaders.WAIT_TIMEOUT,
             WowHeaders.SCOPE,
             WowHeaders.SPACE,
-            WowHeaders.SERVICE,
             DevelopmentHeaders.USER,
             DevelopmentHeaders.OWNER,
             DevelopmentHeaders.ROLES,

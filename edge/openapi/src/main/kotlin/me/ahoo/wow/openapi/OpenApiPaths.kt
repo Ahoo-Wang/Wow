@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.openapi.Json.array
+import me.ahoo.wow.openapi.Json.experimental
 import me.ahoo.wow.openapi.Json.nullable
 import me.ahoo.wow.openapi.Json.obj
 import me.ahoo.wow.openapi.Json.schemaRef
@@ -41,7 +42,7 @@ internal class OpenApiPaths(
 ) {
     private val errors = ErrorResponses(manifest, options.errorStatuses, options.filterCodes)
     private val commandOperations = CommandOperations(manifest, options, schemas, errors)
-    private val routeOperations = ServiceRouteOperations(schemas, errors)
+    private val routeOperations = ServiceRouteOperations(schemas, errors, options)
     private val space = OpenApiParameters.space(options)
     private val paths = LinkedHashMap<String, LinkedHashMap<String, Any?>>()
 
@@ -59,15 +60,15 @@ internal class OpenApiPaths(
     }
 
     /**
-     * Adds [operation] at [path], with `Wow-Scope` and the host's space header ([OpenApiOptions.spaceHeader],
-     * `Wow-Space` by default) among its parameters: the public port reads both on every route, where a `Wow-Scope`
-     * that does not parse is 400 (#7528) and a space the caller does not act in 403 (the authenticator's), so every
-     * operation takes them.
+     * Adds [operation] at [path], with the host's space header ([OpenApiOptions.spaceHeader], `Wow-Space` by default)
+     * among its parameters, and `Wow-Scope` when the route reads it ([scoped]): the authenticator checks the space on
+     * every route (403 for a space the caller does not act in), while a route that does not read `Wow-Scope`, a
+     * framework document, only refuses one that does not parse (400, #7528) and lists none.
      */
-    private fun add(method: String, path: String, operation: Map<String, Any?>) {
+    private fun add(method: String, path: String, operation: Map<String, Any?>, scoped: Boolean = true) {
         @Suppress("UNCHECKED_CAST")
         val parameters = operation["parameters"] as List<Map<String, Any?>>?
-        val missing = listOf(OpenApiParameters.ref(Http.SCOPE_HEADER), space.asParameter())
+        val missing = listOfNotNull(OpenApiParameters.ref(Http.SCOPE_HEADER).takeIf { scoped }, space.asParameter())
             .filterNot { parameters.orEmpty().contains(it) }
         val read = if (missing.isEmpty()) operation else operation + ("parameters" to parameters.orEmpty() + missing)
         paths.getOrPut(path) { LinkedHashMap() }[method.lowercase(Locale.ROOT)] = read
@@ -78,11 +79,17 @@ internal class OpenApiPaths(
             add(
                 GET,
                 Http.MANIFEST_PATH,
-                framework("wow.manifest", "The service's Manifest.", json(schemaRef(WowSchemas.MANIFEST)))
+                framework("wow.manifest", "The service's Manifest.", json(schemaRef(WowSchemas.MANIFEST))),
+                scoped = false,
             )
         }
         if (options.openApiEndpoint) {
-            add(GET, Http.OPENAPI_PATH, framework("wow.openapi", "This document.", json(type("object"))))
+            add(
+                GET,
+                Http.OPENAPI_PATH,
+                framework("wow.openapi", "This document.", json(type("object"))),
+                scoped = false,
+            )
         }
         if (options.datasets) {
             datasetRoutes()
@@ -97,17 +104,20 @@ internal class OpenApiPaths(
         "responses" to ok(content) + errors.of("framework", ErrorResponses.FRAMEWORK),
     )
 
+    /** The dataset routes, each operation marked [Json.EXPERIMENTAL]: datasets may still change in a 10.x minor. */
     private fun datasetRoutes() {
         add(
             GET,
             Http.DATASETS_PATH,
-            obj(
-                "tags" to listOf(ManifestOpenApi.FRAMEWORK_TAG),
-                "summary" to "The datasets the caller sees.",
-                "operationId" to "wow.dataset.list",
-                "parameters" to listOf(OpenApiParameters.ref(Http.SCOPE_HEADER)),
-                "responses" to ok(json(schemaRef(WowSchemas.DATASET_LIST))) +
-                    errors.of("datasets", ErrorResponses.DATASET_LIST),
+            experimental(
+                obj(
+                    "tags" to listOf(ManifestOpenApi.FRAMEWORK_TAG),
+                    "summary" to "The datasets the caller sees.",
+                    "operationId" to "wow.dataset.list",
+                    "parameters" to listOf(OpenApiParameters.ref(Http.SCOPE_HEADER)),
+                    "responses" to ok(json(schemaRef(WowSchemas.DATASET_LIST))) +
+                        errors.of("datasets", ErrorResponses.DATASET_LIST),
+                ),
             ),
         )
         val path = "${Http.DATASETS_PATH}/{${OpenApiParameters.DATASET_CONTEXT}}/{${OpenApiParameters.DATASET}}/" +
@@ -116,16 +126,18 @@ internal class OpenApiPaths(
         add(
             POST,
             path,
-            query(
-                "wow.dataset.query",
-                "Queries a dataset, as a snapshot model is queried.",
-                null,
-                type("object"),
-                parameters,
-                dataset = true,
+            experimental(
+                query(
+                    "wow.dataset.query",
+                    "Queries a dataset, as a snapshot model is queried.",
+                    null,
+                    type("object"),
+                    parameters,
+                    dataset = true,
+                ),
             ),
         )
-        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true))
+        add(GET, path, experimental(describe("wow.dataset.describe", null, parameters, dataset = true)))
     }
 
     /**

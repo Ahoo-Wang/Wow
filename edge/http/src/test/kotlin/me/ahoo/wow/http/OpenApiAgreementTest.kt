@@ -418,7 +418,12 @@ class OpenApiAgreementTest {
             return refused(operation.send("$header: $value", headers = headers))
         }
         val read = linkedMapOf(
-            WowHeaders.SCOPE to reads(WowHeaders.SCOPE, BAD_SCOPE, { it.detail() in SCOPE_REFUSALS }),
+            // Every route refuses a Wow-Scope that does not parse (#7528); a framework document reads none, so its
+            // operation lists none (#8636).
+            WowHeaders.SCOPE to (
+                operation.path !in DOCUMENTS &&
+                    reads(WowHeaders.SCOPE, BAD_SCOPE, { it.detail() in SCOPE_REFUSALS })
+                ),
             WowHeaders.IF_MATCH to reads(WowHeaders.IF_MATCH, BAD_IF_MATCH, { it.detail() == IF_MATCH_REFUSAL }),
             WowHeaders.WAIT to reads(WowHeaders.WAIT, BAD_WAIT, { it.detail() == WAIT_REFUSAL }),
             WowHeaders.WAIT_TIMEOUT to reads(WowHeaders.WAIT_TIMEOUT, BAD_TIMEOUT, { it.detail() == TIMEOUT_REFUSAL }),
@@ -806,6 +811,10 @@ class OpenApiAgreementTest {
         val ANSWER_HEADERS = listOf(RETRY_AFTER, "ETag", WowHeaders.REBUILDING)
 
         const val BAD_SCOPE = "(("
+
+        /** The framework's documents, which refuse a `Wow-Scope` that does not parse but read none. */
+        val DOCUMENTS: Set<String> = setOf(WowPaths.MANIFEST, WowPaths.OPENAPI)
+
         const val BAD_IF_MATCH = "\"1\", \"2\""
         const val BAD_WAIT = "committed("
         const val BAD_TIMEOUT = "soon"

@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
@@ -202,7 +203,7 @@ fun wowRoutes(
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
             }
         }
-    }.filter(PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader))
+    }.filter(PublicRequests.of(statuses, options, parameters))
 }
 
 /**
@@ -575,8 +576,9 @@ private fun CoRouterFunctionDsl.queryRoutes(
 
 /**
  * The dataset routes: the list, and each dataset's query and descriptor by its path variables; none reads a query
- * parameter ([parameters]).
+ * parameter ([parameters]). Experimental, as dataset queries are: they may still change in a 10.x minor.
  */
+@ExperimentalWowApi
 private fun CoRouterFunctionDsl.datasetRoutes(handler: QueryHandler, parameters: RouteParameters) {
     GET(WowPaths.DATASETS) { request -> handler.listDatasets(request) }
     val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"

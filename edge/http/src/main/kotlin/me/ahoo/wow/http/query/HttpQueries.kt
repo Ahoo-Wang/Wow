@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.QueryGateway
@@ -32,7 +33,8 @@ import me.ahoo.wow.runtime.snapshot.SnapshotStatus
  *
  * The [datasets] are served under `/wow/dataset/{context}/{dataset}/query`, each by its gateway as it
  * is when the request comes: a dataset that joins or leaves while the node runs is served or not from then on.
- * [datasetVisibility] decides which of them a caller sees, in `GET /wow/dataset` and on its routes.
+ * [datasetVisibility] decides which of them a caller sees, in `GET /wow/dataset` and on its routes. Both are
+ * experimental, as dataset queries are.
  *
  * [defaultListSize] is the limit a `list` query that names none runs with over HTTP (a `limit` below 1 is refused
  * as the body is read), at most the HTTP budget's `maxListSize`; `0` gives no default, so such a query reads every
@@ -61,7 +63,9 @@ class HttpQueries(
     snapshots: Collection<QueryGateway> = emptyList(),
     events: Collection<QueryGateway> = emptyList(),
     val defaultListSize: Int = DEFAULT_LIST_SIZE,
+    @ExperimentalWowApi
     val datasets: DatasetQueryGateways = DatasetQueryGateways.NONE,
+    @ExperimentalWowApi
     val datasetVisibility: DatasetVisibility = DatasetVisibility.DEFAULT,
     @InternalWowApi
     val snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,

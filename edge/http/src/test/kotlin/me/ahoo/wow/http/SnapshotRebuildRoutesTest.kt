@@ -61,6 +61,26 @@ class SnapshotRebuildRoutesTest {
     }
 
     @Test
+    fun `a rebuild request takes no If-Match, on either port, the rebuild aggregate's version being no caller's`() {
+        val node = HttpNode(rebuilds = true, authorizer = operatorsOnly)
+        // Each row: an If-Match a caller might mean as its aggregates' version (#8636), refused before the command runs.
+        listOf("\"1\"", "\"1-0123456789abcdef\"", "*").forEach { ifMatch ->
+            val refused = node.post(
+                "/shop/cart/wow.snapshot.rebuild-snapshot",
+                """{"ids":["c-1"]}""",
+                user = OPERATOR,
+                headers = mapOf(WowHeaders.IF_MATCH to ifMatch),
+            )
+            refused.status.assert().withFailMessage { refused.body.toString() }.isEqualTo(400)
+            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            refused.body["detail"].asString().assert().contains("wow.snapshot.RebuildSnapshot takes no If-Match")
+            rebuildCall(node, ifMatch = ifMatch).body!!["code"].asString().assert()
+                .isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        }
+        node.commands.assert().isEmpty()
+    }
+
+    @Test
     fun `without an authorizer the public port refuses a rebuild request to every caller`() {
         val bare = HttpNode(rebuilds = true)
         listOf(
@@ -88,6 +108,7 @@ class SnapshotRebuildRoutesTest {
         node: HttpNode,
         permits: CallPermits = LISTED,
         root: CallContext = CallContext("call-1", TENANT, Scope.NONE, Causation("root-1", "ops/acme/r@1")),
+        ifMatch: String? = null,
     ): Answer = WebTestClient
         .bindToRouterFunction(
             callRoutes(cartManifest(), node.gateway, DeclaredServices.resolver(TENANT), permits = permits),
@@ -96,6 +117,7 @@ class SnapshotRebuildRoutesTest {
         .post().uri("/shop/cart/wow.snapshot.rebuild-snapshot")
         .header(WowHeaders.SERVICE, "ops-service")
         .header(WowHeaders.CALL, CallHeaders.format(root))
+        .headers { headers -> ifMatch?.let { headers.set(WowHeaders.IF_MATCH, it) } }
         .header("Content-Type", "application/json")
         .bodyValue("""{"ids":["c-1"]}""")
         .answer()

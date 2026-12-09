@@ -22,7 +22,11 @@ import me.ahoo.wow.openapi.OperationParts.json
 import me.ahoo.wow.openapi.WowHttpContract as Http
 
 /** The operation of a service route: its parameters, body, answer and refusals. */
-internal class ServiceRouteOperations(private val schemas: SchemaComponents, private val errors: ErrorResponses) {
+internal class ServiceRouteOperations(
+    private val schemas: SchemaComponents,
+    private val errors: ErrorResponses,
+    private val options: OpenApiOptions,
+) {
     /** The operation of [context]'s service [route]. */
     fun of(context: ContextManifest, route: ServiceRouteManifest): Map<String, Any?> {
         val parameters = route.parameters.map { parameter ->
@@ -45,9 +49,10 @@ internal class ServiceRouteOperations(private val schemas: SchemaComponents, pri
             "description" to route.description,
             "operationId" to "${context.name}.${route.name}",
             "deprecated" to route.deprecated.takeIf { it },
-            // The scope it acts in and the request id of its call, which its handler reads.
-            "parameters" to parameters + listOf(Http.SCOPE_HEADER, Http.REQUEST_ID_HEADER)
-                .map(OpenApiParameters::ref),
+            // The scope it acts in and the request id of its call, by any of the host's request id headers, which its
+            // handler reads.
+            "parameters" to parameters + listOf(Http.SCOPE_HEADER, Http.REQUEST_ID_HEADER).map(OpenApiParameters::ref) +
+                OpenApiParameters.host(options, facts = false).map { it.asParameter() },
             "requestBody" to (route.request?.let(schemas::inlineInput) ?: WowSchemas.NO_BODY.takeIf { post })
                 ?.let { obj("required" to true, "content" to json(it)) },
             "responses" to answer +

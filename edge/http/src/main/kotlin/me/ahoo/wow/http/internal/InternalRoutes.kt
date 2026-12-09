@@ -26,6 +26,7 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -62,8 +63,9 @@ import tools.jackson.core.JacksonException
  * A forward this node cannot read is refused, never answered 400: one larger than the port's codecs take
  * ([Refusal.TOO_LARGE]), one of a format it does not read ([Refusal.UNKNOWN_FORMAT], [ClusterCodec]) and a body that is
  * not a forward ([Refusal.MALFORMED]). This node surely did not run it, so its sender runs it. A body of signals that
- * is not one, or holds a signal of a format this node does not read, is answered 400, and one larger than the port
- * takes 413: the sender sends a batch so refused again in parts (`HttpSignalSender`). A node's [forward] is its [me.ahoo.wow.runtime.node.ServiceNode.forwardHandler], which hands a command
+ * is not one, or holds a signal of a format this node does not read, is answered 400 `wow.request.malformed`, and one
+ * larger than the port takes 413, a problem of its status alone as the public port's: the sender sends a batch so
+ * refused again in parts (`HttpSignalSender`). A node's [forward] is its [me.ahoo.wow.runtime.node.ServiceNode.forwardHandler], which hands a command
  * to the endpoint of its context.
  *
  * Each request names the service it comes from (`Wow-Service`), a statement the internal port takes on
@@ -114,12 +116,13 @@ private fun routes(
     POST(InternalHttp.SIGNALS_PATH) { request ->
         request.refusal(service, anyService = true)?.let { return@POST it.respond() }
         val batch = try {
-            request.decode(ClusterCodec::decodeSignals) ?: return@POST malformed()
+            request.decode(ClusterCodec::decodeSignals)
+                ?: return@POST malformed("The body is not a wait signal or a batch of them.")
         } catch (_: DataBufferLimitException) {
-            return@POST ServerResponse.status(CONTENT_TOO_LARGE).buildAndAwait()
+            return@POST tooLargeProblem().respond()
         } catch (unknown: UnknownFormatException) {
             logger.warn { "Refused the signals on ${request.path()}: ${unknown.message}" }
-            return@POST malformed()
+            return@POST malformed("The body holds a signal of a format this node does not read: ${unknown.message}")
         }
         signals(batch)
         ServerResponse.noContent().buildAndAwait()
@@ -240,10 +243,14 @@ private suspend fun <T : Any> ServerRequest.decode(decode: (ByteArray) -> T): T?
     }
 }
 
-private suspend fun malformed(): ServerResponse = ServerResponse.badRequest().buildAndAwait()
+/** The 400 of a body of signals this node cannot read, `wow.request.malformed`: its sender sends them again in parts. */
+private suspend fun malformed(detail: String): ServerResponse = Problem(
+    HttpStatus.BAD_REQUEST.value(),
+    HttpStatus.BAD_REQUEST.reasonPhrase,
+    detail,
+    FrameworkCodes.REQUEST_MALFORMED,
+).respond()
 
 /** The forward refused with [code]: this node did not run it. */
 private suspend fun refused(code: String): ServerResponse = ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
     .bodyValueAndAwait(ClusterCodec.encode(ForwardReply.refused(code)))
-
-private const val CONTENT_TOO_LARGE = 413

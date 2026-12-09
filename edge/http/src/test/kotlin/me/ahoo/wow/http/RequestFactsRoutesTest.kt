@@ -60,8 +60,8 @@ class RequestFactsRoutesTest {
     }
 
     @Test
-    fun `a request cannot set a default fact, even one the host lists`() {
-        val node = HttpNode(options = WowHttpOptions(requestFacts = setOf("X-App-Id", "remote_ip", "User_Agent")))
+    fun `a request cannot set a default fact, which no host lists`() {
+        val node = HttpNode(options = WowHttpOptions(requestFacts = setOf("X-App-Id")))
         node.post(
             "/shop/cart/c-1/add-item",
             """{"sku":"apple"}""",
@@ -87,7 +87,7 @@ class RequestFactsRoutesTest {
                     ?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
             )
         }
-        val node = HttpNode(callers = callers, options = WowHttpOptions(requestFacts = setOf("app_id")))
+        val node = HttpNode(callers = callers)
         node.post(
             "/shop/cart/c-1/add-item",
             """{"sku":"apple"}""",

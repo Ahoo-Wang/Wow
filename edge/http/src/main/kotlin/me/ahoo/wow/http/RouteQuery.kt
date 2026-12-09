@@ -13,18 +13,14 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.reactor.mono
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
-import org.springframework.web.reactive.function.server.HandlerFilterFunction
-import org.springframework.web.reactive.function.server.HandlerFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
-import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.util.pattern.PathPattern
 
 /**
@@ -100,14 +96,4 @@ internal class RouteQuery(private val statuses: ErrorStatuses) {
         val detail = "'$name' is a query parameter, which this route does not take: it reads none."
         return statuses.problemOf(code, detail).copyWith(violations = listOf(Violation(name, code, detail)))
     }
-
-    /**
-     * The filter of a router whose routes read no query parameter and no `Wow-Scope`, the operator's: either, when it
-     * does not parse or is there at all, is `wow.request.malformed`.
-     */
-    fun noneRead(): HandlerFilterFunction<ServerResponse, ServerResponse> =
-        HandlerFilterFunction { request: ServerRequest, next: HandlerFunction<ServerResponse> ->
-            val refusal = scopeRefusal(request) ?: parameterRefusal(request, FrameworkCodes.REQUEST_MALFORMED)
-            refusal?.let { problem -> mono { problem.respond() } } ?: next.handle(request)
-        }
 }

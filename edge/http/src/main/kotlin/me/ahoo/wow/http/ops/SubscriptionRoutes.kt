@@ -17,7 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
-import me.ahoo.wow.http.RouteQuery
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.caller.CallerResolver
@@ -63,8 +63,10 @@ import org.springframework.web.reactive.function.server.coRouter
  * `ops.subscriptions` ([RouteAction]), which CoSec decides as `wow:ops.subscriptions`; with none, as on a service
  * route, every such caller reads it. Errors are problems as on the
  * other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
- * No route of these reads a query parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a
- * parameter named in a violation and a `Wow-Scope` only when it does not parse (#7528).
+ * The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix parameters and the
+ * internal port's headers are refused as on every public route. No route of these reads a query parameter or
+ * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation and a `Wow-Scope` only
+ * when it does not parse (#7528).
  */
 @InternalWowApi
 fun subscriptionRoutes(
@@ -86,7 +88,7 @@ fun subscriptionRoutes(
                 ).bodyValueAndAwait(HttpJson.write(viewOf(view)))
             }
         }
-    }.filter(RouteQuery(statuses).noneRead())
+    }.filter(PublicRequests.of(statuses, options))
 }
 
 /** The route of the reserved context `wow` the read is authorized as. */

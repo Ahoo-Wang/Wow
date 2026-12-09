@@ -109,7 +109,7 @@ class OutsideTheBodyRoutesTest {
         post("/shop/cart/c-1/add-item", "Wow-Wiat" to listOf("committed"))
             .refused(400, FrameworkCodes.REQUEST_MALFORMED, "Wow-Wiat is not a header of Wow's")
         getState("/shop/cart/c-1/state", "wow-foo" to "1").refused(400, FrameworkCodes.REQUEST_MALFORMED, "wow-foo")
-        // What Wow's own clients send is read: the development identity headers, a service's name, in any case.
+        // What Wow's own clients send the public port is read: the development identity headers, in any case.
         post(
             "/shop/cart/c-1/add-item",
             DevelopmentHeaders.USER to listOf("alice"),
@@ -117,7 +117,6 @@ class OutsideTheBodyRoutesTest {
             DevelopmentHeaders.ROLES to listOf("a,b"),
             DevelopmentHeaders.OWNER to listOf("alice"),
             DevelopmentHeaders.APP to listOf("web"),
-            WowHeaders.SERVICE to listOf("shop-web"),
             "wow-request-id" to listOf("r-9"),
             "X-Request-Id" to listOf("x-1"),
         ).status.assert().isEqualTo(200)
@@ -133,6 +132,28 @@ class OutsideTheBodyRoutesTest {
         queries.query("""{"kind":"count","filter":{"op":"match-all"}}""", headers = mapOf(WowHeaders.CALL to "{}"))
             .refused(403, FrameworkCodes.AUTH_FORBIDDEN)
         queries.query("""{"kind":"count","filter":{"op":"match-all"}}""").status.assert().isEqualTo(200)
+    }
+
+    @Test
+    fun `the internal port's headers are refused on every public route, Wow-Service among them`() {
+        snapshot()
+        // A service names itself on the internal port alone (#8636): on the public port, a caller's request names none.
+        // Each row: the header as sent, its value, and the header the refusal names.
+        val rows = listOf(
+            Triple(WowHeaders.SERVICE, "eshop-basket-service", WowHeaders.SERVICE),
+            Triple("wow-service", "eshop-basket-service", WowHeaders.SERVICE),
+            Triple(WowHeaders.REVEAL, WowHeaders.REVEAL_DISPLAY, WowHeaders.REVEAL),
+            Triple(WowHeaders.CALL, "{}", WowHeaders.CALL),
+        )
+        val queries = QueryNode()
+        rows.forEach { (name, value, named) ->
+            getState("/shop/cart/c-1/state", name to value).refused(403, FrameworkCodes.AUTH_FORBIDDEN, named)
+            getState("/shop/cart/c-1/state/trace", name to value).refused(403, FrameworkCodes.AUTH_FORBIDDEN)
+            post("/shop/cart/c-1/add-item", name to listOf(value)).refused(403, FrameworkCodes.AUTH_FORBIDDEN)
+            queries.query("""{"kind":"count","filter":{"op":"match-all"}}""", headers = mapOf(name to value))
+                .refused(403, FrameworkCodes.AUTH_FORBIDDEN)
+        }
+        post("/shop/cart/c-1/add-item").status.assert().isEqualTo(200)
     }
 
     @Test
