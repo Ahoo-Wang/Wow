@@ -98,6 +98,15 @@ public final class me/ahoo/wow/test/server/PeerCall {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/test/server/TestTopicsKt {
+	public static final fun publishStateEvent (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/aggregate/Scope;ZLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;)V
+	public static final fun publishStateEvent (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/util/List;Ljava/lang/Object;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/aggregate/Scope;ZLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;)V
+	public static final fun publishStateEvent (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/spi/state/StateEventRecord;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)V
+	public static synthetic fun publishStateEvent$default (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/aggregate/Scope;ZLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)V
+	public static synthetic fun publishStateEvent$default (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/util/List;Ljava/lang/Object;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLme/ahoo/wow/api/aggregate/Scope;ZLme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/caller/Operator;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)V
+	public static synthetic fun publishStateEvent$default (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Lme/ahoo/wow/spi/state/StateEventRecord;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)V
+}
+
 public final class me/ahoo/wow/test/server/WowHttp : java/lang/AutoCloseable {
 	public fun <init> (Ljava/net/URI;Ljava/time/Duration;)V
 	public synthetic fun <init> (Ljava/net/URI;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V

@@ -330,6 +330,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
+| `me.ahoo.wow.test.server.publishStateEvent` | fun | `wow-test-spring-boot` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |
 | `me.ahoo.wow.tck.StoreTck` | class | `wow-tck` |

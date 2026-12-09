@@ -82,7 +82,7 @@ inline fun <reified App : Any> wowServer(
  * node may, and leaves them open when it closes.
  *
  * ```kotlin
- * val topics = InMemoryTopics().apply { runBlocking { send("wow.eshop-ordering.order.state", listOf(message)) } }
+ * val topics = InMemoryTopics().apply { publishStateEvent(orderRef, OrderStockConfirmed, state = orderState) }
  * wowServer<PaymentServer>("dev", topics = topics)
  * ```
  *
