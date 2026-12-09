@@ -556,8 +556,8 @@ class NeutralSchemaKeysTest {
         rewritten.defs.keys.assert().contains(
             "infra.CreateContractTemplate",
             "infra.ContractTemplateCreated",
-            "infra.Item",
-            "infra.Item_2",
+            "infra.CreateContractTemplate.Item",
+            "infra.ContractTemplateCreated.Item",
             "infra.PreExistingCollision",
             "infra.PreExistingCollision_2",
             "infra.purchase_contract_template.DivergentDesc",
@@ -567,6 +567,8 @@ class NeutralSchemaKeysTest {
         ).doesNotContain(
             "infra.purchase_contract_template.CreateContractTemplate",
             "infra.sales_contract_template.CreateContractTemplate",
+            "infra.Item",
+            "infra.Item_2",
             "infra.DivergentDesc",
             "infra.RenamedA",
             "infra.RenamedB",

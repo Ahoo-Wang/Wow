@@ -43,6 +43,9 @@ import me.ahoo.wow.spi.SystemCommandGroups
  *   `wow.<group>` for a type reached only from system commands) and `<name>` is the class's `@Name` if present, else
  *   its simple name (`Outer$Inner` -> `Inner`). Collisions within one owner qualify by the unique reaching root (or
  *   enclosing simple name for nested classes) before falling back to a numeric `_2`, `_3`, ... suffix.
+ * - Types reachable from own-context public roots (aggregate states, commands, events, system commands, and service
+ *   routes) are keyed before types reachable only from unresolved subscription, schedule, or `transformsTo` references,
+ *   so a peer type that is pruned during manifest assembly can never displace or disambiguate an own-context key.
  * - A parameterized type `raw(arg1,arg2?)` neutralizes both its raw class and each type argument recursively, keeping
  *   the `(arg1,arg2?)` form that OpenAPI and `wow-generator` read.
  *
@@ -65,6 +68,11 @@ internal object NeutralSchemaKeys {
         val oldKey: String,
         val description: String?,
         val isEvent: Boolean,
+    )
+
+    private data class Reachability(
+        val owners: Map<String, Set<String>>,
+        val specifics: Map<String, Set<String>>,
     )
 
     private class RewriteState(
@@ -233,16 +241,29 @@ internal object NeutralSchemaKeys {
         state: RewriteState,
         loadOrNull: (String) -> Class<*>?,
     ) {
-        val (ownersOf, specificsOf) = reachability(fragment, state)
+        val primary = collectReachability(fragment, state, ::markPrimaryReachability)
+        val reference = collectReachability(fragment, state, ::markReferenceReachability)
         val fallbackOwner = fragment.contexts.singleOrNull()?.name ?: "wow"
-        val remaining = state.allDefs.keys.filter { it !in state.canonical }
-        val plain = remaining.filter { '(' !in it }.sorted()
-        val parameterized = remaining.filter { '(' in it }.sortedWith(
+        val primaryRemaining = state.allDefs.keys.filter { it !in state.canonical && it in primary.owners }
+        assignTierKeys(primaryRemaining, primary, fallbackOwner, state, loadOrNull)
+        val secondaryRemaining = state.allDefs.keys.filter { it !in state.canonical }
+        assignTierKeys(secondaryRemaining, reference, fallbackOwner, state, loadOrNull)
+    }
+
+    private fun assignTierKeys(
+        keys: List<String>,
+        reachability: Reachability,
+        fallbackOwner: String,
+        state: RewriteState,
+        loadOrNull: (String) -> Class<*>?,
+    ) {
+        val plain = keys.filter { '(' !in it }.sorted()
+        val parameterized = keys.filter { '(' in it }.sortedWith(
             compareBy({ it.count { ch -> ch == '(' } }, { it }),
         )
 
         val proposed = plain.associateWith { oldKey ->
-            val owner = ownerPrefix(ownersOf[oldKey].orEmpty(), fallbackOwner)
+            val owner = ownerPrefix(reachability.owners[oldKey].orEmpty(), fallbackOwner)
             "$owner.${localName(oldKey, loadOrNull)}"
         }
         val counts = proposed.values.groupingBy { it }.eachCount()
@@ -251,7 +272,7 @@ internal object NeutralSchemaKeys {
             val candidate = if (counts.getValue(base) == 1 && base !in state.used) {
                 base
             } else {
-                disambiguatedCandidate(oldKey, base, specificsOf[oldKey].orEmpty(), loadOrNull)
+                disambiguatedCandidate(oldKey, base, reachability.specifics[oldKey].orEmpty(), loadOrNull)
             }
             val assigned = free(candidate, state.used)
             state.canonical[oldKey] = assigned
@@ -261,7 +282,7 @@ internal object NeutralSchemaKeys {
         parameterized.forEach { oldKey ->
             val candidate = neutralizeParameterized(
                 oldKey,
-                ownersOf[oldKey].orEmpty(),
+                reachability.owners[oldKey].orEmpty(),
                 fallbackOwner,
                 state.canonical,
                 loadOrNull,
@@ -386,22 +407,20 @@ internal object NeutralSchemaKeys {
             raw
         }
 
-    private fun reachability(
+    private fun collectReachability(
         fragment: Manifest,
         state: RewriteState,
-    ): Pair<Map<String, Set<String>>, Map<String, Set<String>>> {
+        collector: (ContextManifest, RewriteState, (Iterable<String>, String, String) -> Unit) -> Unit,
+    ): Reachability {
         val owners = HashMap<String, LinkedHashSet<String>>()
         val specifics = HashMap<String, LinkedHashSet<String>>()
         val mark = { startKeys: Iterable<String>, owner: String, specific: String ->
             markReachable(startKeys, owner, specific, state.allDefs, owners, specifics)
         }
         fragment.contexts.sortedBy { it.name }.forEach { context ->
-            context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-                markAggregateReachability(context.name, aggregate, state, mark)
-            }
-            markContextReachability(context, mark)
+            collector(context, state, mark)
         }
-        return owners to specifics
+        return Reachability(owners, specifics)
     }
 
     @Suppress("LongParameterList")
@@ -428,39 +447,57 @@ internal object NeutralSchemaKeys {
         }
     }
 
-    private fun markAggregateReachability(
-        contextName: String,
-        aggregate: AggregateManifest,
+    private fun markPrimaryReachability(
+        context: ContextManifest,
         state: RewriteState,
         mark: (Iterable<String>, String, String) -> Unit,
     ) {
-        val aggOwner = "$contextName.${aggregate.name}"
-        mark(listOf(Manifest.schemaKey(aggregate.state.schema)), aggOwner, aggOwner)
-        aggregate.commands.sortedBy { it.name }.forEach { command ->
-            val cmdKey = Manifest.schemaKey(command.schema)
-            if (command.system) {
-                mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
-                mark(refKeysOf(command.transformsTo), aggOwner, "$aggOwner.${command.name}")
-            } else {
-                val cmdRoot = state.commandKeys.getValue("$aggOwner.${command.name}")
-                mark(listOf(cmdKey), aggOwner, cmdRoot)
-                mark(refKeysOf(command.transformsTo), aggOwner, cmdRoot)
+        context.aggregates.sortedBy { it.name }.forEach { aggregate ->
+            val aggOwner = "${context.name}.${aggregate.name}"
+            mark(listOf(Manifest.schemaKey(aggregate.state.schema)), aggOwner, aggOwner)
+            aggregate.commands.sortedBy { it.name }.forEach { command ->
+                val cmdKey = Manifest.schemaKey(command.schema)
+                if (command.system) {
+                    mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
+                } else {
+                    val cmdRoot = state.commandKeys.getValue("$aggOwner.${command.name}")
+                    mark(listOf(cmdKey), aggOwner, cmdRoot)
+                }
+            }
+            aggregate.events.sortedBy { it.name }.forEach { event ->
+                val eventRoot = state.eventKeys.getValue("$aggOwner.${event.name}")
+                mark(listOf(Manifest.schemaKey(event.schema)), aggOwner, eventRoot)
             }
         }
-        aggregate.events.sortedBy { it.name }.forEach { event ->
-            val eventRoot = state.eventKeys.getValue("$aggOwner.${event.name}")
-            mark(listOf(Manifest.schemaKey(event.schema)), aggOwner, eventRoot)
-        }
-        mark(refKeysOf(aggregate.schedules), aggOwner, aggOwner)
-    }
-
-    private fun markContextReachability(
-        context: ContextManifest,
-        mark: (Iterable<String>, String, String) -> Unit,
-    ) {
         context.commands.sortedBy { it.name }.forEach { command ->
             val cmdKey = Manifest.schemaKey(command.schema)
             mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
+        }
+        context.routes.sortedBy { it.name }.forEach { route ->
+            val refs = (listOfNotNull(route.request, route.response) + route.parameters.map { it.schema })
+                .flatMap(SchemaWalk::refKeys)
+            mark(refs, context.name, "${context.name}.${route.name}")
+        }
+    }
+
+    private fun markReferenceReachability(
+        context: ContextManifest,
+        state: RewriteState,
+        mark: (Iterable<String>, String, String) -> Unit,
+    ) {
+        context.aggregates.sortedBy { it.name }.forEach { aggregate ->
+            val aggOwner = "${context.name}.${aggregate.name}"
+            aggregate.commands.sortedBy { it.name }.forEach { command ->
+                val specific = if (command.system) {
+                    "$aggOwner.${command.name}"
+                } else {
+                    state.commandKeys.getValue("$aggOwner.${command.name}")
+                }
+                mark(refKeysOf(command.transformsTo), aggOwner, specific)
+            }
+            mark(refKeysOf(aggregate.schedules), aggOwner, aggOwner)
+        }
+        context.commands.sortedBy { it.name }.forEach { command ->
             mark(refKeysOf(command.transformsTo), context.name, context.name)
         }
         context.subscriptions.sortedBy { it.name }.forEach { subscription ->
@@ -473,11 +510,6 @@ internal object NeutralSchemaKeys {
                     subscription.schedules.orEmpty(),
             )
             mark(refs, context.name, context.name)
-        }
-        context.routes.sortedBy { it.name }.forEach { route ->
-            val refs = (listOfNotNull(route.request, route.response) + route.parameters.map { it.schema })
-                .flatMap(SchemaWalk::refKeys)
-            mark(refs, context.name, "${context.name}.${route.name}")
         }
     }
 
@@ -580,11 +612,14 @@ internal object NeutralSchemaKeys {
 
     private fun free(candidate: String, used: MutableSet<String>): String {
         if (used.add(candidate)) return candidate
+        val open = candidate.indexOf('(')
+        val prefix = if (open >= 0) candidate.substring(0, open) else candidate
+        val tail = if (open >= 0) candidate.substring(open) else ""
         var suffix = 2
-        while (!used.add("${candidate}_$suffix")) {
+        while (!used.add("${prefix}_$suffix$tail")) {
             suffix++
         }
-        return "${candidate}_$suffix"
+        return "${prefix}_$suffix$tail"
     }
 
     private fun rewriteRefs(refs: List<String>?, keyMap: Map<String, String>): List<String>? = refs?.map { ref ->
