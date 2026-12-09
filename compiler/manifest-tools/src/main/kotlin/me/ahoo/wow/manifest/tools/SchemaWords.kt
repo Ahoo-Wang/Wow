@@ -18,7 +18,14 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import kotlin.reflect.KProperty
+import kotlin.reflect.KVisibility
+import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaField
+import kotlin.reflect.jvm.javaGetter
 
 /**
  * The words of a schema, the two annotation keywords JSON Schema has for them: `title`, the `@Summary` of what the
@@ -29,18 +36,22 @@ import kotlin.reflect.full.primaryConstructor
  *   ([entryDescription]), which the compiler reads from the `@Description`, else from the KDoc.
  * - A property's are its own, read where each language lets the annotations stand: on a Kotlin property (declared in
  *   the constructor or the body, or computed), on its field (`@field:Summary`), and on a Java field, which a record's
- *   component is annotated as. They are keywords of the property's schema, beside its `$ref` when its type is a
- *   definition: JSON Schema 2020-12 reads both, so the property's words hold where it is used and the type's stay in
- *   its definition. Where the type is written in place, the property's replace the type's keyword by keyword
- *   ([inPlace]).
+ *   component is annotated as. Where the declaring member does not provide a summary or description, it falls back
+ *   independently to overridden or matching non-private property/getter declarations across the target class's
+ *   supertypes (superclasses and interfaces, transitively, in BFS order), so a concrete class takes precedence over
+ *   superclasses and interfaces, a direct interface over its superinterfaces, and an inherited `final` property
+ *   (such as `TreeState.children`) inherits words declared on an interface the target class implements. They are
+ *   keywords of the property's schema, beside its `$ref` when its type is a definition: JSON Schema 2020-12 reads
+ *   both, so the property's words hold where it is used and the type's stay in its definition. Where the type is
+ *   written in place, the property's replace the type's keyword by keyword ([inPlace]).
  * - Swagger's `@Schema` (`io.swagger.v3.oas.annotations.media.Schema`) is a second source of the same two words, for
  *   code that carried them before Wow 10: its `title` is the summary and its `description` the description of the
- *   element it stands on, where Wow's own annotation is absent or blank. Nothing else of it is read, and it is found
- *   by its name, so no build needs swagger. On a property it is read wherever Kotlin and Java put it: the field
- *   (`@field:Schema`, a bare `@Schema` on a body property, a Java field or record component), the getter
- *   (`@get:Schema`, a Java getter) and the primary constructor's parameter (a bare `@Schema` on a Kotlin constructor
- *   property). On a class it is the class's own: `@Schema` is inherited by a subclass, whose schema it does not
- *   describe.
+ *   element it stands on, where Wow's own annotation is absent or blank on that same declaration. Nothing else of it
+ *   is read, and it is found by its name, so no build needs swagger. On a property it is read wherever Kotlin and Java
+ *   put it: the field (`@field:Schema`, a bare `@Schema` on a body property, a Java field or record component), the
+ *   getter (`@get:Schema`, a Java getter) and the primary constructor's parameter (a bare `@Schema` on a Kotlin
+ *   constructor property). On a class it is the class's own: `@Schema` is inherited by a subclass, whose schema it
+ *   does not describe.
  *
  * Words are no contract: the compatibility gate reads neither keyword ([SchemaShapes.ANNOTATIONS]).
  */
@@ -60,11 +71,11 @@ internal object SchemaWords {
             .withTitleResolver { scope -> summary(scope.type.erasedType.declaredAnnotations.asList()) }
             .withDescriptionResolver { scope -> description(scope.type.erasedType.declaredAnnotations.asList()) }
         builder.forFields()
-            .withTitleResolver { summary(annotationsOf(it)) }
-            .withDescriptionResolver { description(annotationsOf(it)) }
+            .withTitleResolver { wordOf(it, ::summary) }
+            .withDescriptionResolver { wordOf(it, ::description) }
         builder.forMethods()
-            .withTitleResolver { summary(annotationsOf(it)) }
-            .withDescriptionResolver { description(annotationsOf(it)) }
+            .withTitleResolver { wordOf(it, ::summary) }
+            .withDescriptionResolver { wordOf(it, ::description) }
     }
 
     /**
@@ -124,26 +135,104 @@ internal object SchemaWords {
         }
 
     /**
-     * The annotations of [member]'s property, wherever a language puts one: the Kotlin property's and its parameter's
-     * in the primary constructor ([kotlinAnnotations]), its field's and its getter's. None for the items of a
-     * container, which the generator asks of the container's member: the words are the property's, not each item's.
+     * Resolves one word (`title` or `description`) of [member]'s property by [read], nearest declaration first across
+     * the target class and its supertypes (superclasses and interfaces, transitively, in BFS order). Each type's
+     * annotations are evaluated as a unit so a nearer `@Schema` still wins over a further `@Summary`/`@Description`,
+     * while `title` and `description` fall back independently when absent or blank. None for the items of a container,
+     * which the generator asks of the container's member: the words are the property's, not each item's.
      */
-    private fun annotationsOf(member: MemberScope<*, *>): List<Annotation> {
-        if (member.isFakeContainerItemScope) return emptyList()
-        val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
-        val getter = KotlinMembers.getterOf(member)
-        return kotlinAnnotations(member) + field + getter?.annotations.orEmpty()
+    private fun wordOf(member: MemberScope<*, *>, read: (List<Annotation>) -> String?): String? {
+        if (member.isFakeContainerItemScope) return null
+        return candidateAnnotations(member).firstNotNullOfOrNull(read)
     }
 
     /**
-     * What only Kotlin reflection finds of [member]'s property: the annotations of the property itself, where Kotlin
-     * puts Wow's own, and of its parameter in the primary constructor, where it puts a bare `@Schema` of a constructor
-     * property. None for a member of a Java class, or of one Kotlin reflection cannot read ([KotlinMembers]).
+     * The annotations of [member]'s property at each type in the target class's hierarchy, nearest first and each type
+     * once. A field with no getter cannot override or implement a supertype member and contributes only its own
+     * annotations.
      */
-    private fun kotlinAnnotations(member: MemberScope<*, *>): List<Annotation> {
-        val property = KotlinMembers.propertyOf(member) ?: return emptyList()
-        val constructor = member.declaringType.erasedType.kotlin.primaryConstructor
-        val parameter = constructor?.parameters?.firstOrNull { it.name == property.name }
+    private fun candidateAnnotations(member: MemberScope<*, *>): Sequence<List<Annotation>> {
+        val getter = getterOf(member) ?: return sequenceOf(ownAnnotations(member, null))
+        val declaring = member.declaringType.erasedType
+        val target = member.declarationDetails.schemaTargetType.erasedType
+        val propertyName = KotlinMembers.nameOf(member)
+        val fieldName = (member as? FieldScope)?.declaredName
+        val hierarchy = sequenceOf(target) + OverriddenMembers.supertypes(target).asSequence()
+        return hierarchy.map { type ->
+            if (type == declaring) {
+                ownAnnotations(member, getter)
+            } else {
+                memberAnnotationsOf(type, getter.name, fieldName, propertyName)
+            }
+        }
+    }
+
+    /**
+     * The getter or Java record component accessor of [member]'s property; null for a field without one.
+     */
+    private fun getterOf(member: MemberScope<*, *>): Method? = when (member) {
+        is FieldScope -> KotlinMembers.getterOf(member)
+            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
+                ?.let { OverriddenMembers.getterAmong(it.declaredMethods.asList(), member.declaredName) }
+
+        else -> KotlinMembers.getterOf(member)
+    }
+
+    /**
+     * The annotations of [member]'s property on its declaring class, wherever a language puts one: the Kotlin
+     * property's and its parameter's in the primary constructor ([kotlinAnnotations]), its field's and its getter's.
+     */
+    private fun ownAnnotations(member: MemberScope<*, *>, getter: Method?): List<Annotation> {
+        val field = (member as? FieldScope)?.rawMember?.annotations.orEmpty()
+        return kotlinAnnotations(member.declaringType.erasedType, KotlinMembers.propertyOf(member)) +
+            field + getter?.annotations.orEmpty()
+    }
+
+    /**
+     * The annotations of the non-private property or getter declared on [type] corresponding to a member with
+     * [getterName], optional [fieldName], and [propertyName]; empty when [type] declares none.
+     */
+    private fun memberAnnotationsOf(
+        type: Class<*>,
+        getterName: String,
+        fieldName: String?,
+        propertyName: String,
+    ): List<Annotation> {
+        val property = kotlinPropertyOf(type, propertyName, getterName)
+        if (property != null) {
+            return kotlinAnnotations(type, property) +
+                property.javaField?.annotations.orEmpty() +
+                property.javaGetter?.annotations.orEmpty()
+        }
+        val overridden = OverriddenMembers.getterAmong(type.declaredMethods.asList(), getterName)
+            ?: return emptyList()
+        val backing = fieldName?.let { name ->
+            type.declaredFields.firstOrNull { it.name == name && !Modifier.isStatic(it.modifiers) }
+        }
+        return backing?.annotations.orEmpty().asList() + overridden.annotations.asList()
+    }
+
+    /**
+     * The non-private Kotlin property declared on [type] matching [propertyName] or [getterName]; null for a Java
+     * type, one Kotlin reflection cannot read, or when [type] declares none.
+     */
+    private fun kotlinPropertyOf(type: Class<*>, propertyName: String, getterName: String): KProperty<*>? =
+        runCatching {
+            type.takeIf { it.isAnnotationPresent(Metadata::class.java) }?.kotlin?.declaredMemberProperties
+                ?.firstOrNull { property ->
+                    property.visibility != KVisibility.PRIVATE &&
+                        (property.name == propertyName || property.javaGetter?.name == getterName)
+                }
+        }.getOrNull()
+
+    /**
+     * What only Kotlin reflection finds of [property] on [owner]: the annotations of the property itself, where Kotlin
+     * puts Wow's own, and of its parameter in the primary constructor, where it puts a bare `@Schema` of a constructor
+     * property. None when [property] is null.
+     */
+    private fun kotlinAnnotations(owner: Class<*>, property: KProperty<*>?): List<Annotation> {
+        property ?: return emptyList()
+        val parameter = owner.kotlin.primaryConstructor?.parameters?.firstOrNull { it.name == property.name }
         return property.annotations + parameter?.annotations.orEmpty()
     }
 
