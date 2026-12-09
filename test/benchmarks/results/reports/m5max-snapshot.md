@@ -131,7 +131,7 @@ test/benchmarks/results/reports/m5max-snapshot/scripts/run-all.sh
 
 An idle JVM that cannot be stopped is allowed by its pid, `ALLOW_JVM_PIDS="<pid> …"`. `01-single-node.sh <backend>` or `02-three-nodes.sh <backend>` reruns one session. A measurement with a void or disturbed step runs again in its session once the host is quiet, at most twice, and the attempt stays as `<measurement>.void-<n>/`.
 
-The scripts write the raw output under `test/benchmarks/results/e2e/` (ignored by git); `curate` in [`lib.sh`](m5max-snapshot/scripts/lib.sh) copies into [`m5max-snapshot/`](m5max-snapshot/) what this report rests on. The node logs are not committed; each session's `log-digest.md` counts their warnings and errors by message and by step. In the committed copy, the machine's local paths are written as `<checkout>` (the checkout the run used) and `~` (the home directory).
+The scripts write the raw output under `test/benchmarks/results/e2e/` (ignored by git); `curate` in [`lib.sh`](m5max-snapshot/scripts/lib.sh) copies into [`m5max-snapshot/`](m5max-snapshot/) what this report rests on. The node logs are not committed; each session's `log-digest.md` counts their warnings and errors by message and by step. In the committed copy, the machine's local paths are written as `<checkout>` (the checkout the run used) and `~` (the home directory), and the names of unrelated desktop processes and containers are replaced (`desktop app`, `unrelated-container`), their counts and other fields kept.
 
 | Path | What |
 | --- | --- |

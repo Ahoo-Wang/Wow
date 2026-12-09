@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796789731	13.64	9.27	6.39	35	WindowServer 15, Claude Helper (Renderer) 6, Claude Helper 4	cocache-redis 0.31%	191	1	0.0		wow-e2e-bench-postgres=450583850,wow-e2e-bench-kafka=123015456
-1796789742	15.29	9.74	6.59	35	WindowServer 13, Claude Helper (Renderer) 7, Claude Helper 6	cocache-redis 0.24%	1251	41	1.0		wow-e2e-bench-postgres=470834830,wow-e2e-bench-kafka=127537399
-1796789755	16.41	10.26	6.83	8	claude 3, Claude Helper (Renderer) 1, AppleCentauriAlpha 1	cocache-redis 0.24%	1172	40	0.0		wow-e2e-bench-postgres=496984077,wow-e2e-bench-kafka=132544733
-1796789767	16.71	10.54	6.97	14	claude 3, sysmond 3, Claude Helper (Renderer) 2	cocache-redis 0.24%	1224	39	0.0		wow-e2e-bench-postgres=523267348,wow-e2e-bench-kafka=137545920
-1796789780	16.60	10.84	7.14	10	sysmond 3, launchd 3, Claude Helper (Renderer) 2	cocache-redis 0.25%	855	15	0.0		wow-e2e-bench-postgres=544080635,wow-e2e-bench-kafka=142444838
-1796789793	16.13	10.91	7.21	3	Claude Helper (Renderer) 1, AppleCentauriAlpha 1, wifip2pd 0	cocache-redis 0.24%	862	14	0.0		wow-e2e-bench-postgres=559255404,wow-e2e-bench-kafka=147172907
-1796789805	16.08	11.16	7.36	4	Claude Helper (Renderer) 1, AppleCentauriAlpha 1, Activity Monitor 1	cocache-redis 0.23%	901	14	0.0		wow-e2e-bench-postgres=574454586,wow-e2e-bench-kafka=152923967
+1796789731	13.64	9.27	6.39	35	WindowServer 15, desktop app 6, desktop app 4	unrelated-container 0.31%	191	1	0.0		wow-e2e-bench-postgres=450583850,wow-e2e-bench-kafka=123015456
+1796789742	15.29	9.74	6.59	35	WindowServer 13, desktop app 7, desktop app 6	unrelated-container 0.24%	1251	41	1.0		wow-e2e-bench-postgres=470834830,wow-e2e-bench-kafka=127537399
+1796789755	16.41	10.26	6.83	8	desktop app 3, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.24%	1172	40	0.0		wow-e2e-bench-postgres=496984077,wow-e2e-bench-kafka=132544733
+1796789767	16.71	10.54	6.97	14	desktop app 3, sysmond 3, desktop app 2	unrelated-container 0.24%	1224	39	0.0		wow-e2e-bench-postgres=523267348,wow-e2e-bench-kafka=137545920
+1796789780	16.60	10.84	7.14	10	sysmond 3, launchd 3, desktop app 2	unrelated-container 0.25%	855	15	0.0		wow-e2e-bench-postgres=544080635,wow-e2e-bench-kafka=142444838
+1796789793	16.13	10.91	7.21	3	desktop app 1, AppleCentauriAlpha 1, wifip2pd 0	unrelated-container 0.24%	862	14	0.0		wow-e2e-bench-postgres=559255404,wow-e2e-bench-kafka=147172907
+1796789805	16.08	11.16	7.36	4	desktop app 1, AppleCentauriAlpha 1, Activity Monitor 1	unrelated-container 0.23%	901	14	0.0		wow-e2e-bench-postgres=574454586,wow-e2e-bench-kafka=152923967

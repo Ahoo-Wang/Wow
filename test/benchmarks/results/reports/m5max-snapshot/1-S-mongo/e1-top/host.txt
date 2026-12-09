@@ -1,13 +1,13 @@
 ## begin 2026-12-08T20:39:58-0800
 uptime: 20:39  up 2 days, 18:49, 4 users, load averages: 22.41 13.75 10.50
 swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka cocache-redis 
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
   1.8 2551 Activity Monitor
   1.6 83540 bash
   1.4 864 Stats
   1.1 611 sysmond
-  0.9 65261 Claude Helper (Renderer)
+  0.9 65261 desktop app
   0.9 594 AppleCentauriAlpha
   0.7 419 WindowServer
   0.4 664 wifip2pd
@@ -16,10 +16,10 @@ other JVMs:
 ## end 2026-12-08T20:41:40-0800
 uptime: 20:41  up 2 days, 18:50, 4 users, load averages: 25.94 16.33 11.79
 swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka cocache-redis 
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
   3.3 488 symptomsd
-  1.2 65261 Claude Helper (Renderer)
+  1.2 65261 desktop app
   1.2 2551 Activity Monitor
   0.8 594 AppleCentauriAlpha
   0.7 419 WindowServer

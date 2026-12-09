@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796793080	63.39	38.58	24.14	25	launchd 7, sysmond 6, bash 2	cocache-redis 0.42%	114	0	0.0		wow-e2e-bench-postgres=809040726,wow-e2e-bench-kafka=299319617
-1796793092	54.80	37.86	24.13	13	WindowServer 4, Claude Helper (Renderer) 2, Stats 2	cocache-redis 0.24%	1511	16	0.2		wow-e2e-bench-postgres=829267217,wow-e2e-bench-kafka=304825203
-1796793105	54.29	38.29	24.45	10	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.25%	537	5	0.0		wow-e2e-bench-postgres=848880039,wow-e2e-bench-kafka=310008527
-1796793118	49.99	38.13	24.63	16	sysmond 5, WindowServer 3, Claude Helper (Renderer) 2	cocache-redis 0.23%	420	3	0.0		wow-e2e-bench-postgres=868513621,wow-e2e-bench-kafka=315293163
-1796793131	47.92	38.12	24.79	23	biomesyncd 10, WindowServer 3, Claude Helper (Renderer) 2	cocache-redis 0.24%	1430	10	0.0		wow-e2e-bench-postgres=887708137,wow-e2e-bench-kafka=320560190
-1796793143	53.13	39.74	25.60	13	WindowServer 4, Claude Helper (Renderer) 2, Claude Helper 1	cocache-redis 0.25%	352	4	0.0		wow-e2e-bench-postgres=906803340,wow-e2e-bench-kafka=325794944
-1796793156	50.07	39.50	25.67	10	WindowServer 2, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.70%	578	8	0.0		wow-e2e-bench-postgres=926636851,wow-e2e-bench-kafka=330796169
+1796793080	63.39	38.58	24.14	25	launchd 7, sysmond 6, bash 2	unrelated-container 0.42%	114	0	0.0		wow-e2e-bench-postgres=809040726,wow-e2e-bench-kafka=299319617
+1796793092	54.80	37.86	24.13	13	WindowServer 4, desktop app 2, Stats 2	unrelated-container 0.24%	1511	16	0.2		wow-e2e-bench-postgres=829267217,wow-e2e-bench-kafka=304825203
+1796793105	54.29	38.29	24.45	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.25%	537	5	0.0		wow-e2e-bench-postgres=848880039,wow-e2e-bench-kafka=310008527
+1796793118	49.99	38.13	24.63	16	sysmond 5, WindowServer 3, desktop app 2	unrelated-container 0.23%	420	3	0.0		wow-e2e-bench-postgres=868513621,wow-e2e-bench-kafka=315293163
+1796793131	47.92	38.12	24.79	23	biomesyncd 10, WindowServer 3, desktop app 2	unrelated-container 0.24%	1430	10	0.0		wow-e2e-bench-postgres=887708137,wow-e2e-bench-kafka=320560190
+1796793143	53.13	39.74	25.60	13	WindowServer 4, desktop app 2, desktop app 1	unrelated-container 0.25%	352	4	0.0		wow-e2e-bench-postgres=906803340,wow-e2e-bench-kafka=325794944
+1796793156	50.07	39.50	25.67	10	WindowServer 2, desktop app 2, desktop app 2	unrelated-container 0.70%	578	8	0.0		wow-e2e-bench-postgres=926636851,wow-e2e-bench-kafka=330796169

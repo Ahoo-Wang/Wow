@@ -1,24 +1,24 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796789817	14.46	10.97	7.34	20	sysmond 8, bash 2, (docker-tools) 1	cocache-redis 0.47%	16	0	0.0		wow-e2e-bench-postgres=584248788,wow-e2e-bench-kafka=155832877
-1796789829	12.47	10.66	7.27	4	Activity Monitor 1, Claude Helper (Renderer) 1, wifip2pd 1	cocache-redis 0.22%	356	2	0.0		wow-e2e-bench-postgres=588113357,wow-e2e-bench-kafka=159830759
-1796789841	10.36	10.28	7.20	33	sysmond 11, WindowServer 5, Activity Monitor 4	cocache-redis 0.21%	226	2	0.4		wow-e2e-bench-postgres=592294294,wow-e2e-bench-kafka=162957527
-1796789853	9.45	10.09	7.17	7	Claude Helper (Renderer) 2, Stats 1, wifip2pd 1	cocache-redis 0.21%	234	2	0.0		wow-e2e-bench-postgres=596787037,wow-e2e-bench-kafka=165870332
-1796789866	8.62	9.86	7.13	5	Claude Helper (Renderer) 2, AppleCentauriAlpha 1, WindowServer 0	cocache-redis 0.23%	331	4	0.0		wow-e2e-bench-postgres=602630352,wow-e2e-bench-kafka=169470739
-1796789878	8.76	9.85	7.16	8	Stats 3, WindowServer 1, Claude Helper (Renderer) 1	cocache-redis 0.23%	324	4	0.0		wow-e2e-bench-postgres=610975628,wow-e2e-bench-kafka=173217476
-1796789890	8.18	9.66	7.14	259	Claude Helper (Renderer) 145, Claude 80, WindowServer 14	cocache-redis 0.34%	236	2	0.0		wow-e2e-bench-postgres=619324231,wow-e2e-bench-kafka=178145501
-1796789904	7.15	9.39	7.07	14	WindowServer 5, Claude Helper (Renderer) 4, Claude Helper 2	cocache-redis 0.20%	199	2	0.0		wow-e2e-bench-postgres=623572341,wow-e2e-bench-kafka=181405769
-1796789917	7.62	9.40	7.12	11	Claude Helper (Renderer) 3, WindowServer 2, Claude Helper 2	cocache-redis 0.25%	246	3	0.0		wow-e2e-bench-postgres=628657043,wow-e2e-bench-kafka=184860242
-1796789929	6.75	9.16	7.06	46	WindowServer 16, Claude Helper (Renderer) 14, Claude Helper 10	cocache-redis 0.24%	406	5	0.0		wow-e2e-bench-postgres=635758137,wow-e2e-bench-kafka=188774725
-1796789941	6.22	8.92	7.01	16	Claude Helper (Renderer) 3, WindowServer 2, UniversalControl 2	cocache-redis 0.26%	628	10	0.2		wow-e2e-bench-postgres=648342053,wow-e2e-bench-kafka=193412614
-1796789954	7.10	9.01	7.06	4	Claude Helper (Renderer) 1, AppleCentauriAlpha 1, sleep 0	cocache-redis 0.26%	630	10	0.0		wow-e2e-bench-postgres=664673057,wow-e2e-bench-kafka=198334331
-1796789966	6.54	8.79	7.02	18	Stats 3, sysmond 3, WindowServer 2	cocache-redis 0.25%	384	5	0.0		wow-e2e-bench-postgres=676142673,wow-e2e-bench-kafka=203200808
-1796789978	8.64	9.19	7.18	5	gh 1, Claude Helper (Renderer) 1, Stats 1	cocache-redis 0.28%	777	10	0.1		wow-e2e-bench-postgres=691553795,wow-e2e-bench-kafka=208229821
-1796789991	7.93	9.00	7.15	13	sysmond 3, UniversalControl 2, AppleCentauriAlpha 2	cocache-redis 0.25%	736	12	0.0		wow-e2e-bench-postgres=710721305,wow-e2e-bench-kafka=212861634
-1796790003	7.57	8.89	7.13	10	AppleCentauriAlpha 2, UniversalControl 2, Activity Monitor 1	cocache-redis 0.25%	722	11	0.0		wow-e2e-bench-postgres=729695531,wow-e2e-bench-kafka=217360843
-1796790015	6.92	8.68	7.08	14	UniversalControl 2, Stats 2, AppleCentauriAlpha 2	cocache-redis 0.22%	710	12	0.0		wow-e2e-bench-postgres=745626054,wow-e2e-bench-kafka=221558650
-1796790028	11.43	9.58	7.42	14	sysmond 4, UniversalControl 2, Claude Helper (Renderer) 1	cocache-redis 0.23%	427	2	0.2		wow-e2e-bench-postgres=763244152,wow-e2e-bench-kafka=225970268
-1796790040	9.42	9.22	7.33	10	Stats 2, Activity Monitor 2, Claude Helper (Renderer) 2	cocache-redis 0.21%	508	7	0.0		wow-e2e-bench-postgres=781588019,wow-e2e-bench-kafka=230426870
-1796790053	8.28	8.98	7.27	9	Claude Helper (Renderer) 2, Activity Monitor 2, WindowServer 1	cocache-redis 0.20%	198	2	0.0		wow-e2e-bench-postgres=798388064,wow-e2e-bench-kafka=235419748
-1796790065	7.91	8.87	7.26	8	AppleCentauriAlpha 2, UniversalControl 1, Claude Helper (Renderer) 1	cocache-redis 0.24%	1148	28	0.0		wow-e2e-bench-postgres=818980458,wow-e2e-bench-kafka=240078831
-1796790078	7.72	8.79	7.25	14	UniversalControl 3, AppleCentauriAlpha 3, bluetoothd 2	cocache-redis 0.20%	657	5	0.0		wow-e2e-bench-postgres=840556106,wow-e2e-bench-kafka=244023693
-1796790090	9.26	9.12	7.39	17	Stats 5, WindowServer 4, Claude Helper (Renderer) 2	cocache-redis 0.22%	652	3	0.0		wow-e2e-bench-postgres=860625533,wow-e2e-bench-kafka=248058742
+1796789817	14.46	10.97	7.34	20	sysmond 8, bash 2, (docker-tools) 1	unrelated-container 0.47%	16	0	0.0		wow-e2e-bench-postgres=584248788,wow-e2e-bench-kafka=155832877
+1796789829	12.47	10.66	7.27	4	Activity Monitor 1, desktop app 1, wifip2pd 1	unrelated-container 0.22%	356	2	0.0		wow-e2e-bench-postgres=588113357,wow-e2e-bench-kafka=159830759
+1796789841	10.36	10.28	7.20	33	sysmond 11, WindowServer 5, Activity Monitor 4	unrelated-container 0.21%	226	2	0.4		wow-e2e-bench-postgres=592294294,wow-e2e-bench-kafka=162957527
+1796789853	9.45	10.09	7.17	7	desktop app 2, Stats 1, wifip2pd 1	unrelated-container 0.21%	234	2	0.0		wow-e2e-bench-postgres=596787037,wow-e2e-bench-kafka=165870332
+1796789866	8.62	9.86	7.13	5	desktop app 2, AppleCentauriAlpha 1, WindowServer 0	unrelated-container 0.23%	331	4	0.0		wow-e2e-bench-postgres=602630352,wow-e2e-bench-kafka=169470739
+1796789878	8.76	9.85	7.16	8	Stats 3, WindowServer 1, desktop app 1	unrelated-container 0.23%	324	4	0.0		wow-e2e-bench-postgres=610975628,wow-e2e-bench-kafka=173217476
+1796789890	8.18	9.66	7.14	259	desktop app 145, desktop app 80, WindowServer 14	unrelated-container 0.34%	236	2	0.0		wow-e2e-bench-postgres=619324231,wow-e2e-bench-kafka=178145501
+1796789904	7.15	9.39	7.07	14	WindowServer 5, desktop app 4, desktop app 2	unrelated-container 0.20%	199	2	0.0		wow-e2e-bench-postgres=623572341,wow-e2e-bench-kafka=181405769
+1796789917	7.62	9.40	7.12	11	desktop app 3, WindowServer 2, desktop app 2	unrelated-container 0.25%	246	3	0.0		wow-e2e-bench-postgres=628657043,wow-e2e-bench-kafka=184860242
+1796789929	6.75	9.16	7.06	46	WindowServer 16, desktop app 14, desktop app 10	unrelated-container 0.24%	406	5	0.0		wow-e2e-bench-postgres=635758137,wow-e2e-bench-kafka=188774725
+1796789941	6.22	8.92	7.01	16	desktop app 3, WindowServer 2, UniversalControl 2	unrelated-container 0.26%	628	10	0.2		wow-e2e-bench-postgres=648342053,wow-e2e-bench-kafka=193412614
+1796789954	7.10	9.01	7.06	4	desktop app 1, AppleCentauriAlpha 1, sleep 0	unrelated-container 0.26%	630	10	0.0		wow-e2e-bench-postgres=664673057,wow-e2e-bench-kafka=198334331
+1796789966	6.54	8.79	7.02	18	Stats 3, sysmond 3, WindowServer 2	unrelated-container 0.25%	384	5	0.0		wow-e2e-bench-postgres=676142673,wow-e2e-bench-kafka=203200808
+1796789978	8.64	9.19	7.18	5	gh 1, desktop app 1, Stats 1	unrelated-container 0.28%	777	10	0.1		wow-e2e-bench-postgres=691553795,wow-e2e-bench-kafka=208229821
+1796789991	7.93	9.00	7.15	13	sysmond 3, UniversalControl 2, AppleCentauriAlpha 2	unrelated-container 0.25%	736	12	0.0		wow-e2e-bench-postgres=710721305,wow-e2e-bench-kafka=212861634
+1796790003	7.57	8.89	7.13	10	AppleCentauriAlpha 2, UniversalControl 2, Activity Monitor 1	unrelated-container 0.25%	722	11	0.0		wow-e2e-bench-postgres=729695531,wow-e2e-bench-kafka=217360843
+1796790015	6.92	8.68	7.08	14	UniversalControl 2, Stats 2, AppleCentauriAlpha 2	unrelated-container 0.22%	710	12	0.0		wow-e2e-bench-postgres=745626054,wow-e2e-bench-kafka=221558650
+1796790028	11.43	9.58	7.42	14	sysmond 4, UniversalControl 2, desktop app 1	unrelated-container 0.23%	427	2	0.2		wow-e2e-bench-postgres=763244152,wow-e2e-bench-kafka=225970268
+1796790040	9.42	9.22	7.33	10	Stats 2, Activity Monitor 2, desktop app 2	unrelated-container 0.21%	508	7	0.0		wow-e2e-bench-postgres=781588019,wow-e2e-bench-kafka=230426870
+1796790053	8.28	8.98	7.27	9	desktop app 2, Activity Monitor 2, WindowServer 1	unrelated-container 0.20%	198	2	0.0		wow-e2e-bench-postgres=798388064,wow-e2e-bench-kafka=235419748
+1796790065	7.91	8.87	7.26	8	AppleCentauriAlpha 2, UniversalControl 1, desktop app 1	unrelated-container 0.24%	1148	28	0.0		wow-e2e-bench-postgres=818980458,wow-e2e-bench-kafka=240078831
+1796790078	7.72	8.79	7.25	14	UniversalControl 3, AppleCentauriAlpha 3, bluetoothd 2	unrelated-container 0.20%	657	5	0.0		wow-e2e-bench-postgres=840556106,wow-e2e-bench-kafka=244023693
+1796790090	9.26	9.12	7.39	17	Stats 5, WindowServer 4, desktop app 2	unrelated-container 0.22%	652	3	0.0		wow-e2e-bench-postgres=860625533,wow-e2e-bench-kafka=248058742

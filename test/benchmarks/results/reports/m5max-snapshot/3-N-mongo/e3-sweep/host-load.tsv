@@ -1,25 +1,25 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796793525	42.76	32.29	25.92	20	sysmond 6, WindowServer 3, Stats 2	cocache-redis 0.25%	1013	2	0.0		wow-e2e-bench-mongo=1216421721,wow-e2e-bench-kafka=142429669
-1796793537	35.25	31.16	25.63	10	WindowServer 3, Claude Helper (Renderer) 2, Activity Monitor 2	cocache-redis 0.22%	166	7	0.0		wow-e2e-bench-mongo=1225866562,wow-e2e-bench-kafka=145290978
-1796793549	30.43	30.26	25.37	18	WindowServer 5, Stats 4, Claude Helper (Renderer) 3	cocache-redis 0.22%	236	11	0.0		wow-e2e-bench-mongo=1231146144,wow-e2e-bench-kafka=148181943
-1796793561	26.30	29.38	25.12	15	WindowServer 4, Claude Helper (Renderer) 4, Claude Helper 2	cocache-redis 0.22%	188	1	0.0		wow-e2e-bench-mongo=1236553408,wow-e2e-bench-kafka=151565042
-1796793574	21.17	28.09	24.73	9	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 1	cocache-redis 0.23%	723	6	0.0		wow-e2e-bench-mongo=1246012357,wow-e2e-bench-kafka=155616568
-1796793586	19.90	27.60	24.60	10	WindowServer 2, Claude Helper (Renderer) 2, Activity Monitor 1	cocache-redis 0.27%	571	3	0.0		wow-e2e-bench-mongo=1263183032,wow-e2e-bench-kafka=160199995
-1796793598	17.54	26.71	24.33	24	WindowServer 6, Stats 5, Claude Helper (Renderer) 3	cocache-redis 0.25%	338	1	77.4		wow-e2e-bench-mongo=1275830545,wow-e2e-bench-kafka=164079123
-1796793610	15.90	26.06	24.13	7	Claude Helper (Renderer) 2, WindowServer 2, Claude Helper 1	cocache-redis 0.25%	875	6	0.1		wow-e2e-bench-mongo=1292233167,wow-e2e-bench-kafka=168487715
-1796793623	15.94	25.58	23.99	10	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.27%	867	7	0.2		wow-e2e-bench-mongo=1323899024,wow-e2e-bench-kafka=173948165
-1796793635	18.02	25.72	24.06	21	Stats 6, WindowServer 4, Claude Helper (Renderer) 2	cocache-redis 0.24%	729	5	0.1		wow-e2e-bench-mongo=1353818617,wow-e2e-bench-kafka=179193071
-1796793647	15.63	24.80	23.76	10	WindowServer 3, Claude Helper (Renderer) 2, Stats 2	cocache-redis 0.25%	650	5	0.1		wow-e2e-bench-mongo=1377510500,wow-e2e-bench-kafka=183876255
-1796793660	24.11	26.31	24.31	13	Claude Helper (Renderer) 3, WindowServer 3, Activity Monitor 2	cocache-redis 0.25%	1110	9	0.0		wow-e2e-bench-mongo=1420578693,wow-e2e-bench-kafka=189335765
-1796793672	22.62	25.84	24.17	18	WindowServer 4, Stats 3, sysmond 3	cocache-redis 0.25%	1335	10	0.1		wow-e2e-bench-mongo=1471115198,wow-e2e-bench-kafka=195134220
-1796793684	22.94	25.79	24.17	13	sysmond 3, WindowServer 2, Claude Helper (Renderer) 2	cocache-redis 0.26%	1121	9	0.1		wow-e2e-bench-mongo=1519899947,wow-e2e-bench-kafka=200962274
-1796793697	31.00	27.36	24.76	14	sysmond 3, Claude Helper (Renderer) 2, WindowServer 2	cocache-redis 0.26%	1438	10	0.1		wow-e2e-bench-mongo=1587899117,wow-e2e-bench-kafka=206573536
-1796793709	32.38	27.77	24.93	16	WindowServer 4, Stats 3, Claude Helper (Renderer) 2	cocache-redis 0.25%	1322	11	0.1		wow-e2e-bench-mongo=1667774246,wow-e2e-bench-kafka=211871455
-1796793722	37.28	29.06	25.44	8	Claude Helper (Renderer) 2, WindowServer 2, Claude Helper 1	cocache-redis 0.23%	1426	10	0.0		wow-e2e-bench-mongo=1748312440,wow-e2e-bench-kafka=217255767
-1796793734	40.54	30.08	25.85	10	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.27%	1446	9	0.1		wow-e2e-bench-mongo=1827416216,wow-e2e-bench-kafka=222417309
-1796793746	38.74	30.03	25.88	30	AddressBookSourceSync 4, WindowServer 4, contactsd 4	cocache-redis 0.24%	1450	10	0.0		wow-e2e-bench-mongo=1913914293,wow-e2e-bench-kafka=227453891
-1796793759	34.00	29.42	25.73	16	contactsd 4, Claude Helper (Renderer) 2, WindowServer 2	cocache-redis 0.23%	1491	9	0.1		wow-e2e-bench-mongo=2000395467,wow-e2e-bench-kafka=232431103
-1796793771	33.89	29.54	25.82	9	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.27%	1550	9	0.1		wow-e2e-bench-mongo=2087536706,wow-e2e-bench-kafka=237410659
-1796793783	31.87	29.30	25.80	12	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.24%	1408	8	17.9		wow-e2e-bench-mongo=2176953467,wow-e2e-bench-kafka=242536610
-1796793796	34.58	29.94	26.06	18	cfprefsd 4, WindowServer 2, Claude Helper (Renderer) 2	cocache-redis 0.25%	1419	8	0.1		wow-e2e-bench-mongo=2264871661,wow-e2e-bench-kafka=247477471
-1796793808	40.06	31.43	26.66	16	WindowServer 4, Stats 3, Claude Helper (Renderer) 3	cocache-redis 0.27%	1333	6	0.0		wow-e2e-bench-mongo=2352064832,wow-e2e-bench-kafka=252401985
+1796793525	42.76	32.29	25.92	20	sysmond 6, WindowServer 3, Stats 2	unrelated-container 0.25%	1013	2	0.0		wow-e2e-bench-mongo=1216421721,wow-e2e-bench-kafka=142429669
+1796793537	35.25	31.16	25.63	10	WindowServer 3, desktop app 2, Activity Monitor 2	unrelated-container 0.22%	166	7	0.0		wow-e2e-bench-mongo=1225866562,wow-e2e-bench-kafka=145290978
+1796793549	30.43	30.26	25.37	18	WindowServer 5, Stats 4, desktop app 3	unrelated-container 0.22%	236	11	0.0		wow-e2e-bench-mongo=1231146144,wow-e2e-bench-kafka=148181943
+1796793561	26.30	29.38	25.12	15	WindowServer 4, desktop app 4, desktop app 2	unrelated-container 0.22%	188	1	0.0		wow-e2e-bench-mongo=1236553408,wow-e2e-bench-kafka=151565042
+1796793574	21.17	28.09	24.73	9	WindowServer 3, desktop app 2, desktop app 1	unrelated-container 0.23%	723	6	0.0		wow-e2e-bench-mongo=1246012357,wow-e2e-bench-kafka=155616568
+1796793586	19.90	27.60	24.60	10	WindowServer 2, desktop app 2, Activity Monitor 1	unrelated-container 0.27%	571	3	0.0		wow-e2e-bench-mongo=1263183032,wow-e2e-bench-kafka=160199995
+1796793598	17.54	26.71	24.33	24	WindowServer 6, Stats 5, desktop app 3	unrelated-container 0.25%	338	1	77.4		wow-e2e-bench-mongo=1275830545,wow-e2e-bench-kafka=164079123
+1796793610	15.90	26.06	24.13	7	desktop app 2, WindowServer 2, desktop app 1	unrelated-container 0.25%	875	6	0.1		wow-e2e-bench-mongo=1292233167,wow-e2e-bench-kafka=168487715
+1796793623	15.94	25.58	23.99	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.27%	867	7	0.2		wow-e2e-bench-mongo=1323899024,wow-e2e-bench-kafka=173948165
+1796793635	18.02	25.72	24.06	21	Stats 6, WindowServer 4, desktop app 2	unrelated-container 0.24%	729	5	0.1		wow-e2e-bench-mongo=1353818617,wow-e2e-bench-kafka=179193071
+1796793647	15.63	24.80	23.76	10	WindowServer 3, desktop app 2, Stats 2	unrelated-container 0.25%	650	5	0.1		wow-e2e-bench-mongo=1377510500,wow-e2e-bench-kafka=183876255
+1796793660	24.11	26.31	24.31	13	desktop app 3, WindowServer 3, Activity Monitor 2	unrelated-container 0.25%	1110	9	0.0		wow-e2e-bench-mongo=1420578693,wow-e2e-bench-kafka=189335765
+1796793672	22.62	25.84	24.17	18	WindowServer 4, Stats 3, sysmond 3	unrelated-container 0.25%	1335	10	0.1		wow-e2e-bench-mongo=1471115198,wow-e2e-bench-kafka=195134220
+1796793684	22.94	25.79	24.17	13	sysmond 3, WindowServer 2, desktop app 2	unrelated-container 0.26%	1121	9	0.1		wow-e2e-bench-mongo=1519899947,wow-e2e-bench-kafka=200962274
+1796793697	31.00	27.36	24.76	14	sysmond 3, desktop app 2, WindowServer 2	unrelated-container 0.26%	1438	10	0.1		wow-e2e-bench-mongo=1587899117,wow-e2e-bench-kafka=206573536
+1796793709	32.38	27.77	24.93	16	WindowServer 4, Stats 3, desktop app 2	unrelated-container 0.25%	1322	11	0.1		wow-e2e-bench-mongo=1667774246,wow-e2e-bench-kafka=211871455
+1796793722	37.28	29.06	25.44	8	desktop app 2, WindowServer 2, desktop app 1	unrelated-container 0.23%	1426	10	0.0		wow-e2e-bench-mongo=1748312440,wow-e2e-bench-kafka=217255767
+1796793734	40.54	30.08	25.85	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.27%	1446	9	0.1		wow-e2e-bench-mongo=1827416216,wow-e2e-bench-kafka=222417309
+1796793746	38.74	30.03	25.88	30	AddressBookSourceSync 4, WindowServer 4, contactsd 4	unrelated-container 0.24%	1450	10	0.0		wow-e2e-bench-mongo=1913914293,wow-e2e-bench-kafka=227453891
+1796793759	34.00	29.42	25.73	16	contactsd 4, desktop app 2, WindowServer 2	unrelated-container 0.23%	1491	9	0.1		wow-e2e-bench-mongo=2000395467,wow-e2e-bench-kafka=232431103
+1796793771	33.89	29.54	25.82	9	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.27%	1550	9	0.1		wow-e2e-bench-mongo=2087536706,wow-e2e-bench-kafka=237410659
+1796793783	31.87	29.30	25.80	12	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.24%	1408	8	17.9		wow-e2e-bench-mongo=2176953467,wow-e2e-bench-kafka=242536610
+1796793796	34.58	29.94	26.06	18	cfprefsd 4, WindowServer 2, desktop app 2	unrelated-container 0.25%	1419	8	0.1		wow-e2e-bench-mongo=2264871661,wow-e2e-bench-kafka=247477471
+1796793808	40.06	31.43	26.66	16	WindowServer 4, Stats 3, desktop app 3	unrelated-container 0.27%	1333	6	0.0		wow-e2e-bench-mongo=2352064832,wow-e2e-bench-kafka=252401985
