@@ -284,6 +284,27 @@ describe('problems', () => {
     expect(error.message).toBe('502 Bad Gateway');
   });
 
+  it('drops a nested CommandResult of an unsupported format while keeping status, code and retry advice (M3)', async () => {
+    const problem = await readProblem(
+      new Response(
+        JSON.stringify({
+          type: 'urn:wow:error:wow.command.busy',
+          title: 'Command busy',
+          status: 429,
+          detail: 'Busy.',
+          code: 'wow.command.busy',
+          retry: 'same-request',
+          result: { format: 2, commandId: 'c-1', status: 'failed' },
+        }),
+        { status: 429 },
+      ),
+    );
+    expect(problem.status).toBe(429);
+    expect(problem.code).toBe('wow.command.busy');
+    expect(problem.retry).toBe('same-request');
+    expect(problem.result).toBeUndefined();
+  });
+
   it('converts only what a server answered', async () => {
     expect(await toWowProblemError(new Error('network'))).toBeUndefined();
     expect(await toWowProblemError(null)).toBeUndefined();

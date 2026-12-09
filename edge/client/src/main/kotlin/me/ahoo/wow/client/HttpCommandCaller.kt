@@ -76,7 +76,7 @@ import kotlin.time.toJavaDuration
  * Anything else is a [WowProblemException] too: an error answered without a result (401 or 403
  * for a call the target refuses, such as one of a service its lists do not name) as its own code, a connection that
  * fails or no answer within the bound as the transport's (`wow.command.unknown`, `wow.peer.unavailable`), and a
- * success the client cannot read as `wow.command.failed`, retried with the same request id. The saga's handler
+ * success the client cannot read (or of another format) as `wow.command.unknown`, retried with the same request id. The saga's handler
  * fails and its subscription retries it, then parks the aggregate. The call itself is not retried here: the
  * subscription's retry budget is the one that counts.
  */
@@ -149,12 +149,18 @@ class HttpCommandCaller internal constructor(
         }
         return when (answer) {
             is Answer.Ok -> CommandResults.readOrNull(answer.value)
+                ?.takeIf { it.status != CommandResult.Status.UNKNOWN }
             // A problem without a result (a call the target refuses, a peer no node of which answered) is its own, and
-            // so is a FAILED result's, which keeps the problem's Retry-After.
+            // so is a FAILED or UNKNOWN result's, which keeps the problem's Retry-After.
             is Answer.Problem ->
-                answer.problem.result?.takeIf { it.status != CommandResult.Status.FAILED }
-                    ?: throw answer.problem.exception("The call of ${command.id} to ${command.ref.type.context}")
-        } ?: throw failed("The call of ${command.id} to ${command.ref.type.context} was answered without a result.")
+                answer.problem.result?.takeIf {
+                    it.status == CommandResult.Status.SUCCEEDED || it.status == CommandResult.Status.REJECTED
+                } ?: throw answer.problem.exception("The call of ${command.id} to ${command.ref.type.context}")
+        } ?: throw PeerProblem.of(
+            FrameworkCodes.COMMAND_UNKNOWN,
+            "The answer holds no result this client reads: whether the command committed is unknown.",
+            IllegalArgumentException("The answer holds no result this client reads."),
+        ).exception("The call of ${command.id} to ${command.ref.type.context}")
     }
 
     /** The request of [call]: its command's route, body, request id and expected version, and its root context. */

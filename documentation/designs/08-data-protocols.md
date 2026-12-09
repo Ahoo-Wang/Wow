@@ -219,16 +219,20 @@ value    = { "format": 1, "kind": "state-event" | "command" | "command-receipt",
 
 插入以 `ref@version` 为去重令牌；建表与校验统一跟随 `wow.ddl`（或该存储的 `ddl`，`auto`、`validate`、`none`，D303 CQ1）。
 
-## 9. 格式版本与演进（D59）
+## 9. 格式版本与演进（D59、#8637）
 
-- 有版本号的结构：日志条目的事实与传输段、快照记录、`StateEventRecord`、命令的线上形式、`CommandResult`、`WaitSignal`、Kafka 信封、集群通道消息。
+- 有版本号的结构：日志条目的事实与传输段、快照记录、`StateEventRecord`、命令的线上形式、`CommandResult`、`WaitSignal`、Kafka 信封、集群通道消息（`ForwardCommand`、`ForwardReply`、`ClusterMembers`）、`Wow-Call`。
 - 日志与快照的格式版本按表记录（schema 元数据），不按行存；线上结构每条消息带 `format`。
-- **加法不升版本**：新增带默认值的可选字段，旧读者忽略未知字段，新读者为缺失字段取默认值（R5-1）。
-- **主版本内的混部**（D48）：写者在一个次版本里只能「开始读」新字段，下一个次版本才开始写，保证相邻两个次版本能互读。
+- **相邻次版本互通（D48、#8637）**：同一服务的 `10.N` 与 `10.N+1` 节点在滚动升级期间并行运行，不同服务的相邻次版本互相调用；同一次版本的修订版互通。用户一次升级一个次版本。节点间线上协议保持内部（`@InternalWowApi`），不是公开 API：
+  - **加法不升版本**：新增成员必须可选，旧读者忽略不认识的成员，新读者定义成员缺失时的行为（R5-1）。
+  - **写者规则**：带默认值的成员绝不写成 `null`；删除或改变含义分两个次版本（先读者、下一个次版本再写者）；路由和请求头名在 10.x 内只增不删；内部端口与服务间调用/对端读路由不拒绝不认识的 `Wow-` 请求头。
+  - **枚举与格式容错**：节点与客户端对不认识的 `CommandResult.Status`、`Stage`、`FunctionKind` 读作 `UNKNOWN`；对节点侧各源（Saga 派生、命令入口、定时器、调度作业），未知 `Status` 绝不当作成功或终态拒绝，一律走 `wow.command.unknown`（同请求 ID 重试）；HTTP 与进程内客户端对未知 `Status` 答 502 不可重试；读者（含 Kotlin/TypeScript 客户端）一律校验 `format`，不认识的格式当作无法读取（转发答 `unknown-format`、客户端答 `wow.command.unknown`、问题内嵌的未知格式 `result` 丢弃）。
+  - **等待跳与对端读**：节点不认识的等待阶段读作 `Stage.UNKNOWN` 并被丢弃，等待安全超时，绝不给错答案；对端读按闭失败（fail closed）：不认识的查询成员、参数或 `Wow-Reveal` 值一律 400 拒绝，绝不忽略，新查询特性需两端升级。
 - **不兼容的变化**只在下一个主版本由迁移工具转换（D22）。
 
 ## 10. 集群通道的命令转发（D78，格式 1）
 
-- 请求：`{v, command: {type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo}, wait: {waitId, origin, remaining, deadline}, deadline, trace}`，请求头声明发送方的服务名（D300，不带令牌）；`wait` 只在有等待时出现，`origin` 始终是发起节点。
-- 响应：`{v, result, reached, refused}`。`reached` 是属主当场就能定下的后续跳（命令无变化时空转的 `HANDLED`、重复请求按检查点补查到的结果，D63），否则发起方分不清无变化与已提交；`refused` 为 `not-owner`、`expired`、`unknown-type`、`too-large` 之一，发起方据此在本地执行；请求已发出后超时或失败，发起方返回结果不确定，不在本地执行（D223）。
-- 编解码器的 Jackson 模块集合固定（只有 Kotlin 模块），不从类路径自动发现，保证不同宿主的线上形式一致（D48）。
+- 请求：`{format, command: {type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned}, transport: {wait, trace}, deadline}`，请求头声明发送方的服务名（`Wow-Service`，D300，不带令牌）；`wait` 只在有等待时出现，`origin` 只写 `{node, service}`（#7856）。
+- 响应：`{format, result, reached, refused}`。`reached` 是属主当场就能定下的后续跳（命令无变化时空转的 `HANDLED`、重复请求按检查点补查到的结果，D63），否则发起方分不清无变化与已提交；`refused` 始终表示**未执行**（`not-owner`、`expired`、`unknown-type`、`too-large`、`unknown-format`、`malformed` 以及未来次版本新增的拒绝码），发起方在期限前据此在本地执行；对端返回 401/403/404 同样视为未执行；请求已发出后超时、非 200（401/403/404 除外）或收到未知格式回复，发起方返回结果不确定（`wow.command.unknown`），不在本地执行（D223）。
+- 成员列表（`GET /wow/internal/members`）：`{format, service, members: [{node, address}]}`；备机状态与激活（`GET /wow/node/standby`、`POST /wow/node/activate`）：`{node, standby, activatedAt, activatedBy, reason}`。
+- 编解码器的 Jackson 模块集合固定，不从类路径自动发现，保证不同宿主的线上形式一致（D48）。

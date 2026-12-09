@@ -15,6 +15,7 @@ package me.ahoo.wow.http.problem
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -88,8 +89,21 @@ class ErrorStatuses(manifest: Manifest, private val overrides: Map<String, Int> 
 
     /** The problem of [result], a command that did not succeed. */
     fun problemOf(result: CommandResult, ifMatch: Boolean = false): Problem {
-        val error = checkNotNull(result.error) { "Only a result that did not succeed is a problem." }
+        check(result.status != CommandResult.Status.SUCCEEDED) { "Only a result that did not succeed is a problem." }
         val context = result.ref.type.context
+        if (result.status == CommandResult.Status.UNKNOWN) {
+            val status = HttpStatus.BAD_GATEWAY.value()
+            return Problem(
+                status = status,
+                title = title(FrameworkCodes.COMMAND_FAILED, context, status),
+                detail = "The command ${result.commandId} on ${result.ref} was answered with a status this node " +
+                    "does not know: a peer is newer than this node, so upgrade it.",
+                code = FrameworkCodes.COMMAND_FAILED,
+                result = result,
+                retry = RetryAdvice.NONE,
+            )
+        }
+        val error = checkNotNull(result.error) { "Only a result that did not succeed is a problem." }
         val status = status(error.code, context, ifMatch)
         return Problem(
             status = status,

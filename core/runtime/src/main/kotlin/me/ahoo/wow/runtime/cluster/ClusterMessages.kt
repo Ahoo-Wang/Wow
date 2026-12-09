@@ -348,7 +348,12 @@ data class ForwardReply(
     }
 }
 
-/** Why a node refused a forwarded command. */
+/**
+ * Why a node refused a forwarded command.
+ *
+ * A refusal always means **not run**: the sender may execute the command locally before its deadline, even for a
+ * refusal code a newer minor adds that this node does not name here.
+ */
 @InternalWowApi
 object Refusal {
     /** The node neither owns the command's partition nor is about to. */
@@ -419,6 +424,15 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * this node writes, and refuses a message of another with an [UnknownFormatException]: a later format is a change this
  * node cannot read, and reading it as format 1 would act on what it misreads. The comparison is of integers already
  * read, nothing more on the path of a forward or a signal.
+ *
+ * **Adjacent-minor wire rule (#8637)**: nodes of `10.N` and `10.N+1` of one service run side by side during a rolling
+ * upgrade, and services of adjacent minors call each other; patch versions of one minor interoperate. The wire stays
+ * `@InternalWowApi`, never a documented public API, and evolves additively within 10.x:
+ * - every new member is optional (older readers ignore it, newer readers define its behaviour when absent);
+ * - a defaulted member is never written as `null`;
+ * - a removal or a change of meaning takes two minors (readers first, writers in the next);
+ * - a refusal always means "not run";
+ * - routes and header names are only added within 10.x.
  *
  * The mapper is Wow's ([WowJson]): it registers a fixed set of modules, the Kotlin module only, and
  * never discovers others on the class path, since the wire form is the protocol and must not depend on what a host

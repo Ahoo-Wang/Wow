@@ -82,8 +82,9 @@ import kotlin.time.toJavaDuration
  * forward's deadline is ahead; nothing after the send is, whose outcome is unknown.
  *
  * Each forward names the node's [service] in `Wow-Service`. A peer that answers 401 or 403 did not
- * take the forward, being a node of another service: a refusal, which is [unsent][ClusterChannelException.unsent] too,
- * and logged as a warning, as the nodes are configured apart.
+ * take the forward, being a node of another service, and one that answers 404 has no route for it (an older node
+ * lacking a route added later, or another server on that port): each is a refusal, [unsent][ClusterChannelException.unsent]
+ * too, so the sender runs the command itself, and logged as a warning.
  */
 @InternalWowApi
 class HttpClusterChannel(
@@ -275,6 +276,14 @@ class HttpClusterChannel(
             }
             throw ClusterChannelException(
                 "$address refused the forward of service $service with HTTP ${response.statusCode()}.",
+                unsent = true,
+            )
+        }
+        if (response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
+            // No handler matched the forward route: the peer surely did not run the command.
+            logger.warn { "$address has no route for the forward (HTTP 404); it did not run it." }
+            throw ClusterChannelException(
+                "$address answered the forward with HTTP ${HttpURLConnection.HTTP_NOT_FOUND}.",
                 unsent = true,
             )
         }

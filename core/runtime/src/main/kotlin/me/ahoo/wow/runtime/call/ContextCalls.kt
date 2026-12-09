@@ -90,7 +90,7 @@ internal class SagaCalls(
                 "${command.ref}: depend on the api module of $context, whose jar carries its contract."
         }
         val result = client.call(OutgoingCall(type, command, wait, acting))
-        if (result.status != CommandResult.Status.FAILED) {
+        if (result.status == CommandResult.Status.SUCCEEDED || result.status == CommandResult.Status.REJECTED) {
             answered += command.id
         }
         if (result.status == CommandResult.Status.REJECTED) {
