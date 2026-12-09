@@ -1134,6 +1134,9 @@ export interface FunctionManifest {
 }
 
 // @public
+export function getWowClientOptions(fetcher?: Fetcher): WowClientDefaults | undefined;
+
+// @public
 interface HavingDescriptor {
     metrics: (AggregationMetricType | (string & {}))[];
 }
@@ -1847,6 +1850,12 @@ export interface ServiceRouteManifest {
 }
 
 // @public
+export function setDefaultWowClientOptions(options?: WowClientDefaults): void;
+
+// @public
+export function setWowClientOptions(fetcher: Fetcher, options?: WowClientDefaults): void;
+
+// @public
 interface SingleQuery<FIELDS extends string = string> extends Queryable<FIELDS> {
 }
 
@@ -2218,6 +2227,9 @@ const WindowFunction: {
 
 // @public
 type WindowFunction = (typeof WindowFunction)[keyof typeof WindowFunction];
+
+// @public
+export type WowClientDefaults = Omit<WowClientOptions, 'fetcher'>;
 
 // @public
 export interface WowClientOptions {

@@ -53,7 +53,11 @@ export interface WowClientOptions {
    * (authentication, say); the default fetcher when absent.
    */
   readonly fetcher?: Fetcher;
-  /** A path put before every route, such as a gateway's prefix. */
+  /**
+   * A path put before every route, such as a gateway's prefix; falls back to
+   * the default set via {@link setWowClientOptions} or
+   * {@link setDefaultWowClientOptions} when absent.
+   */
   readonly basePath?: string;
   /**
    * How long, in milliseconds, the service waits for a command that states
@@ -61,17 +65,139 @@ export interface WowClientOptions {
    * `wow.wait.max-timeout`. A command client bounds such a command's whole
    * answer by it and 5 seconds more, and rejects past it with
    * `wow.command.unknown`; a command with a plan (`wait` or `timeout`, or
-   * `send`'s acceptance) states its wait and is bounded by that instead. A minute when absent, the default
+   * `send`'s acceptance) states its wait and is bounded by that instead. Falls
+   * back to the default set via {@link setWowClientOptions} or
+   * {@link setDefaultWowClientOptions}, or a minute when absent, the default
    * `wow.wait.max-timeout`: a deployment whose services wait longer by
    * default sets it, or has each command state its wait.
    */
   readonly defaultWaitMs?: number;
   /**
    * The request header that selects one of the caller's own spaces when a
-   * request sets {@link RequestOptions.space}: `Wow-Space` by default, or the
-   * host's own space header such as `'CoSec-Space-Id'` for a CoSec service.
+   * request sets {@link RequestOptions.space}: falls back to the default set
+   * via {@link setWowClientOptions} or {@link setDefaultWowClientOptions}, or
+   * `Wow-Space` by default, or the host's own space header such as
+   * `'CoSec-Space-Id'` for a CoSec service.
    */
   readonly spaceHeader?: string;
+}
+
+/**
+ * Default {@link WowClientOptions} attached to a {@link Fetcher}, applied
+ * underneath any explicit per-client options passed to a client constructor.
+ */
+export type WowClientDefaults = Omit<WowClientOptions, 'fetcher'>;
+
+/** Defaults attached to each Fetcher instance (internal). */
+const fetcherDefaults = new WeakMap<Fetcher, WowClientDefaults>();
+
+/**
+ * Sets the default {@link WowClientOptions} (`basePath`, `defaultWaitMs`,
+ * `spaceHeader`) for every client sending through `fetcher`. Explicit
+ * per-client options passed to a client constructor take precedence
+ * field-by-field.
+ *
+ * Defaults are stored in a `WeakMap` keyed by `fetcher`, so separate
+ * {@link Fetcher} instances (for multiple gateways, SSR requests, or tests)
+ * stay isolated and are garbage-collected with their fetcher. Calling this
+ * again replaces the previous defaults for `fetcher`; passing `undefined`
+ * clears them.
+ *
+ * @example
+ * ```typescript
+ * const service = new Fetcher({ baseURL: 'https://api.example.com' });
+ * setWowClientOptions(service, { spaceHeader: 'CoSec-Space-Id' });
+ * ```
+ *
+ * @param fetcher - The fetcher whose clients inherit these defaults
+ * @param options - The default options, or `undefined` to clear them
+ * @throws TypeError when `options.spaceHeader` is blank, contains whitespace,
+ *   or names another header the client writes itself
+ */
+export function setWowClientOptions(
+  fetcher: Fetcher,
+  options?: WowClientDefaults,
+): void {
+  if (options === undefined) {
+    fetcherDefaults.delete(fetcher);
+    return;
+  }
+  if (options.spaceHeader !== undefined) {
+    validateSpaceHeader(options.spaceHeader);
+  }
+  fetcherDefaults.set(
+    fetcher,
+    Object.freeze({
+      ...(options.basePath === undefined ? {} : { basePath: options.basePath }),
+      ...(options.defaultWaitMs === undefined
+        ? {}
+        : { defaultWaitMs: options.defaultWaitMs }),
+      ...(options.spaceHeader === undefined
+        ? {}
+        : { spaceHeader: options.spaceHeader }),
+    }),
+  );
+}
+
+/**
+ * Returns the default {@link WowClientOptions} attached to `fetcher`, or to
+ * `@ahoo-wang/fetcher`'s default fetcher when `fetcher` is omitted.
+ *
+ * @param fetcher - The fetcher to inspect; the default fetcher when absent
+ */
+export function getWowClientOptions(
+  fetcher: Fetcher = defaultFetcher,
+): WowClientDefaults | undefined {
+  return fetcherDefaults.get(fetcher);
+}
+
+/**
+ * Sets the default {@link WowClientOptions} (`basePath`, `defaultWaitMs`,
+ * `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default
+ * fetcher (constructed without `options.fetcher`). Equivalent to calling
+ * {@link setWowClientOptions} with the default fetcher.
+ *
+ * Explicit per-client options passed to a client constructor take precedence
+ * field-by-field; clients with their own {@link Fetcher} instance are
+ * unaffected. Pass `undefined` to clear the defaults.
+ *
+ * @example
+ * ```typescript
+ * setDefaultWowClientOptions({ spaceHeader: 'CoSec-Space-Id' });
+ * ```
+ *
+ * @param options - The default options, or `undefined` to clear them
+ * @throws TypeError when `options.spaceHeader` is blank, contains whitespace,
+ *   or names another header the client writes itself
+ */
+export function setDefaultWowClientOptions(options?: WowClientDefaults): void {
+  setWowClientOptions(defaultFetcher, options);
+}
+
+/** Resolved client options after merging fetcher-scoped defaults (internal). */
+export interface ResolvedClientOptions extends WowClientDefaults {
+  readonly fetcher: Fetcher;
+}
+
+/**
+ * Resolves `client` against any defaults attached to its fetcher (or the
+ * default fetcher when `client.fetcher` is omitted), with explicit per-client
+ * fields taking precedence (internal).
+ */
+export function resolveClientOptions(
+  client: WowClientOptions,
+): ResolvedClientOptions {
+  const fetcher = client.fetcher ?? defaultFetcher;
+  const defaults = fetcherDefaults.get(fetcher);
+  if (defaults === undefined) {
+    return { ...client, fetcher };
+  }
+  return {
+    fetcher,
+    basePath: client.basePath ?? defaults.basePath,
+    defaultWaitMs: client.defaultWaitMs ?? defaults.defaultWaitMs,
+    spaceHeader: client.spaceHeader ?? defaults.spaceHeader,
+  };
 }
 
 /**
@@ -292,13 +418,10 @@ const OWN_HEADERS: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * Resolves the client's own-space header ({@link WowClientOptions.spaceHeader},
- * `Wow-Space` by default) and refuses a blank name, one with whitespace, or
- * another header the client writes itself (internal).
+ * Validates a configured own-space header name, refusing a blank name, one
+ * with whitespace, or another header the client writes itself (internal).
  */
-function resolveSpaceHeader(client: WowClientOptions): string {
-  const header = client.spaceHeader;
-  if (header === undefined) return WowHeaders.SPACE;
+function validateSpaceHeader(header: string): string {
   if (header.trim() === '' || /\s/.test(header)) {
     throw new TypeError(
       `WowClientOptions.spaceHeader [${header}] must be a non-empty header name without whitespace.`,
@@ -311,6 +434,16 @@ function resolveSpaceHeader(client: WowClientOptions): string {
     );
   }
   return header;
+}
+
+/**
+ * Resolves the client's own-space header ({@link WowClientOptions.spaceHeader},
+ * `Wow-Space` by default) and refuses a blank name, one with whitespace, or
+ * another header the client writes itself (internal).
+ */
+function resolveSpaceHeader(client: WowClientOptions): string {
+  const header = client.spaceHeader;
+  return header === undefined ? WowHeaders.SPACE : validateSpaceHeader(header);
 }
 
 /**
@@ -348,8 +481,9 @@ export async function send(
   client: WowClientOptions,
   call: Call,
 ): Promise<Answer> {
+  const resolved = resolveClientOptions(client);
   const options = call.options ?? {};
-  const spaceHeader = resolveSpaceHeader(client);
+  const spaceHeader = resolveSpaceHeader(resolved);
   checkHeaders(options.headers, spaceHeader);
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries({
@@ -372,9 +506,9 @@ export async function send(
   if (call.body !== undefined || call.method === 'POST') {
     headers['Content-Type'] = 'application/json';
   }
-  const url = `${client.basePath ?? ''}${call.path}${queryString(call.query)}`;
+  const url = `${resolved.basePath ?? ''}${call.path}${queryString(call.query)}`;
   try {
-    const response = await (client.fetcher ?? defaultFetcher).fetch(url, {
+    const response = await resolved.fetcher.fetch(url, {
       method: call.method,
       headers,
       ...(call.body === undefined

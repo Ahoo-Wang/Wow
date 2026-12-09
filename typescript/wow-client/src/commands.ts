@@ -23,6 +23,7 @@ import {
   newRequestId,
   pathSegment,
   type RequestOptions,
+  resolveClientOptions,
   send,
   type TargetScope,
   withRequestId,
@@ -300,7 +301,9 @@ function typeNamed(command: string): AggregateType {
  */
 function boundOf(plan: WaitPlan | undefined, client: WowClientOptions): number {
   return (
-    (plan?.timeout ?? client.defaultWaitMs ?? LONGEST_WAIT_MS) + ANSWER_GRACE_MS
+    (plan?.timeout ??
+      resolveClientOptions(client).defaultWaitMs ??
+      LONGEST_WAIT_MS) + ANSWER_GRACE_MS
   );
 }
 

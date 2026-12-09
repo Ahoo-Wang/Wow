@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 125 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -114,6 +114,7 @@ Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the fir
 | `TransformedFrom` | interface | The command a request named before a transformer turned it into the one that ran. | — |
 | `Violation` | interface | Why a request broke a rule, one field or part at a time: a command's body that failed its validation, or a query the server refused (`QueryViolation` narrows its `code`). | — |
 | `WaitPlan` | class | How far a command is waited for, and for how long: the hops, in order, and a timeout in milliseconds. | — |
+| `WowClientDefaults` | type | Default `WowClientOptions` attached to a `Fetcher`, applied underneath any explicit per-client options passed to a client constructor. | — |
 | `WowClientOptions` | interface | How a client reaches its service. | — |
 | `WowHeaders` | const | The request headers of a Wow service's public port. | — |
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
@@ -124,6 +125,7 @@ Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the fir
 | `formatScope` | function | A target scope as the `Wow-Scope` header spells it, an RFC 8941 dictionary: `tenant="t1", owner="u1", space="s1"`. | — |
 | `formatWaitPlan` | function | A wait plan as the `Wow-Wait` header spells it: its hops, in order, separated by `>`; the inverse of `parseWaitPlan`. | — |
 | `formatWaitTimeout` | function | A wait timeout as the `Wow-Wait-Timeout` header spells it: milliseconds as `<n>s` when whole seconds, else `<n>ms`. | — |
+| `getWowClientOptions` | function | Returns the default `WowClientOptions` attached to `fetcher`, or to `@ahoo-wang/fetcher`'s default fetcher when `fetcher` is omitted. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
@@ -132,6 +134,8 @@ Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the fir
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a problem (or a code the `type` names), else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
 | `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or a gateway's 502 or 504: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
+| `setDefaultWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default fetcher (constructed without `options.fetcher`). | — |
+| `setWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for every client sending through `fetcher`. | — |
 | `stringifyJson` | function | `value` written as `JSON.stringify` writes it, but each string `marks` marks goes on the wire as the JSON number it spells, unquoted: `{"price": "19.99"}` marked `{price: true}` is `{"price":19.99}`. | — |
 | `textNumbersBy` | function | The marks of an object chosen by the string value of its member `discriminant`: `textNumbersBy('name', { 'shop.cart.ItemAdded': { body: { price: true } } })` reads an event by its name. | — |
 | `textNumbersOr` | function | The marks of a value that is either an exact number or an object or array marked `marks`: `textNumbersOr({ amount: true })` reads `12.50` and `{ "amount": 12.50 }` both as their text. | — |
