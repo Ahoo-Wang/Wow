@@ -273,9 +273,46 @@ abstract class LeaseStoreSpec {
     }
 
     /**
-     * A crashed node's record stays behind (#6703): a heartbeat deletes the records of its key expired for more than
-     * [LeaseStore.EXPIRED_MEMBER_TTLS] TTLs, and keeps the ones expired for less, the live ones and other keys'. The
-     * store is read as it stood at the start, where a kept record shows and a deleted one does not.
+     * A service's own membership (`''`) and two narrower ones of the same service keep their records apart, each keyed
+     * by its service, its membership and its node: each lists its own members alone, as their heartbeats wrote them,
+     * and one node's record in one is not its record in another. A service named as the joined key of a narrower one
+     * (`<service>/<membership>`) is another service, whose members no membership of the first lists.
+     */
+    @Test
+    fun `memberships of one service and the service's own keep their members apart`(): Unit = runBlocking {
+        val own = store.heartbeat(service, "node-a", address("node-a"), TTL, setOf("order"))
+        val walker = store.heartbeat(service, "node-a", address("node-a"), TTL, setOf("order.order@1a2b"), ACCESS)
+        store.heartbeat(service, "node-b", address("node-b"), TTL, membership = ACCESS)
+        store.heartbeat(service, "node-c", address("node-c"), TTL, membership = REVISION)
+        store.heartbeat("$service/$ACCESS", "node-d", address("node-d"), TTL)
+        own.membership.assert().isEmpty()
+        walker.membership.assert().isEqualTo(ACCESS)
+        store.members(service).assert().containsExactly(own)
+        store.members(service, ACCESS).map { it.node }.assert().containsExactly("node-a", "node-b")
+        store.members(service, ACCESS).first().assert().isEqualTo(walker)
+        store.members(service, REVISION).map { it.node to it.membership }.assert().containsExactly("node-c" to REVISION)
+        store.members("$service/$ACCESS").map { it.node }.assert().containsExactly("node-d")
+        store.members(service + "_other", ACCESS).assert().isEmpty()
+    }
+
+    @Test
+    fun `a node that leaves one membership stays a member of the others`(): Unit = runBlocking {
+        listOf("", ACCESS, REVISION).forEach { membership ->
+            store.heartbeat(service, "node-a", address("node-a"), TTL, membership = membership)
+        }
+        store.leave(service, "node-a", ACCESS)
+        store.members(service, ACCESS).assert().isEmpty()
+        store.members(service).map { it.node }.assert().containsExactly("node-a")
+        store.members(service, REVISION).map { it.node }.assert().containsExactly("node-a")
+        store.leave(service, "node-a")
+        store.members(service).assert().isEmpty()
+        store.members(service, REVISION).map { it.node }.assert().containsExactly("node-a")
+    }
+
+    /**
+     * A crashed node's record stays behind (#6703): a heartbeat deletes the records of its membership expired for more
+     * than [LeaseStore.EXPIRED_MEMBER_TTLS] TTLs, and keeps the ones expired for less, the live ones and other
+     * services'. The store is read as it stood at the start, where a kept record shows and a deleted one does not.
      */
     @Test
     fun `a heartbeat deletes the member records long expired, and keeps the others`(): Unit = runBlocking {
@@ -297,7 +334,7 @@ abstract class LeaseStoreSpec {
     fun `a heartbeat deletes the expired member records at most once per ttl`(): Unit = runBlocking {
         val now = clock.millis()
         val long = (TTL * (LeaseStore.EXPIRED_MEMBER_TTLS + 1)).inWholeMilliseconds
-        // The first heartbeat of the key deletes; then a record written long ago, by a clock behind.
+        // The first heartbeat of the membership deletes; then a record written long ago, by a clock behind.
         store.heartbeat(service, "node-a", address("node-a"), TTL)
         clock.set(now - long)
         store.heartbeat(service, "node-old", address("node-old"), TTL)
@@ -313,10 +350,43 @@ abstract class LeaseStoreSpec {
         store.members(service).map { it.node }.assert().doesNotContain("node-old")
     }
 
+    /**
+     * A heartbeat deletes the long expired records of its own membership alone: the service's other memberships, its
+     * own included, keep theirs, expired as long or live, until a heartbeat of theirs is due. Each store is read late,
+     * where a live record shows, and as it stood at the start, where a kept expired record shows too.
+     */
+    @Test
+    fun `a heartbeat deletes the long expired member records of its membership alone`(): Unit = runBlocking {
+        val start = clock.millis()
+        val long = TTL * (LeaseStore.EXPIRED_MEMBER_TTLS + 2)
+        listOf("", ACCESS, REVISION).forEach { membership ->
+            store.heartbeat(service, "node-old", address("node-old"), TTL, membership = membership)
+        }
+        // Live past the late heartbeat; written less than a TTL of its own after the first delete, it deletes nothing.
+        listOf("", REVISION).forEach { membership ->
+            store.heartbeat(service, "node-long", address("node-long"), long, membership = membership)
+        }
+        clock.set(start + (TTL * (LeaseStore.EXPIRED_MEMBER_TTLS + 1)).inWholeMilliseconds + 1_000)
+        store.heartbeat(service, "node-live", address("node-live"), TTL, membership = ACCESS)
+        store.members(service, ACCESS).map { it.node }.assert().containsExactly("node-live")
+        store.members(service).map { it.node }.assert().containsExactly("node-long")
+        store.members(service, REVISION).map { it.node }.assert().containsExactly("node-long")
+        clock.set(start)
+        store.members(service, ACCESS).map { it.node }.assert().containsExactly("node-live")
+        store.members(service).map { it.node }.assert().containsExactly("node-long", "node-old")
+        store.members(service, REVISION).map { it.node }.assert().containsExactly("node-long", "node-old")
+    }
+
     protected companion object {
         internal const val GROUP_SUFFIX = 12
         private const val CONTENDERS = 16
         val TTL = 10.seconds
+
+        /** A narrower membership of the service's nodes, as the runtime names a context's access walks'. */
+        private const val ACCESS = "order#access"
+
+        /** Another, as the runtime names a state revision's. */
+        private const val REVISION = "order#snapshot/order.order@1"
 
         /** The internal address the tests give [node]. */
         fun address(node: String): String = "$node.internal:7070"

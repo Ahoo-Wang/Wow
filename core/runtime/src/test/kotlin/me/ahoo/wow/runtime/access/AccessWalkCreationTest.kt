@@ -36,11 +36,11 @@ import kotlin.time.Duration.Companion.seconds
  */
 class AccessWalkCreationTest : AccessWalkingFixtures() {
     private val schema = AccessSchema.of(model)
-    private val members = "service/office#access"
+    private val members = "office#access"
     private val older = "department:integer"
 
     private suspend fun InMemoryLeaseStore.olderNode() =
-        heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"))
+        heartbeat("service", "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"), members)
 
     /** Appends the streams of [ids], each moved to [departments] in turn, as a node of this schema commits them. */
     private fun committed(log: InMemoryEventLog, ids: List<String>, vararg departments: String) = runBlocking {
@@ -105,7 +105,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             walking.maintain()
             log.walk(type).assert().isEqualTo(AccessWalk.created(schema))
             // Gone: the first run that sees none claims the walk again over the heads, and walks both aggregates.
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
@@ -143,7 +143,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             // Each reads the walk recorded at creation, then sees the older node.
             listOf(first, second).forEach { it.maintain() }
             listOf(first, second).forEach { it.maintain() }
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             // The first claims it again and walks both aggregates; the second reads that walk and takes it.
             first.maintain().assert().isFalse()
             second.maintain().assert().isFalse()
@@ -166,7 +166,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             walking.maintain()
             leases.olderNode()
             walking.maintain()
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             // Before this node's next run, a node of another schema claimed the walk in place of the creation's.
             val other = AccessWalk("other", mapOf(0 to 1L))
             log.claim(type, other, expected = schema).assert().isTrue()
@@ -197,7 +197,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             walking.maintain()
             log.walk(type).assert().isEqualTo(AccessWalk.created(older))
             // Gone: this node claims its own schema's walk in that one's place, as for any schema without nodes.
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
@@ -264,7 +264,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
     fun `a node enters its walks' membership, serving its schema of each type`(): Unit = runBlocking {
         val leases = InMemoryLeaseStore()
         walking(InMemoryEventLog(), leases).enter(noHeartbeats)
-        leases.members(members).single().let {
+        leases.members("service", members).single().let {
             it.node.assert().isEqualTo("n-1")
             it.groups.assert().containsExactly("document@${AccessSchema.hashOf(schema)}")
         }

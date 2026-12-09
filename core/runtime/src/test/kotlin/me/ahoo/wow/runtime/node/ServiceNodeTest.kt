@@ -265,6 +265,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
                 address: String,
                 ttl: Duration,
                 groups: Set<String>,
+                membership: String,
             ): Member =
                 error("The lease store is down.")
         }
@@ -307,8 +308,8 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         val base = InMemoryLeaseStore()
         var failMembers = false
         val flaky = object : LeaseStore by base {
-            override suspend fun members(service: String): List<Member> =
-                if (failMembers) error("lease store unavailable") else base.members(service)
+            override suspend fun members(service: String, membership: String): List<Member> =
+                if (failMembers) error("lease store unavailable") else base.members(service, membership)
         }
         val backends = InMemoryBackends()
         val one = node(

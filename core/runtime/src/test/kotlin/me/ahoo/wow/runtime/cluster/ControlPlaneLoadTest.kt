@@ -204,13 +204,14 @@ class ControlPlaneLoadTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
-        ): Member = delegate.heartbeat(service, node, address, ttl, groups).also { count("heartbeat") }
+            membership: String,
+        ): Member = delegate.heartbeat(service, node, address, ttl, groups, membership).also { count("heartbeat") }
 
-        override suspend fun members(service: String): List<Member> =
-            delegate.members(service).also { count("members") }
+        override suspend fun members(service: String, membership: String): List<Member> =
+            delegate.members(service, membership).also { count("members") }
 
-        override suspend fun leave(service: String, node: String) {
-            delegate.leave(service, node)
+        override suspend fun leave(service: String, node: String, membership: String) {
+            delegate.leave(service, node, membership)
             count("leave")
         }
     }

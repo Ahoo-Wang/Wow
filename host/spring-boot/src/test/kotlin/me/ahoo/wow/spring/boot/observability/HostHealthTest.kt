@@ -312,19 +312,20 @@ class HostHealthTest {
                 address: String,
                 ttl: Duration,
                 groups: Set<String>,
+                membership: String,
             ): Member {
                 checkLeases()
-                return leases.heartbeat(group, node, address, ttl, groups)
+                return leases.heartbeat(group, node, address, ttl, groups, membership)
             }
 
-            override suspend fun members(group: String): List<Member> {
+            override suspend fun members(group: String, membership: String): List<Member> {
                 checkLeases()
-                return leases.members(group)
+                return leases.members(group, membership)
             }
 
-            override suspend fun leave(group: String, node: String) {
+            override suspend fun leave(group: String, node: String, membership: String) {
                 checkLeases()
-                leases.leave(group, node)
+                leases.leave(group, node, membership)
             }
         }
     }

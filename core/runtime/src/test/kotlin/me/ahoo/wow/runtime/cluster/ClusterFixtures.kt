@@ -454,16 +454,17 @@ class FlakyLeases(private val delegate: LeaseStore) : LeaseStore by delegate {
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member {
         failIf(heartbeats, "heartbeat")
-        return delegate.heartbeat(group, node, address, ttl, groups)
+        return delegate.heartbeat(group, node, address, ttl, groups, membership)
     }
 
-    override suspend fun members(group: String): List<Member> {
+    override suspend fun members(group: String, membership: String): List<Member> {
         if (memberReadsFirst.getAndUpdate { if (it > 0) it - 1 else it } == 0) {
             failIf(memberReads, "read the members")
         }
-        return delegate.members(group)
+        return delegate.members(group, membership)
     }
 
     override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {

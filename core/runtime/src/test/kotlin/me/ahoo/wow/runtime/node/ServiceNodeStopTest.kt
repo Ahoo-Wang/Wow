@@ -235,14 +235,14 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             ).also { nodes["node-1"] = it }
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP_SERVICE/$SHOP#access"
-            eventually { leases.members(walkers).any { it.node == "node-1" } }
+            val walkers = "$SHOP#access"
+            eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             val thrown = runCatching { node.stop() }.exceptionOrNull()
 
             thrown.assert().isInstanceOf(StopFailed::class.java)
             // The access walks, stopped after the snapshots, were stopped all the same: they left their members.
-            leases.members(walkers).map { it.node }.assert().doesNotContain("node-1")
+            leases.members(SHOP_SERVICE, walkers).map { it.node }.assert().doesNotContain("node-1")
         }
 
     /**
@@ -253,12 +253,12 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         leases: LeaseStore,
         failed: CompletableDeferred<Unit> = CompletableDeferred(),
     ): LeaseStore = object : LeaseStore by leases {
-        override suspend fun leave(service: String, node: String) {
-            if ("#snapshot/" in service) {
+        override suspend fun leave(service: String, node: String, membership: String) {
+            if ("#snapshot/" in membership) {
                 failed.complete(Unit)
-                throw StopFailed("$service could not be left")
+                throw StopFailed("$service $membership could not be left")
             }
-            leases.leave(service, node)
+            leases.leave(service, node, membership)
         }
     }
 

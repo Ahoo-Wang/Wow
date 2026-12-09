@@ -169,9 +169,9 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         log.walk(type).assert().isNull()
         broken = false
         eventually(5.seconds) { log.walk(type)?.completed == true }
-        leases.members("service/office#access").map { it.node }.assert().containsExactly("n-1")
+        leases.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
         walking.stop()
-        leases.members("service/office#access").assert().isEmpty()
+        leases.members("service", "office#access").assert().isEmpty()
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
     }

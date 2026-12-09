@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -57,7 +58,11 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
         }
     }
 
-    private val members = "service/office#access"
+    private val members = "office#access"
+
+    /** Makes n-0 a member of the context's access walks, serving [schema] of the document. */
+    private suspend fun LeaseStore.serving(schema: String) =
+        heartbeat("service", "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(schema)}"), members)
 
     private suspend fun executeAndFollow(
         log: InMemoryEventLog,
@@ -97,12 +102,12 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             val stamping = rev2Stamping(log, walking)
 
             // Rev-1 is active; it commits d-1@1 with department=sales and rev-2's follower remembers (1, sales).
-            leases.heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(rev1Schema)}"))
+            leases.serving(rev1Schema)
             executeAndFollow(log, stamping, model, "d-1", 1, "sales")
             log.claim(type, AccessWalk(rev1Schema, mapOf(0 to 1L), completed = true), expected = null)
 
             // Rev-1 stops; Rev-2 walks and re-stamps d-1@1 with department=eng.
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
             history(log, "d-1").assert().containsExactly(access("eng"))
 
@@ -122,12 +127,12 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             val nodeBStamping = rev2Stamping(log, nodeB)
 
             // Phase 1: Rev-1 commits d-1@1 while Node B's follower owns wow.access; Node A runs Rev-2's walk.
-            leases.heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(rev1Schema)}"))
+            leases.serving(rev1Schema)
             executeAndFollow(log, nodeBStamping, model, "d-1", 1, "sales")
             log.claim(type, AccessWalk(rev1Schema, mapOf(0 to 1L), completed = true), expected = null)
             nodeB.maintain().assert().isFalse()
 
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             nodeA.maintain().assert().isFalse()
             history(log, "d-1").assert().containsExactly(access("eng"))
 
@@ -140,12 +145,12 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             nodeB.maintain().assert().isFalse()
             nodeB.pending(type).assert().isFalse()
 
-            leases.heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(rev1Schema)}"))
+            leases.serving(rev1Schema)
             executeAndFollow(log, nodeBStamping, model, "d-2", 1, "sales")
             nodeA.maintain().assert().isFalse()
             nodeB.maintain().assert().isFalse()
 
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             nodeA.maintain().assert().isFalse()
             history(log, "d-2").assert().containsExactly(access("eng"))
 
@@ -220,7 +225,7 @@ class AccessWalkStampingInvalidationTest : AccessWalkingFixtures() {
             // Seeing an older schema cross triggers forget again and flips pending back to true.
             val rev1Schema = AccessSchema.of(model)
             forgotten.clear()
-            leases.heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(rev1Schema)}"))
+            leases.serving(rev1Schema)
             walking.maintain().assert().isFalse()
             probe().assert().isTrue()
             forgotten.assert().containsExactly(type)

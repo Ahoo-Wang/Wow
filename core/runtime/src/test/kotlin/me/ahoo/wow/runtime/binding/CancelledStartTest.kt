@@ -96,9 +96,9 @@ class CancelledStartTest {
                     return opened.leases.release(group, partition, owner)
                 }
 
-                override suspend fun leave(service: String, node: String) {
+                override suspend fun leave(service: String, node: String, membership: String) {
                     check(!failLeaves) { "The lease store is down." }
-                    opened.leases.leave(service, node)
+                    opened.leases.leave(service, node, membership)
                 }
             }
         }

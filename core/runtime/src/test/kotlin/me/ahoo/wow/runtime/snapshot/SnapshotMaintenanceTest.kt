@@ -38,7 +38,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
-import me.ahoo.wow.runtime.cluster.memberKey
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -413,10 +412,11 @@ class SnapshotMaintenanceTest {
             maintenance.prepare()
             // A node of revision 3, alive, claims the table just before the scan from the first that would end it.
             leases.heartbeat(
-                LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot/counter@3").memberKey,
+                GROUP.service,
                 "three",
                 "three:8080",
-                1.hours
+                1.hours,
+                membership = "${GROUP.name}#snapshot/counter@3",
             )
             store.beforeScan = { after -> if (after == null && store.scans.isNotEmpty()) store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION) }
             maintenance.maintain()

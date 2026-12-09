@@ -313,12 +313,15 @@ class CountingLeases(
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member =
-        timed("heartbeat") { delegate.heartbeat(group, node, address, ttl, groups) }
+        timed("heartbeat") { delegate.heartbeat(group, node, address, ttl, groups, membership) }
 
-    override suspend fun members(group: String): List<Member> = timed("members") { delegate.members(group) }
+    override suspend fun members(group: String, membership: String): List<Member> =
+        timed("members") { delegate.members(group, membership) }
 
-    override suspend fun leave(group: String, node: String) = timed("leave") { delegate.leave(group, node) }
+    override suspend fun leave(group: String, node: String, membership: String) =
+        timed("leave") { delegate.leave(group, node, membership) }
 
     private companion object {
         const val NANOS_PER_MICRO = 1_000L

@@ -122,8 +122,9 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "sales")
             val older = "department:integer"
             log.claim(type, AccessWalk(older, heads(log), completed = true), expected = null)
-            val members = "service/office#access"
-            leases.heartbeat(members, "n-0", "n-0", 30.seconds, setOf("document@${AccessSchema.hashOf(older)}"))
+            val members = "office#access"
+            val served = setOf("document@${AccessSchema.hashOf(older)}")
+            leases.heartbeat("service", "n-0", "n-0", 30.seconds, served, members)
             val walking = walking(log, leases)
             walking.maintain()
             log.walk(type)!!.schema.assert().isEqualTo(older)
@@ -133,7 +134,7 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.ownWalk(type).assert().isNull()
             walking.pending(type).assert().isTrue()
 
-            leases.leave(members, "n-0")
+            leases.leave("service", "n-0", members)
             walking.maintain()
             log.walk(type)!!.let {
                 it.schema.assert().isEqualTo(AccessSchema.of(model))

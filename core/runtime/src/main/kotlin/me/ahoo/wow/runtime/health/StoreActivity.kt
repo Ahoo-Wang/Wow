@@ -438,13 +438,14 @@ private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActiv
         address: String,
         ttl: Duration,
         groups: Set<String>,
-    ): Member = activity.call(::anyFailure) { leases.heartbeat(service, node, address, ttl, groups) }
+        membership: String,
+    ): Member = activity.call(::anyFailure) { leases.heartbeat(service, node, address, ttl, groups, membership) }
 
-    override suspend fun members(service: String): List<Member> =
-        activity.call(::anyFailure) { leases.members(service) }
+    override suspend fun members(service: String, membership: String): List<Member> =
+        activity.call(::anyFailure) { leases.members(service, membership) }
 
-    override suspend fun leave(service: String, node: String) =
-        activity.call(::anyFailure) { leases.leave(service, node) }
+    override suspend fun leave(service: String, node: String, membership: String) =
+        activity.call(::anyFailure) { leases.leave(service, node, membership) }
 
     override fun toString(): String = leases.toString()
 }

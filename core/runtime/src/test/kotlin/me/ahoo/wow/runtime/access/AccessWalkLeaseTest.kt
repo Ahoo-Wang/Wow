@@ -249,8 +249,9 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                     address: String,
                     ttl: Duration,
                     groups: Set<String>,
+                    membership: String,
                 ): Member {
-                    val member = backing.heartbeat(service, node, address, ttl, groups)
+                    val member = backing.heartbeat(service, node, address, ttl, groups, membership)
                     if (first) {
                         first = false
                         delay(200.milliseconds)
@@ -272,7 +273,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             walking.enter(backgroundScope)
             // At 250 ms (past the initial 240 ms expiry), the member must still be live.
             delay(50.milliseconds)
-            slowHeartbeat.members("service/office#access").map { it.node }.assert().containsExactly("n-1")
+            slowHeartbeat.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
             walking.stop()
         }
 }
