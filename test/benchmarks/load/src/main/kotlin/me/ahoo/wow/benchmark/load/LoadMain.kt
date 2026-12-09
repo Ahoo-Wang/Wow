@@ -83,6 +83,9 @@ private const val PRIME_CONCURRENCY = 256
 private const val SETTLE_QUIET_CORES = 0.25
 private const val SETTLE_QUIET_SECONDS = 3
 private const val SETTLE_MAX_SECONDS = 180
+
+/** How long the settle waits for its container reader's first figures before it goes on with the nodes alone. */
+private const val SETTLE_READER_WAIT_SECONDS = 5
 private const val MILLIS_PER_SECOND = 1_000L
 private const val DEFAULT_SEED = 20_261_015L
 private const val PERCENT = 100.0
@@ -97,6 +100,7 @@ private fun usage(): Nothing {
           seed:     --accounts=1000 --concurrency=32 --balance=1000000000000 --unnamed=true (open without ids)
           prime:    --accounts=1000 --concurrency=256 --out=<dir>
           settle:   --pids=name:pid,… --quiet-cores=0.25 --quiet-seconds=3 --max-seconds=180 --out=<dir>
+                    --containers=name,… (the store's waited for with the nodes, the others recorded) --postgres|--mongo
           check:    --accounts=1000 [--scenario=… | --mix=…: only those]
           run:      --scenario=E1|E1-large|E2|E3|E4-state|E4-list (or --mix=E1:50,E4-state:40,E4-list:10) --rate=<ops/s>
                     --warm-up=30 --measure=60
@@ -247,8 +251,10 @@ private fun prime(client: Client, targets: List<URI>, options: Options): Int {
 /**
  * After the prime (performance item 2): the prime runs closed loop at full speed and leaves the nodes
  * work behind it, such as their subscriptions' backlog, which a short warm-up does not absorb on a small runner, so
- * the measured phase would start with a queue. Waits until every node of `--pids` used less than `--quiet-cores` of
- * CPU for `--quiet-seconds` seconds in a row, at most `--max-seconds`; prints each second's cores and writes
+ * the measured phase would start with a queue. Waits until every node of `--pids` and the store's container (read
+ * from beside it, #8666) used less than `--quiet-cores` of CPU for `--quiet-seconds` seconds in a row, at most
+ * `--max-seconds`; the other containers of `--containers` (the bus's) are recorded, not waited for, and a reader that
+ * gives no figure within 5 s is named in `settle.json` and left out; prints each second's cores and writes
  * `settle.json` (the seconds it took, whether it got quiet, the series) to `--out`. Not getting quiet is not a
  * failure: the run goes on and the results say so.
  */
@@ -261,14 +267,25 @@ private fun settle(options: Options): Int {
     val series = mutableListOf<Map<String, Double>>()
     var before = resources.cpuSeconds()
     var quietFor = 0
-    while (quietFor < quietSeconds && series.size < maxSeconds) {
-        Thread.sleep(MILLIS_PER_SECOND)
-        val now = resources.cpuSeconds()
-        val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) }
-        before = now
-        series += cores
-        quietFor = if (cores.values.all { it < quietCores }) quietFor + 1 else 0
-        println("[settle] ${series.size}s: ${cores.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }}")
+    // The store's container too (#8666), from a reader beside the containers: the work a prime leaves a store (its
+    // checkpoints, its autovacuum) is not the nodes'. The bus's cores are recorded, not waited for: an idle Kafka bursts
+    // past the bound with nothing left to do.
+    val watch = ContainerWatch(resources)
+    try {
+        while (quietFor < quietSeconds && series.size < maxSeconds) {
+            Thread.sleep(MILLIS_PER_SECOND)
+            val now = resources.cpuSeconds()
+            val containers = watch.read()
+            val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) } + containers
+            before = now
+            series += cores
+            val gating = cores.filterKeys { it in now || it == resources.storeName }
+            quietFor = if (watch.storeRead(containers) && gating.values.all { it < quietCores }) quietFor + 1 else 0
+            val line = cores.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }
+            println("[settle] ${series.size}s: $line")
+        }
+    } finally {
+        watch.close()
     }
     val seconds = (System.nanoTime() - started) / OpenLoop.NANOS_PER_SECOND.toDouble()
     val quiet = quietFor >= quietSeconds
@@ -278,11 +295,54 @@ private fun settle(options: Options): Int {
     )
     options.optional("out")?.let {
         File(it).apply { mkdirs() }.resolve("settle.json").writeText(
-            Json.write(mapOf("seconds" to seconds, "quiet" to quiet, "quietCores" to quietCores, "cores" to series)) +
+            Json.write(
+                mapOf(
+                    "seconds" to seconds,
+                    "quiet" to quiet,
+                    "quietCores" to quietCores,
+                    "containersWatched" to (watch.notWatched == null),
+                    "containersNotWatched" to watch.notWatched,
+                    "cores" to series,
+                ),
+            ) +
                 "\n",
         )
     }
     return 0
+}
+
+/**
+ * The settle's reader of the containers' cores (#8666, Resources.startUsage). One that has given no figure
+ * [SETTLE_READER_WAIT_SECONDS] after it started is named ([notWatched]), stopped and left out: the settle goes on with
+ * the nodes alone.
+ */
+private class ContainerWatch(private val resources: Resources) : AutoCloseable {
+    private var watching = resources.startUsage()
+    private val started = System.nanoTime()
+
+    /** Why the containers are not watched, or null while they are. */
+    var notWatched: String? = if (watching) null else "no container to watch"
+        private set
+
+    /** The containers' cores this second; empty while not watched. */
+    fun read(): Map<String, Double> {
+        if (!watching) return emptyMap()
+        val cores = resources.containerCores()
+        if (cores.isEmpty() && System.nanoTime() - started >= SETTLE_READER_WAIT_SECONDS * OpenLoop.NANOS_PER_SECOND) {
+            notWatched = "no container figure $SETTLE_READER_WAIT_SECONDS s after the reader started"
+            println("[settle] $notWatched: the nodes alone")
+            close()
+        }
+        return cores
+    }
+
+    /** Whether the store's figure is in [cores], or the store is not watched: a second without it is not quiet. */
+    fun storeRead(cores: Map<String, Double>): Boolean = !watching || resources.storeName in cores
+
+    override fun close() {
+        if (watching) resources.stopUsage()
+        watching = false
+    }
 }
 
 /** Sends one operation of each scenario, as a run would, and says whether each reached its completion point. */

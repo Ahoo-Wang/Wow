@@ -129,6 +129,17 @@ class SamplesTest {
     }
 
     @Test
+    fun `a usage reader's line should give its time and each container's CPU, a container without a number left out`() {
+        Samples.usage("@1796825695041,wow-e2e-bench-mongo=2246674,wow-e2e-bench-kafka=17").assert().isEqualTo(
+            1_796_825_695_041L to mapOf("wow-e2e-bench-mongo" to 2_246_674L, "wow-e2e-bench-kafka" to 17L),
+        )
+        Samples.usage("@1796825695041,wow-e2e-bench-mongo=").assert()
+            .isEqualTo(1_796_825_695_041L to emptyMap<String, Long>())
+        Samples.usage("1796825695041,x=1").assert().isNull()
+        Samples.usage("@x,y=1").assert().isNull()
+    }
+
+    @Test
     fun `whole keeps counters integral`() {
         Samples.whole(12.0).assert().isEqualTo(12L)
         Samples.whole(1.5).assert().isEqualTo(1.5)

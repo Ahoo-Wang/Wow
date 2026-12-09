@@ -53,6 +53,19 @@ object Samples {
     /** One container's cgroup counters at an edge: CPU used (µs), memory now and its peak (bytes; -1 unknown). */
     data class Cgroup(val id: String, val usageMicros: Long, val memory: Long, val memoryPeak: Long)
 
+    /**
+     * A usage reader's `@<epoch ms>,<name>=<usage_usec>,…` line (Resources.startUsage) as its time and each container's
+     * cumulative CPU in µs, or null when it is not one; a container without a number is left out.
+     */
+    fun usage(line: String): Pair<Long, Map<String, Long>>? {
+        val fields = line.trim().split(',')
+        val at = fields.first().takeIf { it.startsWith("@") }?.drop(1)?.toLongOrNull() ?: return null
+        return at to fields.drop(1).mapNotNull { field ->
+            val name = field.substringBefore('=', "")
+            field.substringAfter('=', "").toLongOrNull()?.takeIf { name.isNotEmpty() }?.let { name to it }
+        }.toMap()
+    }
+
     /** An edge reader's `cgroup|<id>|<usage_usec>|<memory.current>|<memory.peak>` line, or null when it is not one. */
     fun cgroup(line: String): Cgroup? {
         val fields = line.trim().split('|')
