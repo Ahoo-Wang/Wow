@@ -141,10 +141,10 @@ class Resources(
      */
     fun prepare() {
         preparedAt = System.currentTimeMillis()
+        containerIds = containers.mapNotNull { name ->
+            execute("docker", "inspect", "-f", "{{.Id}}", name)?.trim()?.ifEmpty { null }?.let { name to it }
+        }.toMap()
         if (clean) {
-            containerIds = containers.mapNotNull { name ->
-                execute("docker", "inspect", "-f", "{{.Id}}", name)?.trim()?.ifEmpty { null }?.let { name to it }
-            }.toMap()
             allocations = processes.mapValues { (_, pid) -> Allocations.connect(pid) }
             readyAt = System.currentTimeMillis()
             kafkaBefore = kafkaContainer?.let { System.currentTimeMillis() to kafkaOffsets(it) }
@@ -194,7 +194,11 @@ class Resources(
      * diagnostic mode, whose samplers run all along.
      */
     fun edge() {
-        if (!clean) return
+        if (!clean) {
+            // The containers' cgroup counters at the edges in diagnostic too, so both modes give one CPU figure.
+            edgeStart = readEdge(withStore = false)
+            return
+        }
         allocatedBefore = allocations.mapValues { (_, reader) -> reader?.read() }
         gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
         cpuBefore = cpuSeconds()
@@ -234,6 +238,7 @@ class Resources(
         val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
         val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
         val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
+        val endEdge = readEdge(withStore = false)
         psThread?.join()
         // One more sample of each store after the edge, then the sampling processes stop.
         Thread.sleep(SAMPLE_MILLIS + SAMPLE_MILLIS / 2)
@@ -269,6 +274,10 @@ class Resources(
                 "availableProcessors" to Runtime.getRuntime().availableProcessors(),
             ),
             "containers" to containers(synchronized(dockerLines) { Samples.within(dockerLines.toList(), window) }),
+            // The same containers from their cgroups at the edges, as the clean mode gives them.
+            "containersAtEdges" to edgeStart?.let {
+                Samples.cgroupContainers(containerIds, it.cgroups, endEdge.cgroups, it.at, endEdge.at)
+            },
             "stores" to stores(window),
             "postgresSeries" to synchronized(postgresSamples) {
                 Samples.perSecond(postgresSamples.toList(), window, POSTGRES_SERIES)
@@ -357,12 +366,12 @@ class Resources(
      * so the host's cgroup tree is in view, on [samplerCpus]) prints every container's cgroup counters, read from the
      * host's side and not from within the container, then the store's counters once, as its sampler prints them.
      */
-    private fun readEdge(): Edge {
+    private fun readEdge(withStore: Boolean = true): Edge {
         val at = System.currentTimeMillis()
         val store = postgresContainer ?: mongoContainer ?: containers.firstOrNull() ?: return Edge(at, emptyMap())
         val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null }
             ?: return Edge(at, emptyMap())
-        val client = edgeClient(store)
+        val client = if (withStore) edgeClient(store) else "true"
         val read = if (postgresContainer != null) postgresQuery(postgresDatabase) else MONGO_ONCE
         val script = "for id in \"\$@\"; do d=\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\$id*\" | head -1); " +
             "[ -n \"\$d\" ] && echo \"cgroup|\$id|\$(sed -n 's/^usage_usec //p' \"\$d/cpu.stat\")|" +
@@ -372,7 +381,7 @@ class Resources(
             listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + containerIds.values
         val output = execute(*command.toTypedArray(), timeoutSeconds = EDGE_TIMEOUT_SECONDS).orEmpty()
         val cgroups = output.lineSequence().mapNotNull(Samples::cgroup).associateBy { it.id }
-        output.lineSequence().forEach(::keepStoreSample)
+        if (withStore) output.lineSequence().forEach(::keepStoreSample)
         return Edge(at, cgroups)
     }
 
@@ -766,6 +775,9 @@ class Resources(
             "log_sync", "log_sync_time_us", "log_write", "transactions_committed",
             "wtime_waits", "wtime_ms", "write_ops", "write_latency_us", "transaction_ops", "transaction_latency_us",
             "transactions_aborted", "retried_commands", "write_conflicts",
+            // The serverStatus commands MongoDB answered: the product sends none, so between two edges they are the
+            // harness's own reads (#8669).
+            "server_status_commands",
         )
         private val MONGO_ONCE get() = MONGO_LOOP.removePrefix("while (true) ").removeSuffix(" sleep(1000); }") + " }"
 
@@ -778,7 +790,8 @@ class Resources(
                 "t['transactions committed'], w.num ?? 0, w.totalMillis ?? 0, lat.writes?.ops ?? 0, " +
                 "lat.writes?.latency ?? 0, lat.transactions?.ops ?? 0, lat.transactions?.latency ?? 0, " +
                 "x.totalAborted ?? 0, x.retriedCommandsCount ?? 0, " +
-                "s.metrics?.operation?.writeConflicts ?? 0].map(Number).join(' ')); sleep(1000); }"
+                "s.metrics?.operation?.writeConflicts ?? 0, s.metrics?.commands?.serverStatus?.total ?? 0]" +
+                ".map(Number).join(' ')); sleep(1000); }"
 
         /**
          * The per-second series kept of MongoDB's samples: its writes and commands, its journal's syncs, and the

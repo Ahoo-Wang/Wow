@@ -37,6 +37,9 @@ import {
   runMeasure,
 } from './bench-measure.mjs';
 import { measureSuites } from './bench-measure-suites.mjs';
+
+// bench-common's bench.sh call, by a name runSuite's own (which adds the suite's mode) does not hide.
+const runBench = bench;
 import {
   POOL,
   judgedAgainst,
@@ -450,6 +453,8 @@ export const SUITES = {
   'e3-mongo-diag': {
     group: 'head',
     kind: 'fixed',
+    // A diagnostic by name: its runs keep the samplers' series (#8669).
+    measurement: 'diagnostic',
     scenario: 'E3',
     distribution: 'uniform',
     runs: [
@@ -1188,8 +1193,32 @@ export function anomaliesOf(run, { overload = false, noise } = {}) {
   return found;
 }
 
-/** The anomalies of a suite: every run's and probe's, with where they were found; `noise` from noise.json. */
+/**
+ * The anomalies of a suite: every run's and probe's, with where they were found; `noise` from noise.json. Runs of one
+ * suite measured in different modes come first (#8669): they are not compared.
+ */
 export function anomalies(suite, noise = {}) {
+  const refusal = measurementRefusal(
+    (suite.runs ?? []).filter(run => run.status === 'ok'),
+    `${labelOf(suite)}'s runs`,
+  );
+  return [
+    ...(refusal
+      ? [
+          {
+            suite: labelOf(suite),
+            run: '-',
+            context: 'pairs',
+            kind: 'modes differ',
+            detail: refusal,
+          },
+        ]
+      : []),
+    ...suiteAnomalies(suite, noise),
+  ];
+}
+
+function suiteAnomalies(suite, noise) {
   const thresholds = noise[noiseLabel(suite)];
   const rows = [];
   if (suite.kind === 'measure') return measureAnomalies(suite);
@@ -1926,7 +1955,49 @@ export const DEFAULTS = {
   // Server properties (a JSON object) for the last arm of every paired suite: the head, or in an A/A run its
   // second arm, so `"aa": true` with properties puts the head's defaults against the changed head, paired.
   properties: '',
+  // The measurement mode of every suite (#8669): empty, each suite's own (clean but for the diagnostics and a
+  // profile's runs); `clean` or `diagnostic` for all. The run job reads it from the run file in its harness tree.
+  mode: '',
 };
+
+/** The measurement modes a run can take (#8669); a result that names none is from before them, so diagnostic. */
+export const MEASUREMENTS = ['clean', 'diagnostic'];
+
+/** A result's measurement mode: what its load generator or its bench.sh recorded, else diagnostic (#8669). */
+export function measurementOf(result) {
+  return result?.resources?.mode ?? result?.meta?.mode ?? 'diagnostic';
+}
+
+/**
+ * A suite's measurement mode: the run's `mode` when given, else the suite's own (`measurement`), else clean; a
+ * profile makes a sessions suite's every run a recorded one, and periodic thread dumps (`dumpEvery`) read inside
+ * the measured phase, so both are diagnostic; a measure suite's readings are its result, `measure`.
+ */
+export function suiteMeasurement(definition, { mode, profile = false } = {}) {
+  if (definition?.kind === 'measure') return 'measure';
+  if (mode) {
+    if (!MEASUREMENTS.includes(mode))
+      throw new Error(`mode must be clean or diagnostic: ${mode}`);
+    return mode;
+  }
+  if (profile && definition?.kind === 'sessions') return 'diagnostic';
+  // A suite that dumps the servers' threads while it measures is a diagnostic one.
+  if (definition?.dumpEvery) return 'diagnostic';
+  return definition?.measurement ?? 'clean';
+}
+
+/**
+ * Why runs measured in different modes cannot be compared, naming each run and its mode, or null when they share
+ * one (#8669): a pair, a guard against stored figures or a table across sessions compares one mode.
+ */
+export function measurementRefusal(runs, what = 'these runs') {
+  const named = runs.map(run => [
+    run.name ?? run.label ?? '?',
+    run.measurement ?? 'diagnostic',
+  ]);
+  if (new Set(named.map(([, mode]) => mode)).size <= 1) return null;
+  return `${what} were measured in different modes (${named.map(([name, mode]) => `${name} ${mode}`).join(', ')}): not compared`;
+}
 
 /** The settings of a run: the dispatch inputs, or for a push the defaults with the run file's keys over them. */
 export function runSettings({ event, inputs = {}, config }) {
@@ -1969,6 +2040,7 @@ export function resolveInputs({
   fraction,
   p99LimitMs = DEFAULTS.p99_limit_ms,
   properties,
+  mode = DEFAULTS.mode,
 }) {
   // Each suite group by its name, and `all`, every group: as the suites name them.
   const groupNames = [
@@ -2020,6 +2092,7 @@ export function resolveInputs({
     ...(propertiesOf(properties)
       ? { properties: propertiesOf(properties) }
       : {}),
+    ...(mode ? { mode: suiteMeasurement(undefined, { mode }) } : {}),
   };
 }
 
@@ -2343,6 +2416,8 @@ export function pairs(suite, mode = CALIBRATED) {
     return [];
   const [a, b] = suite.arms.map(arm => arm.id);
   const runs = suite.runs.filter(run => modeOf(run) === mode);
+  // A pair compares one measurement mode (#8669); anomalies() names the runs that differ.
+  if (measurementRefusal(runs.filter(run => run.status === 'ok'))) return [];
   const rounds = [...new Set(runs.map(run => run.round))].sort((x, y) => x - y);
   return rounds.flatMap(round => {
     const first = runs.find(run => run.round === round && run.arm === a);
@@ -2899,6 +2974,8 @@ export function renderSuite(suite) {
     '',
     definition?.answers ?? '',
     '',
+    `Mode: ${suite.measurement ?? 'diagnostic'}${suite.profiles?.length ? ' (its recorded runs, diagnostic)' : ''}.`,
+    '',
     `${suite.scenario ?? suite.scenarios?.join(' and ') ?? 'scenarios below'}${definition?.mix ? ` (${definition.mix})` : ''}, ${suite.distribution} keys over ${suite.accounts ?? '?'} accounts; warm-up ${suite.warmUp} s, measured ${suite.measure} s` +
       (suite.kind === 'paired' && !suite.saturations
         ? `, ${suite.fraction * 100}% of saturation, ${suite.repeats} round(s)`
@@ -3120,6 +3197,16 @@ export const AXON_INSTALL =
   'test/benchmarks/axon-server/build/install/axon-server';
 
 /**
+ * The measurement mode the run file in [root]'s tree (test/benchmarks/bench-run.json) sets, or '' (#8669): the run
+ * job reads it there, so bench.yml passes nothing new.
+ */
+export function runFileMode(root) {
+  const file = join(root, 'test/benchmarks/bench-run.json');
+  if (!existsSync(file)) return '';
+  return String(readJson(file).mode ?? '');
+}
+
+/**
  * The Axon server's distribution in `repo`, built unless it is there. bench.yml's build job makes Wow's server and the
  * load generator; the Axon server is a build of its own (Axon Framework 4 runs on Spring Boot 3), so a suite that runs
  * it builds it in its own job, before it measures anything, with the repository's Gradle wrapper, its unit tests
@@ -3194,6 +3281,7 @@ export function runSuite(name, options) {
     cpus = {},
     profile = false,
     properties,
+    mode,
     // The hand-over helper's process functions (HOST_PROCESSES); a test passes its own.
     processes,
     // Where an arm's JDK is found (javaHome).
@@ -3306,6 +3394,7 @@ export function runSuite(name, options) {
     runs: [],
     failures: 0,
     startedAt: new Date().toISOString(),
+    measurement: suiteMeasurement(definition, { mode, profile }),
   };
   const save = () => {
     writeFileSync(
@@ -3324,6 +3413,18 @@ export function runSuite(name, options) {
     ...(arm.java ? [`--server-java=${javaHome(arm.java, env)}`] : []),
     ...(usesBus(arm) ? [] : ['--no-bus']),
   ];
+  // Every bench.sh call of the suite that starts or measures names its measurement mode (#8669), last, unless the call
+  // names its own (a recorded run's diagnostic).
+  const bench = (path, args, ...rest) =>
+    runBench(
+      path,
+      !['run', 'saturate', 'up', 'inspect'].includes(args[0]) ||
+        args.some(arg => arg.startsWith('--mode=')) ||
+        !MEASUREMENTS.includes(suite.measurement)
+        ? args
+        : [...args, `--mode=${suite.measurement}`],
+      ...rest,
+    );
   const seedConcurrency = definition.seedConcurrency ?? data.seedConcurrency;
   const pins = [
     ...(cpuset.load ? [`--load-cpus=${cpuset.load}`] : []),
@@ -3394,10 +3495,15 @@ export function runSuite(name, options) {
       ...(phase.view ? { view: phase.view } : {}),
       ...(phase.scenario ? { scenario: phase.scenario } : {}),
       ...(phase.handover ? { handover: true } : {}),
+      measurement: (phase.extra ?? []).includes('--mode=diagnostic')
+        ? 'diagnostic'
+        : suite.measurement,
     };
     if (ok && existsSync(file)) {
       run.status = 'ok';
-      run.metrics = metrics(readJson(file));
+      const result = readJson(file);
+      run.measurement = measurementOf(result);
+      run.metrics = metrics(result);
     } else {
       suite.failures++;
     }
@@ -3599,6 +3705,8 @@ export function runSuite(name, options) {
             extra: [
               '--jfr',
               ...(settings ? [`--jfr-settings=${settings}`] : []),
+              // A recorded run is a diagnostic one (#8669), beside the suite's own.
+              '--mode=diagnostic',
             ],
           },
         );
@@ -4037,6 +4145,41 @@ export function readSuites(dir) {
   );
 }
 
+/**
+ * The report's line of measurement modes (#8669): each suite's, and how a regression is read. A suite from before the
+ * modes is diagnostic.
+ */
+export function measurementLines(suites) {
+  if (suites.length === 0) return [];
+  const byMode = new Map();
+  for (const suite of suites) {
+    const mode = suite.measurement ?? 'diagnostic';
+    byMode.set(mode, [...(byMode.get(mode) ?? []), labelOf(suite)]);
+  }
+  return [
+    `Measurement modes (#8669): ${[...byMode].map(([mode, labels]) => `${mode}: ${labels.join(', ')}`).join('; ')}. A clean run reads nothing beside its measurement in the warm-up and the measured phase but its edges; a diagnostic one runs the samplers each second. A ratio beyond its threshold in a clean run is repeated with \`"mode": "diagnostic"\` in bench-run.json on the same refs before its causes are read.`,
+    '',
+  ];
+}
+
+/**
+ * Where a suite's A/A thresholds (noise.json) were measured in another mode than the suite ran in (#8669): they say
+ * the other mode's noise, so they are named, not silently applied. An entry without a mode is from before the modes.
+ */
+export function thresholdModeLines(suites, noise) {
+  const lines = suites.flatMap(suite => {
+    const entry = noise[noiseLabel(suite)];
+    const mode = suite.measurement ?? 'diagnostic';
+    const theirs = entry?.mode ?? 'diagnostic';
+    return entry && MEASUREMENTS.includes(mode) && theirs !== mode
+      ? [
+          `- ${labelOf(suite)}: its A/A thresholds are from ${theirs} runs and it ran ${mode}; they stand until an A/A in ${mode} mode replaces them.`,
+        ]
+      : [];
+  });
+  return lines.length > 0 ? [...lines, ''] : [];
+}
+
 /** The combined report of every suite. */
 export function renderReport(suites, meta = {}) {
   const lines = [
@@ -4047,6 +4190,7 @@ export function renderReport(suites, meta = {}) {
     '',
     `Tier: ${meta.tier ?? '?'}; coverage: ${suites.map(labelOf).join(', ') || 'none'}.`,
     '',
+    ...measurementLines(suites),
     "Each suite ran on one runner of its own (a sessions suite of several sweeps, each sweep in fresh sessions on one of its own), so only its ratios compare across suites; absolute numbers are that runner's. Ratios are b/a per pair (head/base): median (min–max, n pairs). Lower is better except throughput.",
     '',
   ];
@@ -4073,6 +4217,7 @@ export function renderReport(suites, meta = {}) {
     );
   }
   lines.push(...significanceSection(suites, meta.noise ?? {}, noiseLabel));
+  lines.push(...thresholdModeLines(suites, meta.noise ?? {}));
   const aaSuites = suites.filter(s => s.aa);
   if (aaSuites.length > 0) {
     lines.push(
@@ -4407,6 +4552,8 @@ if (
         fraction: env.FRACTION,
         p99LimitMs: env.P99_LIMIT_MS,
         properties: env.PROPERTIES,
+        // From the run file in the harness's tree (DEFAULTS.mode), so bench.yml passes nothing new.
+        mode: runFileMode(join(dirname(env.BENCH), '../../..')),
       });
       // A suite with an Axon arm builds the Axon server from the measured head, the harness's repository.
       const axon = SUITES[inputs.suites[0]].arms?.some(

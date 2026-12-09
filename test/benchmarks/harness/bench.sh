@@ -57,6 +57,9 @@
 #          on the --load-cpus, else on Docker's CPUs none of these name), --prime (an untimed pass over every account before the run,
 #          then a wait until the nodes are quiet again),
 #          --jfr-settings=<.jfc> (with --jfr; on PostgreSQL --jfr also dumps pg_stat_statements and checkpoints),
+#          --mode=clean|diagnostic (#8669: clean, the default, reads nothing beside the measurement in the warm-up
+#          and the measured phase but its edges, and refuses --jfr, --dump-every and the servers' bench.pipeline line;
+#          diagnostic runs the load generator's samplers each second and allows them),
 #          --dump-every=<s> (saturate, a diagnostic: every <s> seconds of the sweep, each server's threads and the store's
 #          sessions into $OUT/dumps), --tmpfs (the stores' data in memory, compose.tmpfs.yml: no disk-image fsync stalls, for comparing two arms;
 #          a baseline keeps the disk), --store-write-iops=<n> (a diagnostic: the store's disk writes capped at <n> a second,
@@ -276,7 +279,7 @@ parse() {
     esac
     OPTIONS="$OPTIONS${argument#--}
 "
-    case " --backend --nodes --label --out --heap --jfr --jfr-settings --settle --accounts --install --server-args --server-java --no-bus --seed-concurrency --seed-unnamed --load-cpus --server-cpus --store-cpus --bus-cpus --prime --reuse --tmpfs --store-write-iops --mongo-cache-gb --sql --dump-every " in
+    case " --backend --nodes --label --out --heap --jfr --jfr-settings --settle --accounts --install --server-args --server-java --no-bus --seed-concurrency --seed-unnamed --load-cpus --server-cpus --store-cpus --bus-cpus --prime --reuse --tmpfs --store-write-iops --mongo-cache-gb --sql --dump-every --mode " in
       *" $key "*) ;;
       *) PASS+=("$argument") ;;
     esac
@@ -390,7 +393,29 @@ await_node() {
   log "node $n did not start in 120s"; tail -40 "$OUT/node-$n.log" >&2; return 1
 }
 
+# The measurement mode (#8669) in MODE: clean (the default) or diagnostic. Clean refuses what reads inside the measured
+# phase: the flight recordings, the periodic dumps and the servers' bench.pipeline line.
+mode_guard() {
+  MODE=$(opt mode clean)
+  case "$MODE" in
+    clean | diagnostic) ;;
+    *) log "--mode is clean or diagnostic, not $MODE"; exit 2 ;;
+  esac
+  [ "$MODE" = clean ] || return 0
+  local refused=""
+  if [ "$(opt jfr false)" = true ]; then refused="$refused --jfr"; fi
+  if [ -n "$(opt dump-every "")" ]; then refused="$refused --dump-every"; fi
+  case " $(opt server-args "") ${SPRING_APPLICATION_JSON:-} " in
+    *bench.pipeline.enabled=true* | *'"bench.pipeline.enabled":true'*) refused="$refused bench.pipeline.enabled" ;;
+  esac
+  if [ -n "$refused" ]; then
+    log "--mode=clean refuses${refused}: each reads inside the measured phase; give --mode=diagnostic for them"
+    exit 2
+  fi
+}
+
 setup() {
+  mode_guard
   check_java
   BACKEND=$(opt backend mongo)
   NODES=$(opt nodes 1)
@@ -483,7 +508,7 @@ setup() {
   META="backend=$BACKEND;nodes=$NODES;heap=$HEAP;gc=G1;serverJvm=$jvm;loadJvm=$load_jvm;stores=$stores"
   META="$META;storeWriteIops=$(opt store-write-iops "");primed=$primed"
   META="$META;primeSeconds=$prime_seconds;settleSeconds=$settle_seconds;accounts=$ACCOUNTS"
-  META="$META;tmpfs=$(opt tmpfs false);mongoCacheGb=$(opt mongo-cache-gb 2)"
+  META="$META;tmpfs=$(opt tmpfs false);mongoCacheGb=$(opt mongo-cache-gb 2);mode=$MODE"
   if [ "$UP" = true ]; then
     # results/e2e is ignored by git: a fresh checkout has no such directory until a run's output makes one.
     mkdir -p "$(dirname "$SESSION")"
@@ -503,7 +528,7 @@ setup() {
 # What a reused run must match of the session: the backend, nodes, accounts, heap, install, server arguments, JDK and
 # bus.
 session_key() {
-  echo "backend=$BACKEND;nodes=$NODES;accounts=$ACCOUNTS;heap=$HEAP;install=$(opt install "");args=$(opt server-args "");java=$(opt server-java "");bus=$(opt no-bus false)"
+  echo "backend=$BACKEND;nodes=$NODES;accounts=$ACCOUNTS;heap=$HEAP;install=$(opt install "");args=$(opt server-args "");java=$(opt server-java "");bus=$(opt no-bus false);mode=$(opt mode clean)"
 }
 
 # Takes up the session `up` left (--reuse): its servers and targets, once the nodes are quiet again.
@@ -584,7 +609,7 @@ run() {
   parse "$@"
   setup
   log "running $(opt scenario ?) at $(opt rate ?)/s"
-  load run --targets="$TARGET_LIST" --accounts="$ACCOUNTS" --label="$LABEL" --out="$OUT" \
+  load run --targets="$TARGET_LIST" --accounts="$ACCOUNTS" --label="$LABEL" --out="$OUT" --mode="$MODE" \
     --pids="$PIDS" --containers="$CONTAINERS" ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} "$STORE_OPTION" --repository="$REPO" \
     --meta="$META" ${PASS[@]+"${PASS[@]}"}
   dump_recordings "$(( $(opt warm-up 30) + $(opt measure 60) + 5 ))"

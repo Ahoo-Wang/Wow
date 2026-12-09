@@ -95,6 +95,30 @@ test('the median of the rounds is the middle, or the mean of the two middles', (
   assert.equal(median([]), undefined);
 });
 
+test('sessions measured in different modes are named and not compared; one mode keeps its ratios (#8669)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'bench-compare-'));
+  const modes = { '1-A-postgres': 'clean', '2-B-postgres': undefined };
+  for (const [name, mode] of Object.entries(modes)) {
+    mkdirSync(join(root, name, 'e1'), { recursive: true });
+    const run = result();
+    if (mode) run.resources.mode = mode;
+    writeFileSync(join(root, name, 'e1', 'result.json'), JSON.stringify(run));
+  }
+  const read = readSessions(root);
+  assert.deepEqual(
+    read.map(it => it.modes),
+    [{ e1: 'clean' }, { e1: 'diagnostic' }],
+  );
+  const tables = renderTables(read);
+  assert.match(
+    tables,
+    /\*\*Modes differ\*\* \(A \(1\) clean, B \(2\) diagnostic\): measured in different modes, so not compared; no ratios\./,
+  );
+  assert.doesNotMatch(tables, /B\/A/);
+  read[1].modes.e1 = 'clean';
+  assert.match(renderTables(read), /\| B\/A \|/);
+});
+
 test('the tables give every session by arm and round, and each arm against the first', () => {
   const root = mkdtempSync(join(tmpdir(), 'bench-compare-'));
   const sessions = {

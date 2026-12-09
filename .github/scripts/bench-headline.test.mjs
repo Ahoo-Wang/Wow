@@ -20,6 +20,7 @@ import {
   jdkOf,
   m5maxSnapshot,
   recovery,
+  reportModes,
   REHEARSAL_IMAGE,
   writeHeadlines,
 } from './bench-headline.mjs';
@@ -509,4 +510,23 @@ test("every headline.json in the tree is what its report's data gives", () => {
       );
     }
   }
+});
+
+test('a headline names its report’s measurement mode, diagnostic for data from before the modes, and refuses a mix by name (#8669)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'headline-modes-'));
+  const report = join(root, REPORTS_DIR, 'm5max-snapshot');
+  mkdirSync(join(report, 'a'), { recursive: true });
+  writeFileSync(join(report, 'summary.json'), '{"measurements": {}}');
+  assert.deepEqual(reportModes(root, 'm5max-snapshot'), ['diagnostic']);
+  assert.equal(headlineOf(root, 'm5max-snapshot').mode, 'diagnostic');
+  writeFileSync(
+    join(report, 'summary.json'),
+    '{"mode": "clean", "measurements": {}}',
+  );
+  assert.equal(headlineOf(root, 'm5max-snapshot').mode, 'clean');
+  writeFileSync(join(report, 'a', 'suite.json'), '{"name": "x"}');
+  assert.throws(
+    () => headlineOf(root, 'm5max-snapshot'),
+    /^Error: m5max-snapshot mixes measurement modes \(clean, diagnostic\): a report's figures are of one mode$/,
+  );
 });

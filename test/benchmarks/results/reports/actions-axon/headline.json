@@ -2,6 +2,7 @@
   "schema": "wow-headline/1",
   "report": "actions-axon",
   "environment": "actions",
+  "mode": "diagnostic",
   "figures": [
     {
       "id": "axon.axon-pg-contention.100k.e1-zipf.peak",

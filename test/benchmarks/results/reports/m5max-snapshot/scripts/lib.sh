@@ -28,7 +28,7 @@
 #                  and the pids of the JVMs that are neither this benchmark's nor allowed; last, each of the
 #                  benchmark's containers' cumulative CPU (`name=usec`, its cgroup's `usage_usec`), from which
 #                  summarize.py gives each container's cores over a step
-#   mongo-stats.tsv  with the session's MongoDB, its counters every second over the measurement (`mongo_stats`):
+#   mongo-stats.tsv  diagnostic mode, with the session's MongoDB: its counters every second over the measurement (`mongo_stats`):
 #                  the journal's syncs and their time, the write concern's majority waits and their time, the writes'
 #                  and transactions' operations and latency, the transactions aborted, the retried commands, the write
 #                  conflicts, all cumulative, and the write tickets in use; summarize.py gives each step's waits
@@ -72,6 +72,21 @@ SAMPLE_SECONDS=10
 # the servers some CPU (about 1% with `default`, more with `profile`), so a sweep recorded with it is not compared with
 # one without; environment.txt records the setting.
 STEP_JFR="${STEP_JFR:-}"
+# The measurement mode (#8669): clean (the default, what the performance pages quote) reads nothing beside the
+# measurement in a step but the host's load every SAMPLE_SECONDS (the disturbed and void guard, outside every
+# container); diagnostic adds MongoDB's serverStatus each second (mongo-stats.tsv) and allows STEP_JFR and
+# PostgreSQL's pg_stat_statements. environment.txt records it, and bench.sh runs in it.
+MODE="${MODE:-clean}"
+case "$MODE" in
+  clean)
+    if [ -n "$STEP_JFR" ] || [ -n "${WOW_BENCH_PG_PRELOAD:-}" ]; then
+      echo "MODE=clean refuses STEP_JFR and WOW_BENCH_PG_PRELOAD: each reads inside a step; set MODE=diagnostic" >&2
+      exit 2
+    fi
+    ;;
+  diagnostic) ;;
+  *) echo "MODE is clean or diagnostic, not $MODE" >&2; exit 2 ;;
+esac
 # A measurement voided or disturbed runs again at most RERUNS times, once the host was quiet for QUIET_SAMPLES samples in
 # a row: no JVM but this benchmark's and the allowed ones, those under VOID_JVM_CPU (stricter than a step's rule, which
 # lets one sample over it pass), the other processes under
@@ -194,6 +209,7 @@ record_environment() {
     echo "engine: OrbStack $(orb version 2>/dev/null | sed -n "s/^Version: //p")"
     echo "docker: $(docker version --format '{{.Server.Version}}'), $(docker info --format '{{.NCPU}} CPUs, {{.MemTotal}} bytes')"
     echo "jdk: $("$JAVA_HOME/bin/java" -version 2>&1 | sed -n 2p)"
+    echo "mode: $MODE"
     echo "step JFR: ${STEP_JFR:-off}"
     echo "allowed JVMs (pid, %cpu, rss KB, started, command): ${ALLOW_JVM_PIDS:-none}"
     if [ -n "${ALLOW_JVM_PIDS:-}" ]; then
@@ -386,7 +402,7 @@ measure() {
   pg_statements reset
   host_record "$out/host.txt" begin
   sampler_start "$out/host-load.tsv"
-  mongo_stats_start "$out"
+  if [ "$MODE" = diagnostic ]; then mongo_stats_start "$out"; fi
   if [ "$command" = saturate ]; then
     local step argument
     step=30
@@ -395,10 +411,10 @@ measure() {
     done
     step_jfr_start "$out" "$step"
   fi
-  "$B" "$command" --reuse "$@" --out="$out" 2>&1 | stamp >"$out/$log"
+  "$B" "$command" --reuse "$@" --mode="$MODE" --out="$out" 2>&1 | stamp >"$out/$log"
   local status=${PIPESTATUS[0]}
   step_jfr_stop "$out"
-  mongo_stats_stop
+  if [ "$MODE" = diagnostic ]; then mongo_stats_stop; fi
   sampler_stop
   host_record "$out/host.txt" end
   pg_statements "$out/pg-statements.txt"
@@ -482,7 +498,7 @@ session_up() {
   for attempt in 1 2; do
     say "up $(basename "$dir") (attempt $attempt): $*"
     host_record "$dir/host.txt" "up, attempt $attempt"
-    if "$B" up "$@" --prime --seed-concurrency=128 >"$dir/up.log" 2>&1; then
+    if "$B" up "$@" --prime --seed-concurrency=128 --mode="$MODE" >"$dir/up.log" 2>&1; then
       # shellcheck disable=SC1090
       SESSION_OUT=$(. "$SESSION_FILE" && echo "$S_OUT")
       cp "$SESSION_OUT/prime.json" "$dir/up-prime.json" 2>/dev/null || true

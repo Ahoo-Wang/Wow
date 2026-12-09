@@ -435,3 +435,82 @@ test("without WOW_BENCH_SCRIPTS, a checkout with no .github/scripts names where 
     'the sweeps ran; the table could not be written',
   );
 });
+
+test('abba is diagnostic by default, its servers with the pipeline line; --mode=clean drops the line; another mode is refused (#8669)', () => {
+  const sweepArgs = (checkout, arm) =>
+    readFileSync(
+      join(checkout.root, `1-${arm}-postgres/sweep/args.txt`),
+      'utf8',
+    ).split('\n');
+  const diagnostic = runner();
+  assert.equal(abba(diagnostic, []).status, 0);
+  const given = sweepArgs(diagnostic, 'a');
+  assert.ok(given.includes('--mode=diagnostic'));
+  assert.ok(given.includes('--server-args= --bench.pipeline.enabled=true'));
+  const clean = runner();
+  assert.equal(abba(clean, ['--mode=clean']).status, 0);
+  const cleanArgs = sweepArgs(clean, 'a');
+  assert.ok(cleanArgs.includes('--mode=clean'));
+  assert.ok(cleanArgs.includes('--server-args='));
+  assert.ok(!cleanArgs.some(arg => arg.includes('bench.pipeline')));
+  const other = runner();
+  const refused = abba(other, ['--mode=light']);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /--mode is clean or diagnostic, not light/);
+  assert.equal(existsSync(other.root), false);
+});
+
+/** bench.sh's mode_guard (#8669) over [args], with [env]: its exit status, its log and the mode it set. */
+const modeGuard = (args, env = {}) =>
+  spawnSync(
+    'bash',
+    [
+      '-c',
+      `set -euo pipefail
+OPTIONS=""
+PASS=()
+${benchDefinitions(['log', 'parse', 'opt', 'mode_guard'])}
+usage() { exit 2; }
+parse "$@"
+mode_guard
+echo "MODE=$MODE"`,
+      'bench',
+      ...args,
+    ],
+    { encoding: 'utf8', env: { ...process.env, ...env } },
+  );
+
+test('bench.sh is clean by default and refuses, by name, what reads inside the measured phase; diagnostic allows it (#8669)', () => {
+  assert.match(modeGuard([]).stdout, /^MODE=clean$/m);
+  assert.match(
+    modeGuard(['--mode=diagnostic', '--jfr']).stdout,
+    /^MODE=diagnostic$/m,
+  );
+  for (const [args, env, named] of [
+    [['--jfr'], {}, '--jfr'],
+    [['--dump-every=5'], {}, '--dump-every'],
+    [
+      ['--server-args=--bench.pipeline.enabled=true'],
+      {},
+      'bench.pipeline.enabled',
+    ],
+    [
+      [],
+      { SPRING_APPLICATION_JSON: '{"bench.pipeline.enabled":true}' },
+      'bench.pipeline.enabled',
+    ],
+    [['--mode=clean', '--jfr', '--dump-every=5'], {}, '--jfr --dump-every'],
+  ]) {
+    const result = modeGuard(args, env);
+    assert.equal(result.status, 2, `${args} ${JSON.stringify(env)}`);
+    assert.match(
+      result.stderr,
+      new RegExp(
+        `--mode=clean refuses ${named.replaceAll('.', '\\.')}: each reads inside the measured phase; give --mode=diagnostic for them`,
+      ),
+    );
+  }
+  const other = modeGuard(['--mode=light']);
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /--mode is clean or diagnostic, not light/);
+});

@@ -43,6 +43,13 @@ import {
   halves,
   noiseLabel,
   publishedNote,
+  measurementOf,
+  suiteMeasurement,
+  measurementRefusal,
+  measurementLines,
+  thresholdModeLines,
+  runFileMode,
+  MEASUREMENTS,
   propertiesOf,
   metrics,
   pairs,
@@ -692,6 +699,9 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   );
   const rendered = renderSuite(suite);
   assert.match(rendered, /\| Query bound \| Published stream \| Errors \|/);
+  // The suite's mode, clean by default (#8669).
+  assert.equal(suite.measurement, 'clean');
+  assert.match(rendered, /\nMode: clean\.\n/);
   assert.match(
     rendered,
     /Published stream: its checkpoints are read every second, its heads and its lag in seconds every 5 s in the measured phase \(so its lag in entries and its appended and published series are 5 s steps there\), and everything every second from the drain; the store answers the reads in every arm alike/,
@@ -720,6 +730,156 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   assert.match(
     renderReport([suite], {}),
     /\| r2-base \| steady \| \*\*published stream not sampled\*\* \| no read of the published stream answered \|/,
+  );
+});
+
+test('every run names its measurement mode; runs of different modes are refused by name, never paired (#8669)', () => {
+  assert.deepEqual(MEASUREMENTS, ['clean', 'diagnostic']);
+  // What a result recorded: its load generator's mode, else its bench.sh's, else (a result from before) diagnostic.
+  assert.equal(measurementOf({ resources: { mode: 'clean' } }), 'clean');
+  assert.equal(measurementOf({ meta: { mode: 'clean' } }), 'clean');
+  assert.equal(measurementOf({ resources: {} }), 'diagnostic');
+  assert.equal(measurementOf(undefined), 'diagnostic');
+  // A suite's: the run's mode, else its own, else clean; a profiled sessions suite records every run.
+  assert.equal(suiteMeasurement(SUITES['e1-mongo-uniform']), 'clean');
+  assert.equal(suiteMeasurement(SUITES['e3-mongo-diag']), 'diagnostic');
+  assert.equal(suiteMeasurement(SUITES['sink-ch']), 'measure');
+  assert.equal(
+    suiteMeasurement(SUITES['e3-mongo-diag'], { mode: 'clean' }),
+    'clean',
+  );
+  assert.equal(
+    suiteMeasurement(SUITES['axon-pg'], { profile: true }),
+    'diagnostic',
+  );
+  assert.equal(
+    suiteMeasurement(SUITES['e1-mongo-uniform'], { profile: true }),
+    'clean',
+  );
+  assert.throws(
+    () => suiteMeasurement(SUITES['e1-mongo-uniform'], { mode: 'light' }),
+    /^Error: mode must be clean or diagnostic: light$/,
+  );
+  assert.throws(
+    () =>
+      resolveInputs({
+        suites: 'e1-mongo-uniform',
+        warmUp: 1,
+        measure: 5,
+        repeats: 1,
+        fraction: 1,
+        mode: 'light',
+      }),
+    /mode must be clean or diagnostic: light/,
+  );
+  assert.equal(
+    resolveInputs({
+      suites: 'e1-mongo-uniform',
+      warmUp: 1,
+      measure: 5,
+      repeats: 1,
+      fraction: 1,
+      mode: 'diagnostic',
+    }).mode,
+    'diagnostic',
+  );
+  assert.equal(
+    runSettings({ event: 'push', config: { mode: 'diagnostic' } }).mode,
+    'diagnostic',
+  );
+  // The run file in the harness's tree sets it for the run job; none, the suites' own.
+  const tree = mkdtempSync(join(tmpdir(), 'bench-'));
+  assert.equal(runFileMode(tree), '');
+  mkdirSync(join(tree, 'test/benchmarks'), { recursive: true });
+  writeFileSync(
+    join(tree, 'test/benchmarks/bench-run.json'),
+    '{"mode": "diagnostic"}',
+  );
+  assert.equal(runFileMode(tree), 'diagnostic');
+  // The refusal names every run and its mode.
+  const run = (name, arm, round, measurement) => ({
+    name,
+    arm,
+    round,
+    status: 'ok',
+    measurement,
+    metrics: { throughput: 100, p50: 5, p99: 20 },
+  });
+  assert.equal(
+    measurementRefusal([
+      run('r1-base', 'base', 1, 'clean'),
+      run('r1-head', 'head', 1, 'clean'),
+    ]),
+    null,
+  );
+  assert.equal(
+    measurementRefusal(
+      [
+        run('r1-base', 'base', 1, 'diagnostic'),
+        run('r1-head', 'head', 1, 'clean'),
+      ],
+      'e1-mongo-uniform@100k',
+    ),
+    'e1-mongo-uniform@100k were measured in different modes (r1-base diagnostic, r1-head clean): not compared',
+  );
+  // A run with no mode is from before the modes: diagnostic.
+  assert.match(
+    measurementRefusal([
+      run('old', 'base', 1, undefined),
+      run('new', 'head', 1, 'clean'),
+    ]),
+    /\(old diagnostic, new clean\)/,
+  );
+  const suite = {
+    name: 'e1-mongo-uniform',
+    kind: 'paired',
+    dataset: '100k',
+    measurement: 'clean',
+    arms: [{ id: 'base' }, { id: 'head' }],
+    runs: [
+      run('r1-base', 'base', 1, 'diagnostic'),
+      run('r1-head', 'head', 1, 'clean'),
+    ],
+  };
+  assert.deepEqual(pairs(suite), []);
+  const refused = anomalies(suite).filter(row => row.kind === 'modes differ');
+  assert.deepEqual(refused, [
+    {
+      suite: 'e1-mongo-uniform@100k',
+      run: '-',
+      context: 'pairs',
+      kind: 'modes differ',
+      detail:
+        "e1-mongo-uniform@100k's runs were measured in different modes (r1-base diagnostic, r1-head clean): not compared",
+    },
+  ]);
+  suite.runs[0].measurement = 'clean';
+  assert.equal(pairs(suite).length, 1);
+  assert.deepEqual(
+    anomalies(suite).filter(row => row.kind === 'modes differ'),
+    [],
+  );
+  // The report names each suite's mode, and how a regression is read.
+  assert.match(
+    measurementLines([
+      suite,
+      { name: 'e3-mongo-diag', dataset: '1k', measurement: 'diagnostic' },
+    ])[0],
+    /^Measurement modes \(#8669\): clean: e1-mongo-uniform@100k; diagnostic: e3-mongo-diag@1k\. .* repeated with `"mode": "diagnostic"` in bench-run\.json on the same refs before its causes are read\.$/,
+  );
+  // Thresholds of another mode are named; the same mode's are not.
+  assert.deepEqual(
+    thresholdModeLines([suite], { 'e1-mongo-uniform@100k': { p50: 0.4 } }),
+    [
+      '- e1-mongo-uniform@100k: its A/A thresholds are from diagnostic runs and it ran clean; they stand until an A/A in clean mode replaces them.',
+      '',
+    ],
+  );
+  assert.deepEqual(
+    thresholdModeLines([suite], {
+      'e1-mongo-uniform@100k': { p50: 0.4, mode: 'clean' },
+    }),
+    [],
   );
 });
 
@@ -2060,7 +2220,7 @@ test('the Axon comparison runs one session per arm ABBA: one rate for both, the 
   // The inspection names the session's servers again, and the SQL of the arm's store.
   assert.ok(
     calls.includes(
-      `inspect --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --accounts=100000 --sql=${join(dir, '..', '..', '..', 'test/benchmarks/server/inspect.sql')} --out=${join(out, '1-wow-inspect')} props=`,
+      `inspect --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --accounts=100000 --sql=${join(dir, '..', '..', '..', 'test/benchmarks/server/inspect.sql')} --out=${join(out, '1-wow-inspect')} --mode=clean props=`,
     ),
   );
   assert.ok(
@@ -2091,24 +2251,24 @@ test('the Axon comparison runs one session per arm ABBA: one rate for both, the 
   // Wow without a bus and Axon's own build; each session seeds and primes as compare.sh does, with no properties.
   assert.ok(
     calls.includes(
-      `up --backend=postgres --server-args=--wow.transport=none --no-bus --mix=E1,E3 --accounts=100000 --seed-concurrency=128 --prime --load-cpus=2-3 --server-cpus=0-1 --out=${join(out, '1-wow-up')} props=`,
+      `up --backend=postgres --server-args=--wow.transport=none --no-bus --mix=E1,E3 --accounts=100000 --seed-concurrency=128 --prime --load-cpus=2-3 --server-cpus=0-1 --out=${join(out, '1-wow-up')} --mode=clean props=`,
     ),
   );
   assert.ok(
     calls.includes(
-      `run --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E3 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --rate=300.0 --warm-up=20 --measure=40 --label=axon-pg-1-axon-e3 --out=${join(out, '1-axon-e3')} props=`,
+      `run --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E3 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --rate=300.0 --warm-up=20 --measure=40 --label=axon-pg-1-axon-e3 --out=${join(out, '1-axon-e3')} --mode=clean props=`,
     ),
   );
   // Short steps locate the peak.
   assert.ok(
     calls.includes(
-      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --max-concurrency=4096 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-2-wow-e1-sweep-locate --out=${join(out, '2-wow-e1-sweep-locate')} props=`,
+      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --max-concurrency=4096 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-2-wow-e1-sweep-locate --out=${join(out, '2-wow-e1-sweep-locate')} --mode=clean props=`,
     ),
   );
   // Still rising at 4096, Wow's goes on alone at 16384, where it levels off.
   assert.ok(
     calls.includes(
-      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --start-concurrency=16384 --max-concurrency=16384 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-1-wow-e1-sweep-locate-16384 --out=${join(out, '1-wow-e1-sweep-locate-16384')} props=`,
+      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --start-concurrency=16384 --max-concurrency=16384 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-1-wow-e1-sweep-locate-16384 --out=${join(out, '1-wow-e1-sweep-locate-16384')} --mode=clean props=`,
     ),
   );
   assert.ok(!calls.some(call => /--start-concurrency=65536/.test(call)));
@@ -2116,7 +2276,7 @@ test('the Axon comparison runs one session per arm ABBA: one rate for both, the 
   // 1024 (p99 102.4 ms), beside the step above it; a failing one ends after 10 s.
   assert.ok(
     calls.includes(
-      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --concurrencies=1024,4096,16384 --step=30 --warm-up=10 --fail-after=10 --label=axon-pg-2-wow-e1-sweep --out=${join(out, '2-wow-e1-sweep')} props=`,
+      `saturate --backend=postgres --server-args=--wow.transport=none --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --concurrencies=1024,4096,16384 --step=30 --warm-up=10 --fail-after=10 --label=axon-pg-2-wow-e1-sweep --out=${join(out, '2-wow-e1-sweep')} --mode=clean props=`,
     ),
   );
   // Axon's peak, 64, and its sustainable rate, the same step, each beside 256.
@@ -2130,7 +2290,7 @@ test('the Axon comparison runs one session per arm ABBA: one rate for both, the 
   // Axon's own share: half of the 800/s its sweep held at 64 clients.
   assert.ok(
     calls.includes(
-      `run --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --rate=400.0 --warm-up=20 --measure=40 --label=axon-pg-1-axon-e1-own --out=${join(out, '1-axon-e1-own')} props=`,
+      `run --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E1 --distribution=uniform --accounts=100000 --load-cpus=2-3 --server-cpus=0-1 --rate=400.0 --warm-up=20 --measure=40 --label=axon-pg-1-axon-e1-own --out=${join(out, '1-axon-e1-own')} --mode=clean props=`,
     ),
   );
   // A run on the session seeds and primes nothing.
@@ -3061,7 +3221,7 @@ test('the contention suite sweeps with Zipf and hot keys, and nothing in open lo
   const calls = readFileSync(join(dir, 'calls.log'), 'utf8');
   assert.ok(
     calls.includes(
-      `saturate --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E1 --distribution=hot --accounts=100000 --max-concurrency=4096 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-contention-1-axon-e1-hot-sweep-locate --out=${join(out, '1-axon-e1-hot-sweep-locate')} props=`,
+      `saturate --backend=postgres --install=/builds/axon-server --no-bus --reuse --scenario=E1 --distribution=hot --accounts=100000 --max-concurrency=4096 --sweep --growth=4 --step=8 --warm-up=3 --label=axon-pg-contention-1-axon-e1-hot-sweep-locate --out=${join(out, '1-axon-e1-hot-sweep-locate')} --mode=clean props=`,
     ),
   );
   assert.match(
