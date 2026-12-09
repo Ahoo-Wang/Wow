@@ -652,16 +652,22 @@ function range(values) {
 
 /**
  * The measurement modes of a report's raw data (#8669): each suite's (`suite.json`'s `measurement`) and each
- * summary's (`summary.json`'s `mode`); data from before the modes is diagnostic.
+ * summary's (`summary.json`'s `mode`); data from before the modes is diagnostic. A report's top-level `diagnostic/`
+ * directory is left out: it keeps labelled diagnostic re-runs of a clean report's sweeps beside it, never quoted.
  */
+/** A report's directory of labelled diagnostic re-runs, beside its own data and never quoted. */
+export const DIAGNOSTIC_RERUNS = 'diagnostic';
+
 export function reportModes(root, report) {
   const modes = new Set();
   const walk = (dir, depth) => {
     if (depth > 4 || !existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) walk(path, depth + 1);
-      else if (entry.name === 'suite.json')
+      if (entry.isDirectory()) {
+        if (!(depth === 0 && entry.name === DIAGNOSTIC_RERUNS))
+          walk(path, depth + 1);
+      } else if (entry.name === 'suite.json')
         modes.add(readJson(path).measurement ?? 'diagnostic');
       else if (entry.name === 'summary.json')
         modes.add(readJson(path).mode ?? 'diagnostic');

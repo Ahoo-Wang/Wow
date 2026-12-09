@@ -1,0 +1,117 @@
+{
+  "schema": "wow-e2e-bench/saturation/1",
+  "scenario": "E1",
+  "keys": {
+    "distribution": "uniform",
+    "accounts": 100000
+  },
+  "targets": ["http://127.0.0.1:18080", "http://127.0.0.1:18081", "http://127.0.0.1:18082"],
+  "saturationThroughput": 24489.1,
+  "saturationConcurrency": 4096,
+  "generatorCores": 2.242355498179325,
+  "availableProcessors": 18,
+  "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
+  "steps": [
+    {
+      "concurrency": 1,
+      "seconds": 30,
+      "throughput": 781.1,
+      "ok": 23433,
+      "errors": {},
+      "p50Ms": 1.119,
+      "p99Ms": 2.927,
+      "generatorCores": 0.11616949226821814,
+      "sentOk": 31962,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 4,
+      "seconds": 30,
+      "throughput": 1493.5,
+      "ok": 44805,
+      "errors": {},
+      "p50Ms": 2.023,
+      "p99Ms": 6.911,
+      "generatorCores": 0.2083947969568921,
+      "sentOk": 66862,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 16,
+      "seconds": 30,
+      "throughput": 3042.866666666667,
+      "ok": 91286,
+      "errors": {},
+      "p50Ms": 4.447,
+      "p99Ms": 13.567,
+      "generatorCores": 0.4496092003552313,
+      "sentOk": 121656,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 64,
+      "seconds": 30,
+      "throughput": 7815.766666666666,
+      "ok": 234473,
+      "errors": {},
+      "p50Ms": 6.719,
+      "p99Ms": 20.223,
+      "generatorCores": 0.9066277962937354,
+      "sentOk": 317177,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 256,
+      "seconds": 30,
+      "throughput": 17189.4,
+      "ok": 515682,
+      "errors": {},
+      "p50Ms": 14.463,
+      "p99Ms": 27.647,
+      "generatorCores": 1.602792793932574,
+      "sentOk": 686193,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 1024,
+      "seconds": 30,
+      "throughput": 23268.166666666668,
+      "ok": 698045,
+      "errors": {},
+      "p50Ms": 34.303,
+      "p99Ms": 99.839,
+      "generatorCores": 2.0168021259250186,
+      "sentOk": 922018,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 4096,
+      "seconds": 30,
+      "throughput": 24489.1,
+      "ok": 734673,
+      "errors": {
+        "http-429-wow.command.busy": 68381
+      },
+      "p50Ms": 81.407,
+      "p99Ms": 464.895,
+      "generatorCores": 2.242355498179325,
+      "sentOk": 978582,
+      "sentFailed": 88914
+    }
+  ],
+  "meta": {
+    "backend": "postgres",
+    "nodes": "3",
+    "heap": "1g",
+    "gc": "G1",
+    "serverJvm": "openjdk version \"25.0.5\" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing)",
+    "loadJvm": "openjdk version \"25.0.5\" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing)",
+    "stores": "kafka postgres",
+    "storeWriteIops": "",
+    "primed": "true",
+    "primeSeconds": "9",
+    "settleSeconds": "4",
+    "accounts": "100000",
+    "session": "<checkout>/test/benchmarks/results/e2e/20261209-113252-run-postgres-n3-saturation"
+  }
+}

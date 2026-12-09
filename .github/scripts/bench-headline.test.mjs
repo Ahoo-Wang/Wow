@@ -4,7 +4,13 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -550,6 +556,24 @@ test('a headline names its report’s measurement mode, diagnostic for data from
     '{"mode": "clean", "measurements": {}}',
   );
   assert.equal(headlineOf(root, 'm5max-snapshot').mode, 'clean');
+  // A clean report's labelled diagnostic re-runs, in its top-level diagnostic/, are not its data.
+  mkdirSync(join(report, 'diagnostic'), { recursive: true });
+  writeFileSync(
+    join(report, 'diagnostic', 'summary.json'),
+    '{"mode": "diagnostic", "measurements": {}}',
+  );
+  assert.deepEqual(reportModes(root, 'm5max-snapshot'), ['clean']);
+  // A diagnostic/ deeper down is the report's own data.
+  mkdirSync(join(report, 'a', 'diagnostic'), { recursive: true });
+  writeFileSync(
+    join(report, 'a', 'diagnostic', 'summary.json'),
+    '{"mode": "diagnostic", "measurements": {}}',
+  );
+  assert.deepEqual(reportModes(root, 'm5max-snapshot'), [
+    'clean',
+    'diagnostic',
+  ]);
+  rmSync(join(report, 'a', 'diagnostic'), { recursive: true });
   writeFileSync(join(report, 'a', 'suite.json'), '{"name": "x"}');
   assert.throws(
     () => headlineOf(root, 'm5max-snapshot'),
