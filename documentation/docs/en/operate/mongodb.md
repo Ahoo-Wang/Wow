@@ -131,6 +131,34 @@ db.getCollection("wow_log__shop__order").insertOne(
 - **Oplog.** Size it for the longest maintenance a secondary may be away (hours to a day): a secondary that falls off the oplog needs a full resync.
 - **One database per service.** It holds that service's log and stores; several services may share a replica set or a cluster.
 
+## MongoDB 8.0's allocator {#mongodb-8-0-s-allocator}
+
+The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches; MongoDB's startup warnings ask, for that allocator, for transparent huge pages set to `enabled=always` and `defrag=defer+madvise`. On the host measured here, where they were not, the shipped 8.0.38 image spent three to four times MongoDB's CPU per commit at 1,024 clients and more (0.65 core-seconds per 1,000 commits against 0.17 with the variable and 0.19 on 7.0.45) and halved Wow's write ceiling, and the same image with `GLIBC_TUNABLES=glibc.pthread.rseq=1` ran at or above 7.0.45, which sets no such variable ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)).
+
+Measured on an Apple M5 Max under OrbStack (a Linux VM with 16 CPUs; transparent huge pages `enabled=madvise`, `defrag=madvise`, which `mongod`'s startup warning reports as `enabled` `never`), Wow at `d64fb61ad0`, one node, E1 with uniform keys over 100,000 accounts, primed, closed-loop steps of 30 s. Two sweeps each:
+
+| Version | Clients | Throughput (two sweeps) | p99 ms (two sweeps) | Core-s per 1,000 commits (two sweeps) |
+| --- | --- | --- | --- | --- |
+| 7.0.45 | 256 | 16,134.7 / 16,738.8/s | 30.2 / 28.3 | 0.134 / 0.128 |
+| 7.0.45 | 1,024 | 26,068.7 / 26,005.8/s | 74.8 / 71.2 | 0.194 / 0.196 |
+| 7.0.45 | 4,096 | 27,420.5 / 27,526.6/s | 288.8 / 311.3 | 0.181 / 0.180 |
+| 8.0.38 as shipped (`rseq=0`) | 256 | 15,131.0 / 14,924.1/s | 32.3 / 31.9 | 0.173 / 0.182 |
+| 8.0.38 as shipped (`rseq=0`) | 1,024 | 11,367.6 / 11,370.1/s | 307.2 / 342.0 | 0.653 / 0.647 |
+| 8.0.38 as shipped (`rseq=0`) | 4,096 | 12,680.5 / 12,761.9/s | 610.3 / 630.8 | 0.575 / 0.559 |
+| 8.0.38 with `rseq=1` | 256 | 17,630.3 / 17,649.1/s | 27.9 / 28.2 | 0.118 / 0.129 |
+| 8.0.38 with `rseq=1` | 1,024 | 29,109.7 / 29,359.9/s | 67.6 / 68.6 | 0.174 / 0.172 |
+| 8.0.38 with `rseq=1` | 4,096 | 30,605.2 / 30,202.8/s | 319.5 / 270.3 | 0.165 / 0.169 |
+
+With the variable unset, the snapshot subscription's writes also fell behind above 256 clients and reloaded each entry's snapshot from the store, which doubled the store's reads ([#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)).
+
+Not reproduced on a 4-vCPU Linux runner (GitHub Actions run [48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243), unpinned closed-loop searches, four an arm): there both settings saturated near 4,000/s (`rseq=1` 3,596.9 / 4,385.9 / 1,059.1 / 4,010.3/s, `rseq=0` 4,035.9 / 4,183.6 / 4,185.1 / 1,867.5/s; ratio 1.081 [0.426–3.951], level within the noise), far below the load where the difference shows here, above about 15,000/s. Not measured: native Linux at that load, and the shipped image with transparent huge pages set as MongoDB asks.
+
+What to do:
+
+- Read `mongod`'s startup warnings (`db.adminCommand({getLog: "startupWarnings"})`): on 8.0 they name the transparent huge page files and the values the allocator wants.
+- Run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`: that is what restored the ceiling here, and the deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set it. MongoDB's own guidance for this allocator is transparent huge pages set as its startup warnings ask; that was not measured here, so measure before relying on it in place of the variable.
+- The symptom: MongoDB's CPU per commit rises with the number of connections, and `find` commands appear on the snapshot collections (`wow_snapshot__…`) at about one per command, where a node that keeps up sends almost none.
+
 ## What an idle node reads {#what-an-idle-node-reads}
 
 A node reads its partitions even when nothing is sent to it, for the entries other nodes appended there, which its own commits do not bring its tails (this node's own commits reach them at once):

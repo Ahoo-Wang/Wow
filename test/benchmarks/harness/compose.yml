@@ -7,6 +7,10 @@ services:
   mongo:
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: wow-e2e-bench-mongo
+    # The image ships GLIBC_TUNABLES=glibc.pthread.rseq=0 for TCMalloc's per-CPU caches, which on a host without THP as
+    # MongoDB asks halved E1's ceiling (#8681): see documentation/docs/en/operate/mongodb.md, "MongoDB 8.0's allocator".
+    environment:
+      GLIBC_TUNABLES: "glibc.pthread.rseq=1"
     # WiredTiger's cache: 2 GB unless bench.sh --mongo-cache-gb says. At 1 GB it ran 88-94% full with heavy eviction
     # under 100,000 accounts' traffic; a deployment sizes it to hold its indexes and hot documents.
     # Its port: WOW_BENCH_MONGO_PORT (27017 unless set), the same inside the container as on the host, since the

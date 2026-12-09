@@ -129,6 +129,8 @@ p99 不超过 200 ms 的最高速率：在 runner 上要求错误不超过 1%，
 | PostgreSQL | 3 | E3 | 均匀 | 8,116.2/s，1,024 个客户端 | 7,111.7/s，256 个客户端，p99 61.2 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
 <!-- performance:end -->
 
+上表 MongoDB 的数值测于原样的 `mongo:8.0.38` 镜像；设其分配器变量后，均匀 E1 在 1,024 个客户端的上限由约 11,400/s 升至 29,100–29,400/s（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](./mongodb.md#mongodb-8-0-s-allocator)）。在下一次快照取代前沿用。
+
 ### 冷缓存 {#cold-cache}
 
 一百万个账户、没有任何缓存，runner 上的一个节点（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`d64fb61ad0`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->）以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->10.8 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->45.3 ms<!-- /perf -->。
