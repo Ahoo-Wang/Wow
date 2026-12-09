@@ -1218,6 +1218,6 @@
     "primeSeconds": "9",
     "settleSeconds": "4",
     "accounts": "100000",
-    "session": "/Users/ahoowang/work/ahoo/Wow/.claude/worktrees/m5max-refresh-0bada9/test/benchmarks/results/e2e/m5max-axon/m5max-axon-same-rate/2-wow-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-same-rate/2-wow-up"
   }
 }

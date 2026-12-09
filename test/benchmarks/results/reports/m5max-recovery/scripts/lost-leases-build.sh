@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The #6379 confirming run's two arms, unmodified: base = the fix's merge base with main, fix = the fix branch's head.
 set -eu
-S=/private/tmp/claude-501/-Users-ahoowang-work-ahoo-Wow--claude-worktrees-rt-subs-p1-2727ce/4a806155-973d-405b-99f7-d65b7252944a/scratchpad
-REPO=/Users/ahoowang/work/ahoo/Wow/.claude/worktrees/rt-subs-p1-2727ce
+S="${SCRATCH:?the scratch directory the run used}"
+REPO="${WOW_REPO:?the checkout the run used}"
 FIX=$S/wt-lost
 git -C $REPO fetch -q origin main
 BASE_SHA=$(git -C $FIX merge-base HEAD origin/main)

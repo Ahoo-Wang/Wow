@@ -39,6 +39,6 @@
     "primeSeconds": "14",
     "settleSeconds": "3",
     "accounts": "100000",
-    "session": "/Users/ahoowang/work/ahoo/Wow/.claude/worktrees/m5max-refresh-0bada9/test/benchmarks/results/e2e/m5max-axon/m5max-axon-contention-e3-zipf/1-axon-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-contention-e3-zipf/1-axon-up"
   }
 }

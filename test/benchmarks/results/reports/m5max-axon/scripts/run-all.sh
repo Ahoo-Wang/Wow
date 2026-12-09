@@ -20,7 +20,7 @@ SNAPSHOT="$WOW_REPO/test/benchmarks/results/reports/m5max-snapshot/scripts"
 # shellcheck source=../../m5max-snapshot/scripts/lib.sh
 . "$SNAPSHOT/lib.sh"
 OUT_ROOT="${BENCH_OUT:-$REPO/test/benchmarks/results/e2e/m5max-axon}"
-LOCK=/tmp/cocache-jmh.lock
+LOCK=/tmp/other-project-jmh.lock
 
 mkdir -p "$OUT_ROOT"
 waited=0

@@ -6,10 +6,10 @@
 # not stopped, so the lost partitions' drains take long while their acquisitions can still go through. Three rounds a
 # side, alternating. Run under both.sh, which holds the lock.
 set -u
-S=/private/tmp/claude-501/-Users-ahoowang-work-ahoo-Wow--claude-worktrees-rt-subs-p1-2727ce/4a806155-973d-405b-99f7-d65b7252944a/scratchpad
+S="${SCRATCH:?the scratch directory the run used}"
 PAUSE=${PAUSE:-10} THROTTLE=${THROTTLE:-} THROTTLED=${THROTTLED:-30} ROUNDS=${ROUNDS:-3} ARMS=${ARMS:-base fix}
 B=${OUT:-$S/lostx/out}; mkdir -p $B
-export DOCKER_HOST=unix:///Users/ahoowang/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+export DOCKER_HOST=unix://$HOME/.orbstack/run/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 export WOW_BENCH_OWNER=rt-subs-p1
 H=$S/beta5/tree-rc/test/benchmarks/harness/bench.sh
