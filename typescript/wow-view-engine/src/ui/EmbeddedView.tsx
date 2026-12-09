@@ -27,6 +27,7 @@ import {
 } from '../react/index.js';
 import { Button } from './components/button.js';
 import { analysisIssueNamer } from './analysis/issueNames.js';
+import { recordIssueNamer } from './record/issueNames.js';
 import { EmbedFrame } from './embed/EmbedFrame.js';
 import { EmbedExpand, EmbedHead, OpenInWorkbench } from './embed/EmbedHead.js';
 import { EmbeddedAnalysis } from './embed/EmbeddedAnalysis.js';
@@ -192,12 +193,16 @@ function EmbeddedData({
   const reading = useBindings()(data.definition.id)?.detail;
   const interactive = interaction === 'interactive';
   // A finding names its dimensions, metrics and fields as the screen does —
-  // columns as they are headed (`analysisIssueNamer`); over a record view
-  // the editor is empty and names nothing.
-  const nameIssue = analysisIssueNamer(
-    useAnalysisEditor(runtime.kind === 'analysis' ? runtime : null),
-    messages,
+  // columns as they are headed (`analysisIssueNamer`) on an analysis view,
+  // and fields, summaries, operators and layouts (`recordIssueNamer`) on a
+  // record view.
+  const editor = useAnalysisEditor(
+    runtime.kind === 'analysis' ? runtime : null,
   );
+  const nameIssue =
+    runtime.kind === 'analysis'
+      ? analysisIssueNamer(editor, messages, data.definition.fields)
+      : recordIssueNamer(data.definition.fields, messages);
 
   // A config the definition no longer admits opens but never executes, so
   // without this a record sits at an empty frame and an analysis at a

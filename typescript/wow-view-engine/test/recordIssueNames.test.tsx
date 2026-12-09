@@ -29,7 +29,7 @@ import {
   type Issue,
   type RecordViewConfig,
 } from '../src/index.js';
-import { DataWorkbench, zhCN } from '../src/ui/index.js';
+import { DataWorkbench, EmbeddedView, zhCN } from '../src/ui/index.js';
 import { recordIssueNamer } from '../src/ui/record/issueNames.js';
 import {
   defaultMessages,
@@ -144,6 +144,51 @@ describe('a record finding says what the screen shows', () => {
     const name = recordIssueNamer(definition.fields, formatters(zhCN));
     expect(name(found)).toBe(found);
   });
+
+  it('names empty-is-missing by field label and falls back to name when label is empty', () => {
+    const fields = [
+      ...definition.fields,
+      {
+        name: 'state.successorSkuIds',
+        label: 'Successor SKUs',
+        kind: 'array' as const,
+        emptyIsMissing: true,
+      },
+      {
+        name: 'state.unlabelled',
+        label: '',
+        kind: 'array' as const,
+        emptyIsMissing: true,
+      },
+    ];
+    const enMessages = formatters(defaultMessages);
+    const zhMessages = formatters(zhCN);
+    const labelled: Issue = {
+      code: 'filter.presence.empty-is-missing',
+      severity: 'note',
+      path: ['filter', 'children', 0],
+      params: { field: 'state.successorSkuIds' },
+    };
+    const unlabelled: Issue = {
+      code: 'filter.presence.empty-is-missing',
+      severity: 'note',
+      path: ['filter', 'children', 1],
+      params: { field: 'state.unlabelled' },
+    };
+    expect(
+      enMessages.issue(recordIssueNamer(fields, enMessages)(labelled)),
+    ).toBe(
+      'On this source, an empty value of Successor SKUs counts as no value.',
+    );
+    expect(
+      zhMessages.issue(recordIssueNamer(fields, zhMessages)(labelled)),
+    ).toBe('在这个数据源上，「Successor SKUs」为空也算没有值。');
+    expect(
+      enMessages.issue(recordIssueNamer(fields, enMessages)(unlabelled)),
+    ).toBe(
+      'On this source, an empty value of state.unlabelled counts as no value.',
+    );
+  });
 });
 
 describe('the record workbench’s status line', () => {
@@ -173,6 +218,30 @@ describe('the record workbench’s status line', () => {
         viewKinds={['record']}
       />,
     );
+    const line = await screen.findByText(/cannot be sorted on/);
+    expect(line.textContent).toContain('Warehouse');
+    expect(line.textContent).not.toContain('warehouse');
+  });
+
+  it('names the field a refused sort orders by in an embedded record view', async () => {
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition], () => testSource()),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'mine',
+            definitionId: 'orders',
+            title: 'Mine',
+            scope: 'personal',
+            revision: '1',
+            config: recordConfig({
+              sort: [{ field: 'warehouse', direction: SortDirection.ASC }],
+            }),
+          },
+        ],
+      }),
+    });
+    render(<EmbeddedView engine={engine} instanceId="mine" />);
     const line = await screen.findByText(/cannot be sorted on/);
     expect(line.textContent).toContain('Warehouse');
     expect(line.textContent).not.toContain('warehouse');

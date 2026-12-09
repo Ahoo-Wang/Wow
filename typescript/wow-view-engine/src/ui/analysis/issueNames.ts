@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import { CHART_TYPES, type ChartType, type Issue } from '../../model/index.js';
+import {
+  CHART_TYPES,
+  type ChartType,
+  type FieldDefinition,
+  type Issue,
+} from '../../model/index.js';
 import type { ChartUnfit } from '../../analysis/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { summaryFunctionKey } from '../kit/display.js';
@@ -81,7 +86,14 @@ const ALIAS_ITSELF = 'analysis.alias.';
 export function analysisIssueNamer(
   analysis: AnalysisNaming,
   messages: MessageFormatters,
+  fallbackFields?: readonly FieldDefinition[],
 ): (found: Issue) => Issue {
+  const byFallback = new Map<string, FieldDefinition>();
+  for (const entry of fallbackFields ?? []) {
+    byFallback.set(entry.name, entry);
+    for (const element of entry.elements ?? [])
+      byFallback.set(`${entry.name}.${element.name}`, element);
+  }
   const column = (alias: string): string | undefined => {
     const group = analysis.groups.find(entry => entry.alias === alias);
     if (group) return groupReference(analysis, group, messages);
@@ -89,11 +101,13 @@ export function analysisIssueNamer(
     return metric && metricReference(analysis, metric, messages);
   };
   const field = (path: string): string | undefined =>
-    analysis.fields.find(entry => entry.field === path)?.label ??
-    analysis.conditionFields?.find(entry => entry.name === path)?.label ??
+    analysis.fields.find(entry => entry.field === path)?.label ||
+    analysis.conditionFields?.find(entry => entry.name === path)?.label ||
     (analysis.expandable?.path === path
       ? analysis.expandable.label
-      : undefined);
+      : undefined) ||
+    byFallback.get(path)?.label ||
+    undefined;
   const labelled = (key: string, raw: string): string | undefined => {
     const said = messages.label(key as never, undefined, raw);
     return said === raw ? undefined : said;

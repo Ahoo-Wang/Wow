@@ -30,7 +30,7 @@ import type {
 import type { DataViewRuntime } from '../viewRuntime.js';
 import { hasError } from '../runtimeStore.js';
 import { kanbanQuestion } from '../restyle.js';
-import { atPanel, panelIssues } from './panels.js';
+import { atPanel, notOwned, panelIssues } from './panels.js';
 
 /**
  * What one data panel runs: the view it shows — a saved one, or one the
@@ -198,7 +198,16 @@ export class PanelChildren {
         };
       }
       this.drop(panelId);
-      return { runtime: null, issues: [...own, ...atPanel(index, refused)] };
+      return {
+        runtime: null,
+        issues: [
+          ...own,
+          ...atPanel(
+            index,
+            refused.filter(found => notOwned(own, found)),
+          ),
+        ],
+      };
     }
     // The panel points somewhere else now, or the instance was reloaded.
     if (existing) this.drop(panelId);
@@ -215,7 +224,16 @@ export class PanelChildren {
     ];
     if (hasError(refused)) {
       runtime.dispose();
-      return { runtime: null, issues: [...own, ...atPanel(index, refused)] };
+      return {
+        runtime: null,
+        issues: [
+          ...own,
+          ...atPanel(
+            index,
+            refused.filter(found => notOwned(own, found)),
+          ),
+        ],
+      };
     }
     const unsubscribe = runtime.subscribe(() => this.notified(panelId));
     this.children.set(panelId, {

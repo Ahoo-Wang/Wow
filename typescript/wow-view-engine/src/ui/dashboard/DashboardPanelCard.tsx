@@ -46,6 +46,7 @@ import {
 } from './PanelBodies.js';
 import { panelMarks } from './PanelMarks.js';
 import { analysisIssueNamer } from '../analysis/issueNames.js';
+import { recordIssueNamer } from '../record/issueNames.js';
 import type { HandleMove } from '../kit/DragHandle.js';
 import { ContentPanel } from './DashboardPanels.js';
 import type { PanelCommands } from './commands.js';
@@ -305,17 +306,20 @@ export function DashboardPanelCard({
     capture: commands?.exportRows ? image.capture : null,
   });
   // A finding names its dimensions, metrics and fields as the panel's screen
-  // does, never by a program's key (`analysisIssueNamer`); over a record
-  // panel or a content panel the editor is empty and names nothing. A panel
-  // that cannot run has no editor, and names by its view's fields instead
-  // (`outPanelNamer`), so its body can say which field and why.
+  // does, never by a program's key: an analysis panel through its editor
+  // (`analysisIssueNamer`), a record panel by its view's fields
+  // (`recordIssueNamer`), and a panel that cannot run by its view's fields
+  // (`outPanelNamer`), so both its header marks and its body say which field
+  // and why.
   const editor = useAnalysisEditor(
     isAnalysisRuntime(panel.runtime) ? panel.runtime : null,
   );
   const stale = useStale(panel.runtime);
-  const nameIssue = panel.runtime
-    ? analysisIssueNamer(editor, messages)
-    : outPanelNamer(panel.fields, messages);
+  const nameIssue = isAnalysisRuntime(panel.runtime)
+    ? analysisIssueNamer(editor, messages, panel.fields)
+    : isRecordRuntime(panel.runtime)
+      ? recordIssueNamer(panel.fields, messages)
+      : outPanelNamer(panel.fields, messages);
   const marks = panelMarks({
     panel,
     shown: bodyIssue(panel),

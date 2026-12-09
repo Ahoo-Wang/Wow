@@ -155,8 +155,12 @@ export function outPanelNamer(
   const byAnalysis = analysisIssueNamer(
     { groups: [], metrics: [], fields: [], conditionFields: fields },
     messages,
+    fields,
   );
-  return found => byAnalysis(byField(found));
+  return found =>
+    found.code.startsWith('record.') || found.code.startsWith('filter.')
+      ? byField(found)
+      : byAnalysis(found);
 }
 
 interface PanelUnavailableProps {

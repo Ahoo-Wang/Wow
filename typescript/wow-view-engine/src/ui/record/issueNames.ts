@@ -78,7 +78,7 @@ export function recordIssueNamer(
     };
     const path = text('field');
     const field = path === undefined ? undefined : byName.get(path);
-    if (field) say('field', field.label);
+    if (field?.label) say('field', field.label);
     const fn = text('fn');
     if (fn !== undefined)
       say(
