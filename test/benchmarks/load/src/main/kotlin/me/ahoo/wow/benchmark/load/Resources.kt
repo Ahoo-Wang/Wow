@@ -457,6 +457,9 @@ class Resources(
 
     /** The published stream's reads from one more session of the store's, PostgreSQL's else MongoDB's. */
     private fun samplePublished(stream: PublishedStream) {
+        // Its session counts as answering from its start, so a reader started at the drain (clean mode) has the time
+        // its container takes to start before awaitPublished takes it for stopped.
+        publishedReadAt = System.currentTimeMillis()
         val onLine: (String) -> Unit = { line ->
             PublishedStream.parse(line)?.let {
                 synchronized(publishedSamples) { publishedSamples += it }
