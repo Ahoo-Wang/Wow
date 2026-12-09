@@ -67,8 +67,7 @@ class PostgresLogAppenderGroupLimitTest {
     fun `a chain of 3500 streams is committed by group statements each within the wire protocol parameter limit`() {
         val statements = CopyOnWriteArrayList<String>()
         val absent: ResultSet = mockk(relaxed = true) {
-            every { next() } returns true
-            every { getBoolean(1) } returns false
+            every { next() } returns false
         }
         val probeStatement: PreparedStatement = mockk(relaxed = true) {
             every { executeQuery() } returns absent
@@ -141,8 +140,7 @@ class PostgresLogAppenderGroupLimitTest {
     @Test
     fun `an aggregate's later untried stream in a failing or skipped later chunk is a conflict behind its first (#8112)`() {
         val absent: ResultSet = mockk(relaxed = true) {
-            every { next() } returns true
-            every { getBoolean(1) } returns false
+            every { next() } returns false
         }
         val probeStatement: PreparedStatement = mockk(relaxed = true) {
             every { executeQuery() } returns absent

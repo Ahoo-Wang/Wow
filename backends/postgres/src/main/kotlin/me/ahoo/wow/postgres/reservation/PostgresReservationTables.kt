@@ -26,6 +26,7 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     val name: String = PostgresIdentifiers.of(PREFIX, context, aggregate)
 
     val table = "\"$name\""
+    val primaryKey: String = PostgresIdentifiers.limited(name, "pkey")
 
     /**
      * A null `expires_at` marks a confirmed reservation, `version` the owner's fact that last confirmed it; a pending
@@ -46,7 +47,7 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
             expires_at bigint,
             holds jsonb NOT NULL DEFAULT '[]',
             version integer NOT NULL DEFAULT 0,
-            PRIMARY KEY (tenant_id, namespace, key)
+            CONSTRAINT "$primaryKey" PRIMARY KEY (tenant_id, namespace, key)
         )
         """.trimIndent(),
     )

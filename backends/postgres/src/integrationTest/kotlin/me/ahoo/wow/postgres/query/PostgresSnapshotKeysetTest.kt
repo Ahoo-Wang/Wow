@@ -75,7 +75,7 @@ class PostgresSnapshotKeysetTest {
         val byKey = deepPage(emptyList(), listOf("t1", "id-%06d".format(DEEP)))
         // An ordered scan of the primary key from the position, which reads the page and stops.
         // The tenant, pinned, is a constant of the order: the key's bound is the aggregate ID's.
-        byKey.assert().contains("Index Scan using").contains("_pkey").contains("(aggregate_id > '")
+        byKey.assert().contains("Index Scan using").contains("__pkey").contains("(aggregate_id > '")
             .doesNotContain("Sort")
         removed(byKey).assert().isLessThanOrEqualTo(PAGE.toLong())
 
@@ -109,11 +109,11 @@ class PostgresSnapshotKeysetTest {
         fun list(filter: FilterExpression) =
             analyze(compiler.list(QueryAdmission.Trusted.list(ListQuery(filter, limit = PAGE), schema)))
         // Across tenants (trusted), unsorted: every record ties, ordered by the key itself.
-        list(DeletionFilter(DeletionState.ACTIVE)).assert().contains("Index Scan using").contains("_pkey")
+        list(DeletionFilter(DeletionState.ACTIVE)).assert().contains("Index Scan using").contains("__pkey")
             .doesNotContain("Sort")
         // Under a pinned tenant, its own range of the key.
         list(AndFilter(listOf(TenantIdFilter("t1"), DeletionFilter(DeletionState.ACTIVE)))).assert()
-            .contains("Index Scan using").contains("_pkey").contains("tenant_id = 't1'").doesNotContain("Sort")
+            .contains("Index Scan using").contains("__pkey").contains("tenant_id = 't1'").doesNotContain("Sort")
     }
 
     @Test

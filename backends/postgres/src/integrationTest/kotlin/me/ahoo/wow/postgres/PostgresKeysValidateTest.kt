@@ -143,7 +143,7 @@ class PostgresKeysValidateTest {
         starting.serve(listOf("order", "cart").associate { AggregateType(context, it) to "schema" })
         starting.createSchema()
         val cart = PostgresEventLogTables(context).aggregate("cart")
-        dataSource.connection.use { PostgresSchema.exists(it, cart.log) }.assert().isFalse()
+        dataSource.connection.use { PostgresSchema.exists(it, cart.log, PostgresSchema.Kind.TABLE) }.assert().isFalse()
     }
 
     @Test
@@ -274,14 +274,14 @@ class PostgresKeysValidateTest {
             connection.autoCommit = false
             connection.createStatement().use { it.execute("CREATE TEMP TABLE caller_mark (id integer)") }
             PostgresShape.differences(connection, statements).assert().isEmpty()
-            PostgresSchema.exists(connection, "caller_mark").assert().isTrue()
-            PostgresSchema.exists(connection, "pg_temp.${table.log}").assert().isFalse()
+            PostgresSchema.exists(connection, "caller_mark", PostgresSchema.Kind.TABLE).assert().isTrue()
+            PostgresSchema.exists(connection, "pg_temp.${table.log}", PostgresSchema.Kind.TABLE).assert().isFalse()
             connection.rollback()
         }
         dataSource.connection.use { connection ->
             PostgresShape.differences(connection, statements).assert().isEmpty()
             connection.autoCommit.assert().isTrue()
-            PostgresSchema.exists(connection, "pg_temp.${table.log}").assert().isFalse()
+            PostgresSchema.exists(connection, "pg_temp.${table.log}", PostgresSchema.Kind.TABLE).assert().isFalse()
         }
     }
 
@@ -437,7 +437,7 @@ class PostgresKeysValidateTest {
                 connection.createStatement().use { statement ->
                     statement.execute("ALTER TABLE ${PostgresFormat.TABLE} ALTER COLUMN version SET NOT NULL")
                     statement.execute(
-                        "ALTER TABLE ${PostgresFormat.TABLE} DROP CONSTRAINT ${PostgresFormat.TABLE}_pkey"
+                        "ALTER TABLE ${PostgresFormat.TABLE} DROP CONSTRAINT \"${PostgresFormat.TABLE}__pkey\""
                     )
                 }
             }

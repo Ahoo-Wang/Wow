@@ -63,6 +63,28 @@ class TargetCheckpointFormatTest {
             .isEqualTo(mapOf("wow_migrate_checkpoint" to 1, "wow_migrate_imported_key" to 1))
         // Created again: the records stand.
         PostgresCheckpointTable(fresh).createSchema()
+        // Both tables name their primary keys and derived index with `__`.
+        fresh.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT conname FROM pg_constraint WHERE conrelid IN " +
+                        "(to_regclass('wow_migrate_checkpoint'), to_regclass('wow_migrate_imported_key')) " +
+                        "AND contype = 'p' ORDER BY conname",
+                ).use { rows ->
+                    buildList { while (rows.next()) add(rows.getString(1)) }
+                }
+            }
+        }.assert().containsExactly("wow_migrate_checkpoint__pkey", "wow_migrate_imported_key__pkey")
+        fresh.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid " +
+                        "WHERE i.indrelid = to_regclass('wow_migrate_imported_key') ORDER BY c.relname",
+                ).use { rows ->
+                    buildList { while (rows.next()) add(rows.getString(1)) }
+                }
+            }
+        }.assert().containsExactly("wow_migrate_imported_key__by_name", "wow_migrate_imported_key__pkey")
 
         val unrecorded = postgres()
         unrecorded.execute("CREATE TABLE wow_migrate_checkpoint (name text PRIMARY KEY)")

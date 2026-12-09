@@ -65,12 +65,27 @@ object PostgresSchema {
         }
     }
 
+    /** The `pg_class.relkind` values of relations Wow creates or checks. */
+    @InternalWowApi
+    enum class Kind(val relkinds: Set<String>, val label: String) {
+        /** An ordinary or partitioned table (`r`, `p`). */
+        TABLE(setOf("r", "p"), "a table"),
+
+        /** An index or partitioned index (`i`, `I`). */
+        INDEX(setOf("i", "I"), "an index"),
+    }
+
     /**
-     * What a schema statement makes: a relation [name] (a table or an index) on [table], the table it locks; or, for an
-     * additive column ([column]), that column of [table].
+     * What a schema statement makes: a relation [name] (a table or an index, [kind]) on [table], the table it locks;
+     * or, for an additive column ([column]), that column of [table].
      */
     @InternalWowApi
-    data class Target(val name: String, val table: String, val column: String? = null)
+    data class Target(
+        val name: String,
+        val table: String,
+        val column: String? = null,
+        val kind: Kind = if (column != null || name == table) Kind.TABLE else Kind.INDEX,
+    )
 
     private val CREATE_TABLE =
         Regex("""^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""", RegexOption.IGNORE_CASE)
@@ -84,6 +99,22 @@ object PostgresSchema {
         RegexOption.IGNORE_CASE,
     )
 
+    private val KIND_LABELS: Map<String, String> = mapOf(
+        "r" to "a table",
+        "p" to "a partitioned table",
+        "i" to "an index",
+        "I" to "a partitioned index",
+        "S" to "a sequence",
+        "v" to "a view",
+        "m" to "a materialized view",
+        "f" to "a foreign table",
+        "c" to "a composite type",
+        "t" to "a TOAST table",
+    )
+
+    /** Human-readable description of a PostgreSQL `pg_class.relkind` code. */
+    internal fun describeKind(relkind: String): String = KIND_LABELS[relkind] ?: "a relation of kind '$relkind'"
+
     /**
      * What [statement] makes. Only the idempotent forms the stores write are known: `CREATE TABLE IF NOT EXISTS`,
      * `CREATE [UNIQUE] INDEX [CONCURRENTLY] IF NOT EXISTS … ON` and `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, the
@@ -93,21 +124,22 @@ object PostgresSchema {
     fun target(statement: String): Target {
         CREATE_TABLE.find(statement)?.let {
             val table = it.groupValues[1]
-            return Target(table, table)
+            return Target(table, table, kind = Kind.TABLE)
         }
-        CREATE_INDEX.find(statement)?.let { return Target(it.groupValues[1], it.groupValues[2]) }
+        CREATE_INDEX.find(statement)?.let { return Target(it.groupValues[1], it.groupValues[2], kind = Kind.INDEX) }
         ADD_COLUMN.find(statement)?.let {
             val table = it.groupValues[1]
             val column = it.groupValues[2]
-            return Target("$table.$column", table, column)
+            return Target("$table.$column", table, column, kind = Kind.TABLE)
         }
         throw IllegalArgumentException("Not a schema statement the catalog can check: $statement")
     }
 
-    /** Whether the catalog lacks what [statement] makes. */
+    /** Whether the catalog lacks what [statement] makes; refuses when another kind of relation holds the name. */
     fun missing(connection: Connection, statement: String): Boolean {
         val target = target(statement)
-        return target.column?.let { !hasColumn(connection, target.table, it) } ?: !exists(connection, target.name)
+        return target.column?.let { !hasColumn(connection, target.table, it) }
+            ?: !exists(connection, target.name, target.kind)
     }
 
     /** Whether [table], named as a statement names it, has the column [column], named so. */
@@ -130,11 +162,23 @@ object PostgresSchema {
         }
     }
 
-    /** Whether [relation], a table or an index named as a statement names it, exists. */
-    fun exists(connection: Connection, relation: String): Boolean =
-        connection.prepareStatement("SELECT to_regclass(?) IS NOT NULL").use { query ->
+    /**
+     * Whether [relation], named as a statement names it, exists as [kind] (a table or an index). Refuses when another
+     * kind of relation holds the name, so callers neither skip creating it nor record a non-table in a registry.
+     */
+    fun exists(connection: Connection, relation: String, kind: Kind): Boolean {
+        val actual = relationKind(connection, relation) ?: return false
+        check(actual in kind.relkinds) {
+            "${unquoted(relation)} exists as ${describeKind(actual)}, not ${kind.label}: Wow cannot use it."
+        }
+        return true
+    }
+
+    /** The `pg_class.relkind` of [relation] in the search path, or null when no relation holds that name. */
+    private fun relationKind(connection: Connection, relation: String): String? =
+        connection.prepareStatement("SELECT relkind::text FROM pg_class WHERE oid = to_regclass(?)").use { query ->
             query.setString(1, relation)
-            query.executeQuery().use { rows -> rows.next() && rows.getBoolean(1) }
+            query.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
         }
 
     /** Bounds the lock waits of the transaction [connection] is in by [wait] (`SET LOCAL lock_timeout`). */

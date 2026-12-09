@@ -445,7 +445,7 @@ class PostgresLeaseStore(
                 owner text NOT NULL,
                 epoch bigint NOT NULL,
                 expires_at bigint NOT NULL,
-                PRIMARY KEY (service, lease_group, partition)
+                CONSTRAINT "${LEASES}__pkey" PRIMARY KEY (service, lease_group, partition)
             )
             """.trimIndent(),
             """
@@ -457,7 +457,7 @@ class PostgresLeaseStore(
                 expires_at bigint NOT NULL,
                 groups text[] NOT NULL DEFAULT '{}',
                 wow_version text,
-                PRIMARY KEY (service, membership, node)
+                CONSTRAINT "${MEMBERS_TABLE}__pkey" PRIMARY KEY (service, membership, node)
             )
             """.trimIndent(),
         )

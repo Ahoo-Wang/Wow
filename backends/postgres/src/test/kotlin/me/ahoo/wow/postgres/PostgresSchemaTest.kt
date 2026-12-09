@@ -13,7 +13,11 @@
 
 package me.ahoo.wow.postgres
 
+import io.mockk.every
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.PostgresSchema.Kind
 import me.ahoo.wow.postgres.PostgresSchema.Target
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedgerTables
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
@@ -23,6 +27,9 @@ import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.postgres.timer.PostgresTimerTables
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
 import kotlin.time.Duration.Companion.milliseconds
 
 /** The catalog check of the schema's statements (finding F10): each statement of every store names what it makes. */
@@ -78,5 +85,68 @@ class PostgresSchemaTest {
     fun `a lock wait should be positive, and a step tried at least once`() {
         assertThrows<IllegalArgumentException> { PostgresSchema.LockWait(0.milliseconds, 1, 1.milliseconds) }
         assertThrows<IllegalArgumentException> { PostgresSchema.LockWait(1.milliseconds, 0, 1.milliseconds) }
+    }
+
+    @Test
+    fun `describeKind labels known PostgreSQL relkinds and falls back for unknown ones`() {
+        PostgresSchema.describeKind("r").assert().isEqualTo("a table")
+        PostgresSchema.describeKind("i").assert().isEqualTo("an index")
+        PostgresSchema.describeKind("v").assert().isEqualTo("a view")
+        PostgresSchema.describeKind("S").assert().isEqualTo("a sequence")
+        PostgresSchema.describeKind("z").assert().isEqualTo("a relation of kind 'z'")
+    }
+
+    @Test
+    fun `exists checks relation kind and refuses when a non-matching kind holds the name`() {
+        fun connectionReturning(relkind: String?): Connection {
+            val rows = mockk<ResultSet>(relaxed = true) {
+                every { next() } returns (relkind != null)
+                if (relkind != null) every { getString(1) } returns relkind
+            }
+            val query = mockk<PreparedStatement>(relaxed = true) {
+                every { executeQuery() } returns rows
+            }
+            return mockk<Connection> {
+                every { prepareStatement(any()) } returns query
+            }
+        }
+
+        PostgresSchema.exists(connectionReturning(null), "\"t\"", Kind.TABLE).assert().isFalse()
+        PostgresSchema.exists(connectionReturning("r"), "\"t\"", Kind.TABLE).assert().isTrue()
+        PostgresSchema.exists(connectionReturning("p"), "\"t\"", Kind.TABLE).assert().isTrue()
+        PostgresSchema.exists(connectionReturning("i"), "\"ix\"", Kind.INDEX).assert().isTrue()
+        PostgresSchema.exists(connectionReturning("I"), "\"ix\"", Kind.INDEX).assert().isTrue()
+
+        assertThrows<IllegalStateException> {
+            PostgresSchema.exists(connectionReturning("i"), "\"t\"", Kind.TABLE)
+        }.message.assert().contains("t exists as an index, not a table")
+
+        assertThrows<IllegalStateException> {
+            PostgresSchema.exists(connectionReturning("v"), "\"t\"", Kind.TABLE)
+        }.message.assert().contains("t exists as a view, not a table")
+
+        assertThrows<IllegalStateException> {
+            PostgresSchema.exists(connectionReturning("r"), "\"ix\"", Kind.INDEX)
+        }.message.assert().contains("ix exists as a table, not an index")
+
+        // PostgresTypeRefusals.missingRefusal returns the wrong-kind refusal directly for that type.
+        val tables = PostgresEventLogTables("shop")
+        val refusals = PostgresTypeRefusals(tables, mockk(relaxed = true))
+        refusals.missingRefusal(connectionReturning("i"), AggregateType("shop", "order"))
+            ?.message.assert().contains("exists as an index, not a table")
+    }
+
+    @Test
+    fun `every store CREATE TABLE explicitly names its primary key with __pkey`() {
+        val createTable = Regex(
+            """^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        everyStatement().filter { createTable.containsMatchIn(it) }.forEach { statement ->
+            val table = createTable.find(statement)!!.groupValues[1].removeSurrounding("\"")
+            val expectedPk = PostgresIdentifiers.limited(table, "pkey")
+            statement.assert().describedAs("CREATE TABLE for $table")
+                .contains("""CONSTRAINT "$expectedPk" PRIMARY KEY""")
+        }
     }
 }

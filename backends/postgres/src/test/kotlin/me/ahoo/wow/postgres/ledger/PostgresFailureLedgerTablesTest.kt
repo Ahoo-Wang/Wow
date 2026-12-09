@@ -28,28 +28,33 @@ class PostgresFailureLedgerTablesTest {
         }
 
     @Test
-    fun `62 and 63 character table names derive distinct index names within PostgreSQL's identifier limit`() {
+    fun `62 and 63 character table names derive distinct index and primary key names keeping each suffix whole`() {
         listOf(PostgresIdentifiers.MAX_LENGTH - 1, PostgresIdentifiers.MAX_LENGTH).forEach { length ->
             val name = "w".repeat(length)
-            val indexNames = indexNamesOf(PostgresFailureLedgerTables(name))
+            val tables = PostgresFailureLedgerTables(name)
+            val indexNames = indexNamesOf(tables)
             indexNames.assert().hasSize(2)
             indexNames.distinct().assert().hasSize(2)
-            indexNames.forEach { index ->
-                (index.length <= PostgresIdentifiers.MAX_LENGTH).assert()
-                    .describedAs("index \"$index\" length ${index.length}")
+            tables.primaryKey.assert().endsWith("__pkey")
+            tables.dueIndex.assert().endsWith("__due")
+            tables.tenantIndex.assert().endsWith("__tenant")
+            (indexNames + tables.primaryKey).forEach { derived ->
+                (derived.length <= PostgresIdentifiers.MAX_LENGTH).assert()
+                    .describedAs("derived \"$derived\" length ${derived.length}")
                     .isTrue()
-                index.assert().isNotEqualTo(name)
-                IDENTIFIER.matches(index).assert().describedAs("index \"$index\" identifier").isTrue()
+                derived.assert().isNotEqualTo(name)
+                IDENTIFIER.matches(derived).assert().describedAs("derived \"$derived\" identifier").isTrue()
             }
-            val truncated = indexNames.map { it.take(PostgresIdentifiers.MAX_LENGTH) }
-            truncated.distinct().assert().hasSize(2)
+            val truncated = (indexNames + tables.primaryKey).map { it.take(PostgresIdentifiers.MAX_LENGTH) }
+            truncated.distinct().assert().hasSize(3)
         }
     }
 
     @Test
-    fun `the default table name keeps its exact derived index names`() {
-        val indexNames = indexNamesOf(PostgresFailureLedgerTables("wow_failure_ledger"))
-        indexNames.assert().containsExactly("wow_failure_ledger_due", "wow_failure_ledger_tenant")
+    fun `the default table name keeps its exact derived index and primary key names`() {
+        val tables = PostgresFailureLedgerTables("wow_failure_ledger")
+        tables.primaryKey.assert().isEqualTo("wow_failure_ledger__pkey")
+        indexNamesOf(tables).assert().containsExactly("wow_failure_ledger__due", "wow_failure_ledger__tenant")
     }
 
     private companion object {

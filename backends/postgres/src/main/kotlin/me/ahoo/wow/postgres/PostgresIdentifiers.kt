@@ -40,10 +40,26 @@ internal object PostgresIdentifiers {
      * whole name (the rule `manifest-tools` derives index names by), so two long names that share a prefix stay
      * distinct, where PostgreSQL would silently truncate both to the same identifier.
      */
-    fun limited(name: String): String {
-        if (name.length <= MAX_LENGTH) return name
+    fun limited(name: String): String = limitedTo(name, MAX_LENGTH)
+
+    /**
+     * `<base>__<suffix>` within [MAX_LENGTH]: `__<suffix>` is kept whole and only [base] is cut and hashed when the
+     * joined name would pass [MAX_LENGTH], so a derived index or constraint name keeps its suffix and never takes the
+     * shape of a base table name.
+     */
+    fun limited(base: String, suffix: String): String {
+        require(suffix.isNotEmpty() && "__" !in suffix) {
+            "A derived identifier suffix must be non-empty and contain no '__': $suffix."
+        }
+        val tail = "__$suffix"
+        return limitedTo(base, MAX_LENGTH - tail.length) + tail
+    }
+
+    private fun limitedTo(name: String, maxLength: Int): String {
+        require(maxLength > HASH_LENGTH + 1) { "Identifier budget $maxLength is too small." }
+        if (name.length <= maxLength) return name
         val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
         val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_LENGTH)
-        return name.take(MAX_LENGTH - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
+        return name.take(maxLength - HASH_LENGTH - 1).trimEnd('_') + "_" + hash
     }
 }

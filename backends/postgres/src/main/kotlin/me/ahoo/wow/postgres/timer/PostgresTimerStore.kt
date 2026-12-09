@@ -158,7 +158,7 @@ class PostgresTimerStore(
      * it, rather than leaving the table's timers to no due read; a transient failure is thrown as it is.
      */
     private fun ensureRecord(connection: Connection, table: AggregateTimerTable): Boolean {
-        if (!PostgresSchema.exists(connection, table.table)) return false
+        if (!PostgresSchema.exists(connection, table.table, PostgresSchema.Kind.TABLE)) return false
         val holder = holderOf(connection, table)
         if (holder != null) {
             checkHeld(table, holder)

@@ -234,7 +234,7 @@ class PostgresCheckpointStore(
                 subscription text COLLATE "C" NOT NULL,
                 partition integer NOT NULL,
                 position bigint NOT NULL,
-                PRIMARY KEY ($KEY_COLUMNS)
+                CONSTRAINT "${TABLE}__pkey" PRIMARY KEY ($KEY_COLUMNS)
             )
             """.trimIndent(),
             """
@@ -243,7 +243,7 @@ class PostgresCheckpointStore(
                 lease_group text COLLATE "C" NOT NULL,
                 incarnation text COLLATE "C" NOT NULL,
                 recorded_at bigint NOT NULL,
-                PRIMARY KEY ($GROUP_COLUMNS)
+                CONSTRAINT "${INCARNATIONS}__pkey" PRIMARY KEY ($GROUP_COLUMNS)
             )
             """.trimIndent(),
         )
