@@ -28,7 +28,6 @@ import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
 import me.ahoo.wow.runtime.subscription.requireUnmoved
-import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -166,9 +165,7 @@ internal class MessageEntries private constructor(
         return SourcedEntry(
             LogPosition(partition, message.offset + 1),
             stream,
-            OriginAddresses.addressed(envelope.transport) {
-                "offset ${message.offset} of partition $partition of $topic"
-            },
+            envelope.transport,
             message = decoded.message,
         )
     }

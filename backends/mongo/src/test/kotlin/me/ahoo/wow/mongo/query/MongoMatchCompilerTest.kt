@@ -291,18 +291,18 @@ class MongoMatchCompilerTest {
     }
 
     @Test
-    fun `declared access null pair reads accessNull on snapshots when enabled, and falls back otherwise`() {
+    fun `declared access null pair reads access_null on snapshots when enabled, and falls back otherwise`() {
         val region = QueryField("access.region")
         val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
         val admitted = QueryAdmission.Trusted.list(ListQuery(pair), schema)
         MongoMatchCompiler.hasDeclaredNulls(admitted.query.filter, admitted).assert().isTrue()
         MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = true).toBsonDocument().toJson()
-            .assert().isEqualTo("""{"${'$'}and": [{"accessNull": "region"}]}""")
+            .assert().isEqualTo("""{"${'$'}and": [{"access_null": "region"}]}""")
         MongoMatchCompiler.compile(admitted.query.filter, admitted, useNullMarker = false).toBsonDocument().toJson()
             .assert().isEqualTo(
                 """{"${'$'}and": [{"access.region": {"${'$'}exists": true}}, {"access.region": null}]}"""
             )
-        // Scoped compilation (element scopes / metric filters) never reads the array `accessNull` marker.
+        // Scoped compilation (element scopes / metric filters) never reads the array `access_null` marker.
         MongoMatchCompiler.compileScoped(admitted.query.filter, admitted).toBsonDocument().toJson()
             .assert().isEqualTo(
                 """{"${'$'}and": [{"access.region": {"${'$'}exists": true}}, {"access.region": null}]}"""

@@ -14,22 +14,37 @@
 package me.ahoo.wow.mongo
 
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.spi.json.query.OperatorFields
 import org.bson.BsonBoolean
 import org.bson.BsonDocument
 import org.bson.BsonNull
 import org.bson.BsonString
 import org.bson.BsonValue
 import org.bson.Document
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.JsonNodeFactory
 
 /**
- * An operator as the MongoDB stores keep it: the sub-document `{id, tenantId, actedElsewhere}`, the shape
- * of the snapshot query record's `operator` field, so a snapshot query reads `operator.id` where it is stored. The
- * log, the snapshots and the timers write it alike.
+ * An operator as the MongoDB stores keep it: the sub-document `{id, tenant_id, acted_elsewhere}`, stored in
+ * `snake_case` and mapped back to `{id, tenantId, actedElsewhere}` when query records are read. The log, the snapshots
+ * and the timers write it alike.
  */
 internal object MongoOperators {
     const val ID = "id"
-    const val TENANT_ID = "tenantId"
-    const val ACTED_ELSEWHERE = "actedElsewhere"
+    const val TENANT_ID = "tenant_id"
+    const val ACTED_ELSEWHERE = "acted_elsewhere"
+
+    /** The stored name of each field of an operator, by its query-record name. */
+    val PHYSICAL: Map<String, String> = linkedMapOf(
+        OperatorFields.ID to ID,
+        OperatorFields.TENANT_ID to TENANT_ID,
+        OperatorFields.ACTED_ELSEWHERE to ACTED_ELSEWHERE,
+    )
+
+    /** The query-record name of each stored field of an operator. */
+    val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
+
+    private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
     /** [operator] as its sub-document; null for none. */
     fun document(operator: Operator?): Document? = operator?.let {
@@ -46,5 +61,18 @@ internal object MongoOperators {
     /** The operator [document] holds; null for none. */
     fun of(document: Document?): Operator? = document?.let {
         Operator(it.getString(ID), it.getString(TENANT_ID), it.getBoolean(ACTED_ELSEWHERE, false))
+    }
+
+    /**
+     * The query record's operator object (`{id, tenantId, actedElsewhere}`) of [document], keeping only the fields
+     * present so a native projection over one sub-field reads cleanly; JSON null for null.
+     */
+    fun record(document: Document?): JsonNode {
+        if (document == null) return nodes.nullNode()
+        return nodes.objectNode().apply {
+            PHYSICAL.forEach { (logical, physical) ->
+                if (document.containsKey(physical)) set(logical, ExactBson.node(document[physical]))
+            }
+        }
     }
 }

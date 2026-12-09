@@ -71,8 +71,8 @@ class MongoQueryIndexesTest {
     @Test
     fun `a type that declares access attributes indexes its snapshots' marker of declared nulls`() {
         plan(QueryIndexDeclaration("access_region", listOf("access.region"))).last().spec().assert().isEqualTo(
-            """wow_snapshot__shop__order.access_null_marker__wq_* {"tenant_id": 1, "accessNull": 1, "_id": 1} """ +
-                """partialFilterExpression {"deleted": false, "accessNull": {"${'$'}exists": true}}""",
+            """wow_snapshot__shop__order.access_null_marker__wq_* {"tenant_id": 1, "access_null": 1, "_id": 1} """ +
+                """partialFilterExpression {"deleted": false, "access_null": {"${'$'}exists": true}}""",
         )
         plan(QueryIndexDeclaration("ix_region", listOf("access.region"))).map { it.name }
             .assert().noneMatch { it.startsWith(MongoQueryIndexes.ACCESS_NULL_INDEX) }

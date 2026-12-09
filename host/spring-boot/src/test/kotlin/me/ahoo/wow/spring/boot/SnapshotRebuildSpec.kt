@@ -300,7 +300,7 @@ abstract class SnapshotRebuildSpec {
             new.stop()
             // An old node starts while the new revision's claim stands: a member of it may be back any moment.
             val membership = stores.getValue(A).leases
-            membership.heartbeat("$SERVICE/$context#snapshot/$COUNTER@2", "new-2", "new-2", 1.hours)
+            membership.heartbeat(SERVICE, "new-2", "new-2", 1.hours, membership = "$context#snapshot/$COUNTER@2")
             val old = start("old-1", revision = 1)
             table(A).revision.assert().isEqualTo(2)
             rebuild(old, COUNTER, IDS.first()).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)

@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -76,7 +77,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
             // The operator's skip of F1, held once `locate` has read the entry.
             armed.set(true)
-            val ops = ParkedOps { listOf(ParkedOps.Scope.of("group", runner, 1)) }
+            val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
             val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
             withTimeout(10.seconds) { readHeld.await() }
 
@@ -106,7 +107,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
         val f1 = parkedAt()!!
 
         armed.set(true)
-        val ops = ParkedOps { listOf(ParkedOps.Scope.of("group", runner, 1)) }
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(testGroup("group"), runner, 1)) }
         val skipping = async(OperatorSkip()) { ops.skip(id, order("o-1"), f1) }
         withTimeout(10.seconds) { readHeld.await() }
 

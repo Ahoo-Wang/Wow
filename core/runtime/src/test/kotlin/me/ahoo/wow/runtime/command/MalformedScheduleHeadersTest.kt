@@ -70,7 +70,7 @@ class MalformedScheduleHeadersTest {
         WaitRegistry(),
         SubscriptionDirectory.NONE,
         SignalSender { _, signal, _ -> signalled += signal },
-        Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+        Origin(SHOP_SERVICE, "node-1"),
         WaitOptions(),
     )
     private val topics = InMemoryTopics(1)

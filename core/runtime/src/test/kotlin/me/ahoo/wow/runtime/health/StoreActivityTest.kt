@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.LogGroupBackends
 import me.ahoo.wow.runtime.subscription.Appender
+import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
@@ -281,15 +282,15 @@ class StoreActivityTest {
         leases.toString().assert().isEqualTo(memory.toString())
         leases.heartbeat("g", "n", "a:1", 10.seconds)
         leases.members("g").size.assert().isEqualTo(1)
-        leases.acquire("g", 0, "n", 10.seconds).assert().isNotNull()
-        leases.renew("g", listOf(0), "n", 10.seconds).size.assert().isEqualTo(1)
-        leases.owners("g").size.assert().isEqualTo(1)
-        leases.release("g", 0, "n").assert().isTrue()
+        leases.acquire(testLeaseGroup("g"), 0, "n", 10.seconds).assert().isNotNull()
+        leases.renew(testLeaseGroup("g"), listOf(0), "n", 10.seconds).size.assert().isEqualTo(1)
+        leases.owners(testLeaseGroup("g")).size.assert().isEqualTo(1)
+        leases.release(testLeaseGroup("g"), 0, "n").assert().isTrue()
         leases.leave("g", "n")
         activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
         val broken = trackedLeases(
             object : me.ahoo.wow.spi.subscription.LeaseStore by memory {
-                override suspend fun members(group: String) = throw IllegalStateException("refused")
+                override suspend fun members(group: String, membership: String) = throw IllegalStateException("refused")
             },
             activity,
         )

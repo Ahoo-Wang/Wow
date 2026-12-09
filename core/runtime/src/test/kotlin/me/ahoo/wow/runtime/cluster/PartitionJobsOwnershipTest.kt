@@ -259,13 +259,13 @@ class PartitionJobsOwnershipTest {
         var losing = false
 
         override suspend fun renew(
-            group: String,
+            group: LeaseGroup,
             partitions: Collection<Int>,
             owner: String,
             ttl: Duration,
         ): List<Lease> = delegate.renew(group, partitions, owner, ttl).filter { !losing || it.partition != partition }
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
             if (losing && partition == this.partition) null else delegate.acquire(group, partition, owner, ttl)
     }
 
@@ -274,7 +274,7 @@ class PartitionJobsOwnershipTest {
         LeaseStore by delegate {
         val release = CompletableDeferred<Unit>()
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
             if (partition == this.partition) {
                 release.await()
             }

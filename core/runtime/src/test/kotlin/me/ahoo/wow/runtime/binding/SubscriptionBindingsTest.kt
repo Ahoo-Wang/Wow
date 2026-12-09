@@ -436,7 +436,7 @@ class SubscriptionBindingsTest {
     fun `a derived command should be signalled only when the saga's hop is waited for`() {
         val wait = me.ahoo.wow.spi.wait.WaitContext(
             "w",
-            me.ahoo.wow.spi.wait.Origin("node-1", "a:1", SHOP_SERVICE),
+            me.ahoo.wow.spi.wait.Origin(SHOP_SERVICE, "node-1"),
             listOf(Hop.handled(saga.name, SHOP), Hop.committed(SHOP)),
             Long.MAX_VALUE,
         )

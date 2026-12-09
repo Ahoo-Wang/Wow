@@ -66,8 +66,9 @@ import kotlin.time.Duration.Companion.seconds
 class EshopSyncCallTest {
     @Test
     fun `a checkout should submit the buyer's order through a synchronous call`() {
-        ordering().use { ordering ->
-            basket(ordering.internalPort).use { basket ->
+        val basketPort = EshopStack.freeLoopbackPort()
+        ordering(basketPort = basketPort).use { ordering ->
+            basket(ordering.internalPort, internalPort = basketPort).use { basket ->
                 basket.addItem("alice")
                 val checkedOut = basket.post(
                     "/eshop-basket/basket/checkout-basket",
@@ -326,23 +327,25 @@ class EshopSyncCallTest {
 
         /**
          * The ordering service, taking the basket service's calls on its [internalPort] (one the system chooses by
-         * default), where the basket calls it.
+         * default), where the basket calls it. When [basketPort] is given, configures the basket's internal port as
+         * a seed so cross-service waits started on the basket resolve back to it by node id (#7856).
          */
-        fun ordering(internalPort: Int = 0): Service = start(
+        fun ordering(internalPort: Int = 0, basketPort: Int? = null): Service = start(
             OrderingServer::class.java,
             "ordering",
             internalPort,
-            mapOf("eshop.ordering.payment-grace-period" to "30m"),
+            mapOf("eshop.ordering.payment-grace-period" to "30m") +
+                basketPort?.let { mapOf("wow.peer.services.eshop-basket-service" to "http://127.0.0.1:$it") }.orEmpty(),
         )
 
         /**
          * The basket service, calling the ordering at its internal [orderingPort] as itself; its checkout saga makes
          * [retries] attempts 50 ms apart, then parks until an operator retries it.
          */
-        fun basket(orderingPort: Int, retries: Int = 5): Service = start(
+        fun basket(orderingPort: Int, retries: Int = 5, internalPort: Int = 0): Service = start(
             BasketServer::class.java,
             "basket",
-            0,
+            internalPort,
             mapOf(
                 "wow.peers.eshop-ordering.url" to "http://127.0.0.1:$orderingPort",
                 "wow.peer.timeout" to "5s",

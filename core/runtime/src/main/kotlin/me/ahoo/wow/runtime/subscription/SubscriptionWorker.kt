@@ -98,7 +98,7 @@ import kotlin.random.Random
  * its aggregate's next entry once the checkpoint stored is past it ([LaneHolds]).
  */
 internal class SubscriptionWorker(
-    private val group: String,
+    private val group: me.ahoo.wow.spi.subscription.CheckpointGroup,
     val subscription: Subscription,
     val partition: Int,
     private val source: EntrySource,
@@ -355,7 +355,7 @@ internal class SubscriptionWorker(
         // An operator's retry or skip fails with it, whatever it is, rather than wait on a lane that stops.
         (item as? LaneItem.Action)?.result?.completeExceptionally(failure)
         if (failure is VirtualMachineError) {
-            fatals.record(Component.SUBSCRIPTION, "$group/${subscription.name}", failure, partition)
+            fatals.record(Component.SUBSCRIPTION, "${group.display}/${subscription.name}", failure, partition)
         }
     }
 

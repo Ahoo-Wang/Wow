@@ -430,7 +430,7 @@ class HttpNode(
 
     /** The node's waits, which a test reads the count of. */
     val registry = WaitRegistry()
-    private val origin = Origin("shop-service", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop-service", "node-1")
 
     /** The one thread the waits and their executions run on while the [deadlines] are held. */
     private val waits: ExecutorService? = deadlines?.let {

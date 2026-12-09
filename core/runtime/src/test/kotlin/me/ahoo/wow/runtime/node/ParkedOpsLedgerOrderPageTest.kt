@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -45,7 +46,7 @@ class ParkedOpsLedgerOrderPageTest {
         val ops = ParkedOps {
             listOf(
                 ParkedOps.Scope(
-                    "shop#a",
+                    testGroup("shop#a"),
                     { setOf(subscription) },
                     groupA,
                     ParkedRetryOptions(),
@@ -53,7 +54,7 @@ class ParkedOpsLedgerOrderPageTest {
                     { _, _ -> true },
                 ),
                 ParkedOps.Scope(
-                    "shop#b",
+                    testGroup("shop#b"),
                     { setOf(subscription) },
                     groupB,
                     ParkedRetryOptions(),

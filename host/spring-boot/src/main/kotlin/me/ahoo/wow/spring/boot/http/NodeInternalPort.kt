@@ -14,6 +14,8 @@
 package me.ahoo.wow.spring.boot.http
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.Port
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.callRoutes
 import me.ahoo.wow.http.caller.CallPermits
@@ -24,14 +26,18 @@ import me.ahoo.wow.http.internal.HttpSignalSenderOptions
 import me.ahoo.wow.http.internal.InternalHttp
 import me.ahoo.wow.http.internal.InternalPort
 import me.ahoo.wow.http.internal.InternalPortSettings
+import me.ahoo.wow.http.internal.NodeOriginResolver
 import me.ahoo.wow.http.internal.internalRoutes
 import me.ahoo.wow.http.peerReadRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ClusterMembers
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
@@ -78,11 +84,46 @@ internal class NodeInternalPort {
     @Bean
     @ConditionalOnMissingBean
     @InternalWowApi
+    fun wowOriginResolver(
+        @Qualifier(INTERNAL_HTTP_CLIENT) client: HttpClient,
+        properties: WowProperties,
+        identity: NodeIdentity,
+        endpoints: ObjectProvider<EndpointResolver>,
+        contracts: ObjectProvider<ContractDirectory>,
+        nodes: ObjectProvider<ServiceNode>,
+    ): OriginResolver {
+        val resolver = endpoints.ifAvailable
+        val configuredServices = properties.peer.services.toMap()
+        return NodeOriginResolver(
+            service = identity.service,
+            localMember = { nodeId, refresh -> nodes.ifAvailable?.memberAddress(nodeId, refresh) },
+            directTarget = { service, node -> (resolver as? PeerEndpoints)?.targetOf(service, node) },
+            serviceSeeds = { service ->
+                when (resolver) {
+                    is PeerEndpoints -> resolver.targetsOfService(service)
+                    null -> listOfNotNull(configuredServices[service])
+                    else -> configuredServices[service]?.let(::listOf) ?: contracts.ifAvailable?.peers
+                        ?.filter { it.manifest.service?.name == service }
+                        ?.flatMap { it.manifest.contexts }
+                        ?.flatMap { resolver.resolveAll(it.name, Port.INTERNAL) }
+                        ?.distinct()
+                        .orEmpty()
+                }
+            },
+            seedsUnreachable = { service -> (resolver as? PeerEndpoints)?.serviceUnreachable(service) },
+            client = client,
+        )
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
     fun wowSignalSender(
         @Qualifier(INTERNAL_HTTP_CLIENT) client: HttpClient,
         properties: WowProperties,
         identity: NodeIdentity,
         observers: ObjectProvider<Observer>,
+        origins: OriginResolver,
     ): SignalSender = HttpSignalSender(
         client,
         service = identity.service,
@@ -90,6 +131,7 @@ internal class NodeInternalPort {
         options = configured("wow.internal") {
             HttpSignalSenderOptions(queueCapacity = properties.internal.signalQueueCapacity)
         },
+        origins = origins,
     )
 
     @Bean
@@ -129,6 +171,12 @@ internal class NodeInternalPort {
                 scope = routes.scope,
                 service = identity.service,
                 standby = NodeStandby(node),
+                members = {
+                    ClusterMembers(
+                        service = node.service,
+                        members = node.knownMembers().map { (id, address) -> ClusterMembers.NodeEndpoint(id, address) },
+                    )
+                },
             )
                 // The services' peer reads, before the call routes: their catch-all routes of an
                 // unknown command would take a query's POST.

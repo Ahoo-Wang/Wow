@@ -80,7 +80,7 @@ sequenceDiagram
     participant A as Context A, originating node
     participant B as Context B, subscription or command
     Caller->>A: command, wait plan: committed(A) > handled(B/…)
-    A->>A: register the wait: id, this node's internal address, the hops left, the deadline
+    A->>A: register the wait: id, this service and node id, the hops left, the deadline
     A-->>B: published stream or command topic, carrying the wait context
     B->>A: signal, straight to the originating node
     A-->>Caller: the chain is complete
@@ -88,6 +88,6 @@ sequenceDiagram
 
 - **The wait is registered before the command is sent.** A later hop's signal can arrive before an earlier one's, for example when a derived command commits before the saga's own hop is reported. The originating node keeps early signals and replays them in chain order.
 - **The wait context travels with the messages.** It is transport data, written only when a wait goes past `committed`: in the log entry, in a command sent to another context, in the envelope of a published stream. Domain code never sees it.
-- **A signal goes straight to the originating node.** The wait context names that node's internal address, so a hop in any service reaches it in one step, without a load balancer and without relaying. A request that fails only for a moment, the node refusing connections or answering 503 while it starts or is replaced, is sent again with a short backoff while the wait lasts; the node takes a signal it receives twice once. If the node has gone, the caller's connection has gone with it, and the signal is dropped.
+- **A signal goes straight to the originating node.** The wait context names only that node's service and node id — never an internal address. The signalling node resolves that `(service, node)` to an internal `host:port` on its own side (from its live lease membership within the same service, or from peer discovery and `GET /wow/internal/members` across services), so a hop in any service reaches the origin in one step, without a load balancer and without relaying. A request that fails only for a moment, the node refusing connections or answering 503 while it starts or is replaced, invalidates the cached address on connection failure and is sent again with a short backoff while the wait lasts; the node takes a signal it receives twice once. If the node has gone or cannot be resolved, the caller's connection has gone with it, and the signal is dropped.
 - **Signals do not slow the handlers down.** A subscription sends its signal after it has handled an entry, outside its checkpoint and its failure handling.
 - **Signals stay inside.** The signal endpoint is on the internal port only, never on the public one: if signals could arrive from outside, anyone could fake the result of any command. The network policy that lets only the platform's own pods reach the internal port is its boundary, and it takes a signal from any service of the system that names itself (`Wow-Service`). See [Identity, tenancy and access](./identity#the-internal-port).

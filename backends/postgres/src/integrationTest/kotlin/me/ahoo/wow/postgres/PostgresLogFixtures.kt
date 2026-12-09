@@ -71,6 +71,9 @@ abstract class PostgresLogFixtures {
 
     protected fun table(context: String, aggregate: String) = "wow_log__${context.replace('-', '_')}__$aggregate"
 
+    protected fun countersTable(context: String) =
+        PostgresIdentifiers.of(PostgresEventLogTables.PARTITIONS_PREFIX, context)
+
     protected fun execute(sql: String) {
         PostgresFixture.dataSource.connection.use { connection -> connection.createStatement().use { it.execute(sql) } }
     }

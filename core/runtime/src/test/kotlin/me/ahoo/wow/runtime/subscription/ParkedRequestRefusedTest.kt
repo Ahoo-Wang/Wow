@@ -41,7 +41,7 @@ class ParkedRequestRefusedTest {
     private val ref = cart("x")
     private val ledger = InMemoryFailureLedger()
     private val retries = ParkedRetries(
-        "group",
+        { testGroup("group") },
         ledger,
         ParkedRetryOptions(ParkedRetrySpec(maxRetries = 0)),
         TestClock(),

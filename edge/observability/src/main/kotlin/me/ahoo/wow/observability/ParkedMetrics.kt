@@ -29,7 +29,7 @@ class ParkedMetrics(private val meters: MeterRegistry) : ParkedNotifier {
     override suspend fun notify(notice: ParkedNotice) {
         WowMetrics.PARKED_NOTICES.counter(
             meters,
-            notice.group,
+            *groupTags(notice.group),
             notice.subscription,
             notice.kind.tagValue
         ).increment()

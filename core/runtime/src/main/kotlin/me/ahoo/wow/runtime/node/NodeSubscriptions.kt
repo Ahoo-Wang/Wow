@@ -19,6 +19,7 @@ import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -70,8 +71,8 @@ suspend fun ServiceNode.subscriptionsView(sample: NodeSample, maxParked: Int): S
     }
     return SubscriptionsView(
         node,
-        subscriptions.sortedWith(compareBy<SubscriptionView> { it.group }.thenBy { it.id }),
-        orphans.sortedWith(compareBy<OrphanCheckpoints> { it.group }.thenBy { it.name }),
+        subscriptions.sortedWith(compareBy(GROUP_ORDER) { view: SubscriptionView -> view.group }.thenBy { it.id }),
+        orphans.sortedWith(compareBy(GROUP_ORDER) { orphan: OrphanCheckpoints -> orphan.group }.thenBy { it.name }),
     )
 }
 
@@ -96,7 +97,7 @@ private fun logViews(
                     partition,
                     watermark,
                     runs = true,
-                    head = sample.heads[runtime.group.display to partition],
+                    head = sample.heads[runtime.shown() to partition],
                     paused = paused[key],
                     throttled = throttled[key],
                 )
@@ -104,9 +105,9 @@ private fun logViews(
         }
         SubscriptionView(
             id,
-            runtime.group.display,
+            runtime.shown(),
             SubscriptionView.Source.LOG,
-            sample.parked[ParkedSubscription(runtime.group.display, name)],
+            sample.parked[ParkedSubscription(runtime.shown(), name)],
             views,
         )
     }
@@ -117,9 +118,9 @@ private fun topicViews(runtime: SubscriptionRuntime, sample: NodeSample): List<S
     runtime.subscriptionIds.map { id ->
         SubscriptionView(
             id,
-            runtime.group.display,
+            runtime.shown(),
             SubscriptionView.Source.TOPIC,
-            sample.parked[ParkedSubscription(runtime.group.display, id.name)],
+            sample.parked[ParkedSubscription(runtime.shown(), id.name)],
             topicPartitions(runtime, id.name),
         )
     }
@@ -154,13 +155,14 @@ data class SubscriptionsView(
 )
 
 /**
- * The subscription [id], run in [group] over its [source], with [parked] entries (counted up to the sampler's limit;
+ * The subscription [id], run in the checkpoint [group] (its service, its name and the incarnation of the topic it
+ * reads) over its [source], with [parked] entries (counted up to the sampler's limit;
  * null when not counted) and where it stands in its [partitions].
  */
 @InternalWowApi
 data class SubscriptionView(
     val id: SubscriptionId,
-    val group: String,
+    val group: CheckpointGroup,
     val source: Source,
     val parked: Int?,
     val partitions: List<PartitionView>,

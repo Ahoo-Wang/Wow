@@ -279,21 +279,20 @@ internal class NodeService {
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.ops.webhook", name = ["url"])
     @InternalWowApi
-    fun wowWebhookNotifier(properties: WowProperties, identity: NodeIdentity): WebhookNotifier {
+    fun wowWebhookNotifier(properties: WowProperties): WebhookNotifier {
         val webhook = properties.ops.webhook
         return configured("wow.ops.webhook") {
-            webhookNotifier(webhook, identity)
+            webhookNotifier(webhook)
         }
     }
 
-    private fun webhookNotifier(webhook: WebhookProperties, identity: NodeIdentity): WebhookNotifier =
+    private fun webhookNotifier(webhook: WebhookProperties): WebhookNotifier =
         WebhookNotifier(
             uri = configNotNull(webhook.url, "wow.ops.webhook.url", "Set it to the URL the webhook posts to.") {
                 "wow.ops.webhook.url is not set."
             },
             format = webhook.format,
             kinds = webhook.events.toSet(),
-            service = identity.service,
             headers = webhook.headers.toMap(),
             timeout = webhook.timeout.toKotlinDuration(),
         )

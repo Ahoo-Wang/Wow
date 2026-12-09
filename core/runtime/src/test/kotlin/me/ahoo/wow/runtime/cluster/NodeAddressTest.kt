@@ -14,14 +14,14 @@
 package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 
 /**
- * A node's address is `host:port`, an IPv6 literal in brackets, read back to the host it was built of (RFC 3986), and an
- * address an origin may name ([Origin.isAddress], whose own rows hold what is not one).
+ * A node's internal address is `host:port`, an IPv6 literal in brackets, read back to the host it was built of
+ * (RFC 3986), and checked by [NodeAddress.isAddress] (#7788).
  */
 class NodeAddressTest {
     @ParameterizedTest
@@ -39,9 +39,74 @@ class NodeAddressTest {
     ) {
         NodeAddress.of(host, port).assert().isEqualTo(address)
         NodeAddress.hostOf(address).assert().isEqualTo(host.removePrefix("[").removeSuffix("]"))
-        Origin.isAddress(address).assert().isTrue()
+        NodeAddress.isAddress(address).assert().isTrue()
         val uri = URI("http://$address/wow/internal/forward")
         uri.port.assert().isEqualTo(port)
         uri.host.removePrefix("[").removeSuffix("]").assert().isEqualTo(NodeAddress.hostOf(address))
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "10.0.0.7:9191",
+            "127.0.0.1:1",
+            "127.0.0.1:65535",
+            "localhost:9090",
+            "node-1:9090",
+            "ordering-0.ordering.shop.svc:9191",
+            "ordering-0.ordering.shop.svc.:9191",
+            "[::1]:9191",
+            "[fd00:0:0:0:0:0:0:7]:41234",
+            "[::ffff:10.0.0.1]:9191",
+            "[fe80:0:0:0:0:0:0:1%2]:9191",
+            "[fe80::1%en0]:9191",
+            "[fe80::1%eth0.100]:9191",
+            "[fe80::1%enp0s31f6]:9191",
+            "[fe80::1%wlan_0]:9191",
+            "[fe80::1%utun4]:9191",
+        ],
+    )
+    fun `a host and a port should be a node's internal address`(address: String) {
+        NodeAddress.isAddress(address).assert().isTrue()
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "10.0.0.9:6379/x?",
+            "10.0.0.9:6379/",
+            "10.0.0.9:6379/wow/internal/signals",
+            "10.0.0.9:6379?to=x",
+            "10.0.0.9:6379#x",
+            "user@10.0.0.9:6379",
+            "user:secret@10.0.0.9:6379",
+            "@10.0.0.9:6379",
+            "http://10.0.0.9:6379",
+            "10.0.0.9",
+            "10.0.0.9:",
+            "[::1]",
+            "10.0.0.9:0",
+            "10.0.0.9:65536",
+            "10.0.0.9:-1",
+            ":9191",
+            "::1:9191",
+            "fd00::7:41234",
+            "a b:9191",
+            " 10.0.0.9:9191",
+            "10.0.0.9:9191 ",
+            "10.0.0.9:9191\n",
+            "10.0.0.9:9191\r\nX-Injected: 1",
+            "10.0.0.9\t:9191",
+            "10.0.0.9:9191\u0000",
+            "[fe80::1%br-1a2b3c]:9191",
+            "[fe80::1%vEthernet (WSL)]:9191",
+            "my_host:9191",
+            "hôst:9191",
+            "h%41:9191",
+            "",
+        ],
+    )
+    fun `anything else should not be a node's internal address`(address: String) {
+        NodeAddress.isAddress(address).assert().isFalse()
     }
 }

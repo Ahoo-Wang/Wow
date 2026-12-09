@@ -184,7 +184,9 @@ class CreationIds(
      * ([me.ahoo.wow.api.aggregate.AggregateRef.isAssigned]); fails for a command that does not create its aggregate.
      * An aggregate whose id is its owner's takes the command's owner ([AdmissionIdentity.ownId]), and fails for a
      * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]). Null when it names none and
-     * its request was voided ([idOf]): its caller refuses it with [voided].
+     * its request was voided ([idOf]): its caller refuses it with [voided]. An id chosen here marks the command
+     * [Command.assigned]: another attempt of its request may have been given another id. An owner's id does not: every
+     * attempt of the request takes the same one.
      */
     suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C>? {
         val ref = command.ref
@@ -205,7 +207,7 @@ class CreationIds(
                 "leave its id to admission."
         }
         val id = idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership) ?: return null
-        return command.copyWith(ref = ref.type.ref(ref.tenantId, id))
+        return command.copyWith(ref = ref.type.ref(ref.tenantId, id), assigned = true)
     }
 
     /** [id], which the generator of [type] gave, unless admission refuses it as an aggregate id: then it fails. */

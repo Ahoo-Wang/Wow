@@ -78,7 +78,7 @@ class RecordValuesTest {
     private val operator = Operator.of("alice", "tenant")
     private val causation = Causation("c-0", "c-0")
     private val json = JsonNodeFactory.instance
-    private val origin = Origin.of("sales-service", "node-1", "10.0.0.1:8081")
+    private val origin = Origin.of("sales-service", "node-1")
     private val wait = WaitContext.of("w-1", origin, listOf(Hop.handled("OrderSaga.onPlaced")), 9L)
     private val key = ReservationKey.of("email", "a@b.c")
 
@@ -223,8 +223,8 @@ class RecordValuesTest {
         snapshot().copyWith(state = card.toString(), access = mapOf("region" to "north-7")).toString().assert()
             .doesNotContain("4111", "north-7").contains("version=1", "stateRevision=1", "access=[region]")
         valueSemantics(
-            { Origin.of("sales-service", "node-1", "10.0.0.1:8081") },
-            Origin.of("sales-service", "node-2", "")
+            { Origin.of("sales-service", "node-1") },
+            Origin.of("sales-service", "node-2")
         )
         valueSemantics(
             { WaitContext.of("w-1", origin, emptyList(), 9L) },
@@ -286,15 +286,26 @@ class RecordValuesTest {
         valueSemantics({ ParkedRetrySpec.of() }, ParkedRetrySpec.of(maxRetries = 1))
         ParkedRetrySpec.of().copyWith(maxRetries = 1).assert().isEqualTo(ParkedRetrySpec.of(maxRetries = 1))
         valueSemantics({ parked() }, parked().copyWith(revision = 1))
-        valueSemantics({ Lease.of("g", 0, "node-1", 1L, 9L) }, Lease.of("g", 0, "node-1", 2L, 9L))
-        Lease.of("g", 0, "node-1", 1L, 9L).copyWith(epoch = 2L).assert().isEqualTo(Lease.of("g", 0, "node-1", 2L, 9L))
-        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
+        val group = LeaseGroup.of("", "g")
+        valueSemantics({ Lease.of(group, 0, "node-1", 1L, 9L) }, Lease.of(group, 0, "node-1", 2L, 9L))
+        Lease.of(
+            group,
+            0,
+            "node-1",
+            1L,
+            9L
+        ).copyWith(epoch = 2L).assert().isEqualTo(Lease.of(group, 0, "node-1", 2L, 9L))
         valueSemantics({ Checkpoint.of("saga", 1, 9L) }, Checkpoint.of("saga", 1, 10L))
         valueSemantics({ IdGenerators.of() }, IdGenerators.of(GlobalIdGenerator { "g" }, AggregateIdGenerator { "a" }))
     }
 
     @Test
-    fun `the lease and checkpoint groups and the incarnations recorded are values`() {
+    fun `the lease and checkpoint groups, the members and the incarnations recorded are values`() {
+        valueSemantics({ Member.of("g", "node-1", "10.0.0.1:8081", 9L) }, Member.of("g", "node-2", "10.0.0.1:8081", 9L))
+        valueSemantics(
+            { Member.of("g", "node-1", "10.0.0.1:8081", 9L) },
+            Member.of("g", "node-1", "10.0.0.1:8081", 9L, membership = "shop#access"),
+        )
         valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("svc", "bank"))
         valueSemantics({ LeaseGroup.of("svc", "shop") }, LeaseGroup.of("other", "shop"))
         val topic = LeaseGroup.of("svc", "t")

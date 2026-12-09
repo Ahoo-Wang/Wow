@@ -46,7 +46,7 @@ class DerivedAcrossContextsTest {
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
-        Origin(SALES_SERVICE, "node-1", "node-1:9090"),
+        Origin(SALES_SERVICE, "node-1"),
         WaitOptions(),
     )
     private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }

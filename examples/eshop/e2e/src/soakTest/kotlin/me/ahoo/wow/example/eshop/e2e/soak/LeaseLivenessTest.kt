@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test
 
 @Suppress("FunctionNaming") // detekt names test functions so only under src/test; this is src/soakTest.
 class LeaseLivenessTest {
-    private val group = "eshop-inventory-service/eshop-inventory"
+    private val group = "eshop-inventory-service|eshop-inventory"
     private val schedule = "${walkGroup("schedule")}|0"
     private val stock = "${walkGroup("stock")}|0"
 

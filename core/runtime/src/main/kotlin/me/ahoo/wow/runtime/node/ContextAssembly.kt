@@ -119,9 +119,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     private fun takesCommands(context: String): Boolean = wiring.takesCommands(context)
 
     /**
-     * The runtime of [context]'s command topic when the node takes commands from topics ([SourceTopics.intake]), or
-     * publishes its failure ledger, whose operators' actions arrive there, in its lease [group] and stores (the topic's
-     * partitions are the log's, so the same leases drive both), its checkpoints per incarnation ([IntakeIncarnation]).
+     * The runtime of [context]'s command topic when the node takes commands from topics ([SourceTopics.intake]) or
+     * publishes its ledger: in its log's lease [group] and stores, shown in a group of its own ([IntakeIncarnation]).
      */
     private fun intakeOf(context: String, group: LeaseGroup, backends: ContextBackends): SubscriptionRuntime? =
         topics?.takeIf { takesCommands(context) || options.ledger != null }?.let {
@@ -138,6 +137,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
                 classification = classification,
                 clock = clock,
                 tellsOrphans = false, // The log group's runtime has the group's name and tells its orphans.
+                shown = { incarnation.shown },
                 catchUps = catchUps,
                 fatals = fatals,
             ).also { runtime -> incarnation.reads = { runtime.subscriptionIds.isNotEmpty() } }

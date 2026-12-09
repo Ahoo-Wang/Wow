@@ -87,12 +87,10 @@ class SubscriptionRuntime internal constructor(
     private val observer: Observer = Observer.NONE,
     /** How its subscriptions classify their handlers' failures. */
     private val classification: FailureClassification = RuntimeFailures.DEFAULT,
-    /**
-     * Whether its first start warns of the group's [orphans]: false for a runtime whose group's checkpoints another
-     * runtime of the same name holds too, which tells them (a context's command intake shares its default log
-     * group's), since the other's subscriptions are none of its own.
-     */
+    /** Whether its first start warns of the group's [orphans]: false for a context's command intake. */
     private val tellsOrphans: Boolean = true,
+    /** The group its views, notices and metrics name it by, at each read: [group]; an intake's under its incarnation. */
+    internal val shown: () -> CheckpointGroup = { group },
     /**
      * The checkpoint group of the log's import cut-over ([ImportCutover.groupOf]): the entries up to it are handed
      * over as imported ([SubscribedEntry.imported]). Null for a runtime that reads a topic; a context that was never
@@ -148,14 +146,14 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
-    private val retries = ParkedRetries(group.display, ledger, options.parked, clock, notifier)
+    private val retries = ParkedRetries(shown, ledger, options.parked, clock, notifier)
     private val subscriptions = LinkedHashMap<String, Subscription>()
 
     /** The registered subscriptions by name, read by waits from any thread. */
     private val directory = ConcurrentHashMap<String, Subscription>()
 
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
-    private val orphanCheckpoints = GroupOrphans(group.display, ledger, directory)
+    private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover, earlierReaders)
@@ -170,7 +168,7 @@ class SubscriptionRuntime internal constructor(
     private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
 
     /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
-    private val stalls = StalledPartitions(group.display, options)
+    private val stalls = StalledPartitions(shown, options)
 
     /** Whether the first start told of the checkpoints no subscription of the group has. */
     private var orphansTold = false
@@ -573,7 +571,7 @@ class SubscriptionRuntime internal constructor(
         val partition = part.partition
         val subscription = start.subscription
         return SubscriptionWorker(
-            group = group.display,
+            group = shown(),
             subscription = subscription,
             partition = partition,
             source = source,

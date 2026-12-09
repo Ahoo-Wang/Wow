@@ -115,7 +115,7 @@ abstract class WaitCoordinatorFixtures {
     protected val log = InMemoryEventLog(partitions = 2)
     protected val ledger = InMemoryFailureLedger()
     protected val registry = WaitRegistry()
-    protected val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    protected val origin = Origin("shop", "node-1")
 
     /** While not null, told of each signal this node's subscriptions and forwards send, once its wait took it. */
     @Volatile

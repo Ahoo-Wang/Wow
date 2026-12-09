@@ -154,7 +154,7 @@ class TransformedPlatformTenantTest {
         waits,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", waits),
-        Origin("shop", "node-1", "127.0.0.1:9090"),
+        Origin("shop", "node-1"),
         WaitOptions(maxTimeout = 30.seconds),
         topicRouter = if (routed) TopicRouter(setOf(entry.type), COMMANDS, 1, topics) else null,
     )

@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
@@ -41,6 +42,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicProducer
 import org.junit.jupiter.api.AfterEach
@@ -76,6 +78,7 @@ abstract class CommandIntakeFixtures {
         admin: TopicAdmin? = null,
         intake: Boolean = true,
         failureClassifiers: List<FailureClassifier> = emptyList(),
+        source: PartitionedSource = topics,
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -87,7 +90,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(manifest),
-        topics = SourceTopics(topics, PREFIX, producer, intake = intake, admin = admin),
+        topics = SourceTopics(source, PREFIX, producer, intake = intake, admin = admin),
         failureClassifiers = failureClassifiers,
     ).also {
         nodes += it
@@ -141,7 +144,7 @@ abstract class CommandIntakeFixtures {
 
     protected suspend fun checkpoint(node: ServiceNode, ref: AggregateRef): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            CheckpointGroup.of(node.context(STOCK).group),
+            CheckpointGroup.of(node.context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L

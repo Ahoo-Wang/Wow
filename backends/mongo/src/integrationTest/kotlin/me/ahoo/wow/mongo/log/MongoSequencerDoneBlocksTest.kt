@@ -44,7 +44,7 @@ class MongoSequencerDoneBlocksTest : MongoLogFixtures() {
     }
 
     private fun listed(context: String): List<Long> =
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "partition"))
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
             .find(Filters.eq("_id", 0)).first()!!
             .getList("blocks", Document::class.java).orEmpty().map { it.getLong("from") }
 

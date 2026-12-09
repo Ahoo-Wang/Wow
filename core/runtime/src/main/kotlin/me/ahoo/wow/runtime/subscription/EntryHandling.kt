@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClass
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -45,7 +46,7 @@ import kotlin.time.Duration
  * and no state of its own.
  */
 internal class EntryHandling(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val subscription: Subscription,
     private val partition: Int,
     private val source: EntrySource,

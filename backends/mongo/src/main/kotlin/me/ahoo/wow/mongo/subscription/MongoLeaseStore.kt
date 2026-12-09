@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.WowVersion
@@ -51,9 +52,10 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * The [LeaseStore] on MongoDB: one document per (group, partition) in `wow_lease` and one per (group, node), with the
- * node's internal address and the lease groups it serves, in `wow_lease_member` (one per service and node, its key
- * field holding the service), each keyed by a unique index.
+ * The [LeaseStore] on MongoDB: one document per (service, group, partition) in `wow_lease`, the group's service and
+ * name each a field of its own, and one per (service, membership, node), with the node's internal address and the
+ * names of the lease groups it serves, in `wow_lease_member`, `membership` `''` for the service's own, each keyed by a
+ * unique index.
  *
  * Every operation is one single-document write. An acquisition is a conditional upsert (see [conditionalUpsert])
  * whose filter admits only an expired lease or the acquirer's own, and whose pipeline update keeps the epoch when the
@@ -71,8 +73,8 @@ import kotlin.time.TimeSource
  * collection's key ([MongoUniqueKeys]), within the same bound: the listing, and a wait on another call's, take what is
  * left of it, and the expiry the call writes still counts from its start.
  *
- * A heartbeat also deletes the member records of its key long expired ([LeaseStore.heartbeat], [ExpiredMembers]):
- * one `deleteMany` on the member key's prefix, at most once per TTL.
+ * A heartbeat also deletes the member records of its membership long expired ([LeaseStore.heartbeat],
+ * [ExpiredMembers]): one `deleteMany` on the key's service and membership, at most once per TTL.
  */
 @InternalWowApi
 class MongoLeaseStore(
@@ -104,7 +106,7 @@ class MongoLeaseStore(
         MongoFormat.index(members, MEMBER_INDEX, ddl)
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         dispatcher.mongo {
             val deadline = Deadline(ttl)
             leaseKeys.beforeWrite(deadline.of(leases), deadline.left())
@@ -141,7 +143,7 @@ class MongoLeaseStore(
      * [owner] sets the same expiry in between.
      */
     override suspend fun renew(
-        group: String,
+        group: LeaseGroup,
         partitions: Collection<Int>,
         owner: String,
         ttl: Duration
@@ -156,7 +158,8 @@ class MongoLeaseStore(
             val now = deadline.startedAt
             val expiresAt = deadline.expiresAt
             val held = Filters.and(
-                Filters.eq(GROUP, group),
+                Filters.eq(SERVICE, group.service),
+                Filters.eq(GROUP, group.name),
                 Filters.`in`(PARTITION, partitions),
                 Filters.eq(OWNER, owner)
             )
@@ -169,13 +172,13 @@ class MongoLeaseStore(
         }
     }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean = dispatcher.mongo {
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = dispatcher.mongo {
         leases.updateOne(liveLeaseOf(group, partition, owner, clock.millis()), Updates.set(EXPIRES_AT, 0L))
             .matchedCount == 1L
     }
 
-    override suspend fun owners(group: String): List<Lease> = dispatcher.mongo {
-        leases.find(Filters.and(Filters.eq(GROUP, group), Filters.gt(EXPIRES_AT, clock.millis())))
+    override suspend fun owners(group: LeaseGroup): List<Lease> = dispatcher.mongo {
+        leases.find(Filters.and(groupFilter(group), Filters.gt(EXPIRES_AT, clock.millis())))
             .sort(Sorts.ascending(PARTITION))
             .map { leaseOf(it) }
             .toList()
@@ -187,6 +190,7 @@ class MongoLeaseStore(
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member = dispatcher.mongo {
         val deadline = Deadline(ttl)
         memberKeys.beforeWrite(deadline.of(members), deadline.left())
@@ -194,7 +198,7 @@ class MongoLeaseStore(
         val sorted = groups.toSortedSet()
         conditionalUpsert { upsert ->
             deadline.of(members).updateOne(
-                memberFilter(service, node),
+                memberFilter(service, membership, node),
                 Updates.combine(
                     Updates.set(ADDRESS, address),
                     Updates.set(EXPIRES_AT, expiresAt),
@@ -205,33 +209,35 @@ class MongoLeaseStore(
                 UpdateOptions().upsert(upsert)
             )
         }
-        expired.due(service, ttl)?.let { before ->
-            deleteExpired(service, before, deadline.of(members, expired.deleteBound(ttl)))
+        expired.due(service, membership, ttl)?.let { before ->
+            deleteExpired(service, membership, before, deadline.of(members, expired.deleteBound(ttl)))
         }
-        Member(service, node, address, expiresAt, sorted, wowVersion)
+        Member(service, node, address, expiresAt, sorted, wowVersion, membership)
     }
 
     /**
-     * Deletes the member records of [service] that expired before [before] ([LeaseStore.heartbeat]), on [timed], within
-     * what is left of the heartbeat's bound and at most a quarter of its TTL. A delete that fails or times out is
-     * given up, logged at DEBUG: the heartbeat has written its record, and the next due heartbeat deletes them.
+     * Deletes the member records of [membership] of [service] that expired before [before] ([LeaseStore.heartbeat]),
+     * on [timed], within what is left of the heartbeat's bound and at most a quarter of its TTL. A delete that fails or
+     * times out is given up, logged at DEBUG: the heartbeat has written its record, and the next due heartbeat deletes
+     * them.
      */
-    private fun deleteExpired(service: String, before: Long, timed: MongoCollection<Document>) {
+    private fun deleteExpired(service: String, membership: String, before: Long, timed: MongoCollection<Document>) {
         try {
-            timed.deleteMany(Filters.and(Filters.eq(SERVICE, service), Filters.lt(EXPIRES_AT, before)))
+            timed.deleteMany(Filters.and(membershipFilter(service, membership), Filters.lt(EXPIRES_AT, before)))
         } catch (failure: MongoException) {
             log.debug(
-                "Deleting the member records of {} expired before {} failed; a later heartbeat will.",
+                "Deleting the member records of {} [{}] expired before {} failed; a later heartbeat will.",
                 service,
+                membership,
                 before,
                 failure,
             )
         }
     }
 
-    override suspend fun members(service: String): List<Member> = dispatcher.mongo {
+    override suspend fun members(service: String, membership: String): List<Member> = dispatcher.mongo {
         // MongoDB compares strings by their UTF-8 bytes when no collation is set: node order is code point order.
-        members.find(Filters.and(Filters.eq(SERVICE, service), Filters.gt(EXPIRES_AT, clock.millis())))
+        members.find(Filters.and(membershipFilter(service, membership), Filters.gt(EXPIRES_AT, clock.millis())))
             .sort(Sorts.ascending(NODE))
             .map {
                 Member(
@@ -241,13 +247,14 @@ class MongoLeaseStore(
                     it.getLong(EXPIRES_AT),
                     it.getList(GROUPS, String::class.java).orEmpty().toSortedSet(),
                     it.getString(WOW_VERSION),
+                    it.getString(MEMBERSHIP),
                 )
             }
             .toList()
     }
 
-    override suspend fun leave(service: String, node: String) {
-        dispatcher.mongo { members.deleteOne(memberFilter(service, node)) }
+    override suspend fun leave(service: String, node: String, membership: String) {
+        dispatcher.mongo { members.deleteOne(memberFilter(service, membership, node)) }
     }
 
     /**
@@ -290,23 +297,29 @@ class MongoLeaseStore(
         }
     }
 
-    private fun leaseFilter(group: String, partition: Int): Bson =
-        Filters.and(Filters.eq(GROUP, group), Filters.eq(PARTITION, partition))
+    private fun groupFilter(group: LeaseGroup): Bson =
+        Filters.and(Filters.eq(SERVICE, group.service), Filters.eq(GROUP, group.name))
 
-    private fun liveLeaseOf(group: String, partition: Int, owner: String, now: Long): Bson = Filters.and(
+    private fun leaseFilter(group: LeaseGroup, partition: Int): Bson =
+        Filters.and(groupFilter(group), Filters.eq(PARTITION, partition))
+
+    private fun liveLeaseOf(group: LeaseGroup, partition: Int, owner: String, now: Long): Bson = Filters.and(
         leaseFilter(group, partition),
         Filters.eq(OWNER, owner),
         Filters.gt(EXPIRES_AT, now),
     )
 
-    private fun memberFilter(service: String, node: String): Bson =
-        Filters.and(Filters.eq(SERVICE, service), Filters.eq(NODE, node))
+    private fun membershipFilter(service: String, membership: String): Bson =
+        Filters.and(Filters.eq(SERVICE, service), Filters.eq(MEMBERSHIP, membership))
+
+    private fun memberFilter(service: String, membership: String, node: String): Bson =
+        Filters.and(membershipFilter(service, membership), Filters.eq(NODE, node))
 
     private fun returnAfter(upsert: Boolean) =
         FindOneAndUpdateOptions().upsert(upsert).returnDocument(ReturnDocument.AFTER)
 
     private fun leaseOf(document: Document) = Lease(
-        group = document.getString(GROUP),
+        group = LeaseGroup(document.getString(SERVICE), document.getString(GROUP)),
         partition = document.getInteger(PARTITION),
         owner = document.getString(OWNER),
         epoch = document.getLong(EPOCH),
@@ -324,10 +337,13 @@ class MongoLeaseStore(
         const val MEMBER_KEY = "member_key"
         const val GROUP = "lease_group"
 
-        /** A member's service, the member collection's key with its node. */
+        /** A lease's service, a key field with its group and partition; a member's, with its membership and node. */
         const val SERVICE = "service"
 
-        /** A member's lease groups. */
+        /** A member's membership within its service, a key field: `''` for the service's own ([Member.membership]). */
+        const val MEMBERSHIP = "membership"
+
+        /** A member's lease groups, each by its name within the member's service. */
         const val GROUPS = "groups"
 
         /** The member's version of Wow ([Member.wowVersion]), left out when none. */
@@ -339,13 +355,19 @@ class MongoLeaseStore(
         const val NODE = "node"
         const val ADDRESS = "address"
 
-        /** The leases' key: one lease a (group, partition), so acquisitions of a free one have one winner. */
-        val LEASE_INDEX =
-            MongoIndexDefinition(Indexes.ascending(GROUP, PARTITION), IndexOptions().unique(true).name(LEASE_KEY))
+        /**
+         * The leases' key: one lease a (service, group, partition), so acquisitions of a free one have one winner.
+         */
+        val LEASE_INDEX = MongoIndexDefinition(
+            Indexes.ascending(SERVICE, GROUP, PARTITION),
+            IndexOptions().unique(true).name(LEASE_KEY),
+        )
 
-        /** The members' key: one record a (service, node). */
-        val MEMBER_INDEX =
-            MongoIndexDefinition(Indexes.ascending(SERVICE, NODE), IndexOptions().unique(true).name(MEMBER_KEY))
+        /** The members' key: one record a (service, membership, node). */
+        val MEMBER_INDEX = MongoIndexDefinition(
+            Indexes.ascending(SERVICE, MEMBERSHIP, NODE),
+            IndexOptions().unique(true).name(MEMBER_KEY),
+        )
 
         /** A string in a pipeline that is never read as a field path, whatever it starts with. */
         fun literal(value: String) = Document("\$literal", value)

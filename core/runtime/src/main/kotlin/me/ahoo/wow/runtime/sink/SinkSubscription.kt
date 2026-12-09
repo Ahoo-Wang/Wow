@@ -68,12 +68,12 @@ import java.time.Clock
  *   as the codec's text, unparsed, and so is one its mask changed nothing of, parsed for the mask alone. Without them,
  *   every value is written as it was committed.
  * - **Transport**: the entry's trace goes with the record, the trace of the sink's handling instead when it is
- *   observed, and so does its wait context, which names the node the wait started on, with its internal address. A
+ *   observed, and so does its wait context, which names the node the wait started on by service and node id alone,
+ *   never its internal address (#7856). A
  *   [published] record carries the wait only while a reader of the stream may answer it (#7808): the wait is not past
  *   its deadline, and the hop its entry waits for next is a subscription of another context than the stream's, or
  *   names no context. A wait that goes on or ended in the stream's own context, or is past its deadline, is left out.
- *   A wait that is carried goes to every reader of the topic, one outside the platform included, whether or not that
- *   subscription reads the stream. A store's sink keeps the entry's wait. The entry's reservations stay in the context.
+ *   A store's sink keeps the entry's wait. The entry's reservations stay in the context.
  * - **Imported history**: an entry migrate-data imported from 9.x, at or before the context's cut-over, is written
  *   marked [StateEventRecord.imported], so a peer's saga or reactor passes over it and its projection takes it.
  * - **At least once**: an entry is done, and the checkpoint may pass it, only once [Sink.write]

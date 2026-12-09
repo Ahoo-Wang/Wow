@@ -56,7 +56,7 @@ class WaitHopsTest {
     }
     private val subscription = Subscription(NAME, SubscriptionFilter("shop")) { }
     private val hops = WaitHops(subscription, signals, clock)
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
 
     private fun entry(
         vararg remaining: Hop,

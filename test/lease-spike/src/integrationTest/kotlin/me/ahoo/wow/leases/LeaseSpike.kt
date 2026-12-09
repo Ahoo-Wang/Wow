@@ -26,7 +26,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.Hrw
-import me.ahoo.wow.runtime.cluster.leaseKey
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.SerializationFeature
@@ -283,7 +282,7 @@ class LeaseSpike {
             node: String,
             act: suspend CoroutineScope.() -> Unit,
         ): StepResult = coroutineScope {
-            val group = cluster.group.leaseKey
+            val group = cluster.group
             val before = cluster.backend.observer.owners(group).associate { it.partition to it.owner }
             val assignment = Hrw.assignment(expected, partitions)
             val shares = expected.associateWith { Hrw.partitionsOf(it, expected, partitions) }

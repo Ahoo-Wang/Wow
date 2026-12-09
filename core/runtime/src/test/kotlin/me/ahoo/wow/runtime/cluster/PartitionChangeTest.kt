@@ -81,7 +81,7 @@ class PartitionChangeTest {
         var down = false
         val store = object : LeaseStore by delegate {
             override suspend fun renew(
-                group: String,
+                group: LeaseGroup,
                 partitions: Collection<Int>,
                 owner: String,
                 ttl: Duration
@@ -90,7 +90,7 @@ class PartitionChangeTest {
                 return delegate.renew(group, partitions, owner, ttl)
             }
 
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 check(!down) { "The lease store is unreachable." }
                 return delegate.acquire(group, partition, owner, ttl)
             }
@@ -138,7 +138,7 @@ class PartitionChangeTest {
             ownership.stop()
             ownership.isRunning.assert().isFalse()
             runtime.isRunning.assert().isFalse()
-            leases.owners(GROUP.leaseKey).assert().isEmpty()
+            leases.owners(GROUP).assert().isEmpty()
         } finally {
             // Nothing once a stop has run; ends the ownership's loops on the test's scheduler when it did not.
             ownership.abort()

@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.WowVersion
@@ -26,32 +27,40 @@ import kotlin.time.Duration
 
 /**
  * A [LeaseStore] in memory, for tests and single-process samples; its time comes from [clock]. One lock serializes
- * every operation. A released lease is kept with expiry 0, so the next acquisition continues its epoch. A heartbeat
- * deletes the member records long expired ([LeaseStore.heartbeat]).
+ * every operation, a lease is keyed by its [LeaseGroup] (its service and name apart) and its partition, and a member
+ * record by its service, its membership and its node. A released lease is kept with expiry 0, so the next acquisition
+ * continues its epoch. A heartbeat deletes the member records of its membership long expired ([LeaseStore.heartbeat]).
  */
 @InternalWowApi
 class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseStore {
     private val lock = Mutex()
-    private val leases = HashMap<Pair<String, Int>, Lease>()
-    private val members = HashMap<Pair<String, String>, Member>()
+    private val leases = HashMap<Pair<LeaseGroup, Int>, Lease>()
+    private val members = HashMap<Triple<String, String, String>, Member>()
     private val expired = ExpiredMembers(clock)
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? = lock.withLock {
-        val now = clock.millis()
-        val current = leases[group to partition]
-        val live = current != null && current.expiresAt > now
-        if (live && current.owner != owner) {
-            return null
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
+        lock.withLock {
+            val now = clock.millis()
+            val current = leases[group to partition]
+            val live = current != null && current.expiresAt > now
+            if (live && current.owner != owner) {
+                return null
+            }
+            val epoch = when {
+                current == null -> 1L
+                live -> current.epoch
+                else -> current.epoch + 1
+            }
+            Lease(group, partition, owner, epoch, now + ttl.inWholeMilliseconds)
+                .also { leases[group to partition] = it }
         }
-        val epoch = when {
-            current == null -> 1L
-            live -> current.epoch
-            else -> current.epoch + 1
-        }
-        Lease(group, partition, owner, epoch, now + ttl.inWholeMilliseconds).also { leases[group to partition] = it }
-    }
 
-    override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+    override suspend fun renew(
+        group: LeaseGroup,
+        partitions: Collection<Int>,
+        owner: String,
+        ttl: Duration,
+    ): List<Lease> =
         lock.withLock {
             val now = clock.millis()
             partitions.mapNotNull { partition ->
@@ -60,13 +69,13 @@ class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseSt
             }
         }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean = lock.withLock {
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = lock.withLock {
         val current = held(group, partition, owner, clock.millis()) ?: return false
         leases[group to partition] = current.copyWith(expiresAt = 0)
         true
     }
 
-    override suspend fun owners(group: String): List<Lease> = lock.withLock {
+    override suspend fun owners(group: LeaseGroup): List<Lease> = lock.withLock {
         val now = clock.millis()
         leases.values.filter { it.group == group && it.expiresAt > now }.sortedBy { it.partition }
     }
@@ -77,25 +86,30 @@ class InMemoryLeaseStore(private val clock: Clock = Clock.systemUTC()) : LeaseSt
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member = lock.withLock {
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
-        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), WowVersion.CURRENT)
-        members[service to node] = member
-        expired.due(service, ttl)?.let { before ->
-            members.entries.removeIf { (key, record) -> key.first == service && record.expiresAt < before }
+        val member = Member(service, node, address, expiresAt, groups.toSortedSet(), WowVersion.CURRENT, membership)
+        members[Triple(service, membership, node)] = member
+        expired.due(service, membership, ttl)?.let { before ->
+            members.entries.removeIf { (key, record) ->
+                key.first == service && key.second == membership && record.expiresAt < before
+            }
         }
         member
     }
 
-    override suspend fun members(service: String): List<Member> = lock.withLock {
+    override suspend fun members(service: String, membership: String): List<Member> = lock.withLock {
         val now = clock.millis()
-        members.values.filter { it.service == service && it.expiresAt > now }.sortedBy { it.node }
+        members.values
+            .filter { it.service == service && it.membership == membership && it.expiresAt > now }
+            .sortedBy { it.node }
     }
 
-    override suspend fun leave(service: String, node: String) {
-        lock.withLock { members.remove(service to node) }
+    override suspend fun leave(service: String, node: String, membership: String) {
+        lock.withLock { members.remove(Triple(service, membership, node)) }
     }
 
-    private fun held(group: String, partition: Int, owner: String, now: Long): Lease? =
+    private fun held(group: LeaseGroup, partition: Int, owner: String, now: Long): Lease? =
         leases[group to partition]?.takeIf { it.owner == owner && it.expiresAt > now }
 }

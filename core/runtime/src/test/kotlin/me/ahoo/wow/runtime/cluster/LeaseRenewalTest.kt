@@ -150,7 +150,7 @@ class LeaseRenewalTest {
             var down = false
             val store = object : LeaseStore by delegate {
                 override suspend fun renew(
-                    group: String,
+                    group: LeaseGroup,
                     partitions: Collection<Int>,
                     owner: String,
                     ttl: Duration
@@ -159,7 +159,7 @@ class LeaseRenewalTest {
                     return delegate.renew(group, partitions, owner, ttl)
                 }
 
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                     check(!down) { "The lease store is unreachable." }
                     return delegate.acquire(group, partition, owner, ttl)
                 }
@@ -182,7 +182,7 @@ class LeaseRenewalTest {
                 ownership.runIfAccepting(0) { "ran" }.assert().isNull()
                 rounds.filter { it.failed == PARTITIONS }.assert().isNotEmpty()
                 // Not released: the store still names this node until the leases expire.
-                delegate.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(NODE)
+                delegate.owners(GROUP).map { it.owner }.toSet().assert().containsExactly(NODE)
 
                 down = false
                 delay(5.seconds)
@@ -248,14 +248,14 @@ class LeaseRenewalTest {
         val lost = AtomicInteger()
         val calls = AtomicInteger()
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
             delay(acquireLatency)
             return delegate.acquire(group, partition, owner, ttl)
         }
 
         /** One call a round (decision D270): [renewLatency] once for every partition, as one statement takes. */
         override suspend fun renew(
-            group: String,
+            group: LeaseGroup,
             partitions: Collection<Int>,
             owner: String,
             ttl: Duration

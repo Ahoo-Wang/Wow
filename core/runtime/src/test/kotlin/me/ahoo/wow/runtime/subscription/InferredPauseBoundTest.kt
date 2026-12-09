@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -429,7 +430,7 @@ class InferredPauseBoundTest {
         }
 
         override fun handling(
-            group: String,
+            group: CheckpointGroup,
             subscription: String,
             context: String,
             stream: EventStreamRecord,

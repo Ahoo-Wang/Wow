@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -82,7 +83,7 @@ class FatalNodeTest {
             log = opened.log,
             checkpoints = opened.checkpoints,
             leases = object : LeaseStore by opened.leases {
-                override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+                override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
                     if (releaseFails.get()) throw OutOfMemoryError("not really, again")
                     if (hangs.get()) awaitCancellation()
                     return opened.leases.release(group, partition, owner)
@@ -209,7 +210,7 @@ class FatalNodeTest {
                     checkpoints = opened.checkpoints,
                     leases = object : LeaseStore by opened.leases {
                         override suspend fun renew(
-                            group: String,
+                            group: LeaseGroup,
                             partitions: Collection<Int>,
                             owner: String,
                             ttl: Duration,

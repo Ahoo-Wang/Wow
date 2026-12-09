@@ -169,9 +169,9 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         log.walk(type).assert().isNull()
         broken = false
         eventually(5.seconds) { log.walk(type)?.completed == true }
-        leases.members("service/office#access").map { it.node }.assert().containsExactly("n-1")
+        leases.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
         walking.stop()
-        leases.members("service/office#access").assert().isEmpty()
+        leases.members("service", "office#access").assert().isEmpty()
         scope.cancel()
         walking.toString().assert().isEqualTo("AccessWalking(office)")
     }
@@ -263,7 +263,7 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1"), "sales")
         val leases = InMemoryLeaseStore()
-        leases.acquire("service/office#access-walk/document", 0, "n-0", 30.seconds)
+        leases.acquire(LeaseGroup.of("service", "office#access-walk/document"), 0, "n-0", 30.seconds)
         val walking = walkingOf(log, leases)
         walking.ownWalk(type).assert().isNull()
         walking.maintain().assert().isFalse()

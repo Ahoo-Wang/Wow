@@ -28,7 +28,7 @@ interface StoreReads {
     /** The checkpoints: `service|group|incarnation|subscription|partition` to position. */
     fun checkpoints(context: String): Map<String, Long>
 
-    /** The leases: `group|partition` to its owner and when it expires (epoch milliseconds). */
+    /** The leases: `service|group|partition` to its owner and when it expires (epoch milliseconds). */
     fun leases(context: String): Map<String, Pair<String, Long>>
 
     /** The failure ledger's entries, each as evidence. */
@@ -172,9 +172,10 @@ class MongoReads(private val kube: Kube, private val user: String? = null) : Sto
 
     override fun leases(context: String): Map<String, Pair<String, Long>> = eval(
         context,
-        "return db.wow_lease.find({}, { _id: 0, lease_group: 1, partition: 1, owner: 1, expires_at: 1 }).toArray()",
+        "return db.wow_lease.find({}, { _id: 0, service: 1, lease_group: 1, partition: 1, owner: 1, expires_at: 1 })" +
+            ".toArray()",
     ).values().associate {
-        "${it["lease_group"].asString()}|${it["partition"].asInt()}" to
+        "${it["service"].asString()}|${it["lease_group"].asString()}|${it["partition"].asInt()}" to
             (it["owner"]?.asString().orEmpty() to millis(it["expires_at"]))
     }
 

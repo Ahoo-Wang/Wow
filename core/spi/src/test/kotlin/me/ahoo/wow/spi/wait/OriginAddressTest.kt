@@ -13,95 +13,28 @@
 
 package me.ahoo.wow.spi.wait
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.peer.PeerTargets
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import java.net.URI
 
 /**
- * An origin's address is a host and a port and nothing else (#7788): the target of a call, or the node that reads a
- * record, posts the wait's signals there in its own name, so a wait whose origin names anything else is refused or left
- * out where it is read, and never dialled.
+ * [Origin] names the node a wait started on by service and node id alone (#7856), and formats itself for log lines
+ * without control characters (#7788).
  */
 class OriginAddressTest {
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            "10.0.0.7:9191",
-            "127.0.0.1:1",
-            "127.0.0.1:65535",
-            "localhost:9090",
-            "node-1:9090",
-            "ordering-0.ordering.shop.svc:9191",
-            "ordering-0.ordering.shop.svc.:9191",
-            "[::1]:9191",
-            "[fd00:0:0:0:0:0:0:7]:41234",
-            "[::ffff:10.0.0.1]:9191",
-            // An IPv6 literal scoped to an interface a URI's zone reads: by number, or by a name of letters, digits,
-            // `.` and `_`, as a host's own address may be written.
-            "[fe80:0:0:0:0:0:0:1%2]:9191",
-            "[fe80::1%en0]:9191",
-            "[fe80::1%eth0.100]:9191",
-            "[fe80::1%enp0s31f6]:9191",
-            "[fe80::1%wlan_0]:9191",
-            "[fe80::1%utun4]:9191",
-        ],
-    )
-    fun `a host and a port should be an origin's address`(address: String) {
-        Origin.isAddress(address).assert().isTrue()
-    }
-
-    @ParameterizedTest
-    @ValueSource(
-        strings = [
-            // The issue's: a path and a query after the port.
-            "10.0.0.9:6379/x?",
-            "10.0.0.9:6379/",
-            "10.0.0.9:6379/wow/internal/signals",
-            "10.0.0.9:6379?to=x",
-            "10.0.0.9:6379#x",
-            // User info, which a URI reads before the host.
-            "user@10.0.0.9:6379",
-            "user:secret@10.0.0.9:6379",
-            "@10.0.0.9:6379",
-            // A scheme of its own.
-            "http://10.0.0.9:6379",
-            // No port, or none that listens.
-            "10.0.0.9",
-            "10.0.0.9:",
-            "[::1]",
-            "10.0.0.9:0",
-            "10.0.0.9:65536",
-            "10.0.0.9:-1",
-            ":9191",
-            // A bare IPv6 literal, whose colons cannot be told from the port's.
-            "::1:9191",
-            "fd00::7:41234",
-            // Whitespace and control characters.
-            "a b:9191",
-            " 10.0.0.9:9191",
-            "10.0.0.9:9191 ",
-            "10.0.0.9:9191\n",
-            "10.0.0.9:9191\r\nX-Injected: 1",
-            "10.0.0.9\t:9191",
-            "10.0.0.9:9191\u0000",
-            // A zone naming an interface with a `-` or a space, which a URI reads as no host.
-            "[fe80::1%br-1a2b3c]:9191",
-            "[fe80::1%vEthernet (WSL)]:9191",
-            // No DNS name: an underscore, a character outside ASCII, an escape.
-            "my_host:9191",
-            "hôst:9191",
-            "h%41:9191",
-            "",
-        ],
-    )
-    fun `anything else should not be an origin's address`(address: String) {
-        Origin.isAddress(address).assert().isFalse()
+    @Test
+    fun `a log line should name the wait, node and service without their control characters`() {
+        val origin = Origin("basket\r\nWARN forged", "basket-1\u0000\t")
+        origin.logged("w-1\n").assert().isEqualTo("wait w-1 of node basket-1 of service basketWARN forged")
     }
 
     @Test
-    fun `a log line should name the wait, node and service without their control characters, nor the address`() {
-        val origin = Origin("basket\r\nWARN forged", "basket-1\u0000\t", "user:secret@10.0.0.9:6379/x?")
-        origin.logged("w-1\n").assert().isEqualTo("wait w-1 of node basket-1 of service basketWARN forged")
+    fun `PeerTargets default targetOf returns null when discovery does not track node ids`(): Unit = runBlocking {
+        val targets = object : PeerTargets {
+            override suspend fun targetsOf(service: String, context: String): List<URI> = emptyList()
+        }
+        targets.targetOf("basket-service", "basket-1").assert().isNull()
     }
 }

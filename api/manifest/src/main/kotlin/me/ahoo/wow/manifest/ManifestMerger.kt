@@ -194,21 +194,11 @@ object ManifestMerger {
         }
     }
 
-    /**
-     * Jobs of one name that differ, and an aggregate named `schedule` in a context with jobs: the
-     * name of its built-in job aggregate.
-     */
+    /** Jobs of one name that differ. */
     private fun jobConflicts(source: String, context: ContextManifest): List<String> = buildList {
         val jobs = context.subscriptions.mapNotNull { it.job }
         jobs.groupBy { it.name }.filterValues { it.distinct().size > 1 }.keys.forEach {
             add("job $it of context ${context.name} is declared twice, differently, in $source")
-        }
-        val jobAggregate = SystemCommands.JOB_AGGREGATE
-        if (jobs.isNotEmpty() && context.aggregates.any { it.name == jobAggregate }) {
-            add(
-                "context ${context.name} in $source has jobs and an aggregate named $jobAggregate, the name of its " +
-                    "built-in job aggregate",
-            )
         }
     }
 

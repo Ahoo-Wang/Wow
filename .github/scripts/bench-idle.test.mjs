@@ -68,19 +68,19 @@ test("MongoDB's reads: the opcounters a second, Long or number, the head aggrega
       operations: [
         {
           op: 'command',
-          ns: 'transfer.wow_log__transfer__partition',
+          ns: 'transfer.wow_log_partition__transfer',
           command: 'aggregate',
           count: 1400,
         },
         {
           op: 'query',
-          ns: 'transfer.wow_log__transfer__partition',
+          ns: 'transfer.wow_log_partition__transfer',
           command: 'find',
           count: 40,
         },
         {
           op: 'command',
-          ns: 'transfer.wow_log__transfer__partition',
+          ns: 'transfer.wow_log_partition__transfer',
           command: 'findAndModify',
           count: 10,
         },
@@ -107,8 +107,8 @@ test("MongoDB's reads: the opcounters a second, Long or number, the head aggrega
 test("PostgreSQL's statements a second, the head lookups and the counter reads apart, the extension's own left out", () => {
   const reads = postgresReads(
     [
-      '4347\tSELECT sequence FROM "wow_log__transfer__partition" WHERE partition = $1',
-      '120\tSELECT partition, sequence FROM "wow_log__transfer__partition" WHERE partition = ANY($1)',
+      '4347\tSELECT sequence FROM "wow_log_partition__transfer" WHERE partition = $1',
+      '120\tSELECT partition, sequence FROM "wow_log_partition__transfer" WHERE partition = ANY($1)',
       '80\tSELECT subscription_group, node FROM wow_lease_member WHERE subscription_group = $1',
       '1\tselect pg_stat_statements_reset()',
       '',
@@ -127,7 +127,7 @@ test('idle.json gives what the nodes add to the store, and idle.txt says it', ()
     cpuWithNodes: '2.7\n2.7\n',
     cpuWithoutNodes: '1.5\n1.5\n',
     statements:
-      '600\tSELECT sequence FROM "wow_log__transfer__partition" WHERE partition = $1\n',
+      '600\tSELECT sequence FROM "wow_log_partition__transfer" WHERE partition = $1\n',
     statementsMillis: 60_000,
   });
   assert.equal(idle.schema, 'wow-idle/1');
@@ -185,7 +185,7 @@ test("a report's table: one row per session, the head reads apart from the other
     cpuWithNodes: '2.7\n',
     cpuWithoutNodes: '1.5\n',
     statements:
-      '600\tSELECT sequence FROM "wow_log__transfer__partition" WHERE partition = $1\n60\tSELECT 1 FROM wow_lease\n',
+      '600\tSELECT sequence FROM "wow_log_partition__transfer" WHERE partition = $1\n60\tSELECT 1 FROM wow_lease\n',
     statementsMillis: 60_000,
   });
   const lines = table([['postgres-1-node', idle]])

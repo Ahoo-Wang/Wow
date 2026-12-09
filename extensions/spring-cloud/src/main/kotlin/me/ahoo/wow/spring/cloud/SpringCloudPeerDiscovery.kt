@@ -97,6 +97,9 @@ internal class SpringCloudPeerTargets(
         var targets: List<URI> = emptyList()
 
         @Volatile
+        var byNode: Map<String, URI> = emptyMap()
+
+        @Volatile
         var read: TimeMark? = null
 
         @Volatile
@@ -110,15 +113,22 @@ internal class SpringCloudPeerTargets(
     /** What a peer is warned of, once. */
     private enum class Warning { NONE, NO_PORT, OTHER_SERVICE }
 
-    override suspend fun targetsOf(service: String, context: String): List<URI> {
+    override suspend fun targetsOf(service: String, context: String): List<URI> =
+        peerOf(service, context).targets
+
+    override suspend fun targetOf(service: String, node: String): URI? =
+        peerOf(service, service).byNode[node]
+
+    private suspend fun peerOf(service: String, context: String): Peer {
         val peer = peers.computeIfAbsent(service) { Peer() }
-        if (peer.fresh()) return peer.targets
+        if (peer.fresh()) return peer
         peer.lock.withLock {
-            if (peer.fresh()) return peer.targets
+            if (peer.fresh()) return peer
             val instances = instancesOf(service)
-            val targets = instances?.let { targetsOf(peer, service, context, it) }.orEmpty()
-            if (targets.isNotEmpty()) {
-                peer.targets = targets
+            val resolved = instances?.let { targetsOf(peer, service, context, it) }
+            if (resolved != null && resolved.first.isNotEmpty()) {
+                peer.targets = resolved.first
+                peer.byNode = resolved.second
             } else if (instances != null && instances.isEmpty() && peer.warned.add(Warning.NONE)) {
                 logger.warn {
                     "The service registry has no instance of $service, peer $context: register its nodes there, or " +
@@ -126,7 +136,7 @@ internal class SpringCloudPeerTargets(
                 }
             }
             peer.read = clock.markNow()
-            return peer.targets
+            return peer
         }
     }
 
@@ -149,13 +159,20 @@ internal class SpringCloudPeerTargets(
         null
     }
 
-    /** The internal ports of [instances], those that name one and the [service] they are nodes of. */
-    private fun targetsOf(peer: Peer, service: String, context: String, instances: List<ServiceInstance>): List<URI> =
-        instances.mapNotNull { instance ->
+    /** The internal ports of [instances] and their node-id index, for those naming [service] and an internal port. */
+    private fun targetsOf(
+        peer: Peer,
+        service: String,
+        context: String,
+        instances: List<ServiceInstance>,
+    ): Pair<List<URI>, Map<String, URI>> {
+        val targets = mutableListOf<URI>()
+        val byNode = LinkedHashMap<String, URI>()
+        for (instance in instances) {
             val named = instance.metadata.orEmpty()[WowInstanceMetadata.SERVICE]
             val target = WowInstanceMetadata.internalUrlOf(instance)
             when {
-                named != service -> null.also {
+                named != service -> {
                     if (peer.warned.add(Warning.OTHER_SERVICE)) {
                         logger.warn {
                             "Instance ${instance.instanceId} of $service in the service registry names " +
@@ -165,7 +182,7 @@ internal class SpringCloudPeerTargets(
                         }
                     }
                 }
-                target == null -> null.also {
+                target == null -> {
                     if (peer.warned.add(Warning.NO_PORT)) {
                         logger.warn {
                             "Instance ${instance.instanceId} of $service in the service registry names no internal " +
@@ -174,9 +191,14 @@ internal class SpringCloudPeerTargets(
                         }
                     }
                 }
-                else -> target
+                else -> {
+                    targets += target
+                    WowInstanceMetadata.nodeOf(instance)?.let { byNode[it] = target }
+                }
             }
         }
+        return targets to byNode
+    }
 
     companion object {
         private val logger = KotlinLogging.logger {}

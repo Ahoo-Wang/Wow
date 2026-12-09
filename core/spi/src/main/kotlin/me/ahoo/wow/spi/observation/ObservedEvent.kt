@@ -17,6 +17,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 
 /**
  * Something the core noticed that has no duration of its own, told to [Observer.observed]: a refusal, a dropped
@@ -74,8 +76,7 @@ sealed class ObservedEvent {
     }
 
     /**
-     * A wait signal for the node [origin] (its address, so text; its node's id when the origin names no host and port
-     * as its address, which is never sent to) that was dropped without being sent, for [reason].
+     * A wait signal for the node [origin] (its node id) that was dropped without being sent, for [reason].
      */
     class SignalDropped @InternalWowApi constructor(val origin: String, val reason: Reason) : ObservedEvent() {
         override fun fields() = listOf("origin" to origin, "reason" to reason)
@@ -339,11 +340,14 @@ sealed class ObservedEvent {
     }
 
     /**
-     * This node fenced the lease [group] (`service/context`, text: a service's own names): its reconcile finished no
-     * step for one partition for [stalledMillis], so the node left the group's members and gives up its leases, each
+     * This node fenced the lease [group] (its service and its name within it): its reconcile finished no step for one
+     * partition for [stalledMillis], so the node left the group's members and gives up its leases, each
      * once its partition's commands in flight end, for the other members to take ([OwnershipRecovered]).
      */
-    class OwnershipFenced @InternalWowApi constructor(val group: String, val stalledMillis: Long) : ObservedEvent() {
+    class OwnershipFenced @InternalWowApi constructor(
+        val group: LeaseGroup,
+        val stalledMillis: Long
+    ) : ObservedEvent() {
         override fun fields() = listOf("group" to group, "stalledMillis" to stalledMillis)
     }
 
@@ -351,7 +355,10 @@ sealed class ObservedEvent {
      * This node's reconcile of the lease [group] finished a step again after [fencedMillis] fenced ([OwnershipFenced]):
      * the node is one of the group's members again, and takes its share of the partitions back.
      */
-    class OwnershipRecovered @InternalWowApi constructor(val group: String, val fencedMillis: Long) : ObservedEvent() {
+    class OwnershipRecovered @InternalWowApi constructor(
+        val group: LeaseGroup,
+        val fencedMillis: Long
+    ) : ObservedEvent() {
         override fun fields() = listOf("group" to group, "fencedMillis" to fencedMillis)
     }
 
@@ -399,24 +406,29 @@ sealed class ObservedEvent {
     }
 
     /**
-     * [subscription] of the subscription [group] paused [partition] on a systemic failure, [reason] describing it (the
-     * failure's own words, so text): it handles nothing there but one probe at a time, spending no aggregate's retries
-     * and parking none, until a handling succeeds ([PartitionResumed]), or until a while passes with no failure
+     * [subscription] of the subscription [group] (its service, its name and its incarnation) paused [partition] on a
+     * systemic failure, [reason] describing it (the failure's own words, so text): it handles nothing there but one probe
+     * at a time, spending no aggregate's retries and parking none, until a handling succeeds ([PartitionResumed]), or until a while passes with no failure
      * classified systemic (`wow.subscription.systemic.max-inferred-pause`).
      */
     class PartitionPaused @InternalWowApi constructor(
-        val group: String,
+        val group: CheckpointGroup,
         val subscription: String,
         val partition: Int,
         val reason: String,
     ) : ObservedEvent() {
         override fun fields() =
-            listOf("group" to group, "subscription" to subscription, "partition" to partition, "reason" to reason)
+            listOf(
+                "group" to group,
+                "subscription" to subscription,
+                "partition" to partition,
+                "reason" to reason
+            )
     }
 
     /** [subscription] of the subscription [group] resumed [partition], paused for [pausedMillis] ([PartitionPaused]). */
     class PartitionResumed @InternalWowApi constructor(
-        val group: String,
+        val group: CheckpointGroup,
         val subscription: String,
         val partition: Int,
         val pausedMillis: Long,
@@ -434,13 +446,18 @@ sealed class ObservedEvent {
      * running fewer handlings at once, or stopped, back at its in-flight bound ([throttled] false).
      */
     class PartitionThrottled @InternalWowApi constructor(
-        val group: String,
+        val group: CheckpointGroup,
         val subscription: String,
         val partition: Int,
         val throttled: Boolean,
     ) : ObservedEvent() {
         override fun fields() =
-            listOf("group" to group, "subscription" to subscription, "partition" to partition, "throttled" to throttled)
+            listOf(
+                "group" to group,
+                "subscription" to subscription,
+                "partition" to partition,
+                "throttled" to throttled
+            )
     }
 
     /**
@@ -449,7 +466,7 @@ sealed class ObservedEvent {
      * are an open vocabulary.
      */
     class Backpressured @InternalWowApi constructor(
-        val group: String,
+        val group: CheckpointGroup,
         val subscription: String,
         val partition: Int,
         val code: String,

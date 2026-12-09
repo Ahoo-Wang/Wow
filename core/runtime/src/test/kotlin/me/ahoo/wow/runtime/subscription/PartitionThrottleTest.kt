@@ -52,7 +52,7 @@ class PartitionThrottleTest {
     }
 
     private fun throttle(max: Int = 8, minConcurrency: Int = 1) = PartitionThrottle(
-        "group",
+        testGroup("group"),
         "saga",
         0,
         max,

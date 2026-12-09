@@ -180,7 +180,21 @@ class SpringCloudPeerDiscoveryTest {
         refused.fix.assert().contains("spring.cloud.discovery.reactive.enabled")
     }
 
-    private fun node(id: String, address: String) = instance(id, WowInstanceMetadata.of("bank-service", address))
+    @Test
+    fun `targetOf resolves a specific node directly by wow-node metadata`(): Unit = runBlocking {
+        registry.instances = listOf(
+            instance("inst-1", WowInstanceMetadata.of("bank-service", "10.0.0.5:9090", "bank-1")),
+            instance("inst-2", WowInstanceMetadata.of("bank-service", "10.0.0.6:9090", "bank-2")),
+            instance("inst-3", WowInstanceMetadata.of("bank-service", "10.0.0.7:9090")),
+        )
+        targets.targetOf("bank-service", "bank-2").assert().isEqualTo(URI.create("http://10.0.0.6:9090"))
+        targets.targetOf("bank-service", "bank-1").assert().isEqualTo(URI.create("http://10.0.0.5:9090"))
+        targets.targetOf("bank-service", "missing").assert().isNull()
+        // All three calls share the cached registry read.
+        registry.reads.get().assert().isEqualTo(1)
+    }
+
+    private fun node(id: String, address: String) = instance(id, WowInstanceMetadata.of("bank-service", address, id))
 
     private fun instance(id: String, metadata: Map<String, String>): ServiceInstance =
         DefaultServiceInstance(id, "bank-service", "10.0.1.1", 8080, false, metadata)

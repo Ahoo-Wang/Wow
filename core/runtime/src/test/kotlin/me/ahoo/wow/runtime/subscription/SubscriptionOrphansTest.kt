@@ -101,13 +101,13 @@ class SubscriptionOrphansTest {
             )
             runtime.orphans(runtime.saved(), maxParked = 10).assert().containsExactly(
                 OrphanCheckpoints(
-                    GROUP.display,
+                    CheckpointGroup.of(GROUP),
                     "wow.clickhouse-sink@3.account",
                     listOf(Checkpoint.of("wow.clickhouse-sink@3.account", 1, 6)),
                     0,
                 ),
                 OrphanCheckpoints(
-                    GROUP.display,
+                    CheckpointGroup.of(GROUP),
                     "wow.elasticsearch-sink.account",
                     listOf(Checkpoint.of("wow.elasticsearch-sink.account", 0, 3)),
                     1,
@@ -186,7 +186,12 @@ class SubscriptionOrphansTest {
                 testOptions(),
             )
             runtime.orphans(runtime.saved(), maxParked = 2).assert().containsExactly(
-                OrphanCheckpoints(GROUP.display, "Old.onAdded", listOf(Checkpoint.of("Old.onAdded", 1, 9)), 2),
+                OrphanCheckpoints(
+                    CheckpointGroup.of(GROUP),
+                    "Old.onAdded",
+                    listOf(Checkpoint.of("Old.onAdded", 1, 9)),
+                    2
+                ),
             )
             // A context's intake runs in its default log group's name, whose runtime tells the group's orphans.
             val intake = SubscriptionRuntime(

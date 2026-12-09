@@ -26,20 +26,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.checkUse
-import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.PeerList
-import me.ahoo.wow.client.PeerMode
-import me.ahoo.wow.client.Port
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.configNotNull
-import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
-import me.ahoo.wow.spring.boot.WowProperties
-import me.ahoo.wow.spring.boot.transport.PortProviders
-import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -540,95 +533,6 @@ class JndiSrvLookup(
         }
     }
 }
-
-/**
- * Where the node finds its peers: a context's public routes at its `wow.peers.<context>.public-url`;
- * its internal port at its `wow.peers.<context>.url` when set, else at the [targets] of its service, [serviceOf] the
- * context, as the peer's contract or Manifest names it. A context it can find either way [reaches], without a lookup.
- */
-internal class PeerEndpoints(
-    private val publicUrls: Map<String, URI>,
-    private val internalUrls: Map<String, URI>,
-    private val serviceOf: (context: String) -> String?,
-    private val targets: PeerTargets,
-    private val discovers: Boolean,
-) : EndpointResolver, AutoCloseable {
-    private val checked = EndpointResolver.of(publicUrls, internalUrls)
-
-    override suspend fun resolve(context: String, port: Port): URI? = resolveAll(context, port).firstOrNull()
-
-    override suspend fun resolveAll(context: String, port: Port): List<URI> {
-        checked.resolve(context, port)?.let { return listOf(it) }
-        if (port == Port.PUBLIC || !discovers) return emptyList()
-        return serviceOf(context)?.let { targets.targetsOf(it, context) }.orEmpty()
-    }
-
-    override suspend fun reaches(context: String, port: Port): Boolean =
-        checked.resolve(context, port) != null || port == Port.INTERNAL && discovers && serviceOf(context) != null
-
-    override fun unreachable(context: String, port: Port) {
-        if (port == Port.INTERNAL && context !in internalUrls) {
-            serviceOf(context)?.let { targets.unreachable(it, context) }
-        }
-    }
-
-    override fun close() = targets.close()
-
-    companion object {
-        /**
-         * The endpoints of [properties]' peers, their internal ports found as `wow.peer.discovery` says among
-         * [discoveries], [serviceOf] each context. A peer of `wow.peers` called in service mode that nothing can find
-         * (no `url`, and either the `static` discovery or no service name for it) refuses the start; an entry for one
-         * of [localContexts], the contexts the node serves and never calls over HTTP, is not checked: several services
-         * share one file of peers. Two discoveries of one type from one source are warned of here, once, by the node
-         * that uses them ([PeerDiscoveryDuplicate.report]).
-         */
-        fun of(
-            properties: WowProperties,
-            discoveries: PeerDiscoveries,
-            settings: ProviderSettingsSource,
-            localContexts: Set<String>,
-            serviceOf: (context: String) -> String?,
-        ): PeerEndpoints {
-            PeerDiscoveryDuplicate.report(discoveries.duplicates)
-            val type = properties.peer.discovery.trim().lowercase()
-            val discovery = discoveries.of(type)
-            val discovers = discovery !== StaticPeerDiscovery
-            // A peer called in user mode goes to its public routes, whose own URL it has.
-            val unlisted = properties.peers.filterKeys { it !in localContexts }.filterValues {
-                it.url == null && (it.mode ?: properties.peer.mode) == PeerMode.SERVICE
-            }.keys
-            unlisted.forEach { context ->
-                configCheck(
-                    discovers && serviceOf(context) != null,
-                    peerUrlKey(context),
-                    null,
-                    "Set it to the peer's internal port, http://host:port.",
-                ) {
-                    if (discovers) {
-                        "Peer $context has no url, and no contract on the class path names its service to look up."
-                    } else {
-                        "Peer $context has no url, and wow.peer.discovery is static."
-                    }
-                }
-            }
-            val config = PeerDiscoveryConfig.of(
-                type,
-                settings.options("wow.${PeerDiscoveries.PREFIX}.$type", discovery.options)
-            )
-            return PeerEndpoints(
-                properties.peers.mapNotNull { (context, target) -> target.publicUrl?.let { context to it } }.toMap(),
-                properties.peers.mapNotNull { (context, target) -> target.url?.let { context to it } }.toMap(),
-                serviceOf,
-                PortProviders.configured(config.key) { discovery.open(config) },
-                discovers,
-            )
-        }
-    }
-}
-
-/** Spring Boot's map-binding spelling of a peer context's internal URL key: bracketed when [context] holds a dot. */
-private fun peerUrlKey(context: String): String = "${peerContextKey(context)}.url"
 
 /** A concise failure summary naming the exception's type and its message when present. */
 private fun failureReason(failure: IOException): String {

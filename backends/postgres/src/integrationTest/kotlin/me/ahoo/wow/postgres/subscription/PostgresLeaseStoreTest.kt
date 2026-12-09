@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.tck.subscription.LeaseStoreSpec
 import org.junit.jupiter.api.Test
@@ -40,12 +41,13 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
         // Decision D270: the lease operations never wait behind the commands for a connection of the pool.
         val pool = Lending(PostgresFixture.dataSource)
         val store = PostgresLeaseStore(pool.dataSource)
-        val group = "pinned-" + UUID.randomUUID()
+        val service = "pinned-" + UUID.randomUUID()
+        val group = LeaseGroup.of(service, "order")
         store.acquire(group, 0, "node-a", TTL)
         store.acquire(group, 1, "node-a", TTL)
         store.renew(group, listOf(0, 1), "node-a", TTL).map { it.partition }.assert().containsExactlyInAnyOrder(0, 1)
-        store.heartbeat(group, "node-a", "10.0.0.1:9090", TTL)
-        store.members(group).map { it.node }.assert().containsExactly("node-a")
+        store.heartbeat(service, "node-a", "10.0.0.1:9090", TTL)
+        store.members(service).map { it.node }.assert().containsExactly("node-a")
         store.owners(group).size.assert().isEqualTo(2)
         pool.borrowed.get().assert().isEqualTo(1)
 
@@ -62,17 +64,18 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
         runBlocking {
             // The store's connections wait 5 s for a reply; the calls under test give their TTL, a second.
             val store = PostgresLeaseStore(PostgresTimeouts.timed(PostgresFixture.dataSource, OPERATION))
-            val group = "bounded-" + UUID.randomUUID()
+            val service = "bounded-" + UUID.randomUUID()
+            val group = LeaseGroup.of(service, "order")
             store.acquire(group, 0, "node-a", TTL).assert().isNotNull()
-            store.heartbeat(group, "node-a", "10.0.0.1:9090", TTL)
+            store.heartbeat(service, "node-a", "10.0.0.1:9090", TTL)
             PostgresFixture.dataSource.connection.use { locker ->
                 locker.autoCommit = false
                 try {
-                    locker.lock("wow_lease WHERE lease_group = ? AND partition = 0", group)
-                    locker.lock("wow_lease_member WHERE service = ? AND node = 'node-a'", group)
+                    locker.lock("wow_lease WHERE service = ? AND lease_group = 'order' AND partition = 0", service)
+                    locker.lock("wow_lease_member WHERE service = ? AND node = 'node-a'", service)
                     within(SHORT) { store.acquire(group, 0, "node-a", SHORT) }
                     within(SHORT) { store.renew(group, listOf(0), "node-a", SHORT) }
-                    within(SHORT) { store.heartbeat(group, "node-a", "10.0.0.1:9090", SHORT) }
+                    within(SHORT) { store.heartbeat(service, "node-a", "10.0.0.1:9090", SHORT) }
                     // The connection each one lost is replaced: a call no lock holds still answers.
                     store.acquire(group, 1, "node-a", TTL)?.owner.assert().isEqualTo("node-a")
                 } finally {
@@ -85,18 +88,19 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
     fun `a heartbeat whose delete hangs still returns its member within a quarter of its ttl`(): Unit =
         runBlocking {
             // A crashed node's record, written by a clock a minute behind: expired for more than ten TTLs of 4 s.
-            val group = "expired-" + UUID.randomUUID()
+            val service = "expired-" + UUID.randomUUID()
+            val group = LeaseGroup.of(service, "order")
             val behind = Clock.offset(Clock.systemUTC(), java.time.Duration.ofMinutes(-1))
             PostgresLeaseStore(PostgresFixture.dataSource, behind)
-                .heartbeat(group, "node-crashed", "10.0.0.9:9090", HEARTBEAT_TTL)
+                .heartbeat(service, "node-crashed", "10.0.0.9:9090", HEARTBEAT_TTL)
             val store = PostgresLeaseStore(PostgresTimeouts.timed(PostgresFixture.dataSource, OPERATION))
             PostgresFixture.dataSource.connection.use { locker ->
                 locker.autoCommit = false
                 try {
                     // The lock holds the crashed node's record, so the heartbeat's delete waits for it.
-                    locker.lock("wow_lease_member WHERE service = ? AND node = 'node-crashed'", group)
+                    locker.lock("wow_lease_member WHERE service = ? AND node = 'node-crashed'", service)
                     val started = TimeSource.Monotonic.markNow()
-                    store.heartbeat(group, "node-a", "10.0.0.1:9090", HEARTBEAT_TTL).node.assert().isEqualTo("node-a")
+                    store.heartbeat(service, "node-a", "10.0.0.1:9090", HEARTBEAT_TTL).node.assert().isEqualTo("node-a")
                     // A quarter of the TTL for the delete, not the rest of it: under 2.5 s where the TTL is 4 s.
                     started.elapsedNow().assert().isLessThan(HEARTBEAT_TTL / 4 + MARGIN)
                 } finally {
@@ -104,13 +108,13 @@ class PostgresLeaseStoreTest : LeaseStoreSpec() {
                 }
             }
             // The delete given up lost its connection; the next call borrows another and answers.
-            store.members(group).map { it.node }.assert().containsExactly("node-a")
+            store.members(service).map { it.node }.assert().containsExactly("node-a")
         }
 
-    /** Takes the row lock of the rows of [rows] (a table and a condition on its group) until the transaction ends. */
-    private fun Connection.lock(rows: String, group: String) {
+    /** Takes the row lock of the rows of [rows] (a table and a condition on its service) until the transaction ends. */
+    private fun Connection.lock(rows: String, service: String) {
         prepareStatement("SELECT 1 FROM $rows FOR UPDATE").use { statement ->
-            statement.setString(1, group)
+            statement.setString(1, service)
             statement.executeQuery().use { it.next().assert().isTrue() }
         }
     }

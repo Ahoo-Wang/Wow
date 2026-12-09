@@ -42,6 +42,8 @@ class SimLogBlocksSpecTest : EventLogSpec() {
     /** Every log of a context writes its one store, as each node writes a shared database. */
     override val opensOneStorePerContext: Boolean = true
 
+    override val requestKeySpansType: Boolean = true
+
     /** Held after its sequence is taken from its block and before its write: the sequence stays open meanwhile. */
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
         SimLog(storeOf(context, partitions), nodes.incrementAndGet(), hold = hold)

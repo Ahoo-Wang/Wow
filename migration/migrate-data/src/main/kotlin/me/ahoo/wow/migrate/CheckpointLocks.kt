@@ -25,6 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -177,7 +178,7 @@ internal class FileCheckpointLocks(
 
 /**
  * The leases of the checkpoints kept in the target under [name] (`"checkpoint": "target:<name>"`), in the target's own
- * lease store: group `wow.migrate.checkpoint/<name>`, one partition per role ([CheckpointRole.partition]), owned by
+ * lease store: group `wow.migrate.checkpoint/<name>` of no service, the tool's own ([groupOf]), one partition per role ([CheckpointRole.partition]), owned by
  * [holder] for [ttl] and renewed every [renewal] while the run lasts, then released.
  *
  * - A run that finds a role held waits for its lease to end, at most one [ttl] and one [renewal] more, re-reading it
@@ -201,7 +202,7 @@ internal class TargetCheckpointLeases(
     /** Upper bound on releasing leases under `NonCancellable` when a run ends or is cancelled (#8153). */
     private val releaseTimeout: Duration = RELEASE_TIMEOUT,
 ) {
-    private val group = "$GROUP_PREFIX$name"
+    private val group = groupOf(name)
 
     /**
      * Runs [block] holding [roles], renewing their leases on a thread of its own, so a run whose own thread blocks
@@ -369,6 +370,9 @@ internal class TargetCheckpointLeases(
 
     companion object {
         const val GROUP_PREFIX = "wow.migrate.checkpoint/"
+
+        /** The lease group of the checkpoints kept under [name]: `wow.migrate.checkpoint/<name>` of service `''`. */
+        fun groupOf(name: String): LeaseGroup = LeaseGroup.of("", "$GROUP_PREFIX$name")
         val TTL: Duration = 30.seconds
         val RENEWAL: Duration = 10.seconds
         val POLL: Duration = 2.seconds

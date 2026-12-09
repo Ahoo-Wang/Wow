@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
@@ -50,7 +51,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     val subscriptions: List<SubscriptionId> get() = scopes().flatMapTo(sortedSetOf()) { it.ids() }.toList()
 
     /**
-     * The subscriptions whose entries this node reads, each by the log or lease group it runs in, ordered by group and
+     * The subscriptions whose entries this node reads, each by the checkpoint group it runs in, ordered by group and
      * name: a subscription is one by both, since each context has its own `snapshot`.
      */
     val groupedSubscriptions: List<ParkedSubscription>
@@ -288,7 +289,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
      * subscription takes a type.
      */
     internal class Scope(
-        val group: String,
+        val group: CheckpointGroup,
         val ids: () -> Set<SubscriptionId>,
         val ledger: FailureLedger,
         val options: ParkedRetryOptions,
@@ -303,7 +304,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         companion object {
             fun of(runtime: SubscriptionRuntime): Scope = Scope(
-                runtime.group.display,
+                runtime.shown(),
                 { runtime.subscriptionIds },
                 runtime.ledger,
                 runtime.options.parked,
@@ -318,7 +319,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
              * in their store, so any node acts at once; the node that runs the target's partition of the group
              * publishes the entry.
              */
-            fun of(group: String, timers: TimerRunner, partitions: Int): Scope {
+            fun of(group: CheckpointGroup, timers: TimerRunner, partitions: Int): Scope {
                 val ids = setOf(timers.parkedSubscription)
                 val runner = object : Runner {
                     override suspend fun runs(subscription: String, ref: AggregateRef): Boolean =
@@ -367,7 +368,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                         skips.skip(ref, failedAt)
                 }
                 return Scope(
-                    runtime.group.display,
+                    runtime.group,
                     { ids },
                     runtime.ledger,
                     ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0)),
@@ -422,7 +423,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             timers: Map<TimerRunner, Pair<SubscriptionRuntime, Int>> = emptyMap(),
         ): ParkedOps {
             val scopes = runtimes.map { Scope.of(it) } +
-                timers.map { (runner, group) -> Scope.of(group.first.group.display, runner, group.second) }
+                timers.map { (runner, group) -> Scope.of(group.first.group, runner, group.second) }
             return ParkedOps { scopes }
         }
 
@@ -450,11 +451,16 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
     }
 }
 
-/** A subscription whose entries park, by the log or lease [group] it runs in and its [name]. */
+/** A subscription whose entries park, by the checkpoint [group] it runs in and its [name]. */
 @InternalWowApi
-data class ParkedSubscription(val group: String, val name: String) : Comparable<ParkedSubscription> {
-    override fun compareTo(other: ParkedSubscription): Int = compareValuesBy(this, other, { it.group }, { it.name })
+data class ParkedSubscription(val group: CheckpointGroup, val name: String) : Comparable<ParkedSubscription> {
+    override fun compareTo(other: ParkedSubscription): Int =
+        GROUP_ORDER.compare(group, other.group).takeIf { it != 0 } ?: name.compareTo(other.name)
 }
+
+/** The order of checkpoint groups an operator reads them in: by service, then name, then incarnation. */
+internal val GROUP_ORDER: Comparator<CheckpointGroup> =
+    compareBy<CheckpointGroup>({ it.group.service }, { it.group.name }, { it.incarnation })
 
 /** Where a listing of parked entries stands: an entry of [subscription] parking [ref]. */
 @InternalWowApi
@@ -465,10 +471,11 @@ data class ParkedKey(val subscription: SubscriptionId, val ref: AggregateRef)
 data class ParkedPage(val entries: List<ParkedView>, val next: ParkedKey?)
 
 /**
- * A parked [entry] as an operator sees it, with the [spec] it is retried by and the log or lease [group] it runs in.
+ * A parked [entry] as an operator sees it, with the [spec] it is retried by and the checkpoint [group] it runs in: its
+ * service, its name and the incarnation of the topic it reads.
  */
 @InternalWowApi
-data class ParkedView(val entry: ParkedAggregate, val spec: ParkedRetrySpec, val group: String) {
+data class ParkedView(val entry: ParkedAggregate, val spec: ParkedRetrySpec, val group: CheckpointGroup) {
     /** The subscription that parked the entry. */
     val id: SubscriptionId get() = entry.subscription
 

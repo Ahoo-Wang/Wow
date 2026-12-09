@@ -69,7 +69,7 @@ class DuplicateSignalsTogetherTest {
         listOf(EventRecord("shop.order.Placed", 1, "{}")),
         Scope.NONE,
     )
-    private val origin = Origin("shop", "node-1", "node-1:9090")
+    private val origin = Origin("shop", "node-1")
     private val snapshot = Hop.handled("wow.snapshot", "shop")
 
     /** Each call of the sender, a request across nodes: the signals it carries, in their order. */
@@ -95,7 +95,7 @@ class DuplicateSignalsTogetherTest {
     private val executions = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inherited = InheritedWaits(
         CommandRouter.LOCAL,
-        LocalExecution(executor, directory, Observer.NONE, clock) { Origin("shop", "node-2", "node-2:9090") },
+        LocalExecution(executor, directory, Observer.NONE, clock) { Origin("shop", "node-2") },
         signals,
         directory,
         HeldDeadlines(),

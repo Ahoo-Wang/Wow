@@ -70,8 +70,8 @@ class SlowPartitionStartTest {
                 ownership.owned.assert().isEmpty()
                 // Past the lease's TTL, and still starting: renewed all along, so no other node may take it.
                 delay(6.seconds)
-                store.owners(GROUP.leaseKey).map { it.owner }.assert().containsExactly(NODE)
-                store.acquire(GROUP.leaseKey, 0, "other-node", ClusterOptions().leaseTtl).assert().isNull()
+                store.owners(GROUP).map { it.owner }.assert().containsExactly(NODE)
+                store.acquire(GROUP, 0, "other-node", ClusterOptions().leaseTtl).assert().isNull()
                 starting.join()
                 ownership.owned.assert().containsExactly(0)
                 ownership.pending(0).assert().isFalse()
@@ -92,7 +92,7 @@ class SlowPartitionStartTest {
             var down = false
             val store = object : LeaseStore by delegate {
                 override suspend fun renew(
-                    group: String,
+                    group: LeaseGroup,
                     partitions: Collection<Int>,
                     owner: String,
                     ttl: Duration
@@ -109,14 +109,14 @@ class SlowPartitionStartTest {
                 // The store unreachable past the lease's TTL: the lease expires, and another node takes it.
                 down = true
                 delay(10.seconds)
-                delegate.acquire(GROUP.leaseKey, 0, "other-node", ClusterOptions().leaseTtl).assert().isNotNull()
+                delegate.acquire(GROUP, 0, "other-node", ClusterOptions().leaseTtl).assert().isNotNull()
                 down = false
                 starting.join()
                 ownership.accepts(0).assert().isFalse()
                 ownership.owned.assert().isEmpty()
                 delay(5.seconds)
                 ownership.owned.assert().isEmpty()
-                delegate.owners(GROUP.leaseKey).map { it.owner }.assert().containsExactly("other-node")
+                delegate.owners(GROUP).map { it.owner }.assert().containsExactly("other-node")
             } finally {
                 ownership.stop()
             }
@@ -131,7 +131,7 @@ class SlowPartitionStartTest {
             // Its start failed: released, and no longer tracked, so the next reconcile acquires it anew.
             ownership.owned.assert().isEmpty()
             ownership.pending(0).assert().isTrue()
-            store.owners(GROUP.leaseKey).assert().isEmpty()
+            store.owners(GROUP).assert().isEmpty()
             delay(1.minutes / 2)
             ownership.owned.assert().containsExactly(0)
         } finally {
@@ -152,7 +152,7 @@ class SlowPartitionStartTest {
                 ownership.start()
                 ownership.owned.assert().isEmpty()
                 ownership.pending(0).assert().isTrue()
-                store.owners(GROUP.leaseKey).assert().isEmpty()
+                store.owners(GROUP).assert().isEmpty()
                 delay(1.minutes / 2)
                 ownership.owned.assert().containsExactly(0)
             } finally {

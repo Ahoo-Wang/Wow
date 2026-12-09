@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -78,7 +79,7 @@ class CancelledStartTest {
         val opened = stores.backends(context)
         val leases = if (context == BACK) {
             object : LeaseStore by opened.leases {
-                override suspend fun owners(group: String): List<Lease> {
+                override suspend fun owners(group: LeaseGroup): List<Lease> {
                     if (group == BACK_GROUP) {
                         asked.complete(Unit)
                         answered.await()
@@ -88,16 +89,16 @@ class CancelledStartTest {
             }
         } else {
             object : LeaseStore by opened.leases {
-                override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+                override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
                     if (holdReleases) {
                         released.await()
                     }
                     return opened.leases.release(group, partition, owner)
                 }
 
-                override suspend fun leave(service: String, node: String) {
+                override suspend fun leave(service: String, node: String, membership: String) {
                     check(!failLeaves) { "The lease store is down." }
-                    opened.leases.leave(service, node)
+                    opened.leases.leave(service, node, membership)
                 }
             }
         }
@@ -142,7 +143,7 @@ class CancelledStartTest {
     }
 
     private suspend fun shopMembers(): List<String> =
-        stores.backends(SHOP).leases.members(SHOP_SERVICE).filter { SHOP_GROUP in it.groups }.map { it.node }
+        stores.backends(SHOP).leases.members(SHOP_SERVICE).filter { SHOP_GROUP.name in it.groups }.map { it.node }
 
     @Test
     fun `a start cancelled while a context joins stops the contexts that had joined, and the node ends stopped`(): Unit =
@@ -247,7 +248,7 @@ class CancelledStartTest {
     private companion object {
         const val BACK = "back"
         const val PARTITIONS = 4
-        val SHOP_GROUP = "$SHOP_SERVICE/$SHOP"
-        val BACK_GROUP = "$SHOP_SERVICE/$BACK"
+        val SHOP_GROUP = LeaseGroup.of(SHOP_SERVICE, SHOP)
+        val BACK_GROUP = LeaseGroup.of(SHOP_SERVICE, BACK)
     }
 }

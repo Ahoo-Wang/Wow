@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterStream
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -77,8 +78,14 @@ class InternalStreamsTest {
     private fun server(streams: Int = InternalHttp.MAX_CONCURRENT_STREAMS): InternalServer =
         InternalServer(internalRoutes(owner, { signals += it }), streams = streams).also { servers += it }
 
-    private fun sender(maxBatch: Int = HttpSignalSenderOptions.DEFAULT_MAX_BATCH): HttpSignalSender =
-        HttpSignalSender(client, options = HttpSignalSenderOptions(maxBatch = maxBatch)).also { senders += it }
+    private fun sender(
+        address: String,
+        maxBatch: Int = HttpSignalSenderOptions.DEFAULT_MAX_BATCH,
+    ): HttpSignalSender = HttpSignalSender(
+        client,
+        options = HttpSignalSenderOptions(maxBatch = maxBatch),
+        origins = OriginResolver { address },
+    ).also { senders += it }
 
     @AfterEach
     fun close() {
@@ -99,10 +106,10 @@ class InternalStreamsTest {
             val address = "127.0.0.1:${port.boundPort}"
             val channel = HttpClusterChannel(client)
             // A request a signal, so the signals take as many streams as they may.
-            val sender = sender(maxBatch = 1)
+            val sender = sender(address, maxBatch = 1)
             channel.connect(address)
             val forwards = (1..FORWARDS).map { n -> async { channel.forward(address, forwardCommand("c-$n")) } }
-            val origin = Origin("bank-service", "node-1", address)
+            val origin = Origin("bank-service", "node-1")
             repeat(SIGNALS) { n ->
                 sender.send(origin, WaitSignal(waitId = "w-$n", result = committed("c-$n")), deadline())
             }
@@ -200,8 +207,8 @@ class InternalStreamsTest {
             async { channel.forward(server.address, forwardCommand("held-$n", context = "slow")) }
         }
         eventually { executing.get() == 2 }
-        val sender = sender()
-        val origin = Origin("bank-service", "node-1", server.address)
+        val sender = sender(server.address)
+        val origin = Origin("bank-service", "node-1")
         sender.send(origin, WaitSignal(waitId = "w-1", result = committed("c-1")), deadline())
         delay(HttpSignalSenderOptions.DEFAULT_RETRY_BACKOFF * 2)
         signals.assert().isEmpty()
@@ -294,7 +301,8 @@ class InternalStreamsTest {
                 it.start()
                 servers += AutoCloseable { it.stop() }
             }
-            val origin = Origin("bank-service", "node-1", "127.0.0.1:${port.boundPort}")
+            val originAddress = "127.0.0.1:${port.boundPort}"
+            val origin = Origin("bank-service", "node-1")
             val started = CompletableDeferred<Unit>()
             val gate = CompletableDeferred<Unit>()
             val aggregate = me.ahoo.wow.kernel.aggregate<Any>("shop", "order") {
@@ -324,7 +332,7 @@ class InternalStreamsTest {
                 }
             }
             started.await()
-            sender().sendAll(origin, batchSignalsFor("w-batch", ref, snapshotHop), deadline())
+            sender(originAddress).sendAll(origin, batchSignalsFor("w-batch", ref, snapshotHop), deadline())
             val result = reached.await()
             gate.complete(Unit)
             waiting.await()

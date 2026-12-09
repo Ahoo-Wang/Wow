@@ -51,6 +51,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -185,7 +186,11 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
                         } else {
                             // The ledger's partitions are released only once the bank's stop has failed.
                             object : LeaseStore by leases {
-                                override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+                                override suspend fun release(
+                                    group: LeaseGroup,
+                                    partition: Int,
+                                    owner: String
+                                ): Boolean {
                                     failed.await()
                                     delay(RELEASE_AFTER)
                                     return leases.release(group, partition, owner)
@@ -198,7 +203,7 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             val node = node("node-1", BANK, LEDGER, backends = backends)
             node.start()
             val ledger = inMemory.opened.getValue(LEDGER).leases
-            val group = "$NODE_SERVICE/$LEDGER"
+            val group = LeaseGroup.of(NODE_SERVICE, LEDGER)
             eventually { ledger.owners(group).count { it.owner == "node-1" } == 8 }
             ledger.members(NODE_SERVICE).map { it.node }.assert().contains("node-1")
 
@@ -230,14 +235,14 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
             ).also { nodes["node-1"] = it }
             node.start()
             val leases = inMemory.opened.getValue(SHOP).leases
-            val walkers = "$SHOP_SERVICE/$SHOP#access"
-            eventually { leases.members(walkers).any { it.node == "node-1" } }
+            val walkers = "$SHOP#access"
+            eventually { leases.members(SHOP_SERVICE, walkers).any { it.node == "node-1" } }
 
             val thrown = runCatching { node.stop() }.exceptionOrNull()
 
             thrown.assert().isInstanceOf(StopFailed::class.java)
             // The access walks, stopped after the snapshots, were stopped all the same: they left their members.
-            leases.members(walkers).map { it.node }.assert().doesNotContain("node-1")
+            leases.members(SHOP_SERVICE, walkers).map { it.node }.assert().doesNotContain("node-1")
         }
 
     /**
@@ -248,12 +253,12 @@ class ServiceNodeStopTest : ServiceNodeFixtures() {
         leases: LeaseStore,
         failed: CompletableDeferred<Unit> = CompletableDeferred(),
     ): LeaseStore = object : LeaseStore by leases {
-        override suspend fun leave(service: String, node: String) {
-            if ("#snapshot/" in service) {
+        override suspend fun leave(service: String, node: String, membership: String) {
+            if ("#snapshot/" in membership) {
                 failed.complete(Unit)
-                throw StopFailed("$service could not be left")
+                throw StopFailed("$service $membership could not be left")
             }
-            leases.leave(service, node)
+            leases.leave(service, node, membership)
         }
     }
 

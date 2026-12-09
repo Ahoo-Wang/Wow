@@ -93,7 +93,7 @@ class FailedStartTest {
             assertThrows<IllegalStateException> { ownership.start() }
             ownership.isRunning.assert().isFalse()
             ownership.owned.assert().isEmpty()
-            store.owners(GROUP.leaseKey).assert().isEmpty()
+            store.owners(GROUP).assert().isEmpty()
             runtime.isRunning.assert().isFalse()
 
             ownership.start()

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 
 /**
  * Hears what happens to a subscription's parked entries that an operator should know of (9.x's WeCom
@@ -50,7 +51,8 @@ fun interface ParkedNotifier {
 
 /**
  * What a [ParkedNotifier] hears: [kind] happened at [at] (epoch milliseconds) to the aggregate [ref], which the
- * subscription [subscription] of [context], run in lease [group], parked from its event at [fromVersion].
+ * subscription [subscription] of [context], run in the checkpoint [group] (its service, its name and the incarnation of
+ * the topic it reads, each apart), parked from its event at [fromVersion].
  *
  * It is a view of the failure ledger's entry, with what a notification says: why the aggregate parked ([reason]) and
  * when ([failedAt]), the automatic retries made so far ([retries]) of the [maxRetries] its retry spec allows, and when
@@ -61,7 +63,9 @@ fun interface ParkedNotifier {
  */
 class ParkedNotice @InternalWowApi constructor(
     val kind: Kind,
-    val group: String,
+    /** The group the subscription runs in: a record of the checkpoint port's, so at the SPI's level. */
+    @property:WowSpi
+    val group: CheckpointGroup,
     /** The failure ledger's entry: a record of the ledger port's, so at the SPI's level. */
     @property:WowSpi
     val entry: ParkedAggregate,
@@ -127,7 +131,7 @@ class ParkedNotice @InternalWowApi constructor(
     @InternalWowApi
     fun copyWith(
         kind: Kind = this.kind,
-        group: String = this.group,
+        group: CheckpointGroup = this.group,
         entry: ParkedAggregate = this.entry,
         spec: ParkedRetrySpec = this.spec,
         at: Long = this.at,
@@ -142,7 +146,7 @@ class ParkedNotice @InternalWowApi constructor(
         @JvmStatic
         fun of(
             kind: Kind,
-            group: String,
+            group: CheckpointGroup,
             entry: ParkedAggregate,
             spec: ParkedRetrySpec,
             at: Long

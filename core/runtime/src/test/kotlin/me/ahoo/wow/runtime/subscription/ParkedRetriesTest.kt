@@ -163,7 +163,7 @@ class ParkedRetriesTest {
         eventually { notices.size == 1 }
         val parkedNotice = notices.single()
         parkedNotice.kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
-        parkedNotice.group.assert().isEqualTo("group")
+        parkedNotice.group.assert().isEqualTo(testGroup("group"))
         parkedNotice.entry.ref.assert().isEqualTo(cart("x"))
         parkedNotice.nextRetryAt.assert().isEqualTo(parkedNotice.at + 1_000)
 

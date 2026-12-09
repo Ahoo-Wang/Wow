@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.snapshot.SnapshotPlacement
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.RetryPolicy
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -121,10 +122,10 @@ class PlainValuesTest {
             "SnapshotPlacement("
         )
         val entry = ParkedAggregate(SubscriptionId("shop", "s"), ref, 0, 1, "failed", 1L)
-        val notice = ParkedNotice.of(ParkedNotice.Kind.PARKED, "g", entry, ParkedRetrySpec(), 1L)
+        val notice = ParkedNotice.of(ParkedNotice.Kind.PARKED, testGroup("g"), entry, ParkedRetrySpec(), 1L)
         checks(
             notice,
-            ParkedNotice.of(ParkedNotice.Kind.PARKED, "g", entry, ParkedRetrySpec(), 1L),
+            ParkedNotice.of(ParkedNotice.Kind.PARKED, testGroup("g"), entry, ParkedRetrySpec(), 1L),
             notice.copyWith(kind = ParkedNotice.Kind.EXHAUSTED),
             "ParkedNotice("
         )

@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import java.util.concurrent.atomic.AtomicInteger
@@ -415,16 +416,21 @@ private class TrackedWalksLog<L>(
 }
 
 private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActivity) : LeaseStore {
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         activity.call(::anyFailure) { leases.acquire(group, partition, owner, ttl) }
 
-    override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+    override suspend fun renew(
+        group: LeaseGroup,
+        partitions: Collection<Int>,
+        owner: String,
+        ttl: Duration,
+    ): List<Lease> =
         activity.call(::anyFailure) { leases.renew(group, partitions, owner, ttl) }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
         activity.call(::anyFailure) { leases.release(group, partition, owner) }
 
-    override suspend fun owners(group: String): List<Lease> = activity.call(::anyFailure) { leases.owners(group) }
+    override suspend fun owners(group: LeaseGroup): List<Lease> = activity.call(::anyFailure) { leases.owners(group) }
 
     override suspend fun heartbeat(
         service: String,
@@ -432,13 +438,14 @@ private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActiv
         address: String,
         ttl: Duration,
         groups: Set<String>,
-    ): Member = activity.call(::anyFailure) { leases.heartbeat(service, node, address, ttl, groups) }
+        membership: String,
+    ): Member = activity.call(::anyFailure) { leases.heartbeat(service, node, address, ttl, groups, membership) }
 
-    override suspend fun members(service: String): List<Member> =
-        activity.call(::anyFailure) { leases.members(service) }
+    override suspend fun members(service: String, membership: String): List<Member> =
+        activity.call(::anyFailure) { leases.members(service, membership) }
 
-    override suspend fun leave(service: String, node: String) =
-        activity.call(::anyFailure) { leases.leave(service, node) }
+    override suspend fun leave(service: String, node: String, membership: String) =
+        activity.call(::anyFailure) { leases.leave(service, node, membership) }
 
     override fun toString(): String = leases.toString()
 }

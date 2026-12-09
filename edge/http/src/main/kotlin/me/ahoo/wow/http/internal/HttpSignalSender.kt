@@ -29,7 +29,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterCodec
-import me.ahoo.wow.runtime.wait.OriginAddresses
+import me.ahoo.wow.runtime.cluster.NodeAddress
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
@@ -50,12 +51,13 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.toJavaDuration
 
 /**
- * Sends wait signals to the internal signal entry ([InternalHttp.SIGNALS_PATH]) of the node a wait started on, at its
- * [Origin.address]: the `remote` of a
- * [me.ahoo.wow.runtime.wait.LocalSignalSender]. A signal is written by [ClusterCodec], as every message between the
- * nodes of a service.
+ * Sends wait signals to the internal signal entry ([InternalHttp.SIGNALS_PATH]) of the node a wait started on,
+ * resolving its [Origin] (`service`, `node`) to an internal `host:port` address on this node via [origins] (#7856):
+ * the `remote` of a [me.ahoo.wow.runtime.wait.LocalSignalSender]. A signal is written by [ClusterCodec], as every
+ * message between the nodes of a service.
  *
  * [send] never waits: it puts the signal in its origin's queue of [HttpSignalSenderOptions.queueCapacity] and returns.
+ * Resolution happens asynchronously inside the origin's outbox coroutine so [send] never stalls a handler or executor.
  * Each origin's queue is sent from by at most [HttpSignalSenderOptions.concurrency] requests at a time. A request
  * carries what the queue holds then, up to [HttpSignalSenderOptions.maxBatch] signals: under a burst, one request per
  * batch instead of one per signal; a lone signal goes as before. [sendAll] puts its signals in the queue as one entry,
@@ -69,28 +71,24 @@ import kotlin.time.toJavaDuration
  *
  * A request is given until the latest deadline of the waits its signals end, as a forward is: a signal
  * is worth delivering while its waiter waits, so an origin slow to take it, its event loops lagging under load, still
- * ends the wait. A fixed limit shorter than the wait dropped such signals, and their waiters answered a committed
- * command as timed out (item 1).
- *
- * Each origin's [HttpSignalSenderOptions.concurrency] is its share of the streams of the one connection to the origin,
- * which the node's [HttpClusterChannel] shares ([InternalHttp.MAX_CONCURRENT_STREAMS]): the channel leaves the default
- * to the signals.
+ * ends the wait.
  *
  * A request that fails for a while only, its origin's address not resolving or refusing connections yet, its connect
  * timing out, the connection's streams all taken (`too many concurrent streams`: the request was not sent), or the
  * origin answering 503 or 429 (a partition owner being replaced, a node starting), is sent again after
  * [HttpSignalSenderOptions.retryBackoff], doubled each time up to [MAX_RETRY_BACKOFF], at most
- * [HttpSignalSenderOptions.maxAttempts] times in all, and never past the latest deadline of its waits: the signal of a
- * committed command then still ends its wait, where one failure answered it as timed out. The origin deduplicates a
- * signal it took twice, as one sent by two nodes, so a request that reached it and failed after is safe to send again.
- * An origin's definite answer, any other status, is never retried.
+ * [HttpSignalSenderOptions.maxAttempts] times in all, and never past the latest deadline of its waits: on a connection
+ * failure [OriginResolver.unreachable] invalidates the cached address so the next attempt re-resolves the origin. The
+ * origin deduplicates a signal it took twice, as one sent by two nodes, so a request that reached it and failed after
+ * is safe to send again. An origin's definite answer, any other status, is never retried.
  *
- * A signal is dropped when its origin names no host and port as its address ([Origin.isAddress]: never dialled, nor
- * queued), when its queue is full, when its wait is over before it is sent ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request
- * fails otherwise, or after its last attempt, or outlives its waits, or when the origin answers other than 2xx: a lost
- * signal costs its waiter a timeout, never a fact. Every drop is counted ([dropped], and [observer]'s
- * [ObservedEvent.SignalDropped] by reason) and logged, at WARN for the sender's first drop and every [WARN_EVERY]th
- * after, counted over every origin, at DEBUG otherwise: never silent, never a log line per signal of a burst.
+ * A signal is dropped when its origin cannot be resolved or resolves to no valid `host:port` ([NodeAddress.isAddress]:
+ * never dialled), when its queue is full, when its wait is over before it is sent
+ * ([ObservedEvent.SignalDropped.Reason.EXPIRED]), when its request fails otherwise, or after its last attempt, or
+ * outlives its waits, or when the origin answers other than 2xx: a lost signal costs its waiter a timeout, never a
+ * fact. Every drop is counted ([dropped], and [observer]'s [ObservedEvent.SignalDropped] by reason) and logged, at
+ * WARN for the sender's first drop and every [WARN_EVERY]th after, counted over every origin, at DEBUG otherwise: never
+ * silent, never a log line per signal of a burst.
  *
  * An origin's queue goes away after [HttpSignalSenderOptions.idleTimeout] without signals, so the origins of nodes long
  * gone do not accumulate. [close] stops sending; what is queued then is dropped.
@@ -111,9 +109,11 @@ class HttpSignalSender(
     private val options: HttpSignalSenderOptions = HttpSignalSenderOptions(),
     /** Where the outbox loops run; tests pass a deterministic interceptor. */
     context: CoroutineContext = Dispatchers.Default,
+    /** Resolves each wait's [Origin] (`service`, `node`) to its internal `host:port` address. */
+    private val origins: OriginResolver = OriginResolver.NONE,
 ) : SignalSender, AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + context)
-    private val outboxes = ConcurrentHashMap<String, Outbox>()
+    private val outboxes = ConcurrentHashMap<Origin, Outbox>()
     private val drops = AtomicLong()
 
     @Volatile
@@ -133,25 +133,19 @@ class HttpSignalSender(
         }
     }
 
-    /**
-     * Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries; drops
-     * them at once, never dialled, when [origin] names no address ([unaddressed]).
-     */
+    /** Puts [pending], with the rest of its group, in [origin]'s queue as one entry, which one request carries. */
     private fun enqueue(origin: Origin, pending: Pending) {
-        if (!Origin.isAddress(origin.address)) {
-            return unaddressed(origin, pending)
-        }
         while (!closed) {
-            val outbox = outboxes.computeIfAbsent(origin.address) { Outbox(it) }
+            val outbox = outboxes.computeIfAbsent(origin) { Outbox(it) }
             val offered = outbox.queue.trySend(pending)
             when {
                 offered.isSuccess -> return
                 // The queue went idle and away meanwhile: take the origin's next one.
                 offered.isClosed -> continue
-                else -> return pending.forEach { drop(origin.address, it.signal, Reason.QUEUE_FULL) }
+                else -> return pending.forEach { drop(origin, it.signal, Reason.QUEUE_FULL) }
             }
         }
-        pending.forEach { drop(origin.address, it.signal, Reason.CLOSED) }
+        pending.forEach { drop(origin, it.signal, Reason.CLOSED) }
     }
 
     override fun close() {
@@ -162,32 +156,28 @@ class HttpSignalSender(
     }
 
     /**
-     * Drops [pending] and its group for [origin], which names no host and port as its address (#7788): counted and
-     * observed as failed, under the origin's node rather than an address it does not have, and logged as [drop] logs,
-     * at WARN when the count passes the first drop or a multiple of [WARN_EVERY], at DEBUG otherwise, with the wait,
-     * the node and the service, never the address ([Origin.logged]). A reader of the wait leaves such a wait out
-     * ([OriginAddresses]); this is the last line, should one have missed it.
+     * Drops [live] for [origin] when it could not be resolved or resolved to no valid host and port: counted and
+     * observed as [Reason.FAILED] under [Origin.node], and logged once per batch with [Origin.logged], never repeating
+     * an invalid address.
      */
-    private fun unaddressed(origin: Origin, pending: Pending) {
-        var dropped = 0L
-        pending.forEach {
-            dropped++
-            observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED))
-        }
-        // The group's drops at once: whether they passed the first drop or a multiple of WARN_EVERY between them.
+    private fun dropUnresolved(origin: Origin, live: List<Pending>, why: String) {
+        live.forEach { observer.observed(ObservedEvent.SignalDropped(origin.node, Reason.FAILED)) }
+        val dropped = live.size.toLong()
         val count = drops.addAndGet(dropped)
         val before = count - dropped
         val message = {
-            "Dropped the signals of the ${origin.logged(pending.signal.waitId)}: ${Origin.NO_ADDRESS}, so nothing " +
-                "is sent there; $count dropped so far."
+            "Dropped the signals of the ${origin.logged(live.first().signal.waitId)}: $why, so nothing is sent; " +
+                "$count dropped so far."
         }
         if (before == 0L || count / WARN_EVERY > before / WARN_EVERY) logger.warn(message) else logger.debug(message)
     }
 
-    private fun drop(address: String, signal: WaitSignal, reason: Reason, detail: String = reason.value) {
+    private fun drop(origin: Origin, signal: WaitSignal, reason: Reason, detail: String = reason.value) {
         val count = drops.incrementAndGet()
-        observer.observed(ObservedEvent.SignalDropped(address, reason))
-        val message = { "Dropped the signal of wait ${signal.waitId} to $address ($detail); $count dropped so far." }
+        observer.observed(ObservedEvent.SignalDropped(origin.node, reason))
+        val message = {
+            "Dropped the signal of the ${origin.logged(signal.waitId)} ($detail); $count dropped so far."
+        }
         if (count == 1L || count % WARN_EVERY == 0L) logger.warn(message) else logger.debug(message)
     }
 
@@ -204,9 +194,9 @@ class HttpSignalSender(
     }
 
     /** The queue of one origin and the coroutine that sends from it. */
-    private inner class Outbox(val address: String) {
+    private inner class Outbox(val origin: Origin) {
         val queue = Channel<Pending>(options.queueCapacity) { pending ->
-            pending.forEach { drop(address, it.signal, Reason.CLOSED) }
+            pending.forEach { drop(origin, it.signal, Reason.CLOSED) }
         }
         private val permits = Semaphore(options.concurrency)
 
@@ -222,14 +212,14 @@ class HttpSignalSender(
                         pending = queue.receive()
                     }
                 } catch (cancelled: CancellationException) {
-                    pending?.forEach { drop(address, it.signal, Reason.CLOSED) }
+                    pending?.forEach { drop(origin, it.signal, Reason.CLOSED) }
                     throw cancelled
                 }
                 val received = pending ?: break
                 dispatch(batch(received))
             }
             // Idle: leave first, so new signals open a new queue, then send what came in meanwhile.
-            outboxes.remove(address, this)
+            outboxes.remove(origin, this)
             queue.close()
             for (pending in queue) {
                 dispatch(batch(pending))
@@ -262,10 +252,10 @@ class HttpSignalSender(
     }
 
     /**
-     * Sends [pending] to [outbox]'s origin in one request, given until the latest of their waits' deadlines; a signal
-     * whose wait is over is dropped unsent. A batch the origin refuses as malformed is sent again one signal a
+     * Resolves [outbox]'s origin and sends [pending] in one request, given until the latest of their waits' deadlines;
+     * a signal whose wait is over is dropped unsent. A batch the origin refuses as malformed is sent again one signal a
      * request, once, and one it refuses as too large as its two halves. A request that fails for a while only is sent
-     * again, as [attempt] + 1, after its backoff ([retry]).
+     * again, as [attempt] + 1, after its backoff ([retry]), invalidating the resolved address on connection failure.
      */
     private suspend fun deliver(outbox: Outbox, pending: List<Pending>, attempt: Int = 1) {
         val now = clock()
@@ -276,45 +266,74 @@ class HttpSignalSender(
                 live += entry
                 latest = maxOf(latest, entry.deadline)
             } else {
-                drop(outbox.address, entry.signal, Reason.EXPIRED, "its wait was over before it was sent")
+                drop(outbox.origin, entry.signal, Reason.EXPIRED, "its wait was over before it was sent")
             }
         }
         if (live.isEmpty()) {
             return
         }
+        val address = resolveOrigin(outbox.origin)
+        if (address == null) {
+            dropUnresolved(outbox.origin, live, "its origin could not be resolved")
+            return
+        }
+        if (!NodeAddress.isAddress(address)) {
+            dropUnresolved(outbox.origin, live, "its resolved address is not a host and a port")
+            return
+        }
         val batch = live.map { it.signal }
         val body = if (batch.size == 1) ClusterCodec.encode(batch.single()) else ClusterCodec.encodeSignals(batch)
-        when (val sent = post(outbox, body, latest - now)) {
-            is Sent.Answered -> answered(outbox, live, sent.status, attempt, latest)
+        when (val sent = post(address, body, latest - now)) {
+            is Sent.Answered -> answered(outbox, address, live, sent.status, attempt, latest)
             is Sent.Failed -> if (sent.failure.isTransient()) {
+                if (!sent.failure.isStreamLimit()) {
+                    origins.unreachable(outbox.origin, address)
+                }
                 retry(outbox, live, attempt, latest, Reason.FAILED, sent.failure.toString())
             } else {
-                live.forEach { drop(outbox.address, it.signal, Reason.FAILED, sent.failure.toString()) }
+                live.forEach { drop(outbox.origin, it.signal, Reason.FAILED, sent.failure.toString()) }
             }
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Resolver failures drop the signal cleanly rather than killing the outbox.
+    private suspend fun resolveOrigin(origin: Origin): String? = try {
+        origins.resolve(origin)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        logger.debug(failure) { "Resolving ${origin.node} of ${origin.service} failed." }
+        null
+    }
+
     /** Acts on [status], the origin's answer to [live]: done, sent one by one or by halves, sent again, or dropped. */
-    private suspend fun answered(outbox: Outbox, live: List<Pending>, status: Int, attempt: Int, latest: Long) {
+    private suspend fun answered(
+        outbox: Outbox,
+        address: String,
+        live: List<Pending>,
+        status: Int,
+        attempt: Int,
+        latest: Long,
+    ) {
         when {
             status in SUCCESS -> Unit
             status == BAD_REQUEST && live.size > 1 -> {
                 logger.warn {
-                    "${outbox.address} refused a batch of ${live.size} signals as malformed (HTTP $status): sending " +
+                    "$address refused a batch of ${live.size} signals as malformed (HTTP $status): sending " +
                         "each alone, so that one it cannot read costs only itself."
                 }
                 live.forEach { deliver(outbox, listOf(it)) }
             }
 
             status == CONTENT_TOO_LARGE && live.size > 1 -> {
-                logger.debug { "${outbox.address} refused a batch of ${live.size} signals as too large: halving it." }
+                logger.debug { "$address refused a batch of ${live.size} signals as too large: halving it." }
                 val half = live.size / 2
                 deliver(outbox, live.subList(0, half))
                 deliver(outbox, live.subList(half, live.size))
             }
 
             status in BUSY -> retry(outbox, live, attempt, latest, Reason.REFUSED, "it answered HTTP $status")
-            else -> live.forEach { drop(outbox.address, it.signal, Reason.REFUSED, "it answered HTTP $status") }
+            else -> live.forEach { drop(outbox.origin, it.signal, Reason.REFUSED, "it answered HTTP $status") }
         }
     }
 
@@ -335,7 +354,7 @@ class HttpSignalSender(
             delay(backoff)
             deliver(outbox, live, attempt + 1)
         } else {
-            live.forEach { drop(outbox.address, it.signal, reason, "$detail, after $attempt attempts") }
+            live.forEach { drop(outbox.origin, it.signal, reason, "$detail, after $attempt attempts") }
         }
     }
 
@@ -353,10 +372,10 @@ class HttpSignalSender(
         class Failed(val failure: Exception) : Sent
     }
 
-    /** [outbox]'s origin's answer to [body], given [timeoutMillis], or the failure of the request. */
+    /** The answer from [address] to [body], given [timeoutMillis], or the failure of the request. */
     @Suppress("TooGenericExceptionCaught") // Whatever fails a request is retried or drops its signals.
-    private suspend fun post(outbox: Outbox, body: ByteArray, timeoutMillis: Long): Sent = try {
-        val builder = HttpRequest.newBuilder(InternalHttp.uri(outbox.address, InternalHttp.SIGNALS_PATH))
+    private suspend fun post(address: String, body: ByteArray, timeoutMillis: Long): Sent = try {
+        val builder = HttpRequest.newBuilder(InternalHttp.uri(address, InternalHttp.SIGNALS_PATH))
             .timeout(timeoutMillis.milliseconds.toJavaDuration())
             .header("Content-Type", InternalHttp.JSON)
         service?.let { builder.header(WowHeaders.SERVICE, it) }

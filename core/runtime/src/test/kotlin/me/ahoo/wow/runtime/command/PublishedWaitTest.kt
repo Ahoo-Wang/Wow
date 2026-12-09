@@ -282,6 +282,25 @@ class PublishedWaitTest {
         val wait = confirmed.transport!!.wait!!
         wait.remaining.assert().containsExactly(Hop.handled(BOARD, STOCK))
         wait.origin.node.assert().isEqualTo("sales-1")
+        wait.origin.service.assert().isEqualTo(SALES_SERVICE)
+        // #7856: neither published topic records nor stored log rows carry the origin's internal host:port address.
+        topics.messages(ORDERS).forEach { message ->
+            val raw = message.value.decodeToString()
+            raw.assert().doesNotContain("sales-1.internal", ":9090", "\"address\"")
+        }
+        val storedTransports = sales.context(SALES).log.readEntries(ORDER.ref(TENANT, "o-1")).toList()
+            .mapNotNull { it.transport?.decodeToString() }
+        storedTransports.assert().isNotEmpty()
+        storedTransports.forEach { raw ->
+            raw.assert().doesNotContain("sales-1.internal", ":9090", "\"address\"")
+        }
+        val confirmedRaw = topics.messages(ORDERS)
+            .map { me.ahoo.wow.spi.json.WowJson.mapper.readTree(it.value) }
+            .single { it["payload"]["ref"]["id"].asString() == "o-1" && it["payload"]["version"].asInt() == 2 }
+        val originJson = confirmedRaw["transport"]["wait"]["origin"]
+        originJson.properties().map { it.key }.assert().containsExactly("node", "service")
+        originJson["node"].asString().assert().isEqualTo("sales-1")
+        originJson["service"].asString().assert().isEqualTo(SALES_SERVICE)
         boarded.filter { it.ref.id == "o-1" }.assert().isNotEmpty()
     }
 

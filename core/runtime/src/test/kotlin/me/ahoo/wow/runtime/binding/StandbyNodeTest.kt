@@ -71,9 +71,10 @@ class StandbyNodeTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             check(!leasesDown) { "The lease store is down." }
-            return store.heartbeat(group, node, address, ttl, groups)
+            return store.heartbeat(group, node, address, ttl, groups, membership)
         }
     }
     private val backends = BackendFactory {

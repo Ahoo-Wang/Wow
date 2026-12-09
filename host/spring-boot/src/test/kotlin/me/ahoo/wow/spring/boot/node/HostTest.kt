@@ -20,10 +20,12 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.command.JakartaCommandValidator
 import me.ahoo.wow.http.internal.HttpClusterChannel
+import me.ahoo.wow.http.internal.InternalHttp
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.node.Routing
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.schedule.JobOptions
@@ -227,6 +229,23 @@ class HostTest {
     fun `the internal routes should not be served on the public port`() {
         host.post("/wow/internal/signals", "{}").status.assert().isEqualTo(404)
         host.post("/wow/internal/forward", "{}").status.assert().isEqualTo(404)
+        host.get("/wow/internal/members").status.assert().isEqualTo(404)
+    }
+
+    @Test
+    fun `the internal members route should report the node's service and live members`() {
+        val request = java.net.http.HttpRequest.newBuilder(
+            InternalHttp.uri("127.0.0.1:${host.internalPort}", InternalHttp.MEMBERS_PATH),
+        )
+            .header(WowHeaders.SERVICE, "peer-service")
+            .GET()
+            .build()
+        val response = InternalHttp.client().send(request, java.net.http.HttpResponse.BodyHandlers.ofByteArray())
+        response.statusCode().assert().isEqualTo(200)
+        val members = ClusterCodec.decodeMembers(response.body())
+        members.service.assert().isEqualTo("bank-service")
+        members.members.map { it.node to it.address }.assert()
+            .contains(host.node.node to host.node.address)
     }
 
     @Test

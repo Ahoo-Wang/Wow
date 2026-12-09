@@ -40,6 +40,7 @@ import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -186,7 +187,7 @@ class NodeMetricsTest {
         gauge(WowMetrics.ACCESS_WALK_WALKED.name, WowMetrics.CONTEXT, SALES, WowMetrics.AGGREGATE, ORDER.name)
             .assert().containsExactly(walked)
         gauge(WowMetrics.PARKED_AGGREGATES.name, WowMetrics.SUBSCRIPTION, BOARD).assert().containsExactly(2.0)
-        val board = arrayOf(WowMetrics.GROUP, runtime.group.display, WowMetrics.SUBSCRIPTION, BOARD)
+        val board = arrayOf(*groupOf(runtime.group), WowMetrics.SUBSCRIPTION, BOARD)
         gauge(WowMetrics.POSITION.name, *board).sum().assert().isEqualTo(heads.values.sum().toDouble())
         gauge(WowMetrics.BACKLOG.name, *board).assert().containsOnly(0.0)
         gauge(WowMetrics.PROGRESS.name, *board).assert().containsOnly(1.0)
@@ -239,7 +240,7 @@ class NodeMetricsTest {
             paused.subscription.assert().isEqualTo(BOARD)
             val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
             metrics.sample()
-            val board = arrayOf(WowMetrics.GROUP, paused.group, WowMetrics.SUBSCRIPTION, BOARD)
+            val board = arrayOf(*groupOf(paused.group), WowMetrics.SUBSCRIPTION, BOARD)
             // One series per subscription, counting its paused partitions.
             gauge(WowMetrics.PAUSED_PARTITIONS.name, *board).assert().containsExactly(1.0)
             down = false
@@ -259,8 +260,7 @@ class NodeMetricsTest {
         val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
         metrics.sample()
         val partition = arrayOf(
-            WowMetrics.GROUP,
-            stalled.group,
+            *groupOf(stalled.group),
             WowMetrics.SUBSCRIPTION,
             BOARD,
             WowMetrics.PARTITION,
@@ -288,7 +288,7 @@ class NodeMetricsTest {
             val throttled = node.throttled.single()
             val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
             metrics.sample()
-            val board = arrayOf(WowMetrics.GROUP, throttled.group, WowMetrics.SUBSCRIPTION, BOARD)
+            val board = arrayOf(*groupOf(throttled.group), WowMetrics.SUBSCRIPTION, BOARD)
             gauge(WowMetrics.THROTTLED_PARTITIONS.name, *board).assert().containsExactly(1.0)
             gauge(WowMetrics.PAUSED_PARTITIONS.name, *board).assert().containsExactly(0.0)
             pushingBack = false
@@ -333,7 +333,7 @@ class NodeMetricsTest {
             }
             val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
             metrics.sample()
-            val board = arrayOf(WowMetrics.GROUP, runtime.group.display, WowMetrics.SUBSCRIPTION, BOARD)
+            val board = arrayOf(*groupOf(runtime.group), WowMetrics.SUBSCRIPTION, BOARD)
             gauge(WowMetrics.PARKED_AGGREGATES.name, WowMetrics.SUBSCRIPTION, BOARD).assert().containsExactly(2.0)
             val backlog = gauge(WowMetrics.BACKLOG.name, *board)
             val progress = gauge(WowMetrics.PROGRESS.name, *board)
@@ -388,4 +388,8 @@ class NodeMetricsTest {
     private companion object {
         const val BOARD = "board"
     }
+
+    /** The tags a subscription's metrics name [group] by: its name, and the incarnation it reads, empty for none. */
+    private fun groupOf(group: CheckpointGroup): Array<String> =
+        arrayOf(WowMetrics.GROUP, group.group.name, WowMetrics.INCARNATION, group.incarnation)
 }

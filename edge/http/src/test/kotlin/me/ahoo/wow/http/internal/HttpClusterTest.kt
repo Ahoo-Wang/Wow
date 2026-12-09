@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -199,7 +200,7 @@ class HttpClusterTest {
     /** A wait of this node's on COMMITTED that ends [within] from now. */
     private fun HttpNode.waitOf(within: Duration): WaitContext = WaitContext(
         "w-$name-${System.nanoTime()}",
-        Origin(SERVICE, name, server.address),
+        Origin(SERVICE, name),
         listOf(Hop.committed(CONTEXT)),
         System.currentTimeMillis() + within.inWholeMilliseconds,
     )
@@ -292,7 +293,12 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
 
     val registry = WaitRegistry()
     private val client = InternalHttp.client()
-    val sender = HttpSignalSender(client)
+    val sender = HttpSignalSender(
+        client,
+        origins = OriginResolver { origin ->
+            cluster.leases.members(origin.service).firstOrNull { it.node == origin.node }?.address
+        },
+    )
     private val signals = LocalSignalSender(name, registry, remote = sender)
     private val endpoint: ClusterChannelHandler by lazy {
         ForwardEndpoint(coordinator, listOf(model), listOf(ownership))
@@ -322,7 +328,7 @@ class HttpNode(val name: String, private val cluster: HttpCluster) {
         registry,
         subscriptions,
         signals,
-        Origin(SERVICE, name, server.address),
+        Origin(SERVICE, name),
         WaitOptions(),
         router = PartitionedRouter(listOf(ownership), HttpClusterChannel(client), cluster.options),
     )

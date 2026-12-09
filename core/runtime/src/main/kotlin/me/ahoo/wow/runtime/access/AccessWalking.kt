@@ -25,7 +25,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
@@ -58,7 +57,7 @@ import kotlin.time.TimeSource
  *
  * - **Claims**: the type's log records one walk of the type ([AccessWalks.walk]), of an access schema, with the log's
  *   frontiers when it was claimed as its heads ([EventLog.frontier], #8429). A node claims its own schema's when
- *   none is recorded, and in place of another schema's once no node of that one is left (each node is a member of `<group>#access`, serving `<aggregate>@<schema hash>`
+ *   none is recorded, and in place of another schema's once no node of that one is left (each node is a member of `<context>#access`, serving `<aggregate>@<schema hash>`
  *   for its schema of each type, heartbeated on a timer of its own from [enter] until [stop] whatever a run takes,
  *   [AccessMembership]): a rolling deployment that changes the schema starts the walk once the last node of
  *   the old one stopped, so the walk reaches what that node wrote. A walk of this node's schema, once completed, is
@@ -482,8 +481,8 @@ class AccessWalking(
 
     private fun walksOf(type: AggregateType): AccessWalks? = logOf(type) as? AccessWalks
 
-    private fun walkGroup(type: AggregateType): String =
-        LeaseGroup.of(group.service, "${group.name}#access-walk/${type.name}").leaseKey
+    private fun walkGroup(type: AggregateType): LeaseGroup =
+        LeaseGroup.of(group.service, "${group.name}#access-walk/${type.name}")
 
     override fun toString(): String = "AccessWalking($context)"
 

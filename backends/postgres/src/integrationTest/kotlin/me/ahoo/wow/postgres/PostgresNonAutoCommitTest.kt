@@ -79,8 +79,8 @@ class PostgresNonAutoCommitTest {
         PostgresCheckpointStore(PostgresFixture.dataSource).load(saved, "subscription", 0).assert().isEqualTo(42L)
 
         val leases = PostgresLeaseStore(dataSource).also { it.createSchema() }
-        leases.acquire(group, 0, "node-a", 30.seconds).assert().isNotNull()
-        PostgresLeaseStore(PostgresFixture.dataSource).acquire(group, 0, "node-b", 30.seconds).assert().isNull()
+        leases.acquire(saved.group, 0, "node-a", 30.seconds).assert().isNotNull()
+        PostgresLeaseStore(PostgresFixture.dataSource).acquire(saved.group, 0, "node-b", 30.seconds).assert().isNull()
         returned.assertRestored()
     }
 
@@ -111,6 +111,8 @@ class PostgresNonAutoCommitTest {
 
         /** Another log over the same pool is another node of the service. */
         override val opensOneStorePerContext: Boolean = true
+
+        override val requestKeySpansType: Boolean = true
 
         override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
             PostgresEventLog(holdingWrites(dataSource, hold), context, partitions).also { it.createSchema() }

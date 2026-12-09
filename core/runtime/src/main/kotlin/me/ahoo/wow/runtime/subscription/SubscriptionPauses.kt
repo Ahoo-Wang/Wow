@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 
 /**
  * A subscription's partition paused on a systemic failure: since [since] (epoch milliseconds), for
@@ -23,7 +24,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 data class PausedPartition(
-    val group: String,
+    val group: CheckpointGroup,
     val subscription: String,
     val partition: Int,
     val since: Long,

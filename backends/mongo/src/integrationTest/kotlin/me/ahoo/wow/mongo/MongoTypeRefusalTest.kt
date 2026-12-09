@@ -42,22 +42,21 @@ import org.junit.jupiter.params.provider.EnumSource
 class MongoTypeRefusalTest {
     @ParameterizedTest
     @EnumSource(Ddl::class)
-    fun `a type whose collection would be the counters' is refused by its name and the group goes on`(ddl: Ddl): Unit =
+    fun `a type whose collection is held by another aggregate is refused and the group goes on`(ddl: Ddl): Unit =
         runBlocking {
             val database = newDatabase()
             val context = MongoLogFixture.newContext("refused")
-            log(database, context, Ddl.AUTO, listOf(ORDER))
+            log(database, context, Ddl.AUTO, listOf(ORDER, TAKEN_BY))
             val log = log(database, context, ddl)
             val served = AggregateType(context, ORDER)
-            val clashing = AggregateType(context, COUNTERS)
+            val clashing = AggregateType(context, CLASHING)
             val alone = assertThrows<IllegalStateException> {
                 runBlocking { log.append(stream(clashing.ref("t", "z"))) }
             }
-            // Under ddl none too: the name, not the counters collection's indexes read as the type's.
-            val collection = MongoNames.of("wow_log", context, COUNTERS)
+            val collection = MongoNames.of("wow_log", context, CLASHING)
             alone.message.assert().isEqualTo(
-                "The log collection $collection of the aggregate partition in $context would be the log's partition " +
-                    "counters collection, so the aggregate cannot have one. Rename the aggregate."
+                "The aggregate $CLASHING of $context takes the log collection $collection, " +
+                    "which the aggregate $TAKEN_BY of $context has.",
             )
             val group = listOf(stream(served.ref("t", "a")), stream(clashing.ref("t", "x")))
 
@@ -97,8 +96,9 @@ class MongoTypeRefusalTest {
     }
 
     private companion object {
-        /** The aggregate whose collection would take the partition counters' name. */
-        const val COUNTERS = "partition"
+        /** Two aggregates whose collection names fold to one (`wow_log__<ctx>__order_item`), so the second is refused. */
+        const val TAKEN_BY = "order-item"
+        const val CLASHING = "order_item"
 
         const val REFUND = "refund"
 

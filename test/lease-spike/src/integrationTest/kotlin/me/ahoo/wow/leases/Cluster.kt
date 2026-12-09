@@ -183,7 +183,7 @@ class SpikeNode(val name: String, private val cluster: SpikeCluster, private val
         registry,
         subscriptions,
         signals,
-        Origin(SERVICE, name, address),
+        Origin(SERVICE, name),
         WaitOptions(),
         router = router,
     )
@@ -294,18 +294,18 @@ class CountingLeases(
         }
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
         timed("acquire") { delegate.acquire(group, partition, owner, ttl) }
 
-    override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
+    override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> =
         timed("renew") { delegate.renew(group, partitions, owner, ttl) }.also {
             repeat(partitions.size - it.size) { timeline.now().lostLeases.increment() }
         }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
         timed("release") { delegate.release(group, partition, owner) }
 
-    override suspend fun owners(group: String): List<Lease> = timed("owners") { delegate.owners(group) }
+    override suspend fun owners(group: LeaseGroup): List<Lease> = timed("owners") { delegate.owners(group) }
 
     override suspend fun heartbeat(
         group: String,
@@ -313,12 +313,15 @@ class CountingLeases(
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member =
-        timed("heartbeat") { delegate.heartbeat(group, node, address, ttl, groups) }
+        timed("heartbeat") { delegate.heartbeat(group, node, address, ttl, groups, membership) }
 
-    override suspend fun members(group: String): List<Member> = timed("members") { delegate.members(group) }
+    override suspend fun members(group: String, membership: String): List<Member> =
+        timed("members") { delegate.members(group, membership) }
 
-    override suspend fun leave(group: String, node: String) = timed("leave") { delegate.leave(group, node) }
+    override suspend fun leave(group: String, node: String, membership: String) =
+        timed("leave") { delegate.leave(group, node, membership) }
 
     private companion object {
         const val NANOS_PER_MICRO = 1_000L

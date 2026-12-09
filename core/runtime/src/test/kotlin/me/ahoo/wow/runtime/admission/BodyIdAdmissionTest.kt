@@ -54,9 +54,15 @@ class BodyIdAdmissionTest {
 
     private val actions = CopyOnWriteArrayList<CommandAction>()
 
+    /** Whether each [Stock] decided was marked as given its id by admission (#8545), by its request id. */
+    private val marks = CopyOnWriteArrayList<Pair<String, Boolean>>()
+
     private val product: AggregateModel<Any> = aggregate(CONTEXT, "product") {
         initial { Any() }
-        decide<Stock>(Creation.REQUIRED) { _, body -> Decision.events(Stocked(body.quantity)) }
+        decide<Stock>(Creation.REQUIRED) { _, body ->
+            marks += command.requestId to command.assigned
+            Decision.events(Stocked(body.quantity))
+        }
         decide<Restock> { _, body -> Decision.events(Stocked(body.quantity)) }
         decide<Audit> { _, _ -> Decision.NoOp }
         decide<Count> { _, _ -> Decision.NoOp }
@@ -70,7 +76,7 @@ class BodyIdAdmissionTest {
     }
 
     private val waits = WaitRegistry()
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
     private val coordinator = WaitCoordinator(
         Executor(Kernel(InMemoryEventLog(partitions = 2))),
         waits,
@@ -135,8 +141,11 @@ class BodyIdAdmissionTest {
         // A retry of the request is given the same one.
         gateway.execute(request("Stock", """{"quantity":1}""", requestId = "stock-1")).ref.assert()
             .isEqualTo(created.ref)
-        succeeded(request("Stock", """{"quantity":1}""", aggregateId = "cup")).ref.assert()
+        succeeded(request("Stock", """{"quantity":1}""", aggregateId = "cup", requestId = "stock-2")).ref.assert()
             .isEqualTo(product.type.ref(TENANT, "cup"))
+        succeeded(request("Stock", """{"productId":"mug","quantity":1}""", requestId = "stock-3"))
+        // The id admission gave is marked, its retry's too; one the body or the ref beside it names is not.
+        marks.distinct().assert().containsExactly("stock-1" to true, "stock-2" to false, "stock-3" to false)
     }
 
     @Test

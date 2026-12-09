@@ -38,7 +38,6 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -246,14 +245,18 @@ class SnapshotMaintenanceTest {
         val maintenance = maintenance(2, store)
         maintenance.prepare()
         leases.acquire(
-            "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter",
+            LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
             0,
             "other",
             1.hours
         )
         maintenance.maintain()
         store.pending(type, 2, limit = 10).assert().containsExactly(ref)
-        leases.release("${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter", 0, "other")
+        leases.release(
+            LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
+            0,
+            "other"
+        )
         maintenance.maintain()
         store.pending(type, 2, limit = 10).assert().isEmpty()
         maintenance.maintain()
@@ -321,7 +324,11 @@ class SnapshotMaintenanceTest {
             // Each run reads on from the snapshot the last one stopped at, not from the first again.
             store.scans.assert().containsExactly(null, "a")
             // The lease lost and taken again: what was rewritten under the other may have changed, it starts over.
-            leases.release("${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter", 0, "node")
+            leases.release(
+                LeaseGroup.of(GROUP.service, "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"),
+                0,
+                "node"
+            )
             store.scans.clear()
             maintenance.maintain()
             store.scans.assert().containsExactly(null)
@@ -404,7 +411,13 @@ class SnapshotMaintenanceTest {
             val maintenance = maintenance(2, store, options = options)
             maintenance.prepare()
             // A node of revision 3, alive, claims the table just before the scan from the first that would end it.
-            leases.heartbeat("${GROUP.leaseKey}#snapshot/counter@3", "three", "three:8080", 1.hours)
+            leases.heartbeat(
+                GROUP.service,
+                "three",
+                "three:8080",
+                1.hours,
+                membership = "${GROUP.name}#snapshot/counter@3",
+            )
             store.beforeScan = { after -> if (after == null && store.scans.isNotEmpty()) store.memory.claim(type, 3, SnapshotFill.SUBSCRIPTION) }
             maintenance.maintain()
             store.scans.assert().containsExactly(null, "a", "b", null)
@@ -412,7 +425,10 @@ class SnapshotMaintenanceTest {
             maintenance.tables().getValue(key).rebuilding.assert().isTrue()
             store.memory.table(type)!!.revision.assert().isEqualTo(3)
             // The lease is released: the node of the claimed revision may rebuild the table.
-            val lease = "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            val lease = LeaseGroup.of(
+                GROUP.service,
+                "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            )
             leases.acquire(lease, 0, "other", 1.hours).assert().isNotNull()
             leases.release(lease, 0, "other")
             // The next run acts on the new claim: a node of revision 2 no longer rebuilds the table.
@@ -443,7 +459,10 @@ class SnapshotMaintenanceTest {
         runBlocking {
             val store = RecordingStore()
             val maintenance = rebuildingAPageASnapshot(store)
-            val lease = "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            val lease = LeaseGroup.of(
+                GROUP.service,
+                "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            )
             // During its first page the node's lease expires, and another node takes it.
             store.afterRewrite = {
                 if (store.rewrites.size == 1) {
@@ -476,7 +495,10 @@ class SnapshotMaintenanceTest {
             store.rewrites.assert().containsExactly("a")
             store.memory.load(d)!!.stateRevision.assert().isEqualTo(3)
             // The lease is released: the node of the claimed revision may rebuild the table at once.
-            val lease = "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            val lease = LeaseGroup.of(
+                GROUP.service,
+                "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            )
             leases.acquire(lease, 0, "three", 1.hours).assert().isNotNull()
         }
 
@@ -558,7 +580,10 @@ class SnapshotMaintenanceTest {
         )
         v2.prepare()
         v2.maintain()
-        val rebuildLease = "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/${type.name}"
+        val rebuildLease = LeaseGroup.of(
+            GROUP.service,
+            "${GROUP.name}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/${type.name}"
+        )
         // Lease is held by n-2 while rebuild is in progress.
         leases.acquire(rebuildLease, 0, "n-3", 2.hours).assert().isNull()
 

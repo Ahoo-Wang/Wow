@@ -31,6 +31,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.ExpiredMembers
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.WowVersion
@@ -47,8 +48,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * The [LeaseStore] on PostgreSQL: one row per (group, partition) in `wow_lease` and one per (service, node), with the
- * node's internal address and the lease groups it serves (`groups`), in `wow_lease_member`, keyed by `service`.
+ * The [LeaseStore] on PostgreSQL: one row per (service, group, partition) in `wow_lease`, the group's service and name
+ * each a column of its own, and one per (service, membership, node), with the node's internal address and the names of
+ * the lease groups it serves (`groups`), in `wow_lease_member`, `membership` `''` for the service's own.
  *
  * Every operation is one autocommitted statement, on a connection the store borrows once and keeps:
  * the store's operations run one at a time on it, so a renewal never waits behind the commands for a connection of
@@ -69,8 +71,8 @@ import kotlin.time.TimeSource
  * out loses its connection (pgjdbc closes it) and fails as transient; the next operation borrows another. The server
  * may still apply its write: an autocommitted statement carries no server bound ([PostgresTimeouts]).
  *
- * A heartbeat also deletes the member records of its key long expired ([LeaseStore.heartbeat], [ExpiredMembers]):
- * one statement on the member key's prefix, at most once per TTL.
+ * A heartbeat also deletes the member records of its membership long expired ([LeaseStore.heartbeat],
+ * [ExpiredMembers]): one statement on the key's service and membership, at most once per TTL.
  *
  * Closing it gives the connection back to the pool, once the operation that holds it, if any, is done, waiting for it
  * at most [closeTimeout]; an operation after that fails. Its store closes it when it is closed
@@ -95,21 +97,22 @@ class PostgresLeaseStore(
         }
     }
 
-    override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+    override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
         val now = clock.millis()
         return single(ACQUIRE, ::leaseOf, within = ttl) {
-            setString(1, group)
-            setInt(2, partition)
-            setString(3, owner)
-            setLong(4, now + ttl.inWholeMilliseconds)
-            setLong(5, now)
+            setString(1, group.service)
+            setString(2, group.name)
+            setInt(3, partition)
+            setString(4, owner)
+            setLong(5, now + ttl.inWholeMilliseconds)
             setLong(6, now)
+            setLong(7, now)
         }
     }
 
     /** One statement for every partition. */
     override suspend fun renew(
-        group: String,
+        group: LeaseGroup,
         partitions: Collection<Int>,
         owner: String,
         ttl: Duration
@@ -120,25 +123,28 @@ class PostgresLeaseStore(
         val now = clock.millis()
         return execute(RENEW, within = ttl) {
             setLong(1, now + ttl.inWholeMilliseconds)
-            setString(2, group)
-            setString(3, owner)
-            setArray(4, connection.createArrayOf("integer", partitions.toTypedArray()))
-            setLong(5, now)
+            setString(2, group.service)
+            setString(3, group.name)
+            setString(4, owner)
+            setArray(5, connection.createArrayOf("integer", partitions.toTypedArray()))
+            setLong(6, now)
             executeQuery().use { rows -> rows.map(::leaseOf) }
         }
     }
 
-    override suspend fun release(group: String, partition: Int, owner: String): Boolean = execute(RELEASE) {
-        setString(1, group)
-        setInt(2, partition)
-        setString(3, owner)
-        setLong(4, clock.millis())
+    override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean = execute(RELEASE) {
+        setString(1, group.service)
+        setString(2, group.name)
+        setInt(3, partition)
+        setString(4, owner)
+        setLong(5, clock.millis())
         executeUpdate() == 1
     }
 
-    override suspend fun owners(group: String): List<Lease> = execute(OWNERS) {
-        setString(1, group)
-        setLong(2, clock.millis())
+    override suspend fun owners(group: LeaseGroup): List<Lease> = execute(OWNERS) {
+        setString(1, group.service)
+        setString(2, group.name)
+        setLong(3, clock.millis())
         executeQuery().use { rows -> rows.map(::leaseOf) }
     }
 
@@ -148,62 +154,68 @@ class PostgresLeaseStore(
         address: String,
         ttl: Duration,
         groups: Set<String>,
+        membership: String,
     ): Member {
         val started = TimeSource.Monotonic.markNow()
         val expiresAt = clock.millis() + ttl.inWholeMilliseconds
         val sorted = groups.toSortedSet()
         val member = execute(HEARTBEAT, within = ttl) {
             setString(1, service)
-            setString(2, node)
-            setString(3, address)
-            setLong(4, expiresAt)
-            setArray(5, connection.createArrayOf("text", sorted.toTypedArray()))
-            setString(6, wowVersion)
+            setString(2, membership)
+            setString(3, node)
+            setString(4, address)
+            setLong(5, expiresAt)
+            setArray(6, connection.createArrayOf("text", sorted.toTypedArray()))
+            setString(7, wowVersion)
             executeUpdate()
-            Member(service, node, address, expiresAt, sorted, wowVersion)
+            Member(service, node, address, expiresAt, sorted, wowVersion, membership)
         }
-        expired.due(service, ttl)?.let { before ->
+        expired.due(service, membership, ttl)?.let { before ->
             val left = minOf(ttl - started.elapsedNow(), expired.deleteBound(ttl))
-            deleteExpired(service, before, left.coerceAtLeast(1.milliseconds))
+            deleteExpired(service, membership, before, left.coerceAtLeast(1.milliseconds))
         }
         return member
     }
 
     /**
-     * Deletes the member records of [service] that expired before [before] ([LeaseStore.heartbeat]), its reply waited
-     * for at most [within]: what is left of the heartbeat's bound, at most a quarter of its TTL. A delete that fails or
-     * times out (which loses the pinned connection, as any timeout does) is given up, logged at DEBUG: the heartbeat
-     * has written its record, and the next due heartbeat deletes them.
+     * Deletes the member records of [membership] of [service] that expired before [before] ([LeaseStore.heartbeat]),
+     * its reply waited for at most [within]: what is left of the heartbeat's bound, at most a quarter of its TTL. A
+     * delete that fails or times out (which loses the pinned connection, as any timeout does) is given up, logged at
+     * DEBUG: the heartbeat has written its record, and the next due heartbeat deletes them.
      */
-    private suspend fun deleteExpired(service: String, before: Long, within: Duration) {
+    private suspend fun deleteExpired(service: String, membership: String, before: Long, within: Duration) {
         try {
             execute(DELETE_EXPIRED, within) {
                 setString(1, service)
-                setLong(2, before)
+                setString(2, membership)
+                setLong(3, before)
                 executeUpdate()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
             log.debug(
-                "Deleting the member records of {} expired before {} failed; a later heartbeat will.",
+                "Deleting the member records of {} [{}] expired before {} failed; a later heartbeat will.",
                 service,
+                membership,
                 before,
                 failure,
             )
         }
     }
 
-    override suspend fun members(service: String): List<Member> = execute(MEMBERS) {
+    override suspend fun members(service: String, membership: String): List<Member> = execute(MEMBERS) {
         setString(1, service)
-        setLong(2, clock.millis())
+        setString(2, membership)
+        setLong(3, clock.millis())
         executeQuery().use { rows -> rows.map(::memberOf) }
     }
 
-    override suspend fun leave(service: String, node: String) {
+    override suspend fun leave(service: String, node: String, membership: String) {
         execute(LEAVE) {
             setString(1, service)
-            setString(2, node)
+            setString(2, membership)
+            setString(3, node)
             executeUpdate()
         }
     }
@@ -377,7 +389,7 @@ class PostgresLeaseStore(
         }
 
     private fun leaseOf(row: ResultSet) = Lease(
-        group = row.getString("lease_group"),
+        group = LeaseGroup(row.getString("service"), row.getString("lease_group")),
         partition = row.getInt("partition"),
         owner = row.getString("owner"),
         epoch = row.getLong("epoch"),
@@ -391,6 +403,7 @@ class PostgresLeaseStore(
         expiresAt = row.getLong("expires_at"),
         groups = (row.getArray("groups").array as Array<*>).mapTo(sortedSetOf()) { it as String },
         wowVersion = row.getString("wow_version"),
+        membership = row.getString("membership"),
     )
 
     private fun <T> ResultSet.map(row: (ResultSet) -> T): List<T> {
@@ -421,39 +434,41 @@ class PostgresLeaseStore(
 
         /** The layout version of both tables: their keys compare by code point (`COLLATE "C"`). */
         const val FORMAT = 1
-        const val LEASE_COLUMNS = "lease_group, partition, owner, epoch, expires_at"
+        const val LEASE_COLUMNS = "service, lease_group, partition, owner, epoch, expires_at"
 
         val DDL = listOf(
             """
             CREATE TABLE IF NOT EXISTS $LEASES (
+                service text COLLATE "C" NOT NULL,
                 lease_group text COLLATE "C" NOT NULL,
                 partition integer NOT NULL,
                 owner text NOT NULL,
                 epoch bigint NOT NULL,
                 expires_at bigint NOT NULL,
-                PRIMARY KEY (lease_group, partition)
+                PRIMARY KEY (service, lease_group, partition)
             )
             """.trimIndent(),
             """
             CREATE TABLE IF NOT EXISTS $MEMBERS_TABLE (
                 service text COLLATE "C" NOT NULL,
+                membership text COLLATE "C" NOT NULL,
                 node text COLLATE "C" NOT NULL,
                 address text NOT NULL,
                 expires_at bigint NOT NULL,
                 groups text[] NOT NULL DEFAULT '{}',
                 wow_version text,
-                PRIMARY KEY (service, node)
+                PRIMARY KEY (service, membership, node)
             )
             """.trimIndent(),
         )
 
         /**
-         * Inserts a first lease at epoch 1, or takes over a stored one that has expired (parameter 6) or is the
-         * acquirer's. The epoch stays when the acquirer still holds it live (parameter 5) and is one more otherwise.
+         * Inserts a first lease at epoch 1, or takes over a stored one that has expired (parameter 7) or is the
+         * acquirer's. The epoch stays when the acquirer still holds it live (parameter 6) and is one more otherwise.
          */
         val ACQUIRE = """
-            INSERT INTO $LEASES AS l ($LEASE_COLUMNS) VALUES (?, ?, ?, 1, ?)
-            ON CONFLICT (lease_group, partition) DO UPDATE SET
+            INSERT INTO $LEASES AS l ($LEASE_COLUMNS) VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT (service, lease_group, partition) DO UPDATE SET
                 owner = excluded.owner,
                 epoch = CASE WHEN l.owner = excluded.owner AND l.expires_at > ? THEN l.epoch ELSE l.epoch + 1 END,
                 expires_at = excluded.expires_at
@@ -461,28 +476,30 @@ class PostgresLeaseStore(
             RETURNING $LEASE_COLUMNS
         """.trimIndent()
 
-        /** Renews the live leases of every partition in the array (parameter 4) the owner holds. */
+        /** Renews the live leases of every partition in the array (parameter 5) the owner holds. */
         val RENEW = """
             UPDATE $LEASES SET expires_at = ?
-            WHERE lease_group = ? AND owner = ? AND partition = ANY(?) AND expires_at > ?
+            WHERE service = ? AND lease_group = ? AND owner = ? AND partition = ANY(?) AND expires_at > ?
             RETURNING $LEASE_COLUMNS
         """.trimIndent()
 
         const val RELEASE = "UPDATE $LEASES SET expires_at = 0 " +
-            "WHERE lease_group = ? AND partition = ? AND owner = ? AND expires_at > ?"
+            "WHERE service = ? AND lease_group = ? AND partition = ? AND owner = ? AND expires_at > ?"
 
         const val OWNERS = "SELECT $LEASE_COLUMNS FROM $LEASES " +
-            "WHERE lease_group = ? AND expires_at > ? ORDER BY partition"
+            "WHERE service = ? AND lease_group = ? AND expires_at > ? ORDER BY partition"
 
-        const val HEARTBEAT = "INSERT INTO $MEMBERS_TABLE (service, node, address, expires_at, groups, wow_version) " +
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (service, node) " +
+        const val MEMBER_COLUMNS = "service, membership, node, address, expires_at, groups, wow_version"
+
+        const val HEARTBEAT = "INSERT INTO $MEMBERS_TABLE ($MEMBER_COLUMNS) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (service, membership, node) " +
             "DO UPDATE SET address = excluded.address, expires_at = excluded.expires_at, groups = excluded.groups, " +
             "wow_version = excluded.wow_version"
 
-        const val MEMBERS = "SELECT service, node, address, expires_at, groups, wow_version FROM $MEMBERS_TABLE " +
-            "WHERE service = ? AND expires_at > ? ORDER BY node"
+        const val MEMBERS = "SELECT $MEMBER_COLUMNS FROM $MEMBERS_TABLE " +
+            "WHERE service = ? AND membership = ? AND expires_at > ? ORDER BY node"
 
-        const val LEAVE = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND node = ?"
-        const val DELETE_EXPIRED = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND expires_at < ?"
+        const val LEAVE = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND membership = ? AND node = ?"
+        const val DELETE_EXPIRED = "DELETE FROM $MEMBERS_TABLE WHERE service = ? AND membership = ? AND expires_at < ?"
     }
 }

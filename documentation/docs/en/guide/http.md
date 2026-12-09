@@ -74,7 +74,7 @@ Give every command a `Wow-Request-Id`. A retry with the same id is answered as a
 - A gateway's own 502 or 504, a body that is no Wow problem (an ingress's or a load balancer's page): the gateway does not say whether the node behind it took the command, so its outcome is unknown. Sending it again with the same `Wow-Request-Id` is safe, and answers a command that did commit as the duplicate it is. Wow's clients leave this retry to their caller, as for `wow.wait.timeout`.
 - A rejection (`4xx` with a domain code): do not retry; the same request is rejected again.
 
-A request id identifies the request: send a changed command under a new id. The server recognises a reused request id by its command type alone and does not compare the command body, so a retry of the same command type under the same id is answered with the first outcome whatever its body; a different command type under the same id is refused (`409 wow.command.request-id-reused`).
+A request id identifies the request: send a changed command under a new id. The server recognises a reused request id by its command type alone and does not compare the command body, so a retry of the same command type under the same id is answered with the first outcome whatever its body; a different command type under the same id, or the same id on another aggregate of the type, is refused (`409 wow.command.request-id-reused`; on MongoDB, within a partition).
 
 A creating command sent without an id gets one; a retry with the same request id gets the same one.
 

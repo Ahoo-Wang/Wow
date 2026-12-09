@@ -212,7 +212,9 @@ class HostParkedOpsTest {
         subscriptions.keys.assert().contains("$BANK.$FLAKY", "$BANK.$BROKEN", "$BANK.wow.snapshot")
         val broken = subscriptions.getValue("$BANK.$BROKEN")
         broken["source"].asString().assert().isEqualTo("log")
-        broken["group"].asString().assert().isEqualTo("bank-service/$BANK")
+        broken["service"].asString().assert().isEqualTo("bank-service")
+        broken["group"].asString().assert().isEqualTo(BANK)
+        broken.has("incarnation").assert().isFalse()
         // The one node runs every partition of its log.
         broken["partitions"].toList().all { it["runs"].asBoolean() }.assert().isTrue()
         broken["partitions"].toList().size.assert().isEqualTo(host.node.context(BANK).backends.log.partitions)

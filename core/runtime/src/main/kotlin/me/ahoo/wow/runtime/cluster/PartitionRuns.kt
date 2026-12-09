@@ -130,7 +130,7 @@ internal class PartitionRuns(
 
     /** Asks [leases] for [partition] once, through [acquisitions] when present. */
     private suspend fun acquireLease(partition: Int): Lease? {
-        val acquire: suspend () -> Lease? = { leases.acquire(group.leaseKey, partition, node, options.leaseTtl) }
+        val acquire: suspend () -> Lease? = { leases.acquire(group, partition, node, options.leaseTtl) }
         val gate = acquisitions ?: return acquire()
         val admission = gate.admit() ?: return null
         return gate.recorded("an acquisition of partition $partition of ${group.display}", admission, acquire)
@@ -221,7 +221,7 @@ internal class PartitionRuns(
      */
     private suspend fun release(partition: Int, gate: PartitionGate) {
         gate.released = true
-        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group.leaseKey, partition, node) }
+        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group, partition, node) }
     }
 
     private suspend fun stopTimers(partition: Int) = timers.forEach { runner ->

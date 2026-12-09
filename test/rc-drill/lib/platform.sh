@@ -142,7 +142,16 @@ platform() {
   helm --kube-context "kind-$cluster" upgrade --install opentelemetry-operator open-telemetry/opentelemetry-operator \
     --version "$OTEL_OPERATOR_CHART_VERSION" -n opentelemetry --create-namespace \
     -f "$here/platform/observability/otel-operator-values.yaml" --wait --timeout 10m
-  k apply -f "$here/platform/observability/instrumentation.yaml"
+  # The operator's admission webhook validates the Instrumentation. helm's --wait returns once the operator's pod is
+  # ready, which can be before its webhook answers: the apply then fails with "connection refused" (the rc.2 preflight
+  # met it). It is applied again until the webhook takes it, three minutes at most.
+  local attempt
+  for attempt in $(seq 1 36); do
+    k apply -f "$here/platform/observability/instrumentation.yaml" && break
+    [ "$attempt" -lt 36 ] || fail "the OpenTelemetry Operator's webhook did not take the Instrumentation in 3 minutes"
+    log "the OpenTelemetry Operator's webhook does not answer yet ($attempt): applying the Instrumentation again in 5 s"
+    sleep 5
+  done
   k rollout status deployment/otel-collector --timeout=300s
   k rollout status deployment/kube-state-metrics --timeout=300s
   # The gateway does not start without its Redis, and refuses traffic until its documents are there.

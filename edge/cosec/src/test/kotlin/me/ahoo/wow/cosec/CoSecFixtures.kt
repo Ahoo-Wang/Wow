@@ -399,7 +399,7 @@ class CoSecNode(
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
-        Origin("shop-service", "node-1", "127.0.0.1:9090"),
+        Origin("shop-service", "node-1"),
         WaitOptions(maxTimeout = 30.seconds),
     )
     private val gateway = CommandGateway(

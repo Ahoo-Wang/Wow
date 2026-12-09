@@ -234,19 +234,18 @@ class KernelBatchTest {
         }
 
     @Test
-    fun `a request another aggregate of the type committed is answered as that duplicate, and nothing is appended`() =
+    fun `a request another aggregate of the type committed is answered as reused, and nothing is appended`() =
         runTest {
             create()
             val other = cartModel.type.ref("tenant", "cart-2")
             kernel.execute(cartModel, Command("other-create", "other-create", other, CreateCart("bob")))
-            val committed = kernel.execute(cartModel, Command("other-add", "shared", other, AddItem("x", 1)))
-                as CommandOutcome.Committed
+            kernel.execute(cartModel, Command("other-add", "shared", other, AddItem("x", 1)))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
             log.groups.clear()
-            // Not among cart-1's recent requests, so it joins the batch; the append meets the request key.
+            // Not among cart-1's recent requests, so it joins the batch; the append meets the request key (#8545).
             val outcomes = batch(queued(AddItem("a", 1), "shared"), queued(AddItem("b", 1)))
-            val duplicate = outcomes[0].outcome() as CommandOutcome.AlreadyCommitted
-            duplicate.stream.ref.assert().isEqualTo(other)
-            duplicate.stream.version.assert().isEqualTo(committed.stream.version)
+            (outcomes[0].outcome() as CommandOutcome.Rejected).rejection.code
+                .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
             outcomes[1].assert().isEqualTo(BatchOutcome.Again)
             log.read(ref).toList().map { it.version }.assert().containsExactly(1)
             states.states[ref].assert().isNull()

@@ -20,13 +20,19 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.postgres.query.PostgresSnapshotStorageAdapter
+import me.ahoo.wow.postgres.query.QueryTestSchemas
 import me.ahoo.wow.postgres.reservation.PostgresReservationTables
+import me.ahoo.wow.postgres.snapshot.PostgresOperators
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.exc.JsonNodeException
 import java.sql.ResultSet
 
 /** Fast unit tests for pure PostgreSQL SQL builders, identifier rules, and value/record mappers (no containers). */
@@ -78,8 +84,10 @@ class PostgresTablesAndMappingTest {
 
     @Test
     fun `PostgresSnapshotStore encodes and decodes operators and schedules`() {
-        val operator = PostgresSnapshotStore.decodeOperator("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
-        operator.assert().isEqualTo(Operator(id = "u-1", tenantId = "t-1", actedElsewhere = true))
+        val expected = Operator(id = "u-1", tenantId = "t-1", actedElsewhere = true)
+        val encodedOperator = PostgresSnapshotStore.encodeOperator(expected)
+        encodedOperator.assert().isEqualTo("""{"id":"u-1","tenant_id":"t-1","acted_elsewhere":true}""")
+        PostgresSnapshotStore.decodeOperator(encodedOperator).assert().isEqualTo(expected)
 
         val rules = mapOf(
             "expire" to ScheduleRule.At(1_700_000_000_000L),
@@ -87,6 +95,28 @@ class PostgresTablesAndMappingTest {
         )
         val encoded = PostgresSnapshotStore.encodeSchedules(rules)
         PostgresSnapshotStore.decodeSchedules(encoded).assert().isEqualTo(rules)
+
+        PostgresOperators.record(null).isNull.assert().isTrue()
+        PostgresOperators.record("null").isNull.assert().isTrue()
+        PostgresOperators.record("42").isNull.assert().isTrue()
+        PostgresOperators.record("""{"tenant_id":"t-1"}""").toString().assert().isEqualTo("""{"tenantId":"t-1"}""")
+        PostgresOperators.record(encodedOperator).toString().assert()
+            .isEqualTo("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
+        assertThrows<JsonNodeException> {
+            PostgresOperators.decode("""{"id":"u-1","tenantId":"t-1","actedElsewhere":true}""")
+        }
+        assertThrows<JsonNodeException> { PostgresOperators.decode("""{"tenant_id":"t-1"}""") }
+
+        val facts = kotlinx.coroutines.runBlocking {
+            PostgresSnapshotStorageAdapter.facts(QueryTestSchemas.SCHEMA.definition)
+        }
+        fun path(vararg parts: String) = QueryPathTemplate(parts.map(QueryPathSegment::Property))
+        facts.bindings.getValue(path("operator", "tenantId")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("operator", "tenant_id"))
+        facts.bindings.getValue(path("firstOperator", "actedElsewhere")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("firstOperator", "acted_elsewhere"))
+        facts.bindings.getValue(path("operator", "id")).bindings.values
+            .map { it.physicalPath }.distinct().assert().containsExactly(path("operator", "id"))
     }
 
     @Test
@@ -151,14 +181,16 @@ class PostgresTablesAndMappingTest {
     }
 
     @Test
-    fun `PostgresEventLogTables rejects counter-table name clashes and builds tail SQL for zero and many tables`() {
+    fun `PostgresEventLogTables keeps partition counters apart from any aggregate name and builds tail SQL`() {
         val tables = PostgresEventLogTables("shop")
-        val partitionType = AggregateType("shop", "partition")
-        tables.countersRefusal(partitionType).assert().isNotNull()
-        tables.countersRefusal(AggregateType("other", "partition")).assert().isNull()
-        tables.countersRefusal(AggregateType("shop", "order")).assert().isNull()
-        assertThrows<IllegalArgumentException> { tables.aggregate("partition") }
-            .message.assert().contains("partition counters table")
+        tables.partitionsBase.assert().isEqualTo("wow_log_partition__shop")
+        tables.aggregate("partition").base.assert().isEqualTo("wow_log__shop__partition")
+        tables.aggregate("Partition").base.assert().isEqualTo("wow_log__shop__partition")
+        // Even with a context name truncated to MAX_LENGTH, wow_log_partition__ and wow_log__ never collide.
+        val longContext = "c".repeat(80)
+        val longTables = PostgresEventLogTables(longContext)
+        longTables.partitionsBase.assert().startsWith("wow_log_partition__")
+        longTables.aggregate("partition").base.assert().startsWith("wow_log__").isNotEqualTo(longTables.partitionsBase)
 
         tables.initializePartitions(4).assert().contains("generate_series(0, 3)")
         tables.tail(emptyList()).assert().contains("WHERE false")

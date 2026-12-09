@@ -38,7 +38,7 @@ spring:
 | 表 | 保存 |
 | --- | --- |
 | `wow_log__<context>__<aggregate>` | 一个聚合类型的日志：每条已提交的流一行（或每条请求的作废记录一行，见下文），它的事实放在列里（版本、命令、请求、作用域、因果、操作人，访问属性为 `jsonb`，未盖章时为 `null`），以及它的事件 |
-| `wow_log__<context>__partition` | 上下文日志的每个分区一行计数器 |
+| `wow_log_partition__<context>` | 上下文日志的每个分区一行计数器 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合表 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一行：它最新的快照，状态和访问属性为 `jsonb`，直接在原处查询 |
 | `wow_snapshot_table` | 每张快照表保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
@@ -50,6 +50,8 @@ spring:
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
+
+**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_topic_incarnation` 以（`service`、`lease_group`、`incarnation`）为主题的代的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`membership`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一列，只按相等比较。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的维护租约所用的名字则在上下文的名字后加 `#<用途>`（`<context>#access-walk/<aggregate>`、`<context>#snapshot-rebuild/<store>/<aggregate>`）。工具自己的组（`migrate-data` 的）`service` 为 `''`。节点对其服务的成员关系 `membership` 为 `''`。两种比服务更窄的成员关系在原样的 `service` 下各有自己的行，由 `membership` 命名：`<context>#access`（上下文访问遍历的节点）与 `<context>#snapshot/<aggregate>@<revision>`（某个状态修订号的节点）。它们的 `groups` 是节点所服务的访问模式，修订号的则没有；`membership` 只按相等比较，从不拆开。
 
 **作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：写入一行只占住该请求键的记录，使这个请求仍在途中的追加永远无法提交。作废记录的分区为 `-1`，位置紧接该表上一条作废记录之后，流所具有的每一列都是 `NULL`：作废记录就是这一行本身，所以无论用什么方式复制表中的行，作废记录都会完整带过去。Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志表上写的 SQL 会看到作废记录：用 `version IS NOT NULL` 把它们过滤掉。下面的语句统计它们：
 
@@ -68,12 +70,14 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 | `wow.ddl` | 作用 |
 | --- | --- |
 | `auto`（默认） | 创建缺失的东西，再像 `validate` 一样检查已有的 |
-| `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列，或缺少索引时拒绝启动，并点名 |
+| `validate` | 什么都不创建；缺少表、表是另一种格式、表缺少 Wow 的 schema 中的某个键或格式内追加的列、缺少索引，或某列、某个 `CHECK` 或某个索引与 Wow 的 schema 不同时拒绝启动，并点名 |
 | `none` | 什么都不创建，也不检查 |
 
 数据库账户不能建表的部署，先用一个能建表的账户运行一次，或者自己应用 schema，然后以 `validate` 运行。`wow.stores.<name>.ddl` 为单个存储设置它。
 
 **键会被检查。** 表的唯一键负责拒绝重复写入：日志表的版本键拒绝同一版本的第二次提交，请求键拒绝同一请求的第二次提交。`CREATE TABLE IF NOT EXISTS` 不改动已存在的表，所以在 `auto` 和 `validate` 下，存储检查它用到的每张表在每个键的列上都有唯一索引（名字、列序不限，不带谓词），缺少时拒绝启动，并指出表和键。手工应用的 schema 要保留 Wow 语句中的每个 `PRIMARY KEY` 和 `UNIQUE`。其他索引按名字检查：`auto` 创建缺少的，`validate` 拒绝。
+
+**schema 的其余部分也会被检查。** 在 `auto` 和 `validate` 下，存储还会把每张表与 Wow 的语句所建的表比较：每一列比较类型、排序规则和 `NOT NULL`，每个 `CHECK` 比较定义（名字不限），每个索引比较整个定义 `pg_get_indexdef`，包括谓词。有任何不同就拒绝启动，指出表和列或索引、找到的是什么、Wow 的 schema 建的是什么（`wow_log__shop__order.tenant_id is text COLLATE "default" NOT NULL, where Wow's schema makes text COLLATE "C" NOT NULL`）。键按码点比较，所以排序规则不同的键列会让游标分页的顺序和键的比较与 Wow 的读取方式不一致。表中多于 Wow 的列不构成理由。比较时会在一个随后回滚的事务里，以同名的临时表再执行一遍 Wow 的语句，所以存储的账户需要数据库上的 `TEMPORARY` 权限，PostgreSQL 默认授予每个角色；没有这个权限时启动被拒绝，并指出要授予的权限。它还需要一个可写的会话：在只读会话上（例如备库的），PostgreSQL 会拒绝建临时表，而 Wow 的存储都不在这样的会话上打开。
 
 **什么时候检查这些表。** 存储在 `auto` 或 `validate` 下启动时，像第一次使用那样确认 `wow_timer_aggregate` 为它的上下文列出的每张定时表，以及它的节点所服务的类型中 `wow_log_aggregate` 列出的每张日志表：缺少键、索引或列会拒绝启动，并点名，无论查询引擎是否开启。登记表还没有列出的表，即还没有追加过或还没有安排过定时器的类型的表，在它第一次追加或第一个定时器时确认：在 `auto` 下创建，在 `validate` 下在那时被拒绝。
 

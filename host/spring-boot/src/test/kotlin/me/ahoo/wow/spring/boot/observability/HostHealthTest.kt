@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spring.boot.Answer
@@ -285,22 +286,22 @@ class HostHealthTest {
         }
 
         private inner class FlakyLeases(private val leases: LeaseStore) : LeaseStore {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 checkLeases()
                 return leases.acquire(group, partition, owner, ttl)
             }
 
-            override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
+            override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
                 checkLeases()
                 return leases.renew(group, partitions, owner, ttl)
             }
 
-            override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+            override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
                 checkLeases()
                 return leases.release(group, partition, owner)
             }
 
-            override suspend fun owners(group: String): List<Lease> {
+            override suspend fun owners(group: LeaseGroup): List<Lease> {
                 checkLeases()
                 return leases.owners(group)
             }
@@ -311,19 +312,20 @@ class HostHealthTest {
                 address: String,
                 ttl: Duration,
                 groups: Set<String>,
+                membership: String,
             ): Member {
                 checkLeases()
-                return leases.heartbeat(group, node, address, ttl, groups)
+                return leases.heartbeat(group, node, address, ttl, groups, membership)
             }
 
-            override suspend fun members(group: String): List<Member> {
+            override suspend fun members(group: String, membership: String): List<Member> {
                 checkLeases()
-                return leases.members(group)
+                return leases.members(group, membership)
             }
 
-            override suspend fun leave(group: String, node: String) {
+            override suspend fun leave(group: String, node: String, membership: String) {
                 checkLeases()
-                leases.leave(group, node)
+                leases.leave(group, node, membership)
             }
         }
     }

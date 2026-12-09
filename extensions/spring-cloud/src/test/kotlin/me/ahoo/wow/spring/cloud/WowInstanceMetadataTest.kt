@@ -30,6 +30,18 @@ class WowInstanceMetadataTest {
                 "wow-internal-port" to "9090",
             ),
         )
+        WowInstanceMetadata.of("bank-service", "10.0.0.5:9090", "bank-1").assert().containsExactlyEntriesOf(
+            linkedMapOf(
+                "wow-service" to "bank-service",
+                "wow-internal-host" to "10.0.0.5",
+                "wow-internal-port" to "9090",
+                "wow-node" to "bank-1",
+            ),
+        )
+        val withNode = WowInstanceMetadata.of("bank-service", "10.0.0.5:9090", "bank-1")
+        WowInstanceMetadata.nodeOf(instance("10.0.0.9", withNode)).assert().isEqualTo("bank-1")
+        WowInstanceMetadata.nodeOf(instance("10.0.0.9", WowInstanceMetadata.of("bank-service", "10.0.0.5:9090")))
+            .assert().isNull()
         WowInstanceMetadata.of("bank-service", "[fd00::5]:9090")[WowInstanceMetadata.INTERNAL_HOST].assert()
             .isEqualTo("fd00::5")
         assertThrows<IllegalArgumentException> { WowInstanceMetadata.of("bank-service", "10.0.0.5") }

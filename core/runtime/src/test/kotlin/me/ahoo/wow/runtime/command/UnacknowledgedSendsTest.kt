@@ -24,6 +24,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -139,7 +140,7 @@ class UnacknowledgedSendsTest {
     /** The stock intake's checkpoint in the partition of [ref]: the commands it passed there. */
     private suspend fun ServiceNode.intakeCheckpoint(ref: AggregateRef): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            CheckpointGroup.of(context(STOCK).group),
+            CheckpointGroup.of(context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             Partitioner.partitionOf(ref, PARTITIONS),
         ) ?: 0L

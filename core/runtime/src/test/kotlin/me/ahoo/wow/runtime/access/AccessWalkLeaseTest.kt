@@ -94,7 +94,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         var lost = false
 
         override suspend fun renew(
-            group: String,
+            group: LeaseGroup,
             partitions: Collection<Int>,
             owner: String,
             ttl: Duration,
@@ -219,7 +219,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1", "d-2"), "sales")
         val backing = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
         val slowAcquire = object : LeaseStore by backing {
-            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
                 val acquired = backing.acquire(group, partition, owner, ttl) ?: return null
                 if (owner == "n-1") delay(180.milliseconds)
                 return acquired
@@ -249,8 +249,9 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                     address: String,
                     ttl: Duration,
                     groups: Set<String>,
+                    membership: String,
                 ): Member {
-                    val member = backing.heartbeat(service, node, address, ttl, groups)
+                    val member = backing.heartbeat(service, node, address, ttl, groups, membership)
                     if (first) {
                         first = false
                         delay(200.milliseconds)
@@ -272,7 +273,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             walking.enter(backgroundScope)
             // At 250 ms (past the initial 240 ms expiry), the member must still be live.
             delay(50.milliseconds)
-            slowHeartbeat.members("service/office#access").map { it.node }.assert().containsExactly("n-1")
+            slowHeartbeat.members("service", "office#access").map { it.node }.assert().containsExactly("n-1")
             walking.stop()
         }
 }

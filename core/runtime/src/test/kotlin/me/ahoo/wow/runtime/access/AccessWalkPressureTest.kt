@@ -217,7 +217,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         // The aggregates the walk had stamped at each renewal of its lease.
         val renewals = CopyOnWriteArrayList<Int>()
         val renewing = object : LeaseStore by leases {
-            override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration) =
+            override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration) =
                 leases.renew(group, partitions, owner, ttl).also {
                     renewals += observed.count { it is ObservedEvent.AccessStamped && it.cause == Cause.WALK }
                 }

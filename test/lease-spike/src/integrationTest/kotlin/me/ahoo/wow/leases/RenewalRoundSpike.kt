@@ -75,7 +75,7 @@ class RenewalRoundSpike {
     ) : LeaseStore by delegate {
         val lost = AtomicInteger()
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration): List<Lease> {
             delay(latency)
             return delegate.renew(group, partitions, owner, ttl).also { lost.addAndGet(partitions.size - it.size) }
         }

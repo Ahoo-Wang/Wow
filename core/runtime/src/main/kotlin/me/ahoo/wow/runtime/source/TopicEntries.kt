@@ -27,7 +27,6 @@ import me.ahoo.wow.runtime.subscription.TimedEntry
 import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.runtime.subscription.requireIncarnationOf
-import me.ahoo.wow.runtime.wait.OriginAddresses
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -160,10 +159,7 @@ internal class TopicEntries(
         }
         val partitions = logPartitionsOf(message) ?: return undecodable(partition, message, UnplacedRecordException(message.offset))
         checkPlaced(partition, message, record.ref, partitions)
-        val transport = OriginAddresses.addressed(record.transport) {
-            "offset ${message.offset} of partition $partition of $topic"
-        }
-        return SourcedEntry(LogPosition(partition, message.offset + 1), stream, transport, record)
+        return SourcedEntry(LogPosition(partition, message.offset + 1), stream, record.transport, record)
     }
 
     /** The partitions of [topic] warned of a record not in the partition its header gives. */

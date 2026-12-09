@@ -33,15 +33,19 @@ class CallWiresTest {
         causation = Causation("r-1", "e-1"),
         wait = WaitWire(
             "w-1",
-            WaitWire.Origin("n-1", "10.0.0.1:9090", "shop-service"),
+            WaitWire.Origin("n-1", "shop-service"),
             listOf(Hop.handled("OrderView.onEvent", "shop"), Hop.committed("billing")),
             1_000L,
         ),
     )
 
     @Test
-    fun `a call should come back as it was sent`() {
-        CallWires.decode(CallWires.encode(wire)).assert().isEqualTo(wire)
+    fun `a call should come back as it was sent, with no internal address in its wait origin`() {
+        val encoded = CallWires.encode(wire)
+        CallWires.decode(encoded).assert().isEqualTo(wire)
+        val origin = WowJson.mapper.readTree(CallHeader.decode(encoded))["wait"]["origin"]
+        origin.properties().map { it.key }.assert().containsExactly("node", "service")
+        origin.has("address").assert().isFalse()
     }
 
     @Test

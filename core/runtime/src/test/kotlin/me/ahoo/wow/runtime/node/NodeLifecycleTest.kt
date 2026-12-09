@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -112,7 +113,8 @@ class NodeLifecycleTest {
     fun `a step that fails does not stop the next ones, and the stop throws its failure`(): Unit = runBlocking {
         val inMemory = InMemoryBackends()
         val leaving = object : LeaseStore by InMemoryLeaseStore() {
-            override suspend fun leave(service: String, node: String): Unit = error("The lease store is down.")
+            override suspend fun leave(service: String, node: String, membership: String): Unit =
+                error("The lease store is down.")
         }
         val node = node({ context -> inMemory.backends(context).copyWith(leases = leaving) })
         node.start()
@@ -135,9 +137,11 @@ class NodeLifecycleTest {
                     address: String,
                     ttl: Duration,
                     groups: Set<String>,
-                ): Member = leases.heartbeat(service, node, address, ttl, groups).also { calls += "member $service" }
+                    membership: String,
+                ): Member = leases.heartbeat(service, node, address, ttl, groups, membership)
+                    .also { calls += "member $service $membership" }
 
-                override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+                override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
                     leases.acquire(group, partition, owner, ttl).also { calls += "acquire $group" }
             }
             val node = node({ context -> inMemory.backends(context).copyWith(leases = recording) })

@@ -48,6 +48,16 @@ export const CODE_SEGMENT_PATTERN = '[A-Za-z0-9][A-Za-z0-9_-]*';
 /** What a name of the framework's own matches: `wow`, then names after dots. */
 export const FRAMEWORK_NAME_PATTERN = `wow(?:\\.${NAME_PATTERN})+`;
 
+const RESERVED_AGGREGATE_REASONS: Readonly<Record<string, string>> = {
+  schedule: "used by the context's built-in job aggregate",
+  snapshot: "used by the context's built-in snapshot rebuild aggregate",
+};
+
+/** The aggregate names reserved for each context's built-in aggregates (ignoring ASCII case). */
+export const RESERVED_AGGREGATE_NAMES: readonly string[] = Object.keys(
+  RESERVED_AGGREGATE_REASONS,
+);
+
 const CONTEXT_NAME = new RegExp(`^${CONTEXT_NAME_PATTERN}$`);
 const NAME = new RegExp(`^${NAME_PATTERN}$`);
 const CODE_SEGMENT = new RegExp(`^${CODE_SEGMENT_PATTERN}$`);
@@ -71,6 +81,11 @@ export function isCode(code: string): boolean {
 /** Whether `name` is a name of the framework's own (`wow.lifecycle.DeleteAggregate`). */
 export function isFrameworkName(name: string): boolean {
   return FRAMEWORK_NAME.test(name);
+}
+
+/** Whether `name` is an aggregate name the framework reserves (ignoring ASCII case). */
+export function isReservedAggregateName(name: string): boolean {
+  return Object.hasOwn(RESERVED_AGGREGATE_REASONS, name.toLowerCase());
 }
 
 const CONTEXT_NAME_RULE = `a context's name is lower-case letters, digits and '-', starting with a letter (${CONTEXT_NAME_PATTERN}), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command`;
@@ -192,6 +207,13 @@ export function checkNames(manifest: ManifestDocument): void {
     for (const aggregate of context.aggregates ?? []) {
       if (!isName(aggregate.name)) {
         refuseName(`The aggregate ${JSON.stringify(aggregate.name)} ${of}`);
+      }
+      const canonical = aggregate.name.toLowerCase();
+      if (Object.hasOwn(RESERVED_AGGREGATE_REASONS, canonical)) {
+        throw new GeneratorError(
+          'specification',
+          `The aggregate ${JSON.stringify(aggregate.name)} ${of} takes the reserved name ${JSON.stringify(canonical)} (${RESERVED_AGGREGATE_REASONS[canonical]}). ${NOT_COMPILED}`,
+        );
       }
       const owner = `of the aggregate ${aggregate.name} ${of}`;
       for (const command of aggregate.commands ?? []) {

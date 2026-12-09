@@ -122,7 +122,7 @@ internal class LeaseRenewals(
             val renewed = try {
                 val partitions = held.map { it.first }
                 val renew: suspend () -> List<Lease> =
-                    { leases.renew(group.leaseKey, partitions, node, options.leaseTtl) }
+                    { leases.renew(group, partitions, node, options.leaseTtl) }
                 (acquisitions?.recorded("a renewal of ${held.size} leases of ${group.display}", call = renew) ?: renew())
                     .mapTo(HashSet()) { it.partition }
             } catch (cancelled: CancellationException) {

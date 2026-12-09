@@ -25,7 +25,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.PartitionLineage
@@ -40,7 +39,7 @@ class MongoTailReadsTest : MongoLogFixtures() {
         val context = MongoLogFixture.newContext()
         val log = MongoLogFixture.log(2, context)
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-            .getCollection(MongoNames.of("wow_log", context, "partition"))
+            .getCollection(countersCollection(context))
             .deleteOne(Filters.eq("_id", 1))
         // A damaged store: the partition is not empty, it has no counter, and both reads say so.
         val missing = "The log of $context has no counter of partition 1."
@@ -55,7 +54,7 @@ class MongoTailReadsTest : MongoLogFixtures() {
             val context = MongoLogFixture.newContext()
             val log = MongoLogFixture.log(2, context)
             val counters = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-                .getCollection(MongoNames.of("wow_log", context, "partition"))
+                .getCollection(countersCollection(context))
             counters.find(Filters.eq("_id", 0)).first()!!.let { counter ->
                 counter.containsKey("parent").assert().isTrue()
                 counter["parent"].assert().isNull()

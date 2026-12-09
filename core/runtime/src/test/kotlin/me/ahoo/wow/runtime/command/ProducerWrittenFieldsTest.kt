@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.cluster.intakeGroup
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -264,7 +265,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
 
     private suspend fun checkpointOf(partition: Int): Long =
         stockBackends.backends(STOCK).checkpoints.load(
-            CheckpointGroup.of(nodes.single().context(STOCK).group),
+            CheckpointGroup.of(nodes.single().context(STOCK).group.let { intakeGroup(it.service, it.name) }),
             CommandIntake.NAME,
             partition,
         ) ?: 0L

@@ -27,12 +27,12 @@ object LeaseLiveness {
     private const val WALK_PARTITION = 0
 
     /**
-     * The leases that need a live owner, `group|partition` to the last owner (null when no node has held it) and the
+     * The leases that need a live owner, `service|group|partition` to the last owner (null when no node has held it) and the
      * expiry (epoch milliseconds, 0 released or never held).
      *
-     * @param leases the rows of `wow_lease`, `group|partition` to the last owner and the expiry
+     * @param leases the rows of `wow_lease`, `service|group|partition` to the last owner and the expiry
      * @param walksDue the aggregate types whose access walk is recorded and not completed
-     * @param walkGroup the lease group of an aggregate type's walk
+     * @param walkGroup the lease group of an aggregate type's walk, `service|group`
      */
     fun requiringOwner(
         leases: Map<String, Pair<String, Long>>,
@@ -44,7 +44,7 @@ object LeaseLiveness {
         return walksDue.associate { "${walkGroup(it)}|$WALK_PARTITION" to (null to 0L) } + leased
     }
 
-    /** The aggregate type of the walk lease [key] (`group|partition`), null for any other lease. */
+    /** The aggregate type of the walk lease [key] (`service|group|partition`), null for any other lease. */
     private fun walkOf(key: String): String? =
         key.substringBeforeLast('|').substringAfter(WALK_GROUP, "").ifEmpty { null }
 }

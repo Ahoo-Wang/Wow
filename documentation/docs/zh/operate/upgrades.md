@@ -172,11 +172,11 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 **PostgreSQL：启动时检查 Wow 各表的键。** 在 `wow.ddl: auto` 与 `validate` 下，PostgreSQL 存储拒绝缺少 Wow schema 中唯一键的表（日志表的版本键或请求键、任何表的主键），并指出表和键；在 `validate` 下也拒绝缺少 Wow schema 中索引的表，并指出该索引。由 Wow 创建的 schema 照常通过；手工应用的 schema 必须保留 Wow 语句中的每个 `PRIMARY KEY` 与 `UNIQUE`。
 
-**PostgreSQL 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate_tenant_id`/`aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate` 与 `last_retry_at`；存储的枚举值是它们的小写连字符名称。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。
+**PostgreSQL 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate_tenant_id`/`aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；快照的 `operator` 与 `first_operator` JSONB 对象使用 `snake_case` 键（`id`、`tenant_id`、`acted_elsewhere`）；`wow_lease_member` 以 `service`、`membership` 与 `node` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate` 与 `last_retry_at`；存储的枚举值是它们的小写连字符名称。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。
 
-**MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
+**MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`operator` 与 `first_operator` 子文档使用 `snake_case` 键（`id`、`tenant_id`、`acted_elsewhere`），快照的空访问属性标记为 `access_null`；`wow_lease_member` 以 `service`、`membership` 与 `node` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
 
-**10.0 预发布版留下的存储，其检查点表要重建。** `wow_checkpoint` 以服务、组和主题的世代为检查点的键，每一项各占一列（`service`、`lease_group`、`incarnation`）。主题的读取方遇到过的世代是 `wow_topic_incarnation` 中的行，不再是检查点。预发布版的存储不做转换。在这个版本第一次启动之前，删除 `wow_checkpoint`（在 MongoDB 上删除这个集合）；在 `ddl: auto` 下，这次启动会重新创建它，并一同创建 `wow_topic_incarnation`。之后每个订阅按它的起点策略开始（`wow.subscriptions.[<context>.<name>].start`）：从头开始的订阅会重新读取它的流，每一条记录都再读一遍；从末尾开始的订阅不会读取旧检查点与末尾之间的内容。
+**10.0 预发布版留下的存储，其检查点表与租约表要重建。** `wow_checkpoint` 以服务、组和主题的世代为检查点的键，每一项各占一列（`service`、`lease_group`、`incarnation`），`wow_lease` 以服务和组为租约的键（`service`、`lease_group`）；`wow_lease_member` 以服务、成员关系和节点为成员的键（`service`、`membership`、`node`），并按节点所属服务内的名字列出它服务的组。主题的读取方遇到过的世代是 `wow_topic_incarnation` 中的行，不再是检查点；上下文的命令摄入把检查点保存在它自己的组 `intake:<context>` 里。预发布版的存储不做转换。在这个版本第一次启动之前，停下服务的所有节点，删除 `wow_checkpoint`、`wow_lease` 与 `wow_lease_member`（在 MongoDB 上删除这些集合）；在 `ddl: auto` 下，这次启动会重新创建它们，并一同创建 `wow_topic_incarnation`。之后每个订阅按它的起点策略开始（`wow.subscriptions.[<context>.<name>].start`）：从头开始的订阅会重新读取它的流，每一条记录都再读一遍；从末尾开始的订阅不会读取旧检查点与末尾之间的内容。摄入也从它的起点、即开头读取命令主题（只取账本命令的节点则从末尾读取）：主题保留的每条命令都会再取一次，其中已提交的每一条都按重复的请求应答。
 
 **10.0 预发布版留下的存储，还有这些要重建。** 这个版本完整地创建每张表、每个集合和每个索引，启动时不修改任何一个，所以预发布版的布局不会被补齐到这个版本的布局。除了 `wow_checkpoint`（见上文），留下来的存储还需要：
 
@@ -205,7 +205,7 @@ WHERE d.description LIKE 'wow:%'
 
 **MongoDB：创建认领保存 `claimed_at`，首次从末尾启动可能略早于末尾。** MongoDB 的创建认领（`wow_claim__<context>__<aggregate>`）现在保存 `claimed_at`，即该请求第一次认领的时间，运维可以据此清理旧认领；MongoDB 和 Elasticsearch 的运维页说明了认领和事件索引如何增长、各自如何清理（[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#event-search)）。在 MongoDB 上，当有追加在途时首次从末尾启动的 saga 或 reactor，也可能处理在它启动前刚提交的几个条目。
 
-**快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
+**快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 存储的快照与事件文档使用 `snake_case` 字段名（含 `operator`、`first_operator`、`access_present` 与 `access_null`）；查询记录保持 camelCase 字段名。快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `state_revision`，带访问属性的事件文档必须带它们所属的 `access_version`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
 
 **`wow_catalog` 以小写名称记录其取值并保留不认识的敏感级别，ClickHouse Sink 会拒绝表里没有位置的插入。** `ownership` 为 `owner` 或 `tenant`，敏感值的 `level` 为 `display` 或 `confidential`，`access` 为 `policy` 或 `default`；自行读取 `wow_catalog` 的工具应读取这些名称。节点不认识的敏感级别（更新版本的）会按原样保存在 `wow_catalog` 中，并按 `CONFIDENTIAL` 脱敏，绝不更少。Sink 的每次插入在任何 `ddl` 模式下都会拒绝表里没有对应列或元组元素的字段，而以前 ClickHouse 会把它丢掉：在 `ddl: none` 下保留的预发布版表会让聚合被搁置，直到重建（删掉它并提高 Sink 的代数）。搁置条目的原因写明 ClickHouse 的错误码，节点搁置时的警告日志写明字段。
 
@@ -283,7 +283,7 @@ for (const record of db.wow_snapshot_table.find({ generation: { $exists: false }
 - 不是 DNS 名或 IP 字面量的 `wow.internal.host`（带下划线的名字，较早的 Docker Compose 容器名就是这样）：写明节点的对端访问它所用的主机名或内网 IP 地址。
 - 两者都没有设置、不在开发 profile 中，而本机名字解析到的 IPv6 地址的作用域是名字带 `-` 或空格的网卡（`fe80::1%br-1a2b3c`）：推导出的地址以 `wow.internal.host` 的名义被拒绝；设置它，或设置 `wow.node.address`。开发 profile 发布 `127.0.0.1`，不受影响。
 
-其他节点的客户端读不了的主机（下划线、这样的作用域）只能让单个节点运行，端口后的路径让内部端口的每条路由都失效；主机前的用户信息会按其后的主机连接。其他节点现在把它们都作为等待的来源拒绝，它们的客户端也不连接其中任何一个。
+其他节点的客户端读不了的主机（下划线、这样的作用域）只能让单个节点运行，端口后的路径让内部端口的每条路由都失效；主机前的用户信息会按其后的主机连接。其他节点现在把它们都作为对端解析出的地址拒绝，它们的客户端也不连接其中任何一个。
 
 **`wow.aggregates` 的每个条目都必须指向所服务的聚合类型。** `wow.aggregates.[<context>.<aggregate>]` 中指向节点不服务的聚合类型的条目，无论其中设置了什么，现在都拒绝启动；此前它的 `query.events.unpinned` 与 ClickHouse 历史设置会被悄无声息地忽略。
 
@@ -386,7 +386,7 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 **ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在 `(platform)` 的租户文档中（不是 CoSec 的平台文档）；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，各自开始新的历史；已解决的条目和此前记录的全部历史留在 `(0)` 中，没有读者看得到。
 
-**等待的来源是主机与端口。** 等待的来源内部地址不只是主机与端口（端口后的路径或查询、用户信息）的调用以 400 `wow.command.malformed` 拒绝，此前目标会以自己的名义把等待的信号发到那里。节点从命令主题、回执主题、发布流、转发或自己的日志中读到这样的等待时，处理该记录而不带它，每读到一次记一行 WARN，写明来源的节点与服务，处理这样的记录的 saga 调用其他服务时也不带它。滚动升级期间，上一版的节点写进记录、来源是这样的地址（`10.0.0.5:9191/`）的等待在截止时间结束，记录照常处理。自己的 `wow.node.address` 被这个版本拒绝的上一版节点，带等待调用这个版本的对端时仍得到 400，其间它的 saga 的调用会重试、聚合会被停放，直到它升级后拒绝启动并指出该键：在滚动升级之前改正该键。
+**等待的来源只携带服务名和节点 ID，从不携带内部地址。** 存储在日志行（`transport`）、已发布主题记录（`transport.wait`）、转发以及 `Wow-Call` 头中的 `WaitContext.origin` 现在只包含 `{"service", "node"}`，不再有 `address` 字段。每个发信号的节点在自己这一侧把 `(service, node)` 解析为内部 `host:port`——同一服务内从活着的租约成员解析，跨服务经对端发现（支持时直接用 `wow-node` 元数据，否则向来自 `wow.peer.discovery`、`wow.peers` 或 `wow.peer.services.<service>` 的种子节点请求 `GET /wow/internal/members`）解析。离开 Kubernetes 且未启用 Spring Cloud 发现时，在需要向上游服务回传等待信号、但未在 `wow.peers` 中列出该上游服务的下游服务上配置 `wow.peer.services.<service>=http://host:port`。此次改动前预发布版写入的记录带有 `origin.address`；GA 前不保留兼容层，无法解析来源的等待会干净丢弃。
 
 **Kotlin 客户端在作用域旁保留自己的租户，不带租户的保留目标也能认出。** Kotlin 命令客户端（节点的 `CommandClient`，以及用户模式与服务模式下的 `HttpCommandClient`）在目标写了作用域时，现在一并发送调用方自己的租户，与命令路由和查询客户端已有的读法一致；只写调用方自己租户的目标仍然什么也不发送。类型固定在另一个租户时，下面四种请求现在被拒绝为 `wow.command.malformed`：
 
@@ -818,7 +818,7 @@ CoSec 8.0.0-beta.8 的其他变化涉及网关、控制面、签发 CoSec 令牌
 - **缺失的版本会停放。** 读取另一个上下文状态主题的订阅，在收到的记录高于它所见最后一个版本的下一个版本时，把聚合停放在缺失的版本上，并把这个聚合后来的记录压在它后面。迟到的记录一到，它的自动重试就按顺序解决；运维人员的重试接受这个缺口，从下一个存在的版本继续，跳过则丢弃被压住的记录。停放原因写明 `wow.subscription.version-gap`（[状态主题没有送达的版本](../guide/failures#version-gap)）。
 - **事件的数据是 `body`。** 信封所携带的记录里，每个事件是 `{name, revision, body}`，原先是 `{name, revision, payload}`，与日志和事件查询模型一致；信封自己的 `payload`（即这条记录）不变。仍以旧写法到达订阅的记录会停放它的聚合：请跳过它，因为重试读到的是同一条记录。
 - **不再带客户端地址。** 记录的 `headers` 中不再带客户端的地址和 `User-Agent`（`remote_ip`、`user_agent`）：它们是个人数据，留在请求到达的服务那里。`app_id` 与宿主列出的请求事实照旧带上。原先读取它们的消费者，在获准的前提下，改从源服务自己的记录中读取。
-- **只有读者可能应答时，等待才随记录发出。** 只有在等待没有过截止时间、并且它下一跳是发布方之外另一个上下文的订阅，或者没有指明上下文时，记录才携带调用方的等待上下文，它指明等待开始的节点及其内部地址（[已发布的主题](./security#published-topics)）。预发布版本把它随被等待命令的每条记录发布。读一条等待在发布方上下文里继续或结束、或者已过截止时间的记录的消费者，读不到它了。发布方的旧节点在停下之前仍随每条这样的记录发送它。两个版本的读者都无需改动：Wow 的订阅只应答它自己上下文的跳，或者没有指明上下文的跳。
+- **只有读者可能应答时，等待才随记录发出，且不带内部地址。** 只有在等待没有过截止时间、并且它下一跳是发布方之外另一个上下文的订阅，或者没有指明上下文时，记录才携带调用方的等待上下文，且只指明发起方服务名和节点 ID（`service`、`node`，从不带内部地址；[已发布的主题](./security#published-topics)）。预发布版本把它连同来源内部地址一起随被等待命令的每条记录发布。读一条等待在发布方上下文里继续或结束、或者已过截止时间的记录的消费者，读不到它了。Wow 的读者在自己这一侧经对端发现和 `GET /wow/internal/members` 解析 `(service, node)`。
 - **记录只带它的 schema 描述的内容。** 传输 Sink 像读取一样给状态和事件体脱敏，所以它略去封闭对象没有声明的属性，以及 JSON 种类不是 schema 所允许的值（[敏感值](../guide/published-streams#sensitive-values)），以前它按存储的样子发布它们。从记录里读这样的值的消费者再也读不到它：在属主的 schema 里描述它，或在属主提供它的地方读它。属主的旧节点在停下之前仍按存储的样子发布这样的值，新节点则略去它们。[状态视图缓存](../guide/extensions/cocache)的条目也同样变化。没有任何内容被略去、其类型的 schema 也不遮盖任何值的记录，像以往一样按编解码器的文本发出；被掩码改动的记录，或其类型的 schema 遮盖某个值的记录，像遮盖过的记录以往那样从解析后的树写出：值不变，数字写成十进制数的记号（`1.0E20` 写成 `1.0E+20`，`1.2345678E7` 写成 `12345678`，`-0.0` 写成 `0.0`），写了两次的键取最后一个值。
 - **重新创建的主题是另一个主题。** 订阅在主题上按主题 id（broker 给每次创建的主题的 id）分别保存检查点，所以删除后以同一个名字重新创建的主题，无论多长，都按每个订阅的起点读取，读其他服务事件流的订阅从头读起。正在读它的节点在下一次查看新增分区时跟上新主题，启动的节点也这样读；每个节点记一条告警，写明主题、两个 id 和旧主题的检查点，这些检查点保留、不再读取（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)）。旧主题里订阅尚未读到的内容随主题一起丢失，它在旧主题里停放的聚合只能跳过。broker 当时没有给出主题 id 时保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）。读取方服务的账号需要它所读主题的 `DESCRIBE` 权限，`READ` 已包含它。
 

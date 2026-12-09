@@ -145,7 +145,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `classpath` | 工具自己的类路径 | 服务的 V10 领域模块，每项是一个 jar，或者一个包含类或 jar 的目录，例如服务发行包的 `lib`。`compare` 和 `snapshot` 用它们的模型重建状态，`check --decode` 用它们读取 9.x 事件，不写 `manifests` 时 Manifest 也来自它们。工具不运行任何决定函数，所以模型需要的依赖中，接口用替身代替，`java.time.Clock` 或 `java.time.ZoneId` 给系统的 UTC 时钟或时区。模型需要其他类的依赖时失败并给出类名：在模型中改为接收接口。 |
 | `compensation.database` | | 9.x 补偿服务的数据库。不配置 `compensation` 时，不读取补偿服务的任何内容。 |
 | `compensation.uri` | 与来源相同 | 该数据库所在的服务器。 |
-| `compensation.service` | | 接收未解决执行的 V10 服务，其失败台账会收到它们：填它的 `wow.service` 或 `spring.application.name`。 |
+| `compensation.service` | | 接收未解决执行的 V10 服务，其失败台账会收到它们：填它的 `wow.service` 或 `spring.application.name`，须是节点能用的名字（字母、数字、`.`、`_` 与 `-`，以字母或数字开头，至多 253 个字符），否则被拒绝。 |
 | `pageSize` | `500` | 两个检查点之间导入的实例数，这些实例连同它们的流在一次扫描中读出，每页最多按每个实例十条流计：实例较大时一页的实例更少。也是追尾一次读取的流数。 |
 | `streamBatch` | `200` | 一页只读到一部分的实例，其余的流每次从 9.x 存储读取的条数。 |
 | `concurrency` | `8` | 全量导入的一页同时分成多少组追加：每组由完整的实例组成，是对日志的一次调用（组提交），最多 1000 条流。也是追尾同时导入的实例数。组数更多需要更大的 `target.poolSize`，但在 50 万订单的基准中，16 组和 32 组都比 8 组慢：每次组提交在 PostgreSQL 上等得更久。 |
@@ -415,7 +415,7 @@ V10 订阅的名字是 `<processor>.<function>`。
 `export` 同时持有 `import` 角色，因为它写入导入和追尾所读的 9.x 存储。不同角色的运行共用检查点，各写各的条目，例如 `tail` 与 `compare` 并行。`check`、`draft-map` 和演练运行（dry run）不持有角色。
 
 - **检查点文件。** 每个角色是 `<checkpoint>.<role>.lock` 上的一把操作系统锁，进程无论怎样结束，系统都会释放它。发现锁被持有的运行立即失败，并给出锁文件记下的那次运行。
-- **保存在目标里的检查点。** 每个角色是目标自己的租约存储里的一份租约（`wow_lease`，组为 `wow.migrate.checkpoint/<name>`）：30 秒，每 10 秒续约一次。没有释放租约就停下的运行不再续约，它的租约就会过期。发现角色被持有的运行最多等一个租约期，等它结束后接手。持有者一直续约时，这次运行失败并给出持有者：
+- **保存在目标里的检查点。** 每个角色是目标自己的租约存储里的一份租约（`wow_lease`，服务为 `''`、组为 `wow.migrate.checkpoint/<name>`，即工具自己的组）：30 秒，每 10 秒续约一次。没有释放租约就停下的运行不再续约，它的租约就会过期。发现角色被持有的运行最多等一个租约期，等它结束后接手。持有者一直续约时，这次运行失败并给出持有者：
 
   ```text
   FAILED The checkpoint target:order-service is in use: tail on migrate-data-tail-5c7d9 (pid 1, run 019a…) holds its import lease, renewed while it runs (now until 2026-11-03T10:15:30Z). One import, import --final, tail or export runs on a checkpoint at a time: stop that run, or wait for it to end.

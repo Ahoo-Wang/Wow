@@ -171,7 +171,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 | 集合 | 保存 |
 | --- | --- |
 | `wow_log__<context>__<aggregate>` | 一个聚合类型的日志，每条已提交的流一个文档、没有流占用的序号的占位，以及请求的作废记录（见下文） |
-| `wow_log__<context>__partition` | 上下文日志的每个分区一个计数器文档：已分出的序号，以及尚未封口的段 |
+| `wow_log_partition__<context>` | 上下文日志的每个分区一个计数器文档：已分出的序号，以及尚未封口的段 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合集合 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一个文档：它最新的快照，`_id` 为 `{t: 租户, a: 聚合 ID}` |
 | `wow_snapshot_table` | 每个快照集合保存的状态修订号、是否已追上日志、由谁从日志开头填充它，以及它上一次被填充时的代数 |
@@ -183,6 +183,8 @@ db.getCollection("wow_log__shop__order").insertOne(
 | `wow_failure_ledger` | 停放的聚合 |
 | `wow_format` | 每个结构的格式版本 |
 
+**检查点与租约。** `wow_checkpoint` 以（`service`、`lease_group`、`incarnation`、`subscription`、`partition`）为检查点的键，`wow_topic_incarnation` 以（`service`、`lease_group`、`incarnation`）为主题的代的键，`wow_lease` 以（`service`、`lease_group`、`partition`）为租约的键，`wow_lease_member` 以（`service`、`membership`、`node`）为节点记录的键，其 `groups` 是它所服务的租约组的名字。每一项各占一个字段，只按相等比较，每个键都是唯一索引：`checkpoint_key`、`topic_incarnation_key`、`lease_key` 与 `member_key`。`lease_group` 是组在它所属服务内的名字：上下文的日志为 `<context>`，日志放在另一个存储时为 `<context>#<store>`，它的订阅所读的主题为 `topic:<topic>`，上下文命令摄入的检查点为 `intake:<context>`（[Kafka](./kafka)），节点自己的维护租约所用的名字则在上下文的名字后加 `#<用途>`（`<context>#access-walk/<aggregate>`、`<context>#snapshot-rebuild/<store>/<aggregate>`）。工具自己的组（`migrate-data` 的）`service` 为 `''`。节点对其服务的成员关系 `membership` 为 `''`。两种比服务更窄的成员关系在原样的 `service` 下各有自己的行，由 `membership` 命名：`<context>#access`（上下文访问遍历的节点）与 `<context>#snapshot/<aggregate>@<revision>`（某个状态修订号的节点）。它们的 `groups` 是节点所服务的访问模式，修订号的则没有；`membership` 只按相等比较，从不拆开。
+
 **作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：在它要拦住的那个聚合的追加所在的分区写入一个只含请求键（`partition`、`tenant_id`、`request_id`）和 `void: true` 的文档，使这个请求仍在途中的追加永远无法提交。作废记录不占序列，也没有聚合和版本：Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志集合上手写的查询会看到作废记录：用 `{version: {$exists: true}}` 把它们过滤掉。下面的语句统计它们：
 
 ```js
@@ -191,7 +193,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 
 日志集合为访问策略下的 `events` 查询所读的每个访问属性保有一个索引，名为 `access_<name>` 加上每个查询索引名末尾的指纹（见下文）：声明属性的索引以租户开头，包含每一个流。内置的 `owner` 和 `space` 的索引方式不同。有其中之一的流还会在自己的字段 `access_key` 中保存按租户限定的值（租户的长度、一个冒号、租户，再接值），`access_owner` 和 `access_space` 是这些键的稀疏索引。因此，两者都没有的聚合（例如由任务创建的聚合）的流不会添加索引项；对 owner 或 space 的相等与 `$in` 只读取该租户的索引项，在 `anyOf` 中也是如此。取反与 `isNull` 读取属性本身，不走它自己的索引，与 PostgreSQL 相同。读取所有租户的查询（`Wow-Scope: tenant=*`）没有用来限定键的租户，所以它对 owner 或 space 的相等会扫描集合。`access_key` 是存储自己的字段：记录和 SPI 都不会读取它。
 
-声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `accessNull`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{accessNull: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
+声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `access_null`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引，名为 `access_null_marker` 加指纹（`{tenant_id: 1, access_null: 1, _id: 1}`，部分过滤 `{deleted: false, access_null: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{access_null: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。
 
 **创建命令的 ID。** 日志的请求键以分区开头，所以一个请求只在分区内唯一。不指定聚合 ID 的创建命令在准入时取 ID，同一请求的两次尝试（第一次尝试还在决策时发出的重试）可能取到两个分区的 ID，并且都提交。因此这样的创建命令取请求所在分区的 ID；请求所在的分区只由聚合类型、租户和请求 ID 决定：该请求的每次尝试都在请求键上相遇，请求只提交一次。已提交的请求（第一次尝试提交之后的重试，由 `migrate-data` 导入的日志）会先被找到，因为准入在取 ID 之前会先在日志中查找该请求。
 
@@ -199,6 +201,8 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 - **瞄不准分区的生成器**（`id-generator` 指定的，例如 CosId 的，或替换后的生成器 Bean 没有实现 `nextIn`）：准入在路由命令之前先为请求认领 ID。第一次尝试的认领生效，该请求之后的每次尝试都取用这个 ID，于是它们落到同一个聚合上。认领与追加一样，在追加超时内由多数节点确认写入：被故障切换回滚的认领会让重试重新抽取 ID。Wow 不删除任何认领，因为没有什么限制一次尝试能决策多久；每个约 120 字节。没有认领而已提交的请求仍然能被之前的查找找到。PostgreSQL 按表为请求建键，不保存认领。
 
 不指定 ID 的创建命令建出的聚合落在其请求所在的分区，因此它们的分布跟着请求 ID 走。Wow 自己生成的请求 ID 是 UUIDv7；自带请求 ID 的调用方，分布取决于它的 ID 怎么生成：分区数不大于 32 时，只在某个字符的高位不同的请求 ID（`a` 与 `A`）会落到同一分区，与聚合 ID 相同。
+
+**在另一个聚合上复用的请求 ID。** 一个请求 ID 已在某个聚合上提交，又随发给同类型另一个聚合的命令发送时，若日志的请求键遇到它，即在第一个聚合所在的分区内，命令得到 `wow.command.request-id-reused`（409）。另一个分区的聚合遇不到它，所以那条命令会提交。PostgreSQL 与内存日志的请求键跨整个类型，无论另一个聚合在哪里，都回答为复用。因此 MongoDB 日志在一个类型内可能存有同一租户的同一请求 ID 两次，把它的行复制到 PostgreSQL 时，会在第二条上因请求键失败。每条命令都应使用自己的请求 ID。
 
 **认领只增不减**：每个为创建认领了 ID 的请求留下一个文档。每个文档保存 `claimed_at`，即该请求第一次认领时节点的时间，是 BSON 日期，之后的尝试不会改它，所以运维可以清理旧认领：用 `deleteMany({claimed_at: {$lt: <cutoff>}})`，或者自建一个 `claimed_at` 上的 TTL 索引。已提交的请求会被准入在认领之前运行的日志查找找到，所以删掉它的认领对它没有影响。尚未提交的请求只靠认领保持在一个聚合上，所以截止时间只有晚于一个请求的任何尝试仍可能被发送或决策的最长时间才安全，包括每个客户端的重试和每个可能持有其命令的队列：在此之内，被删掉的认领会让之后的尝试取用另一个 ID，同一请求可能提交出两个聚合。
 

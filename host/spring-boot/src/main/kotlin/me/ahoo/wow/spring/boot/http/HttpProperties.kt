@@ -280,6 +280,14 @@ class PeerProperties {
      * saga's call is not retried here, its subscription's retry budget is the one that counts.
      */
     var retry: PeerRetryProperties = PeerRetryProperties()
+
+    /**
+     * Seed internal-port base URLs of peer services, keyed by service name (`wow.peer.services.<service>`), each
+     * `http://host:port`: used to resolve a wait's origin for a service that has no entry in `wow.peers` or whose
+     * contract is not on the class path, when running outside DNS SRV or Spring Cloud discovery (local runs, Docker
+     * Compose). Wins over `wow.peer.discovery` for that service.
+     */
+    var services: MutableMap<String, URI> = LinkedHashMap()
 }
 
 /**

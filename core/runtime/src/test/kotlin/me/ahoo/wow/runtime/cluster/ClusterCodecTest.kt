@@ -89,7 +89,7 @@ class ClusterCodecTest {
     )
     private val wait = WaitContext(
         "w-1",
-        Origin("bank-service", "node-1", "10.0.0.1:7070"),
+        Origin("bank-service", "node-1"),
         listOf(Hop.handled("bank.projector", "bank")),
         1_000L,
     )
@@ -205,6 +205,22 @@ class ClusterCodecTest {
     }
 
     @Test
+    fun `a command whose id admission chose travels marked, and an older writer's command reads unmarked (#8545)`() {
+        val marked = command.copyWith(assigned = true)
+        val wire = ClusterCodec.wire("bank.account.Deposit", marked)
+        wire.assigned.assert().isTrue()
+        val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
+        read.command.assert().isEqualTo(wire)
+        read.command.read().assigned.assert().isTrue()
+        ClusterCodec.storedCommand(model, read.command)!!.assigned.assert().isTrue()
+        ClusterCodec.wire("bank.account.Deposit", command).read().assigned.assert().isFalse()
+        wire.copyWith(assigned = false).assert().isEqualTo(ClusterCodec.wire("bank.account.Deposit", command))
+        val older = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
+        (older["command"] as tools.jackson.databind.node.ObjectNode).remove("assigned")
+        ClusterCodec.decodeCommand(ClusterCodec.mapper.writeValueAsBytes(older)).command.assigned.assert().isFalse()
+    }
+
+    @Test
     fun `the codec registers the Kotlin module and Wow's time, transport, state event, strict read and enum modules only, whatever else is on the class path`() {
         ClusterCodec.mapper.registeredModules().map { it.moduleName }
             .assert().containsExactly(
@@ -287,7 +303,7 @@ class ClusterCodecTest {
               },
               "transport": {
                 "wait": {
-                  "waitId": "w-1", "origin": {"node": "node-1", "address": "10.0.0.1:7070", "service": "bank-service",
+                  "waitId": "w-1", "origin": {"node": "node-1", "service": "bank-service",
                   "zone": "z"}, "remaining": [{"stage": "handled", "context": "bank", "subscription": "bank.projector",
                   "group": "g"}], "deadline": 1000, "hops": 3
                 },

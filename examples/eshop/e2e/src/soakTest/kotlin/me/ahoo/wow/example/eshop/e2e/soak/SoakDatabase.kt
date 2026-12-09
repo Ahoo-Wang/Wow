@@ -21,7 +21,7 @@ import java.sql.ResultSet
 /**
  * What the soak reads from a context's PostgreSQL database, in the PostgreSQL backend's layout (format 1): the log
  * tables `wow_log__<context>__<aggregate>` the registry `wow_log_aggregate` lists, the partition counters
- * `wow_log__<context>__partition`, the snapshots `wow_snapshot__<context>__<aggregate>`, the checkpoints
+ * `wow_log_partition__<context>`, the snapshots `wow_snapshot__<context>__<aggregate>`, the checkpoints
  * `wow_checkpoint` and the failure ledger `wow_failure_ledger`. A table not created yet reads as empty.
  */
 class SoakDatabase(private val connection: Connection, val context: String) {
@@ -40,10 +40,13 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         "${it.getString(1)}|${it.getString(2)}|${it.getString(3)}|${it.getString(4)}|${it.getInt(5)}" to it.getLong(6)
     }.toMap()
 
-    /** The leases (`wow_lease`): `group|partition` to its owner and when it expires (epoch milliseconds, 0 released). */
+    /**
+     * The leases (`wow_lease`): `service|group|partition` to its owner and when it expires (epoch milliseconds, 0
+     * released).
+     */
     fun leases(): Map<String, Pair<String, Long>> = query(
-        "SELECT lease_group, partition, owner, expires_at FROM wow_lease",
-    ) { "${it.getString(1)}|${it.getInt(2)}" to (it.getString(3) to it.getLong(4)) }.toMap()
+        "SELECT service, lease_group, partition, owner, expires_at FROM wow_lease",
+    ) { "${it.getString(1)}|${it.getString(2)}|${it.getInt(3)}" to (it.getString(4) to it.getLong(5)) }.toMap()
 
     /** The aggregate types of the context whose access walk (the registry's `access_walk`) is not completed. */
     fun walksDue(): Set<String> = query(
@@ -52,8 +55,8 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         "eshop-$context",
     ) { it.getString(1) }.toSet()
 
-    /** The lease group of the access walk of [aggregate], one partition. */
-    fun walkLeaseGroup(aggregate: String): String = "eshop-$context-service/eshop-$context#access-walk/$aggregate"
+    /** The lease group of the access walk of [aggregate], one partition, as [leases] keys it: `service|group`. */
+    fun walkLeaseGroup(aggregate: String): String = "eshop-$context-service|eshop-$context#access-walk/$aggregate"
 
     /** The parked entries, keyed by subscription and aggregate. */
     fun parked(): Map<String, Map<String, Any?>> = query(
@@ -80,7 +83,7 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         if (tables.isEmpty()) return emptyList()
         val union = tables.joinToString(" UNION ALL ") { "SELECT partition, sequence FROM \"$it\"" }
         val sql = "SELECT p.partition, p.sequence, coalesce(e.n, 0), coalesce(e.d, 0), coalesce(e.mn, 0), " +
-            "coalesce(e.mx, 0) FROM \"wow_log__${contextPart}__partition\" p LEFT JOIN (SELECT partition, count(*) n, " +
+            "coalesce(e.mx, 0) FROM \"wow_log_partition__${contextPart}\" p LEFT JOIN (SELECT partition, count(*) n, " +
             "count(DISTINCT sequence) d, min(sequence) mn, max(sequence) mx FROM ($union) u GROUP BY partition) e " +
             "ON e.partition = p.partition"
         return query(sql) { row ->

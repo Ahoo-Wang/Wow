@@ -45,6 +45,9 @@ class MongoEventLogTest : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = true
 
+    /** The request key leads with the partition: unique within one (#8545). */
+    override val requestKeySpansType: Boolean = false
+
     /**
      * Another node's log whose inserts of streams (a document with a `version`, not a placeholder) are held before they
      * reach the server: the node numbered the stream from its block already, so its sequence is open while it is held.
@@ -155,7 +158,7 @@ class MongoEventLogTest : EventLogSpec() {
         ).also { it.createSchema() }
         val type = AggregateType(context, "order")
         log.append(stream("a", 1, aggregate = type))
-        val counters = collection(context, "partition")
+        val counters = countersCollection(context)
         fun reads(mark: Int) = CountedMongo.since(mark).count { it.name == "aggregate" && it.collection == counters }
         val start = CountedMongo.begin()
         val received = Channel<LogEntry>(Channel.UNLIMITED)

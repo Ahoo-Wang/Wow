@@ -110,6 +110,13 @@ internal fun unwritable(command: Command<*>, attempt: AttemptScope): CommandOutc
  * the aggregate. Under an access policy, the caller is answered if it may read the aggregate by the attributes the
  * stream records ([CommandReach.retries]). A derived command is answered whatever its scope: its retry is the server
  * handling the same commit again, not a caller.
+ *
+ * A request id is one request on one aggregate: [existing] on another aggregate than [command]'s is a request id
+ * reused there, [FrameworkCodes.COMMAND_REQUEST_ID_REUSED] (#8545), unless admission chose [command]'s id
+ * ([Command.assigned]): then [existing] is its request's creation, committed by another attempt under the id that
+ * attempt was given, and is the answer. Which aggregates a request id meets is the log's request key's
+ * ([me.ahoo.wow.spi.log.EventLog]): every aggregate of the type on a log whose key spans it, those of one partition on
+ * MongoDB's. A reuse the key does not meet is not found, and commits.
  */
 internal fun duplicate(
     existing: EventStreamRecord,
@@ -123,7 +130,14 @@ internal fun duplicate(
         if (Lifecycle.OWNER_TRANSFERRED in names) command.scope.ownerId else existing.scope.ownerId,
         if (Lifecycle.SPACE_TRANSFERRED in names) command.scope.spaceId else existing.scope.spaceId,
     )
-    return if (reach.retries(existing, before, codec)) settled(existing, commandType) else notFound(command)
+    return when {
+        !reach.retries(existing, before, codec) -> notFound(command)
+        existing.ref != command.ref && !command.assigned -> rejected(
+            FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+            "Request ${existing.requestId} was already used on another aggregate.",
+        )
+        else -> settled(existing, commandType)
+    }
 }
 
 /**

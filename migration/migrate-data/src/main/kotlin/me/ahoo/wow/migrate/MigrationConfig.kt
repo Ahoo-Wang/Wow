@@ -37,6 +37,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.runtime.manifest.ManifestLoader
+import me.ahoo.wow.runtime.node.ServiceName
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
@@ -165,9 +166,10 @@ internal data class MigrationConfig(
             .build()
 
         /**
-         * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value
-         * or key read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, each
-         * named: it would name a file, a tenant or a context of that literal name.
+         * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value or
+         * key read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, each named:
+         * it would name a file, a tenant or a context of that literal name. So is a compensation service no node can be
+         * named.
          */
         fun read(path: Path): MigrationConfig {
             val config = READER.readValue(Files.readString(path), MigrationConfig::class.java)
@@ -177,6 +179,14 @@ internal data class MigrationConfig(
                 throw MigrationException(
                     "The configuration's $named, but only the connection strings are read from the environment " +
                         "($CONNECTION_STRINGS): write the value itself.",
+                )
+            }
+            // A service no node can be named: the entries it imports would be in a ledger no node reads.
+            config.compensation?.service?.takeUnless(ServiceName::isName)?.let { service ->
+                throw MigrationException(
+                    "The configuration's \"compensation.service\" is \"$service\", which no node can be named: a service's " +
+                        "name is letters, digits, '.', '_' and '-' alone, starting with a letter or a digit, at most " +
+                        "${ServiceName.MAX_LENGTH} characters.",
                 )
             }
             val directory = path.toAbsolutePath().parent
@@ -257,19 +267,6 @@ internal data class FinalPassConfig(val lookbackMillis: Long = 60_000, val maxTa
  * operator decides when to build it on a large collection.
  */
 internal data class SourceConfig(val uri: String, val database: String, val createCommitTimeIndex: Boolean = false)
-
-/**
- * The 9.x compensation service's MongoDB [database] (`compensation_db` in its distribution), on the server of [uri],
- * the source's when null; the tool only reads it. Its unresolved executions go to the failure ledger of the V10
- * [service], on the target backend: the ledger the service's host opens, keyed by its name (`wow.service`, else
- * `spring.application.name`).
- */
-internal data class CompensationConfig(val database: String, val service: String, val uri: String? = null) {
-    init {
-        require(database.isNotBlank()) { "The 9.x compensation database needs a name." }
-        require(service.isNotBlank()) { "The 9.x compensation import needs the V10 service whose ledger it writes." }
-    }
-}
 
 /**
  * The V10 log: [type] `postgres` (with [jdbcUrl], [username] and [password], through a pool of at most [poolSize]

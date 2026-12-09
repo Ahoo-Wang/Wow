@@ -606,7 +606,7 @@ class SubscriptionRunsTest {
         val failed = ConcurrentHashMap<String, Throwable>()
 
         override fun handling(
-            group: String,
+            group: me.ahoo.wow.spi.subscription.CheckpointGroup,
             subscription: String,
             context: String,
             stream: EventStreamRecord,

@@ -74,7 +74,7 @@ class CommandMessagesTest {
     private val execution = ExecutionId(ORDER.context, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 3)
     private val wait = WaitContext(
         "w-1",
-        Origin(SALES_SERVICE, "sales-1", "sales-1:9090"),
+        Origin(SALES_SERVICE, "sales-1"),
         listOf(Hop.committed(STOCK)),
         99
     )
@@ -120,6 +120,9 @@ class CommandMessagesTest {
         EnvelopeCodec.decode(CommandMessages.command(wire, 0, wait, trace).value).transport.assert()
             .isEqualTo(Transport(wait, trace = trace))
         EnvelopeCodec.decode(CommandMessages.command(wire, 0).value).transport.assert().isNull()
+        // A creation whose id admission chose keeps its mark on the topic (#8545).
+        val marked = CommandMessages.command(wire.copyWith(assigned = true), 0)
+        CommandMessages.commandOf(EnvelopeCodec.decode(marked.value)).assigned.assert().isTrue()
     }
 
     @Test

@@ -35,7 +35,6 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.clockOf
-import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
@@ -100,15 +99,15 @@ class SnapshotMembershipTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
+            membership: String,
         ): Member {
             during(heartbeats.incrementAndGet())
-            return leases.heartbeat(service, node, address, ttl, groups)
+            return leases.heartbeat(service, node, address, ttl, groups, membership)
         }
     }
 
-    private suspend fun LeaseStore.membersOf(revision: Int) = members(
-        "${GROUP.leaseKey}#snapshot/${type.name}@$revision"
-    )
+    private suspend fun LeaseStore.membersOf(revision: Int) =
+        members(GROUP.service, "${GROUP.name}#snapshot/${type.name}@$revision")
 
     private fun TestScope.maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
         SnapshotMaintenance(
@@ -277,8 +276,9 @@ class SnapshotMembershipTest {
                     address: String,
                     ttl: Duration,
                     groups: Set<String>,
+                    membership: String,
                 ): Member {
-                    val member = backing.heartbeat(service, node, address, ttl, groups)
+                    val member = backing.heartbeat(service, node, address, ttl, groups, membership)
                     if (slowOnce) {
                         slowOnce = false
                         delay(22.seconds)

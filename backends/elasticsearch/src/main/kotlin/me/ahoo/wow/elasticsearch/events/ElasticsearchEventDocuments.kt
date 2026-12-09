@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.elasticsearch.events
 
-import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
+import me.ahoo.wow.elasticsearch.ElasticsearchOperators
+import me.ahoo.wow.elasticsearch.renamePath
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventFields
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -23,52 +25,73 @@ import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * The stream document of the events index: the record of the `events` model as it is
- * (`EventStreamRecords.stored`), each field under the model's name ([RECORD_FIELDS]), the operator `{id, tenantId,
- * actedElsewhere}` or null, each event `{name, revision, body}` as committed: its stored name and revision,
- * its body as Wow's JSON, whose numbers Elasticsearch keeps exactly in `_source`; the aggregate's access attributes
- * with [ElasticsearchEventIndex.ACCESS_VERSION], the version they are of, which a record holding them names. A document
- * of a stream not stamped has
- * neither, and its record's `access` is null. The position, causation, headers, state and transport of a commit are
- * not part of it.
+ * The stream document of the events index: each field of the `events` model under its stored `snake_case` name
+ * ([PHYSICAL]), the operator `{id, tenant_id, acted_elsewhere}` or null, each event `{name, revision, body}` as
+ * committed: its stored name and revision, its body as Wow's JSON, whose numbers Elasticsearch keeps exactly in
+ * `_source`; the aggregate's access attributes with [ElasticsearchEventIndex.ACCESS_VERSION], the version they are of,
+ * which a record holding them names. A document of a stream not stamped has neither, and its record's `access` is
+ * null. The position, causation, headers, state and transport of a commit are not part of it.
  */
 internal object ElasticsearchEventDocuments {
-    /** The fields of a stream record, in the record's order. */
-    val RECORD_FIELDS: List<String> = listOf(
-        EventStreamFields.AGGREGATE_ID,
-        EventStreamFields.TENANT_ID,
-        EventStreamFields.VERSION,
-        EventStreamFields.COMMIT_TIME,
-        EventStreamFields.COMMAND_ID,
-        EventStreamFields.REQUEST_ID,
-        EventStreamFields.COMMAND_TYPE,
-        EventStreamFields.OWNER_ID,
-        EventStreamFields.SPACE_ID,
-        EventStreamFields.OPERATOR,
-        EventStreamFields.ACCESS,
-        EventStreamFields.EVENTS,
+    const val AGGREGATE_ID = "aggregate_id"
+    const val TENANT_ID = "tenant_id"
+    const val VERSION = "version"
+    const val COMMIT_TIME = "commit_time"
+    const val COMMAND_ID = "command_id"
+    const val REQUEST_ID = "request_id"
+    const val COMMAND_TYPE = "command_type"
+    const val OWNER_ID = "owner_id"
+    const val SPACE_ID = "space_id"
+    const val OPERATOR = "operator"
+    const val ACCESS = "access"
+    const val EVENTS = "events"
+
+    /** The stored name of each top-level field of a stream record, in the record's order. */
+    val PHYSICAL: Map<String, String> = linkedMapOf(
+        EventStreamFields.AGGREGATE_ID to AGGREGATE_ID,
+        EventStreamFields.TENANT_ID to TENANT_ID,
+        EventStreamFields.VERSION to VERSION,
+        EventStreamFields.COMMIT_TIME to COMMIT_TIME,
+        EventStreamFields.COMMAND_ID to COMMAND_ID,
+        EventStreamFields.REQUEST_ID to REQUEST_ID,
+        EventStreamFields.COMMAND_TYPE to COMMAND_TYPE,
+        EventStreamFields.OWNER_ID to OWNER_ID,
+        EventStreamFields.SPACE_ID to SPACE_ID,
+        EventStreamFields.OPERATOR to OPERATOR,
+        EventStreamFields.ACCESS to ACCESS,
+        EventStreamFields.EVENTS to EVENTS,
     )
 
-    private const val OPERATOR_ID = "id"
-    private const val OPERATOR_TENANT_ID = "tenantId"
-    private const val OPERATOR_ACTED_ELSEWHERE = "actedElsewhere"
+    /** The record field of each stored top-level field. */
+    val LOGICAL: Map<String, String> = PHYSICAL.entries.associate { (logical, physical) -> physical to logical }
+
+    private val LOGICAL_OPERATORS: Set<String> = setOf(EventStreamFields.OPERATOR)
+    private val PHYSICAL_OPERATORS: Set<String> = setOf(OPERATOR)
 
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
+    /** [path], a logical path of the `events` model, where the document stores it. */
+    fun physical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, PHYSICAL, LOGICAL_OPERATORS, ElasticsearchOperators.PHYSICAL)
+
+    /** [path], a path of the document, as the logical path it stores. */
+    fun logical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, LOGICAL, PHYSICAL_OPERATORS, ElasticsearchOperators.LOGICAL)
+
     /** The document of [record]'s stream. */
     fun document(record: StateEventRecord): ObjectNode = nodes.objectNode().apply {
-        put(EventStreamFields.AGGREGATE_ID, record.ref.id)
-        put(EventStreamFields.TENANT_ID, record.ref.tenantId)
-        put(EventStreamFields.VERSION, record.version)
-        put(EventStreamFields.COMMIT_TIME, record.commitTime)
-        put(EventStreamFields.COMMAND_ID, record.commandId)
-        put(EventStreamFields.REQUEST_ID, record.requestId)
-        put(EventStreamFields.COMMAND_TYPE, record.commandType)
-        put(EventStreamFields.OWNER_ID, record.scope.ownerId)
-        put(EventStreamFields.SPACE_ID, record.scope.spaceId)
-        set(EventStreamFields.OPERATOR, operator(record.operator))
+        put(AGGREGATE_ID, record.ref.id)
+        put(TENANT_ID, record.ref.tenantId)
+        put(VERSION, record.version)
+        put(COMMIT_TIME, record.commitTime)
+        put(COMMAND_ID, record.commandId)
+        put(REQUEST_ID, record.requestId)
+        put(COMMAND_TYPE, record.commandType)
+        put(OWNER_ID, record.scope.ownerId)
+        put(SPACE_ID, record.scope.spaceId)
+        set(OPERATOR, ElasticsearchOperators.document(record.operator))
         record.access?.let { access ->
-            set(EventStreamFields.ACCESS, AccessValues.json(access))
+            set(ACCESS, AccessValues.json(access))
             set(ElasticsearchAccessPresence.FIELD, ElasticsearchAccessPresence.json(access))
             set(ElasticsearchAccessPresence.NULL_FIELD, ElasticsearchAccessPresence.nullsJson(access))
             put(
@@ -78,7 +101,7 @@ internal object ElasticsearchEventDocuments {
                 },
             )
         }
-        val events = putArray(EventStreamFields.EVENTS)
+        val events = putArray(EVENTS)
         record.events.forEach { event ->
             events.addObject()
                 .put(EventFields.NAME, event.name)
@@ -89,22 +112,16 @@ internal object ElasticsearchEventDocuments {
 
     /** The stream record [source] holds: each record field it holds, in the record's order. */
     fun record(source: ObjectNode): ObjectNode = nodes.objectNode().apply {
-        RECORD_FIELDS.forEach { field ->
-            val value = source.get(field)
+        PHYSICAL.forEach { (logical, physical) ->
+            val value = source.get(physical)
             when {
-                value != null -> set(field, value)
+                value != null -> set(
+                    logical,
+                    if (logical == EventStreamFields.OPERATOR) ElasticsearchOperators.record(value) else value,
+                )
                 // A stream not stamped.
-                field == EventStreamFields.ACCESS -> putNull(field)
+                logical == EventStreamFields.ACCESS -> putNull(logical)
             }
         }
-    }
-
-    private fun operator(operator: Operator?) = if (operator == null) {
-        nodes.nullNode()
-    } else {
-        nodes.objectNode()
-            .put(OPERATOR_ID, operator.id)
-            .put(OPERATOR_TENANT_ID, operator.tenantId)
-            .put(OPERATOR_ACTED_ELSEWHERE, operator.actedElsewhere)
     }
 }

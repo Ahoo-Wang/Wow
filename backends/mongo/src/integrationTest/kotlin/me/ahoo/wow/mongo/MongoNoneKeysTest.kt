@@ -81,7 +81,7 @@ class MongoNoneKeysTest {
             val database = newDatabase()
             MongoLeaseStore(client, database).createSchema()
             val leases = MongoLeaseStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
-            checkedOnce("wow_lease") { leases.acquire("g", it, "n-1", TTL).assert().isNotNull() }
+            checkedOnce("wow_lease") { leases.acquire(LeaseGroup.of("", "g"), it, "n-1", TTL).assert().isNotNull() }
             checkedOnce("wow_lease_member") { leases.heartbeat("svc", "n-$it", "10.0.0.1:8080", TTL, setOf("g")) }
         }
 
@@ -106,9 +106,18 @@ class MongoNoneKeysTest {
         runBlocking {
             val database = newDatabase()
             val leases = MongoLeaseStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
-            assertThrownBy<IllegalStateException> { runBlocking { leases.acquire("g", 0, "n-1", TTL) } }
+            assertThrownBy<IllegalStateException> {
+                runBlocking {
+                    leases.acquire(
+                        LeaseGroup.of("", "g"),
+                        0,
+                        "n-1",
+                        TTL
+                    )
+                }
+            }
             MongoLeaseStore(client, database).createSchema()
-            leases.acquire("g", 0, "n-1", TTL).assert().isNotNull()
+            leases.acquire(LeaseGroup.of("", "g"), 0, "n-1", TTL).assert().isNotNull()
 
             // The log's registry and counters made by `auto`, as a migration makes them; its collection after the
             // refusal.

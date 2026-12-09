@@ -125,7 +125,7 @@ class ClusterProbes(
 
     private companion object {
         const val LISTED = 10
-        const val ORDERING_GROUP = "eshop-ordering-service/eshop-ordering"
+        const val ORDERING_GROUP = "eshop-ordering-service|eshop-ordering"
         val ORDER = EshopOrderingContract.Order.TYPE
     }
 }

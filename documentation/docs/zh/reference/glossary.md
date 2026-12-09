@@ -76,7 +76,7 @@ description: Wow 的术语，每条一句定义，附英文原词和解释它的
 | Receipt | 回执 | 来自另一个上下文的命令被拒绝时（或应要求在成功时），目标上下文发回到发送方回执主题上的消息。见[上下文之间](../concepts/cross-context#commands-to-another-context)。 |
 | Rejection | 拒绝 | 决定函数拒绝了命令的结果，带错误码、消息和可选的字段 violations；什么都不写。 |
 | Request facts | 请求事实 | 准入随命令记录的关于请求的事实，例如已认证的应用。见[身份](../concepts/identity#request-facts)。 |
-| Request id | 请求 ID | 一个业务请求的幂等键；同一请求 ID 在每个租户和聚合类型下至多提交一次。 |
+| Request id | 请求 ID | 一个业务请求的幂等键；同一请求 ID 在每个租户和聚合类型下至多提交一次（MongoDB 上为每个分区）。 |
 | Reserved key | 预留键 | 决定函数在日志所在存储里跨聚合预留的唯一键，例如用户名。 |
 | Retired event | 退役事件 | 类已被删除、读取时跳过的事件类型。见[决定与演化](../concepts/programming-model#events-change-over-time)。 |
 | Revision | 修订号 | 事件结构的版本；升级函数把旧修订号升到下一个。 |

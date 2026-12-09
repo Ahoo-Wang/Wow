@@ -995,6 +995,11 @@
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerRetryProperties",
     "defaultValue" : "PT5S"
   }, {
+    "name" : "wow.peer.services",
+    "type" : "java.util.Map<java.lang.String,java.net.URI>",
+    "description" : "Seed internal-port base URLs of peer services, keyed by service name (`wow.peer.services.<service>`), each `http://host:port`: used to resolve a wait's origin for a service that has no entry in `wow.peers` or whose contract is not on the class path, when running outside DNS SRV or Spring Cloud discovery (local runs, Docker Compose). Wins over `wow.peer.discovery` for that service.",
+    "sourceType" : "me.ahoo.wow.spring.boot.http.PeerProperties"
+  }, {
     "name" : "wow.peer.timeout",
     "type" : "java.time.Duration",
     "description" : "How long a request without a wait, a query or a read, may take to be answered. A command or a saga's call waits for its answer its own wait, which it states as `Wow-Wait-Timeout`, and a grace after it: a call's wait at most this long. `wow.peers.<context>.timeout` overrides it for one peer.",

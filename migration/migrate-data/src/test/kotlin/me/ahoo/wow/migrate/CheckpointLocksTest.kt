@@ -30,6 +30,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -222,7 +223,7 @@ class CheckpointLocksTest {
         assertThrows<MigrationException> {
             leases(store, import).holding(setOf(CheckpointRole.IMPORT, CheckpointRole.EXPORT)) { }
         }.message.assert().contains("holds its export lease")
-        store.owners("${TargetCheckpointLeases.GROUP_PREFIX}order-service").map { it.partition }
+        store.owners(TargetCheckpointLeases.groupOf("order-service")).map { it.partition }
             .assert().containsExactly(CheckpointRole.EXPORT.partition)
         done.complete(Unit)
     }
@@ -231,12 +232,7 @@ class CheckpointLocksTest {
     fun `a crashed holder's lease should be taken over once it expires, at the next epoch`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
         // A run that stopped without releasing: nothing renews its lease.
-        store.acquire(
-            "${TargetCheckpointLeases.GROUP_PREFIX}order-service",
-            0,
-            tail.toString(),
-            TargetCheckpointLeases.TTL
-        )
+        store.acquire(TargetCheckpointLeases.groupOf("order-service"), 0, tail.toString(), TargetCheckpointLeases.TTL)
         val reported = mutableListOf<String>()
         val epochs = leases(store, import, reported::add).holding(setOf(CheckpointRole.IMPORT)) { it.epochs }
         epochs.assert().isEqualTo(mapOf(CheckpointRole.IMPORT to 2L))
@@ -246,13 +242,13 @@ class CheckpointLocksTest {
                 "(pid 1, run run-a) holds until ",
         )
         // Released when the run ended.
-        store.owners("${TargetCheckpointLeases.GROUP_PREFIX}order-service").assert().isEmpty()
+        store.owners(TargetCheckpointLeases.groupOf("order-service")).assert().isEmpty()
     }
 
     @Test
     fun `a role taken first should be renewed while the run waits for a later one a crashed run held`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
-        val group = "${TargetCheckpointLeases.GROUP_PREFIX}order-service"
+        val group = TargetCheckpointLeases.groupOf("order-service")
         // A snapshot run that crashed just now: its lease lasts one TTL more, renewed by nothing.
         store.acquire(group, CheckpointRole.SNAPSHOT.partition, tail.toString(), TargetCheckpointLeases.TTL)
         var enteredAt = -1L
@@ -272,12 +268,12 @@ class CheckpointLocksTest {
     @Test
     fun `a role lost while the run waits for a later one should stop the run before its block`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
-        val group = "${TargetCheckpointLeases.GROUP_PREFIX}order-service"
+        val group = TargetCheckpointLeases.groupOf("order-service")
         store.acquire(group, CheckpointRole.SNAPSHOT.partition, tail.toString(), TargetCheckpointLeases.TTL)
         // The store forgets the import lease once it was taken: its renewal finds it gone.
         val forgetful = object : LeaseStore by store {
             override suspend fun renew(
-                group: String,
+                group: LeaseGroup,
                 partitions: Collection<Int>,
                 owner: String,
                 ttl: kotlin.time.Duration,
@@ -295,7 +291,7 @@ class CheckpointLocksTest {
     fun `a run should wait at most one lease for a holder that renews nothing, then fail naming it`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
         // A holder of a longer lease than this run's, which it does not renew while this run waits.
-        store.acquire("${TargetCheckpointLeases.GROUP_PREFIX}order-service", 0, tail.toString(), 300.seconds)
+        store.acquire(TargetCheckpointLeases.groupOf("order-service"), 0, tail.toString(), 300.seconds)
         assertThrows<MigrationException> { leases(store, import).holding(setOf(CheckpointRole.IMPORT)) { } }
             .message.assert().startsWith("The checkpoint target:order-service is in use: tail on migrate-tail-0")
         testScheduler.currentTime.assert()
@@ -308,13 +304,13 @@ class CheckpointLocksTest {
             val store = InMemoryLeaseStore(virtualClock())
             val down = object : LeaseStore by store {
                 override suspend fun renew(
-                    group: String,
+                    group: LeaseGroup,
                     partitions: Collection<Int>,
                     owner: String,
                     ttl: kotlin.time.Duration,
                 ): List<me.ahoo.wow.spi.subscription.Lease> = throw IllegalStateException("connection refused")
 
-                override suspend fun release(group: String, partition: Int, owner: String): Boolean =
+                override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean =
                     throw IllegalStateException("connection refused")
             }
             val reported = mutableListOf<String>()
@@ -340,7 +336,7 @@ class CheckpointLocksTest {
         val store = InMemoryLeaseStore(virtualClock())
         val forgetful = object : LeaseStore by store {
             override suspend fun renew(
-                group: String,
+                group: LeaseGroup,
                 partitions: Collection<Int>,
                 owner: String,
                 ttl: kotlin.time.Duration
@@ -456,11 +452,11 @@ class CheckpointLocksTest {
     @Test
     fun `a lease acquired right as the run is cancelled should still be released`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
-        val group = "${TargetCheckpointLeases.GROUP_PREFIX}order-service"
+        val group = TargetCheckpointLeases.groupOf("order-service")
         val acquired = CompletableDeferred<Unit>()
         val cancelling = object : LeaseStore by store {
             override suspend fun acquire(
-                group: String,
+                group: LeaseGroup,
                 partition: Int,
                 owner: String,
                 ttl: kotlin.time.Duration,
@@ -483,7 +479,7 @@ class CheckpointLocksTest {
     fun `a hanging lease release under NonCancellable should time out at releaseTimeout and report it`() = runTest {
         val store = InMemoryLeaseStore(virtualClock())
         val hanging = object : LeaseStore by store {
-            override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+            override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
                 awaitCancellation()
             }
         }
@@ -501,13 +497,13 @@ class CheckpointLocksTest {
         var released = 0
         val failing = object : LeaseStore by store {
             override suspend fun acquire(
-                group: String,
+                group: LeaseGroup,
                 partition: Int,
                 owner: String,
                 ttl: kotlin.time.Duration,
             ): me.ahoo.wow.spi.subscription.Lease? = throw IllegalStateException("lease store unavailable")
 
-            override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+            override suspend fun release(group: LeaseGroup, partition: Int, owner: String): Boolean {
                 released++
                 return false
             }
@@ -526,7 +522,7 @@ class CheckpointLocksTest {
         runTest {
             val transient = object : LeaseStore by InMemoryLeaseStore(virtualClock()) {
                 override suspend fun acquire(
-                    group: String,
+                    group: LeaseGroup,
                     partition: Int,
                     owner: String,
                     ttl: kotlin.time.Duration,
@@ -540,13 +536,13 @@ class CheckpointLocksTest {
 
             val ownersFailureStore = object : LeaseStore by InMemoryLeaseStore(virtualClock()) {
                 override suspend fun acquire(
-                    group: String,
+                    group: LeaseGroup,
                     partition: Int,
                     owner: String,
                     ttl: kotlin.time.Duration,
                 ): me.ahoo.wow.spi.subscription.Lease? = null
 
-                override suspend fun owners(group: String): List<me.ahoo.wow.spi.subscription.Lease> =
+                override suspend fun owners(group: LeaseGroup): List<me.ahoo.wow.spi.subscription.Lease> =
                     throw IllegalStateException("wow_lease missing index")
             }
             assertThrows<MigrationException> {

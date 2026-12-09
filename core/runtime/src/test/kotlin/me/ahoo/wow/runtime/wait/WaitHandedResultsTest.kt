@@ -154,7 +154,7 @@ class WaitHandedResultsTest {
 
         /** Signals sent together to this node, as an inherited command's commit and its hop go ([SignalSender.sendAll]). */
         fun signalAll(vararg results: CommandResult) {
-            val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+            val origin = Origin("shop", "node-1")
             val signals = results.map { WaitSignal(waitId = "w-1", result = it) }
             runBlocking { LocalSignalSender(origin.node, registry).sendAll(origin, signals, Long.MAX_VALUE) }
             drain()
@@ -673,7 +673,7 @@ class WaitHandedResultsTest {
                 evolve<Placed> { items = it.items }
             }
             val registry = WaitRegistry()
-            val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+            val origin = Origin("shop", "node-1")
             val local = LocalSignalSender(origin.node, registry)
             val probe = FunctionInfo(FunctionKind.COMMAND, "shop", "order", "Probe")
             val signals = object : SignalSender {
@@ -746,7 +746,7 @@ class WaitHandedResultsTest {
 
                 override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = true
             }
-            val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+            val origin = Origin("shop", "node-1")
             val registry = WaitRegistry()
             val coordinator = WaitCoordinator(
                 Executor(Kernel(InMemoryEventLog(partitions = 2))),

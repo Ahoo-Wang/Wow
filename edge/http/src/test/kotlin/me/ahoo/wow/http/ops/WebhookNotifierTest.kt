@@ -25,6 +25,8 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import org.junit.jupiter.api.AfterEach
@@ -64,7 +66,8 @@ class WebhookNotifierTest {
         FAILED_AT,
         fromPosition = 42,
     )
-    private val parked = ParkedNotice(ParkedNotice.Kind.PARKED, "shop-service.shop", entry, spec, FAILED_AT)
+    private val group = CheckpointGroup.of(LeaseGroup.of("shop-service", "topic:wow.sales.order"), "inc-1")
+    private val parked = ParkedNotice(ParkedNotice.Kind.PARKED, group, entry, spec, FAILED_AT)
 
     data class Card(val holder: String, val digits: Int)
 
@@ -77,14 +80,19 @@ class WebhookNotifierTest {
 
     @Test
     fun `a notice is posted as Wow's JSON with its entry and a summary`(): Unit = runBlocking {
-        WebhookNotifier(uri, service = "shop-service", headers = mapOf("X-Token" to "secret")).notify(parked)
+        WebhookNotifier(uri, headers = mapOf("X-Token" to "secret")).notify(parked)
         val (headers, body) = received.single()
         headers.getValue("Content-type").assert().isEqualTo("application/json")
         headers.getValue("X-token").assert().isEqualTo("secret")
         val posted = json.readTree(body)
         posted["event"].asString().assert().isEqualTo("parked")
+        // The group the subscription runs in, by its parts: its service, its name and the topic's incarnation.
         posted["service"].asString().assert().isEqualTo("shop-service")
-        posted["group"].asString().assert().isEqualTo("shop-service.shop")
+        posted["group"].asString().assert().isEqualTo("topic:wow.sales.order")
+        posted["incarnation"].asString().assert().isEqualTo("inc-1")
+        posted["entry"]["service"].asString().assert().isEqualTo("shop-service")
+        posted["entry"]["group"].asString().assert().isEqualTo("topic:wow.sales.order")
+        posted["entry"]["incarnation"].asString().assert().isEqualTo("inc-1")
         // Epoch milliseconds, as every time in the entry is; the summary writes it for people.
         posted["at"].isIntegralNumber.assert().isTrue()
         posted["at"].asLong().assert().isEqualTo(FAILED_AT)
@@ -94,7 +102,7 @@ class WebhookNotifierTest {
         posted["entry"]["nextRetryAt"].asLong().assert().isEqualTo(FAILED_AT + 3.minutes.inWholeMilliseconds)
         val text = posted["text"].asString()
         text.assert().contains("**shop.CartSaga.onOrderCreated parked: shop.cart/t/c-1**")
-        text.assert().contains("> service: shop-service")
+        text.assert().contains("> service: shop-service\n> group: topic:wow.sales.order\n> incarnation: inc-1\n")
         text.assert().contains("> from version: 2, position 42")
         text.assert().contains("> reason: java.lang.IllegalStateException: down")
         text.assert().contains("> retries: 0 of 10, next retry at 2023-11-14T22:16:20Z")
@@ -120,7 +128,7 @@ class WebhookNotifierTest {
                 val reasoned = entry.copyWith(reason = FailureReasons.DEFAULT.reasonOf(failure))
                 WebhookNotifier(uri).notify(parked.copyWith(entry = reasoned))
                 WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked.copyWith(entry = reasoned))
-                json.writeValueAsString(viewOf(ParkedView(reasoned, spec, "shop-service.shop"))).assert()
+                json.writeValueAsString(viewOf(ParkedView(reasoned, spec, group))).assert()
                     .doesNotContain(NUMBER, ADDRESS)
             }
             received.map { it.second }.assert().hasSize(6).allSatisfy { body ->
@@ -137,7 +145,8 @@ class WebhookNotifierTest {
         val content = posted["markdown"]["content"].asString()
         content.assert().contains("spent its retries")
         content.assert().contains("> retries: 10 of 10, no automatic retry left")
-        content.assert().doesNotContain("> service:")
+        // The group it ran in, by its parts: the service is the group's, not a setting of the hook's.
+        content.assert().contains("> service: shop-service\n> group: topic:wow.sales.order\n> incarnation: inc-1\n")
     }
 
     @Test

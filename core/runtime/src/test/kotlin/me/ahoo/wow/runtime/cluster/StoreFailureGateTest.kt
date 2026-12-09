@@ -288,10 +288,10 @@ class StoreFailureGateTest {
             return call()
         }
 
-        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? =
+        override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? =
             acquisitions.count { write(down || acquisitionsDown) { delegate.acquire(group, partition, owner, ttl) } }
 
-        override suspend fun renew(group: String, partitions: Collection<Int>, owner: String, ttl: Duration) =
+        override suspend fun renew(group: LeaseGroup, partitions: Collection<Int>, owner: String, ttl: Duration) =
             write { delegate.renew(group, partitions, owner, ttl) }
 
         override suspend fun heartbeat(
@@ -300,7 +300,8 @@ class StoreFailureGateTest {
             address: String,
             ttl: Duration,
             groups: Set<String>,
-        ): Member = write { delegate.heartbeat(service, node, address, ttl, groups) }
+            membership: String,
+        ): Member = write { delegate.heartbeat(service, node, address, ttl, groups, membership) }
     }
 
     private companion object {

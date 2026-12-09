@@ -226,7 +226,7 @@ class SourcedNodeTest {
             node.start()
             subscriptions.awaitStarted()
             suspend fun topic() = node.subscriptionsView(NodeSample.EMPTY, maxParked = 10).subscriptions
-                .filter { it.group == subscriptions.group.display }
+                .filter { it.group == CheckpointGroup.of(subscriptions.group) }
             topic().map { it.id }.assert().containsExactly(
                 SubscriptionId(BANK, "Board.onOrder"),
                 SubscriptionId(BANK, "Payout.onOrder"),
@@ -258,7 +258,7 @@ class SourcedNodeTest {
             // Before the topic is joined, no incarnation is known: the view names the lease group.
             node.subscriptionsView(NodeSample.EMPTY, maxParked = 10).subscriptions
                 .filter { it.source == SubscriptionView.Source.TOPIC }.map { it.group }.toSet()
-                .assert().containsExactly(subscriptions.group.display)
+                .assert().containsExactly(CheckpointGroup.of(subscriptions.group))
             node.start()
             subscriptions.awaitStarted()
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
@@ -276,7 +276,7 @@ class SourcedNodeTest {
             view.subscriptions.filter { it.source == SubscriptionView.Source.TOPIC }.map { it.id.name }
                 .assert().containsExactlyInAnyOrder(*names.toTypedArray())
             view.subscriptions.filter { it.source == SubscriptionView.Source.TOPIC }.forEach {
-                it.group.assert().isEqualTo(group.display)
+                it.group.assert().isEqualTo(group)
             }
             view.orphans.assert().isEmpty()
             // The progress and backlog read the runtime's subscriptions and the checkpoints of its group.
@@ -305,25 +305,25 @@ class SourcedNodeTest {
             eventually { subscriptions.ledger.count(board, 10) == 1 }
 
             /** What an operator reads of `Board`'s parked entries, sampled as the node samples, in [group]. */
-            suspend fun readsParkedIn(group: String) {
+            suspend fun readsParkedIn(group: CheckpointGroup) {
                 val sample = sampler.sample()
                 node.subscriptionsView(sample, maxParked = 10).subscriptions.single { it.id == board }.let {
                     it.group.assert().isEqualTo(group)
                     it.parked.assert().isEqualTo(1)
                 }
-                val component = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.component(group)!!
+                val component = health.health().component(NodeHealth.SUBSCRIPTIONS)!!.component(group.display)!!
                     .component(board.name)!!
                 component.status.assert().isEqualTo(HealthStatus.DEGRADED)
                 component.details["parked"].assert().isEqualTo(1)
                 node.parked.list(board).entries.single().group.assert().isEqualTo(group)
             }
-            readsParkedIn(CheckpointGroup.of(subscriptions.group, INCARNATION).display)
+            readsParkedIn(CheckpointGroup.of(subscriptions.group, INCARNATION))
 
             // The topic created again while the node runs: the next refresh joins it, in the new incarnation's group.
             told.incarnation = OTHER_INCARNATION
             val rejoined = CheckpointGroup.of(subscriptions.group, OTHER_INCARNATION)
             eventually { subscriptions.runtime?.group == rejoined }
-            readsParkedIn(rejoined.display)
+            readsParkedIn(rejoined)
         }
 
     @Test
@@ -368,30 +368,30 @@ class SourcedNodeTest {
             topics.create(COMMANDS, backends.backends(BANK).log.partitions)
             val node = node(topics = SourceTopics(told, PREFIX, topics, intake = true), backends = backends)
             val topicGroup = node.topicSubscriptions.getValue(TOPIC).group
-            val intakeGroup = node.context(BANK).ownership.group
+            val intake = me.ahoo.wow.spi.subscription.LeaseGroup.of(NODE_SERVICE, "intake:$BANK")
             val store = backends.backends(BANK).checkpoints
-            // As the pre-release kept them: the peer saga's under the topic's group, the intake's under the log's.
+            // Kept while the broker told no topic id: the peer saga's under the topic's group, the intake's under its own.
             store.save(CheckpointGroup.of(topicGroup), "Payout.onOrder", 0, 1)
-            store.save(CheckpointGroup.of(intakeGroup), "wow.commands", 0, 0)
+            store.save(CheckpointGroup.of(intake), "wow.commands", 0, 0)
             topics.publish(orderRecord("o-1", 1), topic = TOPIC)
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
 
             // The intake first, then the topic, each with its statements' inputs verbatim.
             refusal.refused.map { it.topic }.assert().containsExactly(COMMANDS, TOPIC)
-            refusal.refused.map { it.group }.assert().containsExactly(intakeGroup, topicGroup)
+            refusal.refused.map { it.group }.assert().containsExactly(intake, topicGroup)
             refusal.message.assert()
-                .contains("for an intake take service '$NODE_SERVICE' and group '$BANK', and the stamp's incarnation")
+                .contains("for an intake take service '$NODE_SERVICE' and group 'intake:$BANK', and the stamp's")
                 .contains("for a topic take service '$NODE_SERVICE' and group 'topic:$TOPIC', and the stamp's")
             seen.assert().isEmpty()
             decided.assert().isEmpty()
             // The checks wrote nothing: no incarnation recorded, no checkpoint under either incarnation.
             store.list(CheckpointGroup.of(topicGroup)).map { it.subscription }.assert().containsOnly("Payout.onOrder")
-            store.list(CheckpointGroup.of(intakeGroup)).map { it.subscription }.assert().containsOnly("wow.commands")
+            store.list(CheckpointGroup.of(intake)).map { it.subscription }.assert().containsOnly("wow.commands")
             store.incarnations(topicGroup).assert().isEmpty()
-            store.incarnations(intakeGroup).assert().isEmpty()
+            store.incarnations(intake).assert().isEmpty()
             store.list(CheckpointGroup.of(topicGroup, INCARNATION)).assert().isEmpty()
-            store.list(CheckpointGroup.of(intakeGroup, INCARNATION)).assert().isEmpty()
+            store.list(CheckpointGroup.of(intake, INCARNATION)).assert().isEmpty()
         }
 
     @Test

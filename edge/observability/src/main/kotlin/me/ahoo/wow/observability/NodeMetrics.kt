@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.pauses
 import me.ahoo.wow.runtime.node.stalled
 import me.ahoo.wow.runtime.node.throttled
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.DurationUnit
@@ -114,7 +115,7 @@ class NodeMetrics(
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val subscriptions = HashSet<Tags>(paused.keys + throttled.keys)
         val stalled = node.stalled.associate {
-            WowMetrics.STALLED.tagsOf(it.group, it.subscription, it.partition.toString()) to
+            WowMetrics.STALLED.tagsOf(*groupTags(it.group), it.subscription, it.partition.toString()) to
                 it.stalledFor.toDouble(DurationUnit.SECONDS)
         }
         subscriptions += positions(sample, stalled, taken)
@@ -143,22 +144,22 @@ class NodeMetrics(
             val runtime = group.subscriptions
             runtime.positions().forEach { position ->
                 val tags = WowMetrics.POSITION.tagsOf(
-                    runtime.group.display,
+                    *groupTags(runtime.group),
                     position.subscription,
                     position.partition.toString()
                 )
                 taken += gauge(WowMetrics.POSITION, tags, position.watermark.toDouble())
                 taken += gauge(WowMetrics.STALLED, tags, stalled[tags] ?: 0.0)
-                val head = sample.heads[runtime.group.display to position.partition]
+                val head = sample.heads[runtime.group to position.partition]
                 if (head != null) {
                     taken += gauge(WowMetrics.BACKLOG, tags, (head - position.watermark).coerceAtLeast(0).toDouble())
                     taken += gauge(WowMetrics.PROGRESS, tags, progress(position.watermark, head))
-                } else if (runtime.group.display in sample.unreadHeads) {
+                } else if (runtime.group in sample.unreadHeads) {
                     // A head the sample could not read keeps the backlog and progress at their last values, not wrong.
                     taken += WowMetrics.BACKLOG.name to tags
                     taken += WowMetrics.PROGRESS.name to tags
                 }
-                subscriptions += subscriptionTags(runtime.group.display, position.subscription)
+                subscriptions += subscriptionTags(runtime.group, position.subscription)
             }
         }
         return subscriptions
@@ -169,14 +170,14 @@ class NodeMetrics(
         sample.parked.forEach { (subscription, count) ->
             taken += gauge(
                 WowMetrics.PARKED_AGGREGATES,
-                WowMetrics.PARKED_AGGREGATES.tagsOf(subscription.group, subscription.name),
+                WowMetrics.PARKED_AGGREGATES.tagsOf(*groupTags(subscription.group), subscription.name),
                 count.toDouble(),
             )
         }
         // The entries are still parked: the sample could not count them.
         sample.unreadParked.forEach { subscription ->
             taken += WowMetrics.PARKED_AGGREGATES.name to
-                WowMetrics.PARKED_AGGREGATES.tagsOf(subscription.group, subscription.name)
+                WowMetrics.PARKED_AGGREGATES.tagsOf(*groupTags(subscription.group), subscription.name)
         }
     }
 
@@ -200,8 +201,8 @@ class NodeMetrics(
         return key
     }
 
-    private fun subscriptionTags(group: String, subscription: String): Tags =
-        WowMetrics.PAUSED_PARTITIONS.tagsOf(group, subscription)
+    private fun subscriptionTags(group: CheckpointGroup, subscription: String): Tags =
+        WowMetrics.PAUSED_PARTITIONS.tagsOf(*groupTags(group), subscription)
 
     @InternalWowApi
     companion object {

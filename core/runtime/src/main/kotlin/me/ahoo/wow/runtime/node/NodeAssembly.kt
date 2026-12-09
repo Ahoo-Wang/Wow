@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.runtime.node
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
@@ -35,6 +38,7 @@ import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.cluster.PartitionedRouter
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.ServiceMembership
@@ -74,6 +78,9 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
 import java.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The composition root of a [ServiceNode]: it builds every part of the node, in this order, from what the host gives
@@ -156,10 +163,10 @@ internal class NodeAssembly(
     val fatals = NodeFatals(node, observer, clock)
 
     init {
-        require(service.isNotBlank()) { "A node names its service." }
+        ServiceName.require(service)
         require(node.isNotBlank()) { "A node has an id." }
-        // What its waits name as their origin and its members read: a peer refuses any other (#7788).
-        require(address == null || Origin.isAddress(address)) {
+        // What its members read and its peers dial: a peer refuses any other (#7788).
+        require(address == null || NodeAddress.isAddress(address)) {
             "A node's internal address is a host and a port, nothing else: [$address] is not."
         }
         val named = manifest.service?.name
@@ -255,7 +262,7 @@ internal class NodeAssembly(
     /** Delivers signals: to [waits] when they are this node's, through the remote sender otherwise. */
     val signals: SignalSender = LocalSignalSender(node, waits, service, remoteSignals)
 
-    private val origin = Origin(service, node, address.orEmpty())
+    private val origin = Origin(service, node)
 
     /** Sends the commands of every context's sagas to the command topics of other contexts; null without a producer. */
     private val sender: CommandSender? = topics?.takeIf { it.producer != null }?.let { CommandSender(contracts, it) }
@@ -446,7 +453,7 @@ internal class NodeAssembly(
             (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).map { ParkedOps.Scope.of(it) } +
                 context.logGroups.mapNotNull { group ->
                     group.timers?.let {
-                        ParkedOps.Scope.of(group.subscriptions.group.display, it.runner, group.log.partitions)
+                        ParkedOps.Scope.of(group.subscriptions.group, it.runner, group.log.partitions)
                     }
                 } + context.logGroups.flatMap { group -> skipScopes(context, group) }
         } + topicSubscriptions.values.map { ParkedOps.Scope.of(it, options.subscription.parked) }
@@ -526,11 +533,56 @@ internal class NodeAssembly(
      */
     val topicRequirements: List<TopicRequirement> = topicAssembly.requirements(contexts.values, topicSubscriptions)
 
+    private val memberRefreshLock = Mutex()
+
+    @Volatile
+    private var lastMemberRefresh: TimeMark? = null
+
+    /** Live nodes of this service known to this node (`node -> address`), including itself once bound. */
+    fun knownMembers(): Map<String, String> {
+        val current = synchronized(memberships) { memberships.values.toList() }
+        val known = LinkedHashMap<String, String>()
+        current.forEach { membership ->
+            membership.members.forEach { member ->
+                if (NodeAddress.isAddress(member.address)) known[member.node] = member.address
+            }
+        }
+        bound?.takeIf(NodeAddress::isAddress)?.let { known[node] = it }
+        return known
+    }
+
+    /** Internal address of [nodeId] in this service, refreshing memberships on miss or [refresh] with cooldown. */
+    @Suppress("TooGenericExceptionCaught") // A failing store must not crash origin resolution.
+    suspend fun memberAddress(nodeId: String, refresh: Boolean = false): String? {
+        if (nodeId == node) return bound?.takeIf(NodeAddress::isAddress)
+        if (!refresh) knownMembers()[nodeId]?.let { return it }
+        val current = synchronized(memberships) { memberships.values.toList() }
+        if (current.isEmpty()) return null
+        memberRefreshLock.withLock {
+            if (!refresh) knownMembers()[nodeId]?.let { return it }
+            if (lastMemberRefresh?.let { it.elapsedNow() < MEMBER_REFRESH_COOLDOWN } != true) {
+                current.forEach { membership ->
+                    try {
+                        membership.refresh()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Keep the last snapshot; another store may still know the member.
+                    }
+                }
+                lastMemberRefresh = TimeSource.Monotonic.markNow()
+            }
+        }
+        return knownMembers()[nodeId]
+    }
+
     /** Gives a node built without an internal address the [address] it was bound at, once. */
     fun bind(address: String) {
         check(bound == null) { "Node $node already has the address $bound." }
         bound = address
-        val origin = Origin(service, node, address)
-        contexts.values.forEach { it.coordinator.origin = origin }
+    }
+
+    private companion object {
+        val MEMBER_REFRESH_COOLDOWN = 1.seconds
     }
 }

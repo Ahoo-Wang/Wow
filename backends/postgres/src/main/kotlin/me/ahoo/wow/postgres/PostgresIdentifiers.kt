@@ -16,9 +16,8 @@ package me.ahoo.wow.postgres
 import java.security.MessageDigest
 
 /**
- * Names of the database objects this module creates: the tables of a context's storage per aggregate type
- * (`wow_log__<context>__<aggregate>`, `wow_snapshot__<context>__<aggregate>`) and the names
- * derived from them.
+ * Names of the database objects this module creates: per-context tables (`wow_log_partition__<context>`), per-aggregate
+ * tables (`wow_log__<context>__<aggregate>`, `wow_snapshot__<context>__<aggregate>`) and the names derived from them.
  */
 internal object PostgresIdentifiers {
     /** PostgreSQL's identifier limit, in bytes; the names here are ASCII. */
@@ -28,6 +27,9 @@ internal object PostgresIdentifiers {
 
     /** [name] lower-cased, each character outside `[a-z0-9_]` replaced by `_`. */
     fun part(name: String): String = name.lowercase().replace(OUTSIDE, "_")
+
+    /** `<prefix>__<context>`, [context] as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
+    fun of(prefix: String, context: String): String = limited(prefix + "__" + part(context))
 
     /** `<prefix>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
     fun of(prefix: String, context: String, aggregate: String): String =

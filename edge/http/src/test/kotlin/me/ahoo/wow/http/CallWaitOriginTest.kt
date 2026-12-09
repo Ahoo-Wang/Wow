@@ -46,8 +46,6 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
@@ -67,7 +65,7 @@ class CallWaitOriginTest {
     /** The target's gateway, its cart in the tenant [tenants] gives it. */
     private fun gatewayOf(tenants: TenantPolicy = TenantPolicy.CALLERS): CommandGateway = run {
         val registry = WaitRegistry()
-        val origin = Origin(TARGET_SERVICE, "shop-node-1", "127.0.0.1:9090")
+        val origin = Origin(TARGET_SERVICE, "shop-node-1")
         val coordinator = WaitCoordinator(
             Executor(Kernel(InMemoryEventLog(partitions = 2))),
             registry,
@@ -111,31 +109,16 @@ class CallWaitOriginTest {
 
     @Test
     fun `a wait the calling service started should be signalled at its origin`() {
-        val origin = Origin(CALLER_SERVICE, "basket-node-1", "10.0.0.7:9191")
+        val origin = Origin(CALLER_SERVICE, "basket-node-1")
         callWith(origin).status.assert().isEqualTo(200)
         sent.map { it.first }.assert().contains(origin)
         sent.map { it.second.waitId }.assert().contains("w-1")
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = ["10.0.0.9:6379/x?", "10.0.0.7:9191/", "user:secret@10.0.0.7:9191", "my_host:9191"])
-    fun `a wait of the calling service whose origin names no host and port should refuse the call, sending nothing`(
-        address: String,
-    ) {
-        // #7788: the service is the caller's own, so its wait would go on, and the target post its signals at whatever
-        // the address says. The caller built a header that does not parse: it is told at once, and nothing runs.
-        val refused = callWith(Origin(CALLER_SERVICE, "basket-node-1", address))
-        refused.status.assert().isEqualTo(400)
-        refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        refused.body!!["detail"].asString().assert().doesNotContain(address)
-        commands.assert().isEmpty()
-        sent.assert().isEmpty()
-    }
-
     @Test
-    fun `a wait naming the target's own service should be dropped, not signalled to the caller's address`() {
-        // The exfiltration of R2.3-1: the target would signal its own service at an address the caller chose.
-        callWith(Origin(TARGET_SERVICE, "n", "attacker.example:80")).status.assert().isEqualTo(200)
+    fun `a wait naming the target's own service should be dropped`() {
+        // The exfiltration of R2.3-1: the target must not signal its own service on behalf of another caller.
+        callWith(Origin(TARGET_SERVICE, "n")).status.assert().isEqualTo(200)
         commands.assert().hasSize(1)
         sent.assert().isEmpty()
         // The call goes on without its wait, still with the root request's facts (decision D236).
@@ -145,7 +128,7 @@ class CallWaitOriginTest {
     @Test
     fun `a wait naming a third service should be dropped too`() {
         // The target would send this signal naming its own service.
-        callWith(Origin("payment-service", "n", "attacker.example:80")).status.assert().isEqualTo(200)
+        callWith(Origin("payment-service", "n")).status.assert().isEqualTo(200)
         commands.assert().hasSize(1)
         sent.assert().isEmpty()
     }
@@ -155,7 +138,7 @@ class CallWaitOriginTest {
         // Were the request dropped with the wait, the call would pass as the calling service's own derived command,
         // which names any scope (#7509).
         val elsewhere = CallRequest(crossScope = false, target = TargetScope.of("other"))
-        val refused = callWith(Origin(TARGET_SERVICE, "n", "attacker.example:80"), elsewhere)
+        val refused = callWith(Origin(TARGET_SERVICE, "n"), elsewhere)
         refused.status.assert().isEqualTo(403)
         refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         commands.assert().isEmpty()
@@ -167,7 +150,7 @@ class CallWaitOriginTest {
         // The cart fixed to another tenant: the root's tenant, the one the saga acts for, names none (#7509).
         val fixed = gatewayOf(TenantPolicy.fixed(mapOf(cartType to "warehouse")))
         val routes = WebTestClient.bindToRouterFunction(callRoutes(cartManifest(), fixed, tokens)).build()
-        callWith(Origin(TARGET_SERVICE, "n", "attacker.example:80"), acting = TENANT, calls = routes)
+        callWith(Origin(TARGET_SERVICE, "n"), acting = TENANT, calls = routes)
             .status.assert().isEqualTo(200)
         commands.single().ref.tenantId.assert().isEqualTo("warehouse")
         sent.assert().isEmpty()
