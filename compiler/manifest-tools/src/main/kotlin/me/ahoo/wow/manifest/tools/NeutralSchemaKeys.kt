@@ -30,8 +30,11 @@ import me.ahoo.wow.spi.SystemCommandGroups
  * keeping the JVM binary class name solely inside each definition's `x-wow-class` keyword:
  *
  * - An aggregate's state is keyed by its aggregate type: `<context>.<aggregate>`.
- * - A domain or mounted command is keyed by its model name: `<context>.<aggregate>.<Command>`.
- * - A domain event is keyed by its model name: `<context>.<aggregate>.<Event>`.
+ * - A domain or mounted command is keyed by its model name: `<context>.<aggregate>.<Command>`, or hoisted to
+ *   `<context>.<Command>` when 2+ aggregates in the same context share the same class with matching model name and
+ *   effective description.
+ * - A domain event is keyed by its model name: `<context>.<aggregate>.<Event>`, or hoisted to `<context>.<Event>`
+ *   under the same rule when shared across 2+ aggregates in the same context.
  * - A system command is keyed by its system name (`wow.<group>.<Command>`), collapsing any binary-name reference to
  *   the same system command class onto that key.
  * - Any other type (nested/value objects, enums, polymorphic bases and subtypes, service route payloads, unresolved
@@ -53,6 +56,15 @@ internal object NeutralSchemaKeys {
     data class Rewritten(
         val manifest: Manifest,
         val keyMap: Map<String, String>,
+    )
+
+    private data class ModelRootEntry(
+        val aggregateId: String,
+        val entryId: String,
+        val name: String,
+        val oldKey: String,
+        val description: String?,
+        val isEvent: Boolean,
     )
 
     private class RewriteState(
@@ -109,35 +121,110 @@ internal object NeutralSchemaKeys {
     }
 
     private fun assignModelRoots(fragment: Manifest, state: RewriteState) {
-        fragment.contexts.sortedBy { it.name }.forEach { context ->
+        val contexts = fragment.contexts.sortedBy { it.name }
+        contexts.forEach { context ->
             context.aggregates.sortedBy { it.name }.forEach { aggregate ->
                 val aggregateId = "${context.name}.${aggregate.name}"
                 val stateOld = Manifest.schemaKey(aggregate.state.schema)
                 state.stateKeys[aggregateId] = assignModelRoot(stateOld, aggregateId, state)
+            }
+        }
+        contexts.forEach { context ->
+            assignContextCommandAndEventRoots(context, state)
+        }
+    }
 
+    private fun assignContextCommandAndEventRoots(context: ContextManifest, state: RewriteState) {
+        val entries = buildList {
+            context.aggregates.sortedBy { it.name }.forEach { aggregate ->
+                val aggregateId = "${context.name}.${aggregate.name}"
                 aggregate.commands.filterNot { it.system }.sortedBy { it.name }.forEach { command ->
-                    val cmdId = "$aggregateId.${command.name}"
-                    val oldKey = Manifest.schemaKey(command.schema)
-                    state.commandKeys[cmdId] = assignModelRoot(
-                        oldKey = oldKey,
-                        candidate = cmdId,
-                        state = state,
-                        description = command.description,
+                    add(
+                        ModelRootEntry(
+                            aggregateId = aggregateId,
+                            entryId = "$aggregateId.${command.name}",
+                            name = command.name,
+                            oldKey = Manifest.schemaKey(command.schema),
+                            description = command.description,
+                            isEvent = false,
+                        ),
                     )
                 }
-
                 aggregate.events.sortedBy { it.name }.forEach { event ->
-                    val eventId = "$aggregateId.${event.name}"
-                    val oldKey = Manifest.schemaKey(event.schema)
-                    state.eventKeys[eventId] = assignModelRoot(
-                        oldKey = oldKey,
-                        candidate = eventId,
-                        state = state,
-                        description = event.description,
-                        shareSameOldKey = oldKey,
+                    add(
+                        ModelRootEntry(
+                            aggregateId = aggregateId,
+                            entryId = "$aggregateId.${event.name}",
+                            name = event.name,
+                            oldKey = Manifest.schemaKey(event.schema),
+                            description = event.description,
+                            isEvent = true,
+                        ),
                     )
                 }
             }
+        }
+        val hoisted = hoistSharedEntries(context.name, entries, state)
+        entries.filterNot { it.oldKey in hoisted }.forEach { entry ->
+            val assigned = assignModelRoot(
+                oldKey = entry.oldKey,
+                candidate = entry.entryId,
+                state = state,
+                description = entry.description,
+                shareSameOldKey = entry.oldKey.takeIf { entry.isEvent },
+            )
+            recordEntryKey(entry, assigned, state)
+        }
+    }
+
+    private fun hoistSharedEntries(
+        contextName: String,
+        entries: List<ModelRootEntry>,
+        state: RewriteState,
+    ): Set<String> {
+        val sharedGroups = entries
+            .filter { it.oldKey !in state.preExisting && it.oldKey !in SYSTEM_BY_CLASS }
+            .groupBy { it.oldKey }
+            .filterValues { group -> canHoist(group, state.allDefs[group.first().oldKey]) }
+        val hoisted = HashSet<String>(sharedGroups.size)
+        sharedGroups.entries
+            .sortedWith(
+                compareBy(
+                    { it.value.first().name },
+                    { it.value.first().aggregateId },
+                    { it.key },
+                ),
+            )
+            .forEach { (oldKey, group) ->
+                val representative = group.first()
+                val assigned = assignModelRoot(
+                    oldKey = oldKey,
+                    candidate = "$contextName.${representative.name}",
+                    state = state,
+                    description = representative.description,
+                )
+                group.forEach { entry -> recordEntryKey(entry, assigned, state) }
+                hoisted += oldKey
+            }
+        return hoisted
+    }
+
+    private fun canHoist(group: List<ModelRootEntry>, raw: Any?): Boolean {
+        if (group.mapTo(HashSet()) { it.aggregateId }.size < 2) return false
+        if (group.mapTo(HashSet()) { it.name }.size != 1) return false
+        val descriptions = if (raw is Map<*, *>) {
+            group.mapTo(HashSet()) { describedSchema(raw, it.description) }
+        } else {
+            group.mapTo(HashSet()) { it.description }
+        }
+        return descriptions.size == 1
+    }
+
+    private fun recordEntryKey(entry: ModelRootEntry, assigned: String, state: RewriteState) {
+        if (entry.isEvent) {
+            state.eventKeys[entry.entryId] = assigned
+        } else {
+            state.commandKeys[entry.entryId] = assigned
         }
     }
 
@@ -146,7 +233,7 @@ internal object NeutralSchemaKeys {
         state: RewriteState,
         loadOrNull: (String) -> Class<*>?,
     ) {
-        val (ownersOf, specificsOf) = reachability(fragment, state.allDefs)
+        val (ownersOf, specificsOf) = reachability(fragment, state)
         val fallbackOwner = fragment.contexts.singleOrNull()?.name ?: "wow"
         val remaining = state.allDefs.keys.filter { it !in state.canonical }
         val plain = remaining.filter { '(' !in it }.sorted()
@@ -284,32 +371,33 @@ internal object NeutralSchemaKeys {
         }
         val assigned = free(candidate, state.used)
         state.canonical.putIfAbsent(oldKey, assigned)
-        val raw = state.allDefs[oldKey]
-
-        @Suppress("UNCHECKED_CAST")
-        val described = if (description != null && raw is Map<*, *>) {
-            SchemaWords.entryDescription(raw as Map<String, Any?>, description)
-        } else {
-            raw
-        }
+        val described = describedSchema(state.allDefs[oldKey], description)
         if (described != null) {
             state.targetDefs[assigned] = described
         }
         return assigned
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun describedSchema(raw: Any?, description: String?): Any? =
+        if (description != null && raw is Map<*, *>) {
+            SchemaWords.entryDescription(raw as Map<String, Any?>, description)
+        } else {
+            raw
+        }
+
     private fun reachability(
         fragment: Manifest,
-        allDefs: Map<String, Any?>,
+        state: RewriteState,
     ): Pair<Map<String, Set<String>>, Map<String, Set<String>>> {
         val owners = HashMap<String, LinkedHashSet<String>>()
         val specifics = HashMap<String, LinkedHashSet<String>>()
         val mark = { startKeys: Iterable<String>, owner: String, specific: String ->
-            markReachable(startKeys, owner, specific, allDefs, owners, specifics)
+            markReachable(startKeys, owner, specific, state.allDefs, owners, specifics)
         }
         fragment.contexts.sortedBy { it.name }.forEach { context ->
             context.aggregates.sortedBy { it.name }.forEach { aggregate ->
-                markAggregateReachability(context.name, aggregate, mark)
+                markAggregateReachability(context.name, aggregate, state, mark)
             }
             markContextReachability(context, mark)
         }
@@ -343,6 +431,7 @@ internal object NeutralSchemaKeys {
     private fun markAggregateReachability(
         contextName: String,
         aggregate: AggregateManifest,
+        state: RewriteState,
         mark: (Iterable<String>, String, String) -> Unit,
     ) {
         val aggOwner = "$contextName.${aggregate.name}"
@@ -351,13 +440,16 @@ internal object NeutralSchemaKeys {
             val cmdKey = Manifest.schemaKey(command.schema)
             if (command.system) {
                 mark(listOf(cmdKey), systemOwnerOf(cmdKey), cmdKey)
+                mark(refKeysOf(command.transformsTo), aggOwner, "$aggOwner.${command.name}")
             } else {
-                mark(listOf(cmdKey), aggOwner, "$aggOwner.${command.name}")
+                val cmdRoot = state.commandKeys.getValue("$aggOwner.${command.name}")
+                mark(listOf(cmdKey), aggOwner, cmdRoot)
+                mark(refKeysOf(command.transformsTo), aggOwner, cmdRoot)
             }
-            mark(refKeysOf(command.transformsTo), aggOwner, "$aggOwner.${command.name}")
         }
         aggregate.events.sortedBy { it.name }.forEach { event ->
-            mark(listOf(Manifest.schemaKey(event.schema)), aggOwner, "$aggOwner.${event.name}")
+            val eventRoot = state.eventKeys.getValue("$aggOwner.${event.name}")
+            mark(listOf(Manifest.schemaKey(event.schema)), aggOwner, eventRoot)
         }
         mark(refKeysOf(aggregate.schedules), aggOwner, aggOwner)
     }

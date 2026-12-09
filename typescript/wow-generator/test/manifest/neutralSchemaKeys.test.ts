@@ -219,4 +219,198 @@ describe('neutral $defs keys (#8552)', () => {
       'BillingOrderState',
     );
   });
+
+  it('emits clean shared command and event types without doubled aggregate prefixes (#8671)', async () => {
+    const manifest: ManifestDocument = {
+      format: 1,
+      service: { name: 'infra-service' },
+      contexts: [
+        {
+          name: 'infra',
+          aggregates: [
+            {
+              name: 'purchase_contract_template',
+              state: { schema: '#/$defs/infra.purchase_contract_template' },
+              snapshot: { enabled: true },
+              commands: [
+                {
+                  name: 'CreateContractTemplate',
+                  aliases: [],
+                  schema: '#/$defs/infra.CreateContractTemplate',
+                  creation: 'required',
+                  routes: [
+                    {
+                      method: 'POST',
+                      path: '/infra/purchase_contract_template',
+                    },
+                  ],
+                },
+                {
+                  name: 'ApprovePurchaseTemplate',
+                  aliases: [],
+                  schema:
+                    '#/$defs/infra.purchase_contract_template.ApprovePurchaseTemplate',
+                  creation: 'none',
+                  routes: [
+                    {
+                      method: 'POST',
+                      path: '/infra/purchase_contract_template/{id}/approve_purchase_template',
+                    },
+                  ],
+                },
+                {
+                  name: 'Archive',
+                  aliases: [],
+                  schema: '#/$defs/infra.purchase_contract_template.Archive',
+                  creation: 'none',
+                  routes: [
+                    {
+                      method: 'POST',
+                      path: '/infra/purchase_contract_template/{id}/archive',
+                    },
+                  ],
+                },
+              ],
+              events: [
+                {
+                  name: 'ContractTemplateCreated',
+                  aliases: [],
+                  revision: 1,
+                  schema: '#/$defs/infra.ContractTemplateCreated',
+                },
+              ],
+              queries: [],
+            },
+            {
+              name: 'sales_contract_template',
+              state: { schema: '#/$defs/infra.sales_contract_template' },
+              snapshot: { enabled: true },
+              commands: [
+                {
+                  name: 'CreateContractTemplate',
+                  aliases: [],
+                  schema: '#/$defs/infra.CreateContractTemplate',
+                  creation: 'required',
+                  routes: [
+                    {
+                      method: 'POST',
+                      path: '/infra/sales_contract_template',
+                    },
+                  ],
+                },
+                {
+                  name: 'Archive',
+                  aliases: [],
+                  schema: '#/$defs/infra.sales_contract_template.Archive',
+                  creation: 'none',
+                  routes: [
+                    {
+                      method: 'POST',
+                      path: '/infra/sales_contract_template/{id}/archive',
+                    },
+                  ],
+                },
+              ],
+              events: [
+                {
+                  name: 'ContractTemplateCreated',
+                  aliases: [],
+                  revision: 1,
+                  schema: '#/$defs/infra.ContractTemplateCreated',
+                },
+              ],
+              queries: [],
+            },
+          ],
+          subscriptions: [],
+          published: [],
+          errors: [],
+        },
+      ],
+      errors: [],
+      $defs: {
+        'infra.purchase_contract_template': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.sales_contract_template': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.CreateContractTemplate': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.ContractTemplateCreated': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+        'infra.purchase_contract_template.ApprovePurchaseTemplate': {
+          type: 'object',
+          properties: { approver: { type: 'string' } },
+          required: ['approver'],
+        },
+        'infra.purchase_contract_template.Archive': {
+          type: 'object',
+          properties: { reason: { type: 'string' } },
+          required: ['reason'],
+        },
+        'infra.sales_contract_template.Archive': {
+          type: 'object',
+          properties: { note: { type: 'string' } },
+          required: ['note'],
+        },
+      },
+    };
+
+    const analyzed = analyzeManifest(manifest);
+    const infra = analyzed.model.contexts[0];
+    const purchase = infra.aggregates.find(
+      a => a.name === 'purchase_contract_template',
+    )!;
+    const sales = infra.aggregates.find(
+      a => a.name === 'sales_contract_template',
+    )!;
+
+    expect(
+      purchase.commands.find(c => c.name === 'CreateContractTemplate')
+        ?.bodyType,
+    ).toBe('CreateContractTemplate');
+    expect(
+      sales.commands.find(c => c.name === 'CreateContractTemplate')?.bodyType,
+    ).toBe('CreateContractTemplate');
+    expect(
+      purchase.events.find(e => e.name === 'ContractTemplateCreated')?.type,
+    ).toBe('ContractTemplateCreated');
+    expect(
+      sales.events.find(e => e.name === 'ContractTemplateCreated')?.type,
+    ).toBe('ContractTemplateCreated');
+    expect(
+      purchase.commands.find(c => c.name === 'ApprovePurchaseTemplate')
+        ?.bodyType,
+    ).toBe('ApprovePurchaseTemplate');
+    expect(purchase.commands.find(c => c.name === 'Archive')?.bodyType).toBe(
+      'PurchaseContractTemplateArchive',
+    );
+    expect(sales.commands.find(c => c.name === 'Archive')?.bodyType).toBe(
+      'SalesContractTemplateArchive',
+    );
+
+    const generated = await generateCold(manifest, directories);
+    expect(generated.errors).toEqual([]);
+    const files = readAllFiles(generated.output);
+    const typesFile = files['infra/types.ts'];
+    expect(typesFile).toContain('export interface CreateContractTemplate');
+    expect(typesFile).toContain('export interface ContractTemplateCreated');
+    expect(typesFile).not.toContain(
+      'PurchaseContractTemplateContractTemplateCreated',
+    );
+    expect(typesFile).not.toContain(
+      'SalesContractTemplateCreateContractTemplate',
+    );
+  });
 });
