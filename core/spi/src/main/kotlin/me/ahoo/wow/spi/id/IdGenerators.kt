@@ -175,45 +175,50 @@ internal class UuidV7Generator(
     }
 
     /**
-     * An id whose aggregate of [type] in [tenantId] falls in [partition] of [partitions], with nothing drawn twice: the
-     * timestamp and the random bits are drawn once, the partition key up to the id's last four hexadecimal digits is
-     * hashed once, and those four digits, the low 16 bits of the random `rand_b`, are the first whose hash falls there.
-     * A slot is the hash's low 12 bits, which depend only on the low bits before them ([Partitioner]), and from every
-     * state the four digits reach all of the 4,096 slots, so the first round always finds one (`IdGeneratorsTest`).
-     * The id is a UUIDv7 still: its version and variant are kept, and 58 of its 74 random bits are random.
+     * An id whose aggregate of [type] in [tenantId] falls in [partition] of [partitions]: the timestamp and random
+     * bits are drawn, the partition key up to the id's last four hexadecimal digits is hashed once, and those four
+     * digits, the low 16 bits of the random `rand_b`, are the first whose mixed hash ([Partitioner.mix]) falls there.
+     * Among 65,536 candidates even 4,096 partitions expect 16 hits; in the rare case (~e^-16 at 4,096) none hits, a
+     * fresh prefix is drawn and searched again. The id is a UUIDv7 still: its version and variant are kept, and 58 of
+     * its 74 random bits are random.
      */
     fun aimed(type: AggregateType, tenantId: String, partition: Int, partitions: Int): String {
         val mask = Partitioner.requirePartitions(partitions) - 1
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         val random = random()
-        val msb = (clock() shl TIMESTAMP_SHIFT) or VERSION or (random.nextInt() and RAND_A_MASK).toLong()
-        val lsb = (random.nextLong() and RAND_B_MASK and AIMED.inv()) or VARIANT
-        // The key `context.aggregate/tenant/`, then the id as UUID.toString spells it but for its last four digits.
-        var key = Partitioner.hash(Partitioner.EMPTY, type.context)
-        key = Partitioner.hash(Partitioner.hash(key, '.'.code), type.name)
-        key = Partitioner.hash(Partitioner.hash(key, '/'.code), tenantId)
-        key = digits(Partitioner.hash(key, '/'.code), msb ushr 32, 8)
-        key = digits(Partitioner.hash(key, '-'.code), msb ushr 16, 4)
-        key = digits(Partitioner.hash(key, '-'.code), msb, 4)
-        key = digits(Partitioner.hash(key, '-'.code), lsb ushr 48, 4)
-        key = digits(Partitioner.hash(key, '-'.code), lsb ushr 16, 8)
-        // The last four digits, the first one changing slowest: each hash is the one before it and one more digit.
-        var first = 0L
-        var second = 0L
-        var third = 0L
-        for (low in 0 until AIMED_VALUES) {
-            if ((low and 0xFFF) == 0) first = digit(key, low ushr 12)
-            if ((low and 0xFF) == 0) second = digit(first, low ushr 8)
-            if ((low and 0xF) == 0) third = digit(second, low ushr 4)
-            if ((digit(third, low).toInt() and mask) == partition) {
-                return UUID(msb, lsb or low.toLong()).toString()
+        // The key `context.aggregate/tenant/`, before the id itself.
+        var prefix = Partitioner.hash(Partitioner.EMPTY, type.context)
+        prefix = Partitioner.hash(Partitioner.hash(prefix, '.'.code), type.name)
+        prefix = Partitioner.hash(Partitioner.hash(prefix, '/'.code), tenantId)
+        prefix = Partitioner.hash(prefix, '/'.code)
+        var attempt = 0L
+        while (true) {
+            val msb = (clock() shl TIMESTAMP_SHIFT) or VERSION or (random.nextInt() and RAND_A_MASK).toLong()
+            val lsb = ((random.nextLong() xor (attempt shl AIMED_BITS)) and RAND_B_MASK and AIMED.inv()) or VARIANT
+            var key = digits(prefix, msb ushr 32, 8)
+            key = digits(Partitioner.hash(key, '-'.code), msb ushr 16, 4)
+            key = digits(Partitioner.hash(key, '-'.code), msb, 4)
+            key = digits(Partitioner.hash(key, '-'.code), lsb ushr 48, 4)
+            key = digits(Partitioner.hash(key, '-'.code), lsb ushr 16, 8)
+            // The last four digits, the first one changing slowest: each hash is the one before it and one more digit.
+            var first = 0L
+            var second = 0L
+            var third = 0L
+            for (low in 0 until AIMED_VALUES) {
+                if ((low and 0xFFF) == 0) first = digit(key, low ushr 12)
+                if ((low and 0xFF) == 0) second = digit(first, low ushr 8)
+                if ((low and 0xF) == 0) third = digit(second, low ushr 4)
+                if ((Partitioner.mix(digit(third, low)).toInt() and mask) == partition) {
+                    return UUID(msb, lsb or low.toLong()).toString()
+                }
             }
+            attempt++
         }
-        error("No id of $type in $tenantId falls in partition $partition of $partitions: the hash is not FNV-1a.")
     }
 
     private companion object {
         /** The bits [aimed] chooses: the low 16 of `rand_b`, the id's last four hexadecimal digits. */
+        const val AIMED_BITS = 16
         const val AIMED = 0xFFFFL
         const val AIMED_VALUES = 0x10000
         const val HEX = "0123456789abcdef"
