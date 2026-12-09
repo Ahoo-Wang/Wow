@@ -69,15 +69,75 @@ class TargetCheckpointFormatTest {
     }
 
     @Test
+    fun `a PostgreSQL target's text keys compare by code point, as every text key of the stores does`() {
+        val dataSource = postgres()
+        PostgresCheckpointTable(dataSource).createSchema()
+        val collations = dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT table_name, column_name, collation_name FROM information_schema.columns " +
+                        "WHERE table_name IN ('wow_migrate_checkpoint', 'wow_migrate_imported_key') " +
+                        "AND data_type = 'text'",
+                ).use { rows ->
+                    buildMap { while (rows.next()) put("${rows.getString(1)}.${rows.getString(2)}", rows.getString(3)) }
+                }
+            }
+        }
+        collations.assert().isEqualTo(
+            mapOf(
+                "wow_migrate_checkpoint.name" to "C",
+                "wow_migrate_imported_key.checkpoint" to "C",
+                "wow_migrate_imported_key.prepare_key" to "C",
+            ),
+        )
+    }
+
+    @Test
+    fun `a PostgreSQL target's tables kept from a pre-release are refused until their keys compare by code point`() {
+        val dataSource = postgres()
+        PostgresCheckpointTable(dataSource).createSchema()
+        // A pre-release's tables: the text keys in the database's collation.
+        dataSource.execute("ALTER TABLE wow_migrate_checkpoint ALTER COLUMN name TYPE text COLLATE \"default\"")
+        dataSource.execute(
+            "ALTER TABLE wow_migrate_imported_key ALTER COLUMN checkpoint TYPE text COLLATE \"default\", " +
+                "ALTER COLUMN prepare_key TYPE text COLLATE \"default\"",
+        )
+        assertThrows<IllegalStateException> { PostgresCheckpointTable(dataSource).createSchema() }.message!!.assert()
+            .contains(
+                "wow_migrate_checkpoint.name is text COLLATE \"default\" NOT NULL, where Wow's schema makes text " +
+                    "COLLATE \"C\" NOT NULL",
+                "wow_migrate_imported_key.checkpoint is text COLLATE \"default\" NOT NULL",
+                "wow_migrate_imported_key.prepare_key is text COLLATE \"default\" NOT NULL",
+            )
+        // The upgrade, which keeps the rows and rebuilds the keys' indexes.
+        dataSource.execute("ALTER TABLE wow_migrate_checkpoint ALTER COLUMN name TYPE text COLLATE \"C\"")
+        dataSource.execute(
+            "ALTER TABLE wow_migrate_imported_key ALTER COLUMN checkpoint TYPE text COLLATE \"C\", " +
+                "ALTER COLUMN prepare_key TYPE text COLLATE \"C\"",
+        )
+        PostgresCheckpointTable(dataSource).createSchema()
+    }
+
+    @Test
     fun `a PostgreSQL target's checkpoints holding a section this version does not know refuse the load`() {
         val dataSource = postgres()
         val table = PostgresCheckpointTable(dataSource).also { it.createSchema() }
-        table.write("order-service", 0, ImportCheckpoints(), emptyMap()).assert().isTrue()
+        table.write("order-service", 0, ImportCheckpoints.EMPTY, emptyMap()).assert().isTrue()
         dataSource.execute(
             "UPDATE wow_migrate_checkpoint SET checkpoints = checkpoints || '{\"replays\": {}}'::jsonb",
         )
         assertThrows<MigrationException> { table.load("order-service") }.message!!.assert()
             .contains("The checkpoints of migration order-service in wow_migrate_checkpoint holds \"replays\"")
+    }
+
+    @Test
+    fun `a PostgreSQL target's checkpoints that name no format refuse the load`() {
+        val dataSource = postgres()
+        val table = PostgresCheckpointTable(dataSource).also { it.createSchema() }
+        table.write("order-service", 0, ImportCheckpoints.EMPTY, emptyMap()).assert().isTrue()
+        dataSource.execute("UPDATE wow_migrate_checkpoint SET checkpoints = checkpoints - 'format'")
+        assertThrows<MigrationException> { table.load("order-service") }.message!!.assert()
+            .startsWith("The checkpoints of migration order-service in wow_migrate_checkpoint does not read")
     }
 
     @Test

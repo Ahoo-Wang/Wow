@@ -19,6 +19,7 @@ import me.ahoo.wow.api.index.QueryIndexes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.Answer
 import me.ahoo.wow.http.TENANT
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.answer
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.headerCallers
@@ -44,14 +45,22 @@ class QueryIndexRoutesTest {
         if (caller.subject == "mallory") Authorization.Denied("Mallory may not.") else Authorization.Allowed
     }
 
-    private fun client(authorizer: CommandAuthorizer? = this.authorizer): WebTestClient = WebTestClient
-        .bindToRouterFunction(queryIndexRoutes(drops, cartManifest(), authorizer, headerCallers))
+    private fun client(
+        authorizer: CommandAuthorizer? = this.authorizer,
+        options: WowHttpOptions = WowHttpOptions(),
+    ): WebTestClient = WebTestClient
+        .bindToRouterFunction(queryIndexRoutes(drops, cartManifest(), authorizer, headerCallers, options))
         .build()
 
-    private fun WebTestClient.drop(body: String? = """{"aggregate":"shop.cart"}""", user: String? = "alice"): Answer =
+    private fun WebTestClient.drop(
+        body: String? = """{"aggregate":"shop.cart"}""",
+        user: String? = "alice",
+        extra: Map<String, String> = emptyMap(),
+    ): Answer =
         post().uri("${OpsPaths.QUERY_INDEXES}/${OpsPaths.DROP_UNPLANNED}").headers { headers ->
             user?.let { headers.set("X-User", it) }
             headers.set("Content-Type", "application/json")
+            extra.forEach(headers::set)
         }.let { spec -> if (body == null) spec else spec.bodyValue(body.toByteArray()) }.answer()
 
     @Test
@@ -90,6 +99,18 @@ class QueryIndexRoutesTest {
                 client().drop(body).status.assert().describedAs(body).isEqualTo(400)
             }
         asked.assert().containsExactly(AggregateType("shop", "order"))
+    }
+
+    @Test
+    fun `a caller is held to the space the host's own space header names, as on the other ops routes`() {
+        val host = client(options = WowHttpOptions(spaceHeader = "CoSec-Space-Id"))
+        val elsewhere = host.drop(extra = mapOf("CoSec-Space-Id" to "elsewhere"))
+        elsewhere.status.assert().isEqualTo(403)
+        elsewhere.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        elsewhere.body!!["detail"].asString().assert().contains("'elsewhere'")
+        asked.assert().isEmpty()
+        host.drop().status.assert().isEqualTo(200)
+        asked.assert().containsExactly(cart)
     }
 
     @Test

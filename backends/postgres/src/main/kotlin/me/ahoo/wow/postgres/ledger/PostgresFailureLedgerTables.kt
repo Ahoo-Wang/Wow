@@ -52,14 +52,14 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     /**
      * The table, then its indexes: on (service, subscription, partition, next attempt), which answers what is due in
-     * a node's partitions ([dueFirst]), and on (service, subscription, tenant, then the key), which answers a tenant's
-     * listing in its order ([listTenantFirst]), a subscription being its context and name. The primary key answers
-     * [count] and the other listings.
+     * a node's partitions ([dueFirst]), and on (service, subscription, tenant, then the key's context, aggregate and
+     * id), which answers a tenant's listing in its order ([listTenantFirst]), the tenant being fixed, a subscription
+     * being its context and name. The primary key answers [count] and the other listings.
      */
     val ddls = listOf(
         ddl,
         "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at)",
-        "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, tenant_id, $ORDER)",
+        "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, $TENANT_ORDER)",
     )
 
     /**
@@ -199,6 +199,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
         private val IDENTIFIER = Regex("[a-z_][a-z0-9_]{0,62}")
         private const val ORDER = "context, aggregate, tenant_id, aggregate_id"
+
+        /** A tenant's entries in [ORDER]: the tenant, then the rest of the key, the tenant named once. */
+        private const val TENANT_ORDER = "tenant_id, context, aggregate, aggregate_id"
 
         /**
          * A `recoverable` written in place of the stored one only when this version knows the stored one: a later

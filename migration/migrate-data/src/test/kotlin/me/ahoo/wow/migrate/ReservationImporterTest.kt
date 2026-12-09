@@ -69,7 +69,7 @@ class ReservationImporterTest {
     )
     private val store = InMemoryReservationStore()
     private val checkpoints = InMemoryCheckpointRepository(
-        ImportCheckpoints().with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+        ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
     )
     private val reports = mutableListOf<String>()
     private val owner = NineXExample.orderModel.type.ref(created.aggregateId.tenantId, orderId)
@@ -225,7 +225,7 @@ class ReservationImporterTest {
                 val keys = FileImportedKeys(path)
                 val store = InMemoryReservationStore()
                 val checkpoints = InMemoryCheckpointRepository(
-                    ImportCheckpoints().with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
+                    ImportCheckpoints.EMPTY.with(order, AggregateCheckpoint(startedAt = 0, completed = true)),
                 )
                 fun importer(restart: Boolean = false, stop: Boolean = false) = ReservationImporter(
                     events, this@ReservationImporterTest.keys, plan, { store }, checkpoints,

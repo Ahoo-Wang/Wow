@@ -40,7 +40,8 @@ import javax.sql.DataSource
  * the checkpoints waits for it, and it for one in progress.
  *
  * Both tables are recorded in `wow_format` at [FORMAT], as the stores' are ([PostgresFormat]): the tool creates them
- * whatever the target's `ddl`, and refuses a table that exists without its record.
+ * whatever the target's `ddl`, and refuses a table that exists without its record. Their text keys (`name`,
+ * `checkpoint`, `prepare_key`) compare by code point (`COLLATE "C"`), as every text key of the stores does.
  */
 internal class PostgresCheckpointTable(
     private val dataSource: DataSource,
@@ -177,7 +178,7 @@ internal class PostgresCheckpointTable(
         private val DDL = listOf(
             """
             CREATE TABLE IF NOT EXISTS $CHECKPOINTS (
-                name text PRIMARY KEY,
+                name text COLLATE "C" PRIMARY KEY,
                 version bigint NOT NULL,
                 checkpoints jsonb NOT NULL,
                 fences jsonb NOT NULL,
@@ -186,9 +187,9 @@ internal class PostgresCheckpointTable(
             """.trimIndent(),
             """
             CREATE TABLE IF NOT EXISTS $KEYS_TABLE (
-                checkpoint text NOT NULL,
+                checkpoint text COLLATE "C" NOT NULL,
                 sequence bigserial NOT NULL,
-                prepare_key text NOT NULL,
+                prepare_key text COLLATE "C" NOT NULL,
                 imported_key jsonb NOT NULL,
                 PRIMARY KEY (checkpoint, sequence)
             )

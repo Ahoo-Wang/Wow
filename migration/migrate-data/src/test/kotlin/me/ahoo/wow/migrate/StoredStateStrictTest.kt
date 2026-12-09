@@ -66,6 +66,17 @@ class StoredStateStrictTest {
             .message!!.assert().startsWith("The checkpoint file $path ")
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["{}", """{"aggregates":{}}"""])
+    fun `a checkpoint file that names no format is not read, as its sibling files are not`(written: String) {
+        val path = directory.resolve("checkpoint.json")
+        Files.writeString(path, written)
+        assertThrows<MigrationException> { runBlocking { FileCheckpointRepository(path).load() } }
+            .message!!.assert().startsWith("The checkpoint file $path does not read").contains("format")
+        Files.writeString(path, """{"format":1,"aggregates":{}}""")
+        runBlocking { FileCheckpointRepository(path).load() }.assert().isEqualTo(ImportCheckpoints.EMPTY)
+    }
+
     @Test
     fun `the imported keys file starts with its format mark, and one without it is not read`(): Unit = runBlocking {
         val owner = AggregateType("example", "order").ref("(0)", "o-1")

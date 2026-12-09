@@ -43,7 +43,7 @@ data class PostgresQueryIndex(val name: String, val table: String, val ddl: Stri
  * declares in the Manifest becomes
  *
  * ```sql
- * CREATE INDEX CONCURRENTLY IF NOT EXISTS "<table>_<name>" ON "<table>" (tenant_id, <key> NULLS FIRST, ..., aggregate_id)
+ * CREATE INDEX CONCURRENTLY IF NOT EXISTS "<stem>__wq_<fingerprint>" ON "<table>" (tenant_id, <key> NULLS FIRST, ..., aggregate_id)
  *     WHERE NOT deleted
  * ```
  *
@@ -54,8 +54,9 @@ data class PostgresQueryIndex(val name: String, val table: String, val ddl: Stri
  * ([PostgresSnapshotSqlCompiler.direction]): `NULLS FIRST`, but a column that holds no `NULL` (`aggregate_id`,
  * `version`, `last_event_time`, …), which it orders plainly. The planner matches an order to an index by its `NULLS`
  * placement too, never by the column's constraint, so a NOT NULL column written `NULLS FIRST` would serve no sort by
- * it, in either direction. The name is [PostgresIdentifiers.limited], since PostgreSQL index names are unique per
- * schema, not per table.
+ * it, in either direction. The name is [QueryIndexNames.managed]'s: as much of the table's name as fits and the
+ * declared name, then the fingerprint, 63 characters at most, since PostgreSQL index names are unique per schema, not
+ * per table.
  *
  * A B-tree index ends with the columns the compiler ends a snapshot sort with ([PostgresQueryLayout.SNAPSHOT]'s
  * tie-breakers but the tenant): `aggregate_id`. A sort by its keys whose tie-breaker runs in the same direction is the

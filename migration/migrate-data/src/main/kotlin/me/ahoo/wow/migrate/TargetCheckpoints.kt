@@ -91,7 +91,7 @@ internal class TargetCheckpointRepository(
     private val fence = CheckpointFence(name, lock.epochs)
 
     override suspend fun load(): ImportCheckpoints =
-        blocking { storeCall { table.load(name) } }?.checkpoints ?: ImportCheckpoints()
+        blocking { storeCall { table.load(name) } }?.checkpoints ?: ImportCheckpoints.EMPTY
 
     override suspend fun save(checkpoints: ImportCheckpoints) {
         update { checkpoints }
@@ -106,7 +106,7 @@ internal class TargetCheckpointRepository(
             val stored = storeCall { table.load(name) }
             val fences = stored?.fences.orEmpty()
             fence.admit(fences)
-            val changed = change(stored?.checkpoints ?: ImportCheckpoints())
+            val changed = change(stored?.checkpoints ?: ImportCheckpoints.EMPTY)
             if (storeCall { table.write(name, stored?.version ?: 0, changed, fence.merged(fences)) }) {
                 return changed
             }

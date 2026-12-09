@@ -33,8 +33,7 @@ import tools.jackson.databind.node.ObjectNode
  * value from one declared since: a declared attribute is there when [FIELD] marks a value or [NULL_FIELD] names it
  * ([declaredNameOf]), as MongoDB and PostgreSQL read a key, and a policy's `IS_NULL` of one compiles to a single term
  * on [NULL_FIELD]. The built-in owner and space are not named: those stores leave a null built-in out, so `EXISTS` of
- * one reads its value, here as there. A document written before the marker names none until it is written again: an
- * `IS_NULL` matches none of its attributes, less than it should, never more.
+ * one reads its value, here as there. Every document holds [NULL_FIELD], an empty array when its stamp holds no null.
  */
 internal object ElasticsearchAccessPresence {
     /** The field of the attributes present. */

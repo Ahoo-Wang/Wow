@@ -311,8 +311,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Makes sure of the registry on [connection], with the columns added to it within its format, as [ddl] says:
-     * before a first use reads a table's record, which reads them.
+     * Makes sure of the registry on [connection], as [ddl] says: before a first use reads a table's record.
      */
     fun registry(connection: Connection, ddl: Ddl) =
         PostgresFormat.schema(connection, ddl, listOf(TABLES to FORMAT), REGISTRY)

@@ -74,8 +74,8 @@ class PostgresReservationStore(
     fun createSchema() = Unit
 
     /**
-     * The table of [type]'s reservations, created with its owner index on [connection] when this store has not yet made
-     * sure of it; refuses one recorded in another format, or one without a record ([PostgresFormat]).
+     * The table of [type]'s reservations, created on [connection] when this store has not yet made sure of it;
+     * refuses one recorded in another format, or one without a record ([PostgresFormat]).
      */
     private fun tablesOf(connection: Connection, type: AggregateType): PostgresReservationTables =
         created.get(type.toString()) {
