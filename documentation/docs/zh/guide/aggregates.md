@@ -98,11 +98,11 @@ data class ChangeBasketItemQuantity(
 
 于是命令的 schema 中有 `"productId": {"type": "string", "title": "Product", "description": "The id of the product whose quantity changes; it is in the basket."}`。生成的 TypeScript 客户端把两者写成该属性的文档注释，OpenAPI 文档在命令的组件中带上它们，对端从契约生成的状态视图把状态的写成 KDoc。状态属性的文字还会到达查询模型的描述符，成为字段的 `title` 与 `description`。
 
-这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性）、标在它的字段上（`@field:Summary`），也可以标在 Java 字段上，record 的组件即是。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
+这两个注解可以标在 Kotlin 属性上（在构造函数或类体中声明的，或计算属性）、标在它的字段上（`@field:Summary`），也可以标在 Java 字段上，record 的组件即是。属性自身未声明摘要或描述时，会按字段各自继承它所实现的接口或父类中最近的同名属性/getter 上的声明（具体类优先于直接父类/接口，直接接口优先于父接口）。类型有名字的属性，自己的文字写在对该类型的引用旁边，类型的文字留在类型上。文字不是契约的一部分：改动摘要或描述，对[兼容检查](./manifest#the-compatibility-check)不是变更，也不改变任何状态的指纹。
 
 用 swagger 为类写过文档的服务，这些文字可以保留。类或属性上没有 `@Summary` 时，它上面的 `io.swagger.v3.oas.annotations.media.Schema` 的 `title` 被读作它的摘要；没有 `@Description` 时，`@Schema` 的 `description` 被读作它的描述。属性和类型的 schema 如此，命令、事件和聚合在 Manifest 中的描述也如此：它紧跟在 `@Description` 之后，先于 KDoc。同一个类或属性上，Wow 自己的注解优先；空白的值等于没有值。
 
-`@Schema` 的其他内容一概不读：它的 `name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、各种界限、`defaultValue`、示例和 `deprecated` 不改变任何 schema，schema 的名字、是否必填和形状仍是 Jackson 写出的、Kotlin 类型说明的；其他 swagger 注解也都不读。在 Kotlin 属性上，能看到的写法有 `@get:Schema`、`@field:Schema`、构造函数属性上不带目标的 `@Schema`（Kotlin 把它放在构造函数的参数上，等同 `@param:Schema`）、类体属性上不带目标的 `@Schema`（在它的字段上）；计算属性用 `@get:Schema`。`@set:Schema` 和 `@setparam:Schema` 看不到，属性所覆盖的成员上的 `@Schema` 也看不到。在 Java 中，字段、getter 和 record 的组件上的都能看到。Wow 为此不需要任何 swagger 制品：没有它的构建不受影响。
+`@Schema` 的其他内容一概不读：它的 `name`、`hidden`、`requiredMode`、`nullable`、`type`、`format`、各种界限、`defaultValue`、示例和 `deprecated` 不改变任何 schema，schema 的名字、是否必填和形状仍是 Jackson 写出的、Kotlin 类型说明的；其他 swagger 注解也都不读。在 Kotlin 属性上，能看到的写法有 `@get:Schema`、`@field:Schema`、构造函数属性上不带目标的 `@Schema`（Kotlin 把它放在构造函数的参数上，等同 `@param:Schema`）、类体属性上不带目标的 `@Schema`（在它的字段上）；计算属性用 `@get:Schema`。`@set:Schema` 和 `@setparam:Schema` 看不到；具体属性自身未提供时，会继承所实现接口或父类属性上的 `@get:Schema`。在 Java 中，字段、getter 和 record 的组件上的都能看到。Wow 为此不需要任何 swagger 制品：没有它的构建不受影响。
 
 ### 在命令体中指明聚合 {#name-the-aggregate-in-the-body}
 

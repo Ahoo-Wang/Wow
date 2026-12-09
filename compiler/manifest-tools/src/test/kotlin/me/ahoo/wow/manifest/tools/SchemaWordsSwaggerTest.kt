@@ -84,8 +84,8 @@ class SchemaWordsSwaggerTest {
         // A setter's is not read: it documents what is written into the property, not the property.
         words(property("onSetter")).assert().isEqualTo(null to null)
         words(property("onSetparam")).assert().isEqualTo(null to null)
-        // Nor is the one of a member the property overrides: the words are read on the property itself.
-        words(property("code")).assert().isEqualTo(null to null)
+        // A member the property overrides passes its words down when the property declares none (#8677).
+        words(property("code")).assert().isEqualTo("Code" to "On the member it overrides.")
     }
 
     @Test
@@ -199,6 +199,7 @@ class SchemaWordsSwaggerTest {
         words(schema).assert().isEqualTo(null to null)
         val properties = properties(schema)
         words(properties["onGetter"]).assert().isEqualTo(null to null)
+        words(properties["code"]).assert().isEqualTo(null to null)
         // Wow's own words are read as ever.
         words(properties["both"]).assert().isEqualTo("Wow" to "Wow's.")
         words(properties["summarized"]).assert().isEqualTo("Wow" to null)
