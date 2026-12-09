@@ -1,0 +1,30 @@
+## up, attempt 1 2026-12-09T13:04:36-0800
+uptime: 13:04  up 3 days, 11:13, 2 users, load averages: 21.23 17.11 15.25
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: unrelated-container 
+busiest other processes (% of one core):
+  7.8 611 sysmond
+  5.0 419 WindowServer
+  3.0 670 Dock
+  2.7 864 Stats
+  2.1 20724 bash
+  1.7 2551 Activity Monitor
+  1.2 65261 desktop app
+  1.2 651 ContinuityCaptureAgent
+allowed JVMs (% of one core): 37488 62036 0.0
+other JVMs:
+## down 2026-12-09T13:07:31-0800
+uptime: 13:07  up 3 days, 11:16, 2 users, load averages: 29.97 20.97 17.01
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  3.3 2551 Activity Monitor
+  2.4 864 Stats
+  1.0 594 AppleCentauriAlpha
+  0.7 419 WindowServer
+  0.5 664 wifip2pd
+  0.5 65261 desktop app
+  0.4 7880 desktop app
+  0.4 611 sysmond
+allowed JVMs (% of one core): 37488 62036 0.0
+other JVMs:

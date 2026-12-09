@@ -1,0 +1,72 @@
+{
+  "failedShare": 0.01,
+  "measurements": {
+    "1-S-postgres/e1-sweep": {
+      "backend": "postgres",
+      "builds": {
+        "load": "10959ce1cf",
+        "server": "d64fb61ad0"
+      },
+      "disturbed": [],
+      "generatorBound": [],
+      "keys": "uniform",
+      "kind": "sweep",
+      "nodes": "1",
+      "peak": {
+        "clients": 1024,
+        "lowerBound": false,
+        "single": false,
+        "throughput": 41752.433333333334
+      },
+      "scenario": "E1",
+      "setAside": false,
+      "steps": [
+        {
+          "clients": 256,
+          "containerCores": {
+            "kafka": 0.421,
+            "postgres": 1.238
+          },
+          "errors": {},
+          "failedShare": 0.0,
+          "mongo": null,
+          "p50Ms": 9.855,
+          "p99Ms": 55.039,
+          "throughput": 23255.8
+        },
+        {
+          "clients": 1024,
+          "containerCores": {
+            "kafka": 0.394,
+            "postgres": 1.71
+          },
+          "errors": {},
+          "failedShare": 0.0,
+          "mongo": null,
+          "p50Ms": 24.191,
+          "p99Ms": 42.751,
+          "throughput": 41752.433333333334
+        },
+        {
+          "clients": 4096,
+          "containerCores": {},
+          "errors": {},
+          "failedShare": 0.0,
+          "mongo": null,
+          "p50Ms": 103.423,
+          "p99Ms": 184.319,
+          "throughput": 39077.76666666667
+        }
+      ],
+      "sustainable": {
+        "clients": 4096,
+        "p50Ms": 103.423,
+        "p99Ms": 184.319,
+        "throughput": 39077.76666666667
+      },
+      "void": []
+    }
+  },
+  "schema": "wow-m5max-snapshot/summary/1",
+  "sustainableP99Ms": 200
+}

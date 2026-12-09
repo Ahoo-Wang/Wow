@@ -133,7 +133,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 ## MongoDB 8.0 的内存分配器 {#mongodb-8-0-s-allocator}
 
-官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存；对该分配器，MongoDB 的启动警告要求透明大页设为 `enabled=always` 与 `defrag=defer+madvise`。在此处测量的主机上（未如此设置），原样的 8.0.38 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 为三到四倍（每 1,000 次提交 0.65 核秒，设该变量为 0.17，7.0.45 为 0.19），Wow 的写入上限减半；同一镜像设 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 后达到或超过不设此变量的 7.0.45（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。
+官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存。在此处测量的主机上，无论透明大页取虚拟机默认值，还是按 `mongod` 启动警告的要求设置，原样的 8.0.38 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 为三到四倍（每 1,000 次提交 0.65 核秒，设该变量为 0.17，7.0.45 为 0.19），Wow 的写入上限减半；同一镜像设 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 后达到或超过不设此变量的 7.0.45（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。按 CPU 缓存的模式为何在这台主机上代价如此之大，尚未查明。
 
 测量环境：Apple M5 Max 上的 OrbStack（16 个 CPU 的 Linux 虚拟机；透明大页 `enabled=madvise`、`defrag=madvise`，`mongod` 的启动警告把 `enabled` 报为 `never`），Wow `d64fb61ad0`，一个节点，E1，100,000 个账户上的均匀键，已预热，闭环每级 30 s。每项两轮：
 
@@ -151,12 +151,14 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 不设该变量时，256 个客户端以上快照订阅的写入也会落后，并从存储重新加载每个条目的快照，使存储的读翻倍（[#8687](https://github.com/Ahoo-Wang/Wow/issues/8687)）。
 
-在 4 vCPU 的 Linux 运行器上未复现（GitHub Actions 运行 [48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)，不绑核的闭环搜索，每组四次）：两种设置都在约 4,000/s 饱和（`rseq=1` 3,596.9 / 4,385.9 / 1,059.1 / 4,010.3/s，`rseq=0` 4,035.9 / 4,183.6 / 4,185.1 / 1,867.5/s；比值 1.081 [0.426–3.951]，在噪声内持平），远低于此处出现差异的负载（约 15,000/s 以上）。未测量：该负载下的原生 Linux，以及按 MongoDB 要求设置透明大页时的原样镜像。
+在 4 vCPU 的 Linux 运行器上未复现（GitHub Actions 运行 [48340244243](https://github.com/Ahoo-Wang/Wow/actions/runs/48340244243)，不绑核的闭环搜索，每组四次）：两种设置都在约 4,000/s 饱和（`rseq=1` 3,596.9 / 4,385.9 / 1,059.1 / 4,010.3/s，`rseq=0` 4,035.9 / 4,183.6 / 4,185.1 / 1,867.5/s；比值 1.081 [0.426–3.951]，在噪声内持平），远低于此处出现差异的负载（约 15,000/s 以上）。未测量：该负载下的原生 Linux。
+
+在这台主机上，按 MongoDB 要求设置透明大页不能代替该变量。同样的 A B B A（`d64fb61ad0` 服务端，基准工具 `5617e69f50`，256、1,024 与 4,096 个客户端）在改变虚拟机透明大页后又跑了两次，每轮前后都读取其取值：一次只设 `enabled=always`（`defrag=madvise`、`khugepaged/max_ptes_none=511`），一次设齐启动警告要求的三个值（`enabled=always`、`defrag=defer+madvise`、`khugepaged/max_ptes_none=0`），此后 `mongod` 不再打印透明大页警告。在 1,024 个客户端，原样的 `rseq=0` 分别为 10,823.0 / 11,709.8/s 与 11,256.0 / 12,830.1/s，`rseq=1` 为 29,406.0 / 29,955.4/s 与 29,906.7 / 30,222.9/s：该变量的作用完整保留，透明大页没有让任一设置超出其两轮自身的差距。
 
 做法：
 
 - 读 `mongod` 的启动警告（`db.adminCommand({getLog: "startupWarnings"})`）：在 8.0 上它会列出分配器需要的透明大页文件与取值。
-- 以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`：此处正是它恢复了上限，部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了它。MongoDB 对该分配器的建议是按其启动警告设置透明大页；此处未测量，在用它代替该变量之前请先测量。
+- 以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`：此处正是它恢复了上限，部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了它。MongoDB 对该分配器的建议是按其启动警告设置透明大页；在此处并无帮助：三个值都设好后，原样镜像仍只有该变量下约 0.4 的速率。
 - 症状：MongoDB 每次提交的 CPU 随连接数上升，快照集合（`wow_snapshot__…`）上出现约每条命令一次的 `find`，而跟得上的节点几乎不发。
 
 ## 空闲节点读取什么 {#what-an-idle-node-reads}

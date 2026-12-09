@@ -1,0 +1,30 @@
+## up, attempt 1 2026-12-09T12:58:20-0800
+uptime: 12:58  up 3 days, 11:07, 2 users, load averages: 21.69 16.86 14.66
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: unrelated-container 
+busiest other processes (% of one core):
+  9.1 864 Stats
+  4.0 611 sysmond
+  3.6 2551 Activity Monitor
+  2.8 17773 bash
+  2.3 1 launchd
+  1.5 419 WindowServer
+  0.9 594 AppleCentauriAlpha
+  0.9 396 locationd
+allowed JVMs (% of one core): 37488 62036 0.0
+other JVMs:
+## down 2026-12-09T13:01:21-0800
+uptime: 13:01  up 3 days, 11:10, 2 users, load averages: 17.49 16.28 14.76
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  2.7 611 sysmond
+  1.4 651 ContinuityCaptureAgent
+  1.4 419 WindowServer
+  1.1 65261 desktop app
+  0.7 416 com.apple.cmio.registerassistantservice
+  0.7 17773 bash
+  0.6 725 rapportd
+  0.6 594 AppleCentauriAlpha
+allowed JVMs (% of one core): 37488 62036 0.0
+other JVMs:

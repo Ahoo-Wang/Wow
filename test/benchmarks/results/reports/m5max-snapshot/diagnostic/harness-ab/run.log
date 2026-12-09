@@ -1,0 +1,24 @@
+[ab] waiting for THP defaults 2026-12-09T20:55:14Z: enabled=madvise defrag=madvise max_ptes_none=511
+[bench] the harness is held by harness-ab-pg-e1 (pid 15929, since 12:55:16)
+[ab] lock held 2026-12-09T20:55:16Z
+[ab] round 1 arm A attempt 1 start 2026-12-09T20:55:17Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[2026-12-09 12:55:18] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g --install=<arm A checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
+[2026-12-09 12:56:06] sweep 1-S-postgres/e1-sweep
+[2026-12-09 12:58:18] arm done
+[ab] round 1 arm A exit=0 2026-12-09T20:58:18Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[ab] round 2 arm B attempt 1 start 2026-12-09T20:58:20Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[2026-12-09 12:58:20] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g --install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
+[2026-12-09 12:59:14] sweep 1-S-postgres/e1-sweep
+[2026-12-09 13:01:26] arm done
+[ab] round 2 arm B exit=0 2026-12-09T21:01:27Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[ab] round 3 arm B attempt 1 start 2026-12-09T21:01:28Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[2026-12-09 13:01:29] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g --install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
+[2026-12-09 13:02:20] sweep 1-S-postgres/e1-sweep
+[2026-12-09 13:04:32] arm done
+[ab] round 3 arm B exit=0 2026-12-09T21:04:33Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[ab] round 4 arm A attempt 1 start 2026-12-09T21:04:35Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[2026-12-09 13:04:36] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g --install=<arm A checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
+[2026-12-09 13:05:25] sweep 1-S-postgres/e1-sweep
+[2026-12-09 13:07:37] arm done
+[ab] round 4 arm A exit=0 2026-12-09T21:07:37Z THP enabled=madvise defrag=madvise max_ptes_none=511
+[ab] done 2026-12-09T21:07:37Z
