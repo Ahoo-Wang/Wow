@@ -15,15 +15,21 @@ package me.ahoo.wow.architecture
 
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.util.Properties
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /**
  * The build's retry of a repository's 408 or 429 (#8509): `gradle.properties` raises Gradle's own retry through two
  * system properties whose names are Gradle's internal ones, read by its `NetworkOperationBackOffAndRetry`. A Gradle
  * upgrade that renamed them would leave the build with the default retry and no error, so this holds the names to the
- * Gradle that runs the build: its distribution's class must still name both.
+ * Gradle that runs the build: its distribution's class must still name both. A distribution can hold the class more than
+ * once (Gradle 9.9 also ships a stub without the names in `lib/api`), so every copy is read and one must name both,
+ * whatever order the directory walk meets them in (#8691).
  */
 class GradleNetworkRetryTest {
     private val repositoryRoot: File =
@@ -42,20 +48,60 @@ class GradleNetworkRetryTest {
 
     @Test
     fun `the Gradle that runs the build should still read the retry's properties`() {
-        val retry = retryClass()
-        retry.assert().describedAs("$RETRY_CLASS in $gradleHome").isNotNull()
-        retry!!.assert().describedAs(RETRY_CLASS).contains(MAX_ATTEMPTS, INITIAL_BACKOFF)
+        val jars = File(gradleHome, "lib").walkTopDown().filter { it.isFile && it.extension == "jar" }.toList()
+        assertSomeCopyReads(retryCopies(jars), "in $gradleHome")
     }
 
-    /** The bytes of the retry's class, as Latin-1 text (its constant pool's names among them); null when none. */
-    private fun retryClass(): String? = File(gradleHome, "lib").walkTopDown()
-        .filter { it.isFile && it.extension == "jar" }
-        .firstNotNullOfOrNull { jar ->
-            ZipFile(jar).use { zip ->
-                zip.getEntry(RETRY_CLASS)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
-            }
+    @Test
+    fun `a stub without the names should not decide the check, whichever copy the walk meets first`(
+        @TempDir dir: File
+    ) {
+        val stub = jar(File(dir, "api/gradle-public-api-legacy.jar"), "stub")
+        val real = jar(
+            File(dir, "plugins/gradle-dependency-management.jar"),
+            "reads $MAX_ATTEMPTS and $INITIAL_BACKOFF"
+        )
+        val other = jar(File(dir, "gradle-core.jar"), null)
+        for (order in listOf(listOf(stub, other, real), listOf(real, other, stub))) {
+            val copies = retryCopies(order)
+            copies.keys.assert().describedAs("the copies read").containsExactlyInAnyOrder(stub, real)
+            assertSomeCopyReads(copies, "read in $order")
         }
-        ?.toString(Charsets.ISO_8859_1)
+        // With no copy naming both, the check fails and names every jar it read.
+        assertThrows<AssertionError> { assertSomeCopyReads(retryCopies(listOf(stub, other)), "in the stub") }
+            .message.assert().contains(stub.path)
+    }
+
+    /** Fails, naming every copy read, unless one of [copies] names both properties. */
+    private fun assertSomeCopyReads(copies: Map<File, String>, where: String) {
+        copies.assert().describedAs("$RETRY_CLASS $where").isNotEmpty()
+        copies.values.any(::readsBoth).assert()
+            .describedAs("a copy of $RETRY_CLASS naming $MAX_ATTEMPTS and $INITIAL_BACKOFF, among ${copies.keys}")
+            .isTrue()
+    }
+
+    private fun readsBoth(retryClass: String): Boolean =
+        retryClass.contains(MAX_ATTEMPTS) && retryClass.contains(INITIAL_BACKOFF)
+
+    /**
+     * Every copy of the retry's class in [jars], by its jar, as Latin-1 text (its constant pool's names among them).
+     */
+    private fun retryCopies(jars: List<File>): Map<File, String> = jars.mapNotNull { jar ->
+        ZipFile(jar).use { zip ->
+            zip.getEntry(RETRY_CLASS)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+        }?.let { jar to it.toString(Charsets.ISO_8859_1) }
+    }.toMap()
+
+    /** A jar at [file] holding the retry's class with [content], or another class when [content] is null. */
+    private fun jar(file: File, content: String?): File {
+        file.parentFile.mkdirs()
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry(if (content == null) "org/gradle/Other.class" else RETRY_CLASS))
+            zip.write((content ?: "other").toByteArray(Charsets.ISO_8859_1))
+            zip.closeEntry()
+        }
+        return file
+    }
 
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
