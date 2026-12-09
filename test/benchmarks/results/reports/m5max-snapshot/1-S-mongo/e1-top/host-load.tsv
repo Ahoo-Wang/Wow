@@ -1,10 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796791198	22.41	13.75	10.50	17	sysmond 9, bash 2, Activity Monitor 1	unrelated-container 0.26%	992	2	0.0		wow-e2e-bench-mongo=971366433,wow-e2e-bench-kafka=107235824
-1796791210	19.83	13.47	10.44	15	Stats 4, deleted 4, Activity Monitor 2	unrelated-container 0.22%	899	0	0.0		wow-e2e-bench-mongo=1069366809,wow-e2e-bench-kafka=110551614
-1796791222	16.37	13.01	10.33	5	desktop app 1, AppleCentauriAlpha 1, Stats 1	unrelated-container 0.24%	1229	15	0.0		wow-e2e-bench-mongo=1116648215,wow-e2e-bench-kafka=114141067
-1796791235	16.84	13.22	10.44	6	Activity Monitor 2, desktop app 1, sysmond 1	unrelated-container 0.22%	1346	13	0.0		wow-e2e-bench-mongo=1204186239,wow-e2e-bench-kafka=118160152
-1796791247	19.80	14.01	10.76	24	java 12, Stats 4, sysmond 3	unrelated-container 0.23%	1336	13	0.0		wow-e2e-bench-mongo=1292855241,wow-e2e-bench-kafka=122318561
-1796791259	17.76	13.76	10.71	18	symptomsd 13, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.23%	1434	23	0.0		wow-e2e-bench-mongo=1376163832,wow-e2e-bench-kafka=126287192
-1796791272	20.10	14.53	11.04	8	sysmond 2, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.27%	1551	29	0.3		wow-e2e-bench-mongo=1443933650,wow-e2e-bench-kafka=130235114
-1796791284	22.02	15.11	11.28	8	Stats 3, desktop app 1, AppleCentauriAlpha 1	unrelated-container 0.23%	1499	25	0.0		wow-e2e-bench-mongo=1522796611,wow-e2e-bench-kafka=134320106
-1796791297	25.94	16.33	11.79	4	desktop app 1, Activity Monitor 1, AppleCentauriAlpha 1	unrelated-container 0.27%	1496	22	0.0		wow-e2e-bench-mongo=1599357472,wow-e2e-bench-kafka=138386961
+1796840979	24.75	15.95	11.24	46	WindowServer 28, WallpaperAerialsExtension 7, sysmond 2	unrelated-container 0.39%	92	0	0.0		@1796840979573,wow-e2e-bench-mongo=675869981,wow-e2e-bench-kafka=116967754
+1796840991	25.40	16.35	11.43	41	WindowServer 25, WallpaperAerialsExtension 4, Stats 4	unrelated-container 0.24%	1391	32	0.0		@1796840989576,wow-e2e-bench-mongo=698216708,wow-e2e-bench-kafka=119388438
+1796841004	22.26	15.98	11.36	39	WindowServer 24, WallpaperAerialsExtension 4, sysmond 3	unrelated-container 0.23%	1363	29	0.0		@1796840999578,wow-e2e-bench-mongo=747706091,wow-e2e-bench-kafka=124055591
+1796841016	27.96	17.53	11.99	28	WindowServer 19, WallpaperAerialsExtension 3, VTDecoderXPCService 1	unrelated-container 0.22%	1184	25	0.0		@1796841009585,wow-e2e-bench-mongo=797061193,wow-e2e-bench-kafka=127669001
+1796841028	29.74	18.24	12.31	33	WindowServer 22, WallpaperAerialsExtension 4, sysmond 3	unrelated-container 0.25%	1053	16	0.1		@1796841029593,wow-e2e-bench-mongo=891595805,wow-e2e-bench-kafka=135744674
+1796841040	25.22	17.80	12.26	31	WindowServer 22, WallpaperAerialsExtension 3, AppleCentauriAlpha 2	unrelated-container 0.25%	1136	17	0.0		@1796841039596,wow-e2e-bench-mongo=936653177,wow-e2e-bench-kafka=140198218
+1796841053	27.60	18.54	12.58	32	WindowServer 23, WallpaperAerialsExtension 3, Stats 2	unrelated-container 0.24%	1041	17	0.0		@1796841049606,wow-e2e-bench-mongo=982270386,wow-e2e-bench-kafka=144073955

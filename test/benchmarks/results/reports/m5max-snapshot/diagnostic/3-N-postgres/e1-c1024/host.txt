@@ -1,0 +1,30 @@
+## begin 2026-12-09T11:38:44-0800
+uptime: 11:38  up 3 days,  9:47, 2 users, load averages: 45.77 23.69 18.70
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  31.3 419 WindowServer
+  22.7 727 deleted
+  5.0 721 WallpaperAerialsExtension
+  4.8 680 cloudd
+  2.5 864 Stats
+  1.8 66318 VTDecoderXPCService
+  1.7 594 AppleCentauriAlpha
+  1.4 420 tccd
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+other JVMs:
+## end 2026-12-09T11:40:08-0800
+uptime: 11:40  up 3 days,  9:49, 2 users, load averages: 48.57 29.64 21.42
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  22.4 419 WindowServer
+  5.9 721 WallpaperAerialsExtension
+  2.1 65261 desktop app
+  1.9 66318 VTDecoderXPCService
+  1.3 594 AppleCentauriAlpha
+  0.7 664 wifip2pd
+  0.7 351 fseventsd
+  0.6 864 Stats
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+other JVMs:

@@ -1,0 +1,30 @@
+## begin 2026-12-09T11:33:56-0800
+uptime: 11:33  up 3 days,  9:43, 2 users, load averages: 12.85 11.88 15.19
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  28.2 419 WindowServer
+  5.1 721 WallpaperAerialsExtension
+  2.0 66318 VTDecoderXPCService
+  2.0 65261 desktop app
+  1.9 2551 Activity Monitor
+  1.3 594 AppleCentauriAlpha
+  1.0 84219 bash
+  1.0 7880 desktop app
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+other JVMs:
+## end 2026-12-09T11:38:43-0800
+uptime: 11:38  up 3 days,  9:47, 2 users, load averages: 45.77 23.69 18.70
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+busiest other processes (% of one core):
+  61.5 727 deleted
+  39.3 59787 triald_system
+  34.9 59788 triald
+  34.1 376 mds
+  28.5 419 WindowServer
+  28.0 680 cloudd
+  11.5 666 tccd
+  10.2 611 sysmond
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+other JVMs:

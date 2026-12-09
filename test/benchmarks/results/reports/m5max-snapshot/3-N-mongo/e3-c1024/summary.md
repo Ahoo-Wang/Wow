@@ -1,6 +1,6 @@
 # 3-N-mongo/e3-c1024: E3 (uniform), 3 node(s) on mongo
 
-Result 4,182.8/s at 1,024 clients.
+Result 5,880.7/s at 1,024 clients.
 Sustainable (the highest step with a p99 of 200 ms or less and no error): none.
 Failed more than 1% (not a peak): none.
 
@@ -8,12 +8,6 @@ Generator cores are the load generator's, of the 18 processors it had; Generator
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1,024 | 4,182.8 | 196.61 | 745.47 | 250,970 | 0 | 0.49 | 0.09 | 0.11 / 0.12 | 13.9 | – | 47.4 |  |
+| 1,024 | 5,880.7 | 133.12 | 557.05 | 352,843 | 0 | 0.69 | 0.11 | 0.44 / 0.77 | 14.1 | – | 52.1 |  |
 
-MongoDB over each step's window (serverStatus, every second): the journal's syncs and their mean time, the write concern's majority waits and their mean time, the writes' and transactions' mean latency, the transactions aborted, the retried commands, the write conflicts, and the write tickets in use.
-
-| Clients | Journal syncs/s | Sync (ms) | Majority waits/s | Wait (ms) | Write (µs) | Transaction (µs) | Aborted/s | Retried/s | Conflicts/s | Tickets (mean / max) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,024 | 271.9 | 2.70 | 525.2 | 2.99 | 28,060 | – | 0.00 | 0.00 | 0.00 | 11.3 / 17 |
-
-Load averages before: 41.55 33.28 27.79; after: 41.17 35.21 29.01.
+Load averages before: 40.11 31.05 26.00; after: 44.99 35.27 28.10.

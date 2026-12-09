@@ -10,7 +10,7 @@ outline: deep
 
 ::: tip 一屏看完
 - **在一台 4 核云端 runner 上**，一个节点与数据库、Kafka 共用 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> 个核，负载生成器占另外 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> 个，这个节点在 PostgreSQL 上以 <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,838.5/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->89.1 ms<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 7763<!-- /perf -->）；在 MongoDB 上为 <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->2,448.8/s<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V45<!-- /perf -->）。两种存储各在自己的 runner 上运行，所以两者不作比较（[在一台 4 核云端 runner 上](#on-a-4-core-cloud-runner)）。
-- **在一台 18 核工作站上**，一个节点在 PostgreSQL 上以 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->38,888.5/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->198.7 ms<!-- /perf -->，此时有 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->4,096<!-- /perf --> 个客户端（[一个节点在工作站上能走多远](#how-far-one-node-goes-on-a-workstation)）。
+- **在一台 18 核工作站上**，一个节点在 PostgreSQL 上以 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->39,220.2/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->47.9 ms<!-- /perf -->，此时有 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> 个客户端（[一个节点在工作站上能走多远](#how-far-one-node-goes-on-a-workstation)）。
 - **与 Axon Framework 4 相比**，同一个 PostgreSQL、同一套规则下，在节点与 PostgreSQL 共用 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> 个核时，Wow 在 Saga 链上的峰值是 Axon 的 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:lo -->1.9<!-- /perf -->～<!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:hi -->2.3<!-- /perf --> 倍，在 18 核上是 <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo -->5.2<!-- /perf -->～<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi -->5.4<!-- /perf --> 倍（[与 Axon Framework 4 对比](#against-axon-framework-4)）。
 
 要为部署定规模？见[容量规划](../operate/performance)。
@@ -90,30 +90,30 @@ outline: deep
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 单个热点账户 | 10,337.7/s，1,024 个客户端 | 9,727.9/s，256 个客户端，p99 90.6 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| MongoDB | 一个 | E1 | 均匀 | 14,709.1/s，256 个客户端 | 14,709.1/s，256 个客户端，p99 31.5 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| MongoDB | 一个 | E1 | Zipf | 14,921.7/s，1,024 个客户端 | 14,243.3/s，256 个客户端，p99 42.5 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| MongoDB | 一个 | E3 | 均匀 | 5,482.5/s，256 个客户端 | 5,482.5/s，256 个客户端，p99 81.9 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 一个 | E1 | 单个热点账户 | 10,295.7/s，1,024 个客户端 | 10,085.1/s，256 个客户端，p99 155.6 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 一个 | E1 | 均匀 | 40,793/s，1,024 个客户端 | 38,888.5/s，4,096 个客户端，p99 198.7 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 一个 | E1 | Zipf | 18,694.6/s，256 个客户端 | 18,694.6/s，256 个客户端，p99 35.3 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 一个 | E3 | 均匀 | 8,837.8/s，1,024 个客户端 | 8,436.3/s，256 个客户端，p99 69.1 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 一个 | E1 | 单个热点账户 | 9,835.4/s，256 个客户端 | 9,835.4/s，256 个客户端，p99 65 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 一个 | E1 | 均匀 | ≥ 28,406.1/s，4,096 个客户端 | 27,929.6/s，1,024 个客户端，p99 74.8 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 一个 | E1 | Zipf | 15,803.6/s，1,024 个客户端 | 14,561.2/s，256 个客户端，p99 41 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 一个 | E3 | 均匀 | 9,145.7/s，1,024 个客户端 | 6,442/s，256 个客户端，p99 78.3 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 一个 | E1 | 单个热点账户 | 10,971.7/s，256 个客户端 | 10,971.7/s，256 个客户端，p99 134.1 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 一个 | E1 | 均匀 | 39,220.2/s，1,024 个客户端 | 39,220.2/s，1,024 个客户端，p99 47.9 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 一个 | E1 | Zipf | 18,299.3/s，256 个客户端 | 18,299.3/s，256 个客户端，p99 34.6 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 一个 | E3 | 均匀 | 9,109.9/s，1,024 个客户端 | 8,888/s，256 个客户端，p99 58.9 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
 
 三个节点在同一台主机上：节点、存储与负载生成器分用同一组 CPU 核，所以这几行显示的是集群的开销（节点之间的转发），不是它带来的收益。跨多台机器的扩展尚未测量。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | 均匀 | 12,970.1/s，256 个客户端 | 12,970.1/s，256 个客户端，p99 36.4 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| MongoDB | 3 | E3 | 均匀 | 4,415.9/s，256 个客户端 | 4,415.9/s，256 个客户端，p99 154.6 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 3 | E1 | 均匀 | 24,635.2/s，1,024 个客户端 | 24,635.2/s，1,024 个客户端，p99 93.7 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
-| PostgreSQL | 3 | E3 | 均匀 | 8,116.2/s，1,024 个客户端 | 7,111.7/s，256 个客户端，p99 61.2 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 3 | E1 | 均匀 | 18,382.3/s，1,024 个客户端 | 18,382.3/s，1,024 个客户端，p99 130.6 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| MongoDB | 3 | E3 | 均匀 | 6,216.8/s，1,024 个客户端 | 5,427.9/s，256 个客户端，p99 87 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 3 | E1 | 均匀 | 23,664.4/s，1,024 个客户端 | 23,664.4/s，1,024 个客户端，p99 94.7 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
+| PostgreSQL | 3 | E3 | 均匀 | 7,904.7/s，1,024 个客户端 | 6,888.4/s，256 个客户端，p99 62 ms | Apple M5 Max，JDK 25.0.5+8，`d64fb61ad0` |
 <!-- performance:end -->
 
-上表 MongoDB 的数值测于原样的 `mongo:8.0.38` 镜像；设其分配器变量后，均匀 E1 在 1,024 个客户端的上限由约 11,400/s 升至 29,100–29,400/s（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](../operate/mongodb.md#mongodb-8-0-s-allocator)）。在下一次快照取代前沿用。
+上表 MongoDB 的数值测于设置了分配器变量的镜像（`GLIBC_TUNABLES=glibc.pthread.rseq=1`，与部署清单相同）。在原样的 `mongo:8.0.38` 镜像上，同一构建的均匀 E1 在 1,024 个客户端约为 11,400/s（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)，[MongoDB 8.0 的内存分配器](../operate/mongodb.md#mongodb-8-0-s-allocator)）。
 
 ## 一个热点聚合 {#a-hot-aggregate}
 
-一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在工作站上，一个热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,295.7/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,337.7/s<!-- /perf -->；按 Zipf 分布取键时峰值为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,694.6/s<!-- /perf --> 与 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,921.7/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
+一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在工作站上，一个热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,971.7/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,835.4/s<!-- /perf -->；按 Zipf 分布取键时峰值为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,299.3/s<!-- /perf --> 与 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->15,803.6/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
 
 ## 越过峰值 {#past-the-peak}
 

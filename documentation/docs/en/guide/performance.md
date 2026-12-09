@@ -10,7 +10,7 @@ What one Wow node does with a command, how fast it does it on stated hardware, h
 
 ::: tip In one screen
 - **On a 4-core cloud runner**, one node sharing <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> cores with the database and Kafka (the load generator on <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> more), sustains writes at <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,838.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->89.1 ms<!-- /perf --> (runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 7763<!-- /perf -->), and <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->2,448.8/s<!-- /perf --> on MongoDB (runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V45<!-- /perf -->); each store ran on a runner of its own, so the two are not compared ([On a 4-core cloud runner](#on-a-4-core-cloud-runner)).
-- **On an 18-core workstation**, one node sustains writes at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->38,888.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->198.7 ms<!-- /perf -->, at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->4,096<!-- /perf --> clients ([How far one node goes](#how-far-one-node-goes-on-a-workstation)).
+- **On an 18-core workstation**, one node sustains writes at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->39,220.2/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->47.9 ms<!-- /perf -->, at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> clients ([How far one node goes](#how-far-one-node-goes-on-a-workstation)).
 - **Against Axon Framework 4** on one PostgreSQL, under the same rules, Wow's peak on the saga chain is <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:lo -->1.9<!-- /perf -->–<!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:hi -->2.3<!-- /perf --> times Axon's with the node and PostgreSQL on <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> cores, and <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo -->5.2<!-- /perf -->–<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi -->5.4<!-- /perf --> times on 18 cores ([Against Axon Framework 4](#against-axon-framework-4)).
 
 Sizing a deployment instead? See [Capacity planning](../operate/performance).
@@ -90,30 +90,30 @@ Each figure is from the build, the JDK and the runner its row names. The scenari
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | one | E1 | one hot account | 10,337.7/s, at 1,024 clients | 9,727.9/s, at 256 clients, p99 90.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| MongoDB | one | E1 | uniform | 14,709.1/s, at 256 clients | 14,709.1/s, at 256 clients, p99 31.5 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| MongoDB | one | E1 | Zipf | 14,921.7/s, at 1,024 clients | 14,243.3/s, at 256 clients, p99 42.5 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| MongoDB | one | E3 | uniform | 5,482.5/s, at 256 clients | 5,482.5/s, at 256 clients, p99 81.9 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | one | E1 | one hot account | 10,295.7/s, at 1,024 clients | 10,085.1/s, at 256 clients, p99 155.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | one | E1 | uniform | 40,793/s, at 1,024 clients | 38,888.5/s, at 4,096 clients, p99 198.7 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | one | E1 | Zipf | 18,694.6/s, at 256 clients | 18,694.6/s, at 256 clients, p99 35.3 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | one | E3 | uniform | 8,837.8/s, at 1,024 clients | 8,436.3/s, at 256 clients, p99 69.1 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E1 | one hot account | 9,835.4/s, at 256 clients | 9,835.4/s, at 256 clients, p99 65 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E1 | uniform | ≥ 28,406.1/s, at 4,096 clients | 27,929.6/s, at 1,024 clients, p99 74.8 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E1 | Zipf | 15,803.6/s, at 1,024 clients | 14,561.2/s, at 256 clients, p99 41 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E3 | uniform | 9,145.7/s, at 1,024 clients | 6,442/s, at 256 clients, p99 78.3 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | one hot account | 10,971.7/s, at 256 clients | 10,971.7/s, at 256 clients, p99 134.1 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | uniform | 39,220.2/s, at 1,024 clients | 39,220.2/s, at 1,024 clients, p99 47.9 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | Zipf | 18,299.3/s, at 256 clients | 18,299.3/s, at 256 clients, p99 34.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E3 | uniform | 9,109.9/s, at 1,024 clients | 8,888/s, at 256 clients, p99 58.9 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 
 Three nodes on this one host: the nodes, the stores and the load generator divide the same cores, so these rows show what a cluster costs (forwarding between the nodes), not what it gains. Scaling across separate machines has not been measured.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | uniform | 12,970.1/s, at 256 clients | 12,970.1/s, at 256 clients, p99 36.4 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| MongoDB | 3 | E3 | uniform | 4,415.9/s, at 256 clients | 4,415.9/s, at 256 clients, p99 154.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | 3 | E1 | uniform | 24,635.2/s, at 1,024 clients | 24,635.2/s, at 1,024 clients, p99 93.7 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
-| PostgreSQL | 3 | E3 | uniform | 8,116.2/s, at 1,024 clients | 7,111.7/s, at 256 clients, p99 61.2 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | 3 | E1 | uniform | 18,382.3/s, at 1,024 clients | 18,382.3/s, at 1,024 clients, p99 130.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | 3 | E3 | uniform | 6,216.8/s, at 1,024 clients | 5,427.9/s, at 256 clients, p99 87 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | 3 | E1 | uniform | 23,664.4/s, at 1,024 clients | 23,664.4/s, at 1,024 clients, p99 94.7 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | 3 | E3 | uniform | 7,904.7/s, at 1,024 clients | 6,888.4/s, at 256 clients, p99 62 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 <!-- performance:end -->
 
-MongoDB's figures above were measured on the `mongo:8.0.38` image as shipped; with its allocator variable set, its uniform E1 ceiling at 1,024 clients rose from about 11,400/s to 29,100–29,400/s ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](../operate/mongodb.md#mongodb-8-0-s-allocator)). They stand until the next snapshot replaces them.
+MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). On the `mongo:8.0.38` image as shipped, the same build's uniform E1 ran about 11,400/s at 1,024 clients ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](../operate/mongodb.md#mongodb-8-0-s-allocator)).
 
 ## A hot aggregate
 
-One aggregate's commands run one after another on its owner, so one hot account bounds what any single aggregate takes, whatever the cluster's size. On the workstation one hot account peaks at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,295.7/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,337.7/s<!-- /perf --> on MongoDB; keys drawn from a Zipf distribution peak at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,694.6/s<!-- /perf --> and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,921.7/s<!-- /perf -->. Spread load over aggregates where the model allows.
+One aggregate's commands run one after another on its owner, so one hot account bounds what any single aggregate takes, whatever the cluster's size. On the workstation one hot account peaks at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,971.7/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,835.4/s<!-- /perf --> on MongoDB; keys drawn from a Zipf distribution peak at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,299.3/s<!-- /perf --> and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->15,803.6/s<!-- /perf -->. Spread load over aggregates where the model allows.
 
 ## Past the peak
 

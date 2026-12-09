@@ -1,0 +1,20 @@
+1796844476 [settle] 1s: node-1 0.02
+1796844477 [settle] 2s: node-1 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.23
+1796844478 [settle] 3s: node-1 0.03, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.04
+1796844479 [settle] 4s: node-1 0.01, wow-e2e-bench-kafka 0.82, wow-e2e-bench-mongo 0.27
+1796844480 [settle] 5s: node-1 0.02, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.04
+1796844481 [settle] 6s: node-1 0.02, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.27
+1796844482 [settle] 7s: node-1 0.03, wow-e2e-bench-kafka 0.06, wow-e2e-bench-mongo 0.04
+1796844483 [settle] 8s: node-1 0.04, wow-e2e-bench-kafka 0.70, wow-e2e-bench-mongo 0.23
+1796844484 [settle] 9s: node-1 0.03, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.05
+1796844484 [settle] quiet after 9s (below 0.25 cores for 3 s in a row)
+1796844485 [bench] server build d64fb61ad0, load generator 3a5f39a7db
+1796844525 [saturate] E1: concurrency=1 throughput=484.3/s p50=1ms errors={}
+1796844565 [saturate] E1: concurrency=4 throughput=1367.6/s p50=2ms errors={}
+1796844605 [saturate] E1: concurrency=16 throughput=3738.8/s p50=3ms errors={}
+1796844645 [saturate] E1: concurrency=64 throughput=7680.9/s p50=6ms errors={}
+1796844685 [saturate] E1: concurrency=256 throughput=10169.9/s p50=26ms errors={}
+1796844725 [saturate] E1: concurrency=1024 throughput=9338.2/s p50=150ms errors={}
+1796844765 [saturate] E1: concurrency=4096 throughput=19067.0/s p50=91ms errors={http-429-wow.command.busy=495971}
+1796844765 [saturate] saturation: 19067.0/s at concurrency 4096
+1796844766 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-diag-20261209/1-S-mongo/e1-hot-sweep

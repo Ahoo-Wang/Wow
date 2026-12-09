@@ -6,22 +6,22 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080", "http://127.0.0.1:18081", "http://127.0.0.1:18082"],
-  "saturationThroughput": 6436.966666666666,
+  "saturationThroughput": 6475.45,
   "saturationConcurrency": 1024,
-  "generatorCores": 0.8009316440820854,
+  "generatorCores": 0.8371216801903403,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
       "concurrency": 1024,
       "seconds": 60,
-      "throughput": 6436.966666666666,
-      "ok": 386218,
+      "throughput": 6475.45,
+      "ok": 388527,
       "errors": {},
-      "p50Ms": 109.055,
-      "p99Ms": 786.431,
-      "generatorCores": 0.8009316440820854,
-      "sentOk": 500516,
+      "p50Ms": 114.687,
+      "p99Ms": 774.143,
+      "generatorCores": 0.8371216801903403,
+      "sentOk": 507646,
       "sentFailed": 0
     }
   ],
@@ -35,9 +35,9 @@
     "stores": "kafka postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "8",
-    "settleSeconds": "4",
+    "primeSeconds": "9",
+    "settleSeconds": "5",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/20261208-205925-run-postgres-n3-saturation"
+    "session": "<checkout>/test/benchmarks/results/e2e/20261209-104839-run-postgres-n3-saturation"
   }
 }

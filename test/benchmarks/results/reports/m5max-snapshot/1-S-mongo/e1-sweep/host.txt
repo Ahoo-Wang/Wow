@@ -1,30 +1,30 @@
-## begin 2026-12-08T20:35:13-0800
-uptime: 20:35  up 2 days, 18:44, 4 users, load averages: 12.96 11.71 9.31
+## begin 2026-12-09T10:24:51-0800
+uptime: 10:24  up 3 days,  8:34, 2 users, load averages: 17.18 13.14 9.38
 swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
 containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
-  2.7 890 UniversalControl
-  2.6 611 sysmond
-  2.2 65261 desktop app
-  2.1 594 AppleCentauriAlpha
+  29.8 419 WindowServer
+  7.3 721 WallpaperAerialsExtension
+  4.5 864 Stats
+  1.9 65261 desktop app
   1.9 2551 Activity Monitor
-  1.3 83540 bash
-  1.2 419 WindowServer
-  0.9 714 BTLEServer
-allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
+  1.8 66318 VTDecoderXPCService
+  1.3 594 AppleCentauriAlpha
+  1.2 548 mds_stores
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
 other JVMs:
-## end 2026-12-08T20:39:58-0800
-uptime: 20:39  up 2 days, 18:49, 4 users, load averages: 22.41 13.75 10.50
+## end 2026-12-09T10:29:38-0800
+uptime: 10:29  up 3 days,  8:38, 2 users, load averages: 26.64 16.17 11.29
 swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
 containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
-  3.4 488 symptomsd
-  1.2 611 sysmond
-  1.1 87988 java
-  1.0 65261 desktop app
-  0.8 2551 Activity Monitor
-  0.7 594 AppleCentauriAlpha
-  0.6 83540 bash
-  0.4 664 wifip2pd
-allowed JVMs (% of one core):  16604 17270 54712 79240 87988 1.1
+  22.0 419 WindowServer
+  4.2 721 WallpaperAerialsExtension
+  2.8 488 symptomsd
+  1.6 65261 desktop app
+  1.4 66318 VTDecoderXPCService
+  1.4 594 AppleCentauriAlpha
+  1.2 351 fseventsd
+  1.1 864 Stats
+allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
 other JVMs:

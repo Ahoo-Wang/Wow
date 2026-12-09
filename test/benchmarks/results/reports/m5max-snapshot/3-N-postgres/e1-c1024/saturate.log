@@ -1,8 +1,9 @@
-1796793001 [settle] 1s: node-1 0.01, node-2 0.00, node-3 0.01
-1796793002 [settle] 2s: node-1 0.01, node-2 0.01, node-3 0.01
-1796793003 [settle] 3s: node-1 0.00, node-2 0.01, node-3 0.01
-1796793003 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796793004 [bench] server build d64fb61ad0, load generator d64fb61ad0
-1796793079 [saturate] E1: concurrency=1024 throughput=23253.3/s p50=33ms errors={}
-1796793079 [saturate] saturation: 23253.3/s at concurrency 1024
-1796793079 [bench] results in <checkout>/test/benchmarks/results/e2e/rc2/m5max-snapshot/3-N-postgres/e1-c1024
+1796842766 [settle] 1s: node-1 0.01, node-2 0.01, node-3 0.02
+1796842767 [settle] 2s: node-1 0.01, node-2 0.00, node-3 0.03, wow-e2e-bench-kafka 0.03, wow-e2e-bench-postgres 0.05
+1796842768 [settle] 3s: node-1 0.01, node-2 0.01, node-3 0.00, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.03
+1796842769 [settle] 4s: node-1 0.01, node-2 0.02, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.05
+1796842769 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796842769 [bench] server build d64fb61ad0, load generator 505f3948f3
+1796842845 [saturate] E1: concurrency=1024 throughput=22035.0/s p50=35ms errors={}
+1796842845 [saturate] saturation: 22035.0/s at concurrency 1024
+1796842845 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/3-N-postgres/e1-c1024
