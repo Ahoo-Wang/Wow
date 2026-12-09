@@ -1,30 +1,30 @@
-## up, attempt 1 2026-12-07T11:57:48-0800
-uptime: 11:57  up 1 day, 10:06, 4 users, load averages: 17.43 12.45 12.32
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: 
+## up, attempt 1 2026-12-08T20:59:25-0800
+uptime: 20:59  up 2 days, 19:08, 1 user, load averages: 17.60 10.26 10.10
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: cocache-redis 
 busiest other processes (% of one core):
-  99.5 491 mDNSResponder
-  31.3 419 WindowServer
-  12.2 1430 Antigravity Helper
-  3.4 2043 Antigravity Helper (Renderer)
-  2.2 80316 bash
-  2.2 594 AppleCentauriAlpha
-  1.0 611 sysmond
-  0.9 7276 kubefwd
-allowed JVMs (% of one core): none 
+  3.3 419 WindowServer
+  2.2 3562 bash
+  2.0 2551 Activity Monitor
+  1.3 611 sysmond
+  1.2 65261 Claude Helper (Renderer)
+  1.0 594 AppleCentauriAlpha
+  0.7 64852 Claude Helper
+  0.7 507 syspolicyd
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:
-## down 2026-12-07T12:11:12-0800
-uptime: 12:11  up 1 day, 10:20, 4 users, load averages: 52.71 44.14 29.78
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
+## down 2026-12-08T21:12:40-0800
+uptime: 21:12  up 2 days, 19:21, 1 user, load averages: 53.66 40.42 26.08
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka cocache-redis 
 busiest other processes (% of one core):
-  99.4 491 mDNSResponder
-  36.1 419 WindowServer
-  20.7 1430 Antigravity Helper
-  6.6 611 sysmond
-  6.3 2043 Antigravity Helper (Renderer)
-  2.8 594 AppleCentauriAlpha
-  1.9 488 symptomsd
-  1.6 7276 kubefwd
-allowed JVMs (% of one core): none 
+  13.8 611 sysmond
+  7.2 2551 Activity Monitor
+  4.4 670 Dock
+  3.7 419 WindowServer
+  1.5 65261 Claude Helper (Renderer)
+  1.0 693 useractivityd
+  0.8 594 AppleCentauriAlpha
+  0.7 64852 Claude Helper
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:

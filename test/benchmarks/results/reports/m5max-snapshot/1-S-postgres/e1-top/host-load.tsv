@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796670796	23.43	12.23	8.29	165	mDNSResponder 95, WindowServer 30, Antigravity Helper 16		178	1			wow-e2e-bench-postgres=413350492,wow-e2e-bench-kafka=134774351
-1796670808	20.00	12.00	8.27	171	mDNSResponder 100, WindowServer 37, Antigravity Helper 19		1365	43			wow-e2e-bench-postgres=433652405,wow-e2e-bench-kafka=139352536
-1796670820	24.65	13.27	8.77	148	mDNSResponder 99, WindowServer 26, Antigravity Helper 13		1364	44			wow-e2e-bench-postgres=459411210,wow-e2e-bench-kafka=144999995
-1796670833	25.24	13.92	9.07	172	mDNSResponder 100, WindowServer 37, Antigravity Helper 18		1290	36			wow-e2e-bench-postgres=485390008,wow-e2e-bench-kafka=150351702
-1796670845	24.77	14.21	9.24	154	mDNSResponder 100, WindowServer 25, Antigravity Helper 13		1060	26			wow-e2e-bench-postgres=503866603,wow-e2e-bench-kafka=155457247
-1796670857	21.43	13.99	9.24	166	mDNSResponder 100, WindowServer 34, Antigravity Helper 18		924	20			wow-e2e-bench-postgres=518532711,wow-e2e-bench-kafka=161031084
-1796670870	21.39	14.23	9.39	150	mDNSResponder 99, WindowServer 24, Antigravity Helper 12		1021	15			wow-e2e-bench-postgres=533013216,wow-e2e-bench-kafka=166632652
+1796789731	13.64	9.27	6.39	35	WindowServer 15, Claude Helper (Renderer) 6, Claude Helper 4	cocache-redis 0.31%	191	1	0.0		wow-e2e-bench-postgres=450583850,wow-e2e-bench-kafka=123015456
+1796789742	15.29	9.74	6.59	35	WindowServer 13, Claude Helper (Renderer) 7, Claude Helper 6	cocache-redis 0.24%	1251	41	1.0		wow-e2e-bench-postgres=470834830,wow-e2e-bench-kafka=127537399
+1796789755	16.41	10.26	6.83	8	claude 3, Claude Helper (Renderer) 1, AppleCentauriAlpha 1	cocache-redis 0.24%	1172	40	0.0		wow-e2e-bench-postgres=496984077,wow-e2e-bench-kafka=132544733
+1796789767	16.71	10.54	6.97	14	claude 3, sysmond 3, Claude Helper (Renderer) 2	cocache-redis 0.24%	1224	39	0.0		wow-e2e-bench-postgres=523267348,wow-e2e-bench-kafka=137545920
+1796789780	16.60	10.84	7.14	10	sysmond 3, launchd 3, Claude Helper (Renderer) 2	cocache-redis 0.25%	855	15	0.0		wow-e2e-bench-postgres=544080635,wow-e2e-bench-kafka=142444838
+1796789793	16.13	10.91	7.21	3	Claude Helper (Renderer) 1, AppleCentauriAlpha 1, wifip2pd 0	cocache-redis 0.24%	862	14	0.0		wow-e2e-bench-postgres=559255404,wow-e2e-bench-kafka=147172907
+1796789805	16.08	11.16	7.36	4	Claude Helper (Renderer) 1, AppleCentauriAlpha 1, Activity Monitor 1	cocache-redis 0.23%	901	14	0.0		wow-e2e-bench-postgres=574454586,wow-e2e-bench-kafka=152923967

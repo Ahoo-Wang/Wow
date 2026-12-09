@@ -35,7 +35,7 @@ export const REPORTS_DIR = 'test/benchmarks/results/reports';
 export const REPORTS = {
   'actions-snapshot': {
     environment: 'actions',
-    runs: { l3: '47898189756', l4: '47898291909' },
+    runs: { l3: '48218422211', l4: '48218428484' },
     read: actionsSnapshot,
   },
   'm5max-snapshot': {

@@ -6,22 +6,22 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080", "http://127.0.0.1:18081", "http://127.0.0.1:18082"],
-  "saturationThroughput": 12887.016666666666,
+  "saturationThroughput": 12106.933333333332,
   "saturationConcurrency": 1024,
-  "generatorCores": 0.9490609963721457,
+  "generatorCores": 0.8698309742216348,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
       "concurrency": 1024,
       "seconds": 60,
-      "throughput": 12887.016666666666,
-      "ok": 773221,
+      "throughput": 12106.933333333332,
+      "ok": 726416,
       "errors": {},
-      "p50Ms": 57.343,
-      "p99Ms": 204.799,
-      "generatorCores": 0.9490609963721457,
-      "sentOk": 966818,
+      "p50Ms": 55.807,
+      "p99Ms": 342.015,
+      "generatorCores": 0.8698309742216348,
+      "sentOk": 943602,
       "sentFailed": 0
     }
   ],
@@ -35,9 +35,9 @@
     "stores": "kafka mongo",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "12",
-    "settleSeconds": "3",
+    "primeSeconds": "10",
+    "settleSeconds": "4",
     "accounts": "100000",
-    "session": "/Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/20261207-121119-run-mongo-n3-saturation"
+    "session": "<checkout>/test/benchmarks/results/e2e/20261208-211246-run-mongo-n3-saturation"
   }
 }

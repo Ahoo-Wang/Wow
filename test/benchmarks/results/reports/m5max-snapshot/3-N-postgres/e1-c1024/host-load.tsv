@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796674113	64.41	38.58	25.26	165	mDNSResponder 99, WindowServer 25, Antigravity Helper 13		224	0			wow-e2e-bench-postgres=724224204,wow-e2e-bench-kafka=292011233
-1796674125	60.95	38.71	25.46	178	mDNSResponder 99, WindowServer 40, Antigravity Helper 21		1598	29			wow-e2e-bench-postgres=738809177,wow-e2e-bench-kafka=297557675
-1796674137	62.82	40.23	26.24	168	mDNSResponder 99, WindowServer 32, Antigravity Helper 17		1521	26			wow-e2e-bench-postgres=755992620,wow-e2e-bench-kafka=303337004
-1796674150	58.82	40.14	26.37	180	mDNSResponder 100, WindowServer 41, Antigravity Helper 22		1567	25			wow-e2e-bench-postgres=772868963,wow-e2e-bench-kafka=309011815
-1796674162	58.91	40.76	26.75	174	mDNSResponder 100, WindowServer 31, Antigravity Helper (Renderer) 20		1590	26			wow-e2e-bench-postgres=791266714,wow-e2e-bench-kafka=314872144
-1796674175	57.03	41.31	27.19	177	mDNSResponder 99, WindowServer 40, Antigravity Helper 21		1551	26			wow-e2e-bench-postgres=809843085,wow-e2e-bench-kafka=320568567
-1796674187	60.70	42.63	27.83	169	mDNSResponder 99, WindowServer 30, Antigravity Helper 16		1543	26			wow-e2e-bench-postgres=828729957,wow-e2e-bench-kafka=326287650
+1796793000	42.81	29.98	20.04	29	sysmond 8, Stats 4, WindowServer 4	cocache-redis 0.30%	61	0	0.0		wow-e2e-bench-postgres=693165033,wow-e2e-bench-kafka=265270251
+1796793012	38.81	29.65	20.10	24	sysmond 5, WindowServer 5, Claude Helper (Renderer) 2	cocache-redis 0.22%	511	7	0.1		wow-e2e-bench-postgres=707495247,wow-e2e-bench-kafka=270226693
+1796793025	40.42	30.31	20.44	11	Activity Monitor 3, Claude Helper (Renderer) 2, WindowServer 2	cocache-redis 0.24%	1574	30	0.2		wow-e2e-bench-postgres=725603740,wow-e2e-bench-kafka=275487032
+1796793037	48.79	32.64	21.44	21	Stats 3, WindowServer 3, sysmond 3	cocache-redis 0.23%	1604	27	0.2		wow-e2e-bench-postgres=744248889,wow-e2e-bench-kafka=280752300
+1796793049	55.80	34.67	22.29	82	java 70, sysmond 3, Claude Helper (Renderer) 2	cocache-redis 0.25%	1530	29	0.3		wow-e2e-bench-postgres=763401266,wow-e2e-bench-kafka=286103592
+1796793062	63.20	37.35	23.47	11	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 2	cocache-redis 0.25%	1573	29	0.4		wow-e2e-bench-postgres=785396061,wow-e2e-bench-kafka=291649184
+1796793074	60.56	37.61	23.72	14	WindowServer 3, sysmond 3, Claude Helper (Renderer) 3	cocache-redis 0.24%	1559	29	0.2		wow-e2e-bench-postgres=805543296,wow-e2e-bench-kafka=296955426

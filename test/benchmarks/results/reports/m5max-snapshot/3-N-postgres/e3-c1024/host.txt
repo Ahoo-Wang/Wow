@@ -1,30 +1,30 @@
-## begin 2026-12-07T12:09:52-0800
-uptime: 12:09  up 1 day, 10:19, 4 users, load averages: 58.32 42.44 27.85
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
+## begin 2026-12-08T21:11:20-0800
+uptime: 21:11  up 2 days, 19:20, 1 user, load averages: 63.39 38.58 24.14
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka cocache-redis 
 busiest other processes (% of one core):
-  98.7 491 mDNSResponder
-  35.8 419 WindowServer
-  20.8 2037 language_server
-  19.9 1430 Antigravity Helper
-  12.0 611 sysmond
-  6.0 2043 Antigravity Helper (Renderer)
-  3.3 2551 Activity Monitor
-  3.2 594 AppleCentauriAlpha
-allowed JVMs (% of one core): none 
+  10.6 1 launchd
+  3.0 419 WindowServer
+  2.0 2551 Activity Monitor
+  1.8 611 sysmond
+  1.4 65261 Claude Helper (Renderer)
+  1.2 651 ContinuityCaptureAgent
+  0.9 594 AppleCentauriAlpha
+  0.7 725 rapportd
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:
-## end 2026-12-07T12:11:12-0800
-uptime: 12:11  up 1 day, 10:20, 4 users, load averages: 52.71 44.14 29.78
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
+## end 2026-12-08T21:12:39-0800
+uptime: 21:12  up 2 days, 19:21, 1 user, load averages: 53.66 40.42 26.08
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka cocache-redis 
 busiest other processes (% of one core):
-  99.0 491 mDNSResponder
-  36.0 419 WindowServer
-  20.7 1430 Antigravity Helper
-  5.2 2043 Antigravity Helper (Renderer)
-  2.8 594 AppleCentauriAlpha
-  1.8 7276 kubefwd
-  1.8 2551 Activity Monitor
-  0.8 864 Stats
-allowed JVMs (% of one core): none 
+  3.2 419 WindowServer
+  2.4 65261 Claude Helper (Renderer)
+  1.8 488 symptomsd
+  1.2 64852 Claude Helper
+  1.1 864 Stats
+  0.8 594 AppleCentauriAlpha
+  0.7 664 wifip2pd
+  0.4 3562 bash
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:

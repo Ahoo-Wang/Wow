@@ -1,14 +1,11 @@
-[2026-12-07 11:57:48] up 3-N-postgres (attempt 1): --backend=postgres --nodes=3 --accounts=100000 --heap=1g
-[2026-12-07 11:59:01] sweep 3-N-postgres/e1-sweep
-[2026-12-07 12:03:46] sweep 3-N-postgres/e3-sweep
-[2026-12-07 12:08:33] sweep 3-N-postgres/e1-c1024
-[2026-12-07 12:09:52] sweep 3-N-postgres/e3-c1024
-[2026-12-07 12:11:19] up 3-N-mongo (attempt 1): --backend=mongo --nodes=3 --accounts=100000 --heap=1g
-[2026-12-07 12:12:42] sweep 3-N-mongo/e1-sweep
-[2026-12-07 12:17:27] 3-N-mongo/e1-sweep, attempt 1: void or disturbed: 256 clients: other processes 2.09 cores on average (busiest: mDNSResponder 99, Antigravity Helper (Renderer) 58, WindowServer 41)
-[2026-12-07 12:17:27] waiting for a quiet host
-[2026-12-07 12:25:07] running it again; the attempt is in e1-sweep.void-1
-[2026-12-07 12:29:53] sweep 3-N-mongo/e3-sweep
-[2026-12-07 12:34:42] sweep 3-N-mongo/e1-c1024
-[2026-12-07 12:36:01] sweep 3-N-mongo/e3-c1024
-[2026-12-07 12:37:27] three nodes done
+[2026-12-08 20:59:25] up 3-N-postgres (attempt 1): --backend=postgres --nodes=3 --accounts=100000 --heap=1g
+[2026-12-08 21:00:27] sweep 3-N-postgres/e1-sweep
+[2026-12-08 21:05:12] sweep 3-N-postgres/e3-sweep
+[2026-12-08 21:10:00] sweep 3-N-postgres/e1-c1024
+[2026-12-08 21:11:20] sweep 3-N-postgres/e3-c1024
+[2026-12-08 21:12:46] up 3-N-mongo (attempt 1): --backend=mongo --nodes=3 --accounts=100000 --heap=1g
+[2026-12-08 21:14:00] sweep 3-N-mongo/e1-sweep
+[2026-12-08 21:18:45] sweep 3-N-mongo/e3-sweep
+[2026-12-08 21:23:38] sweep 3-N-mongo/e1-c1024
+[2026-12-08 21:24:58] sweep 3-N-mongo/e3-c1024
+[2026-12-08 21:26:24] three nodes done

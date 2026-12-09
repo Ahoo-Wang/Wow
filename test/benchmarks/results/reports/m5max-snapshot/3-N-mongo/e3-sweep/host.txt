@@ -1,30 +1,30 @@
-## begin 2026-12-07T12:29:53-0800
-uptime: 12:29  up 1 day, 10:39, 4 users, load averages: 33.25 20.27 20.09
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
+## begin 2026-12-08T21:18:45-0800
+uptime: 21:18  up 2 days, 19:27, 1 user, load averages: 42.76 32.29 25.92
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka cocache-redis 
 busiest other processes (% of one core):
-  100.0 491 mDNSResponder
-  32.5 419 WindowServer
-  17.0 1430 Antigravity Helper
-  6.2 2043 Antigravity Helper (Renderer)
-  6.1 611 sysmond
-  3.7 488 symptomsd
-  2.4 80316 bash
-  2.1 594 AppleCentauriAlpha
-allowed JVMs (% of one core): none 
+  4.0 864 Stats
+  3.3 419 WindowServer
+  2.0 65261 Claude Helper (Renderer)
+  1.6 3562 bash
+  1.2 727 deleted
+  1.2 64852 Claude Helper
+  1.1 611 sysmond
+  0.6 594 AppleCentauriAlpha
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:
-## end 2026-12-07T12:34:41-0800
-uptime: 12:34  up 1 day, 10:43, 4 users, load averages: 52.28 31.77 24.43
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
+## end 2026-12-08T21:23:38-0800
+uptime: 21:23  up 2 days, 19:32, 1 user, load averages: 34.88 30.61 26.43
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka cocache-redis 
 busiest other processes (% of one core):
-  99.0 491 mDNSResponder
-  39.3 419 WindowServer
-  31.1 1430 Antigravity Helper
-  9.8 2043 Antigravity Helper (Renderer)
-  6.5 864 Stats
-  3.0 594 AppleCentauriAlpha
-  2.2 360 configd
-  1.4 7276 kubefwd
-allowed JVMs (% of one core): none 
+  3.9 419 WindowServer
+  3.3 65261 Claude Helper (Renderer)
+  1.6 64852 Claude Helper
+  1.5 594 AppleCentauriAlpha
+  1.1 488 symptomsd
+  0.3 3562 bash
+  0.2 864 Stats
+  0.2 2551 Activity Monitor
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:

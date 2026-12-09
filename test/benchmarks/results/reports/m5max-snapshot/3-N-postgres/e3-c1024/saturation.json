@@ -6,22 +6,22 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080", "http://127.0.0.1:18081", "http://127.0.0.1:18082"],
-  "saturationThroughput": 6087.85,
+  "saturationThroughput": 6436.966666666666,
   "saturationConcurrency": 1024,
-  "generatorCores": 0.7930889203786393,
+  "generatorCores": 0.8009316440820854,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
       "concurrency": 1024,
       "seconds": 60,
-      "throughput": 6087.85,
-      "ok": 365271,
+      "throughput": 6436.966666666666,
+      "ok": 386218,
       "errors": {},
-      "p50Ms": 125.951,
-      "p99Ms": 745.471,
-      "generatorCores": 0.7930889203786393,
-      "sentOk": 465979,
+      "p50Ms": 109.055,
+      "p99Ms": 786.431,
+      "generatorCores": 0.8009316440820854,
+      "sentOk": 500516,
       "sentFailed": 0
     }
   ],
@@ -35,9 +35,9 @@
     "stores": "kafka postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "10",
+    "primeSeconds": "8",
     "settleSeconds": "4",
     "accounts": "100000",
-    "session": "/Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/20261207-115748-run-postgres-n3-saturation"
+    "session": "<checkout>/test/benchmarks/results/e2e/20261208-205925-run-postgres-n3-saturation"
   }
 }

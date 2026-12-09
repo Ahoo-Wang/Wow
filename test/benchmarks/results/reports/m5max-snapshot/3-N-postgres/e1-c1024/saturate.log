@@ -1,8 +1,8 @@
-1796674114 [settle] 1s: node-1 0.02, node-2 0.01, node-3 0.01
-1796674115 [settle] 2s: node-1 0.04, node-2 0.01, node-3 0.01
-1796674116 [settle] 3s: node-1 0.01, node-2 0.00, node-3 0.00
-1796674116 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796674116 [bench] server build 385f3accbf, load generator 385f3accbf
-1796674192 [saturate] E1: concurrency=1024 throughput=20435.7/s p50=38ms errors={}
-1796674192 [saturate] saturation: 20435.7/s at concurrency 1024
-1796674192 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/m5max-snapshot-rc1-385f3accbf/3-N-postgres/e1-c1024
+1796793001 [settle] 1s: node-1 0.01, node-2 0.00, node-3 0.01
+1796793002 [settle] 2s: node-1 0.01, node-2 0.01, node-3 0.01
+1796793003 [settle] 3s: node-1 0.00, node-2 0.01, node-3 0.01
+1796793003 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
+1796793004 [bench] server build d64fb61ad0, load generator d64fb61ad0
+1796793079 [saturate] E1: concurrency=1024 throughput=23253.3/s p50=33ms errors={}
+1796793079 [saturate] saturation: 23253.3/s at concurrency 1024
+1796793079 [bench] results in <checkout>/test/benchmarks/results/e2e/rc2/m5max-snapshot/3-N-postgres/e1-c1024

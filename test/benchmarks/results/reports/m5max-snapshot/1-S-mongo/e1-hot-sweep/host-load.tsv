@@ -1,39 +1,39 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796672998	17.12	14.80	13.81	159	mDNSResponder 98, WindowServer 24, Antigravity Helper 13		321	0			wow-e2e-bench-mongo=3040809571,wow-e2e-bench-kafka=347106163
-1796673010	14.95	14.42	13.69	168	mDNSResponder 96, WindowServer 35, Antigravity Helper 25		292	0			wow-e2e-bench-mongo=3048851316,wow-e2e-bench-kafka=350071063
-1796673022	14.24	14.28	13.65	151	mDNSResponder 96, WindowServer 24, Antigravity Helper 18		281	0			wow-e2e-bench-mongo=3055365845,wow-e2e-bench-kafka=353034528
-1796673035	12.58	13.92	13.53	186	mDNSResponder 100, WindowServer 33, Antigravity Helper 19		314	0			wow-e2e-bench-mongo=3061467047,wow-e2e-bench-kafka=356221771
-1796673047	11.49	13.65	13.44	170	mDNSResponder 95, WindowServer 33, Antigravity Helper 23		343	0			wow-e2e-bench-mongo=3067060084,wow-e2e-bench-kafka=360035132
-1796673059	9.75	13.16	13.27	177	mDNSResponder 99, WindowServer 36, Antigravity Helper 23		302	0			wow-e2e-bench-mongo=3072500286,wow-e2e-bench-kafka=363258410
-1796673072	8.78	12.84	13.15	173	mDNSResponder 97, WindowServer 29, Antigravity Helper 20		265	0			wow-e2e-bench-mongo=3077462855,wow-e2e-bench-kafka=366513210
-1796673084	7.59	12.37	12.98	191	mDNSResponder 95, WindowServer 40, Antigravity Helper 34		296	0			wow-e2e-bench-mongo=3081732823,wow-e2e-bench-kafka=369812984
-1796673096	8.06	12.32	12.95	180	mDNSResponder 96, WindowServer 34, Antigravity Helper 26		228	0			wow-e2e-bench-mongo=3085998764,wow-e2e-bench-kafka=373102412
-1796673108	6.99	11.88	12.79	198	mDNSResponder 100, WindowServer 38, Antigravity Helper 25		362	0			wow-e2e-bench-mongo=3090035891,wow-e2e-bench-kafka=377134894
-1796673121	6.37	11.59	12.67	179	mDNSResponder 96, WindowServer 35, Antigravity Helper 29		220	0			wow-e2e-bench-mongo=3093550438,wow-e2e-bench-kafka=380337537
-1796673133	5.84	11.22	12.52	187	mDNSResponder 96, WindowServer 36, Antigravity Helper 35		268	0			wow-e2e-bench-mongo=3097282973,wow-e2e-bench-kafka=383632091
-1796673145	5.54	10.98	12.42	179	mDNSResponder 99, WindowServer 32, Antigravity Helper 21		279	0			wow-e2e-bench-mongo=3100529966,wow-e2e-bench-kafka=387006052
-1796673158	5.06	10.60	12.26	193	mDNSResponder 96, WindowServer 39, Antigravity Helper 30		277	0			wow-e2e-bench-mongo=3103885684,wow-e2e-bench-kafka=390348864
-1796673170	5.06	10.42	12.17	200	mDNSResponder 95, WindowServer 42, Antigravity Helper 40		304	0			wow-e2e-bench-mongo=3107230952,wow-e2e-bench-kafka=394229661
-1796673182	5.30	10.21	12.07	165	mDNSResponder 95, WindowServer 31, Antigravity Helper 24		339	5			wow-e2e-bench-mongo=3111759431,wow-e2e-bench-kafka=397576423
-1796673195	5.10	10.01	11.98	182	mDNSResponder 98, WindowServer 36, Antigravity Helper 24		343	19			wow-e2e-bench-mongo=3116940609,wow-e2e-bench-kafka=400359917
-1796673207	5.21	9.88	11.90	165	mDNSResponder 96, WindowServer 29, Antigravity Helper 20		286	2			wow-e2e-bench-mongo=3121695070,wow-e2e-bench-kafka=403188703
-1796673219	5.50	9.70	11.81	161	mDNSResponder 99, WindowServer 30, Antigravity Helper 17		340	2			wow-e2e-bench-mongo=3127801219,wow-e2e-bench-kafka=406448678
-1796673231	5.65	9.60	11.74	148	mDNSResponder 96, WindowServer 23, Antigravity Helper 14		312	3			wow-e2e-bench-mongo=3134498735,wow-e2e-bench-kafka=409583354
-1796673244	5.49	9.37	11.63	180	mDNSResponder 92, WindowServer 38, Antigravity Helper 28		489	3			wow-e2e-bench-mongo=3141459855,wow-e2e-bench-kafka=413500458
-1796673256	6.23	9.39	11.61	160	mDNSResponder 91, WindowServer 31, Antigravity Helper 21		502	7			wow-e2e-bench-mongo=3150049435,wow-e2e-bench-kafka=416942448
-1796673268	6.15	9.23	11.51	157	mDNSResponder 95, WindowServer 32, Antigravity Helper 19		458	6			wow-e2e-bench-mongo=3162514705,wow-e2e-bench-kafka=420585575
-1796673280	6.12	9.12	11.44	168	mDNSResponder 86, WindowServer 32, Antigravity Helper 21		548	7			wow-e2e-bench-mongo=3174439088,wow-e2e-bench-kafka=424188105
-1796673293	7.79	9.34	11.48	168	mDNSResponder 96, WindowServer 34, Antigravity Helper 19		488	8			wow-e2e-bench-mongo=3185907488,wow-e2e-bench-kafka=427852108
-1796673305	9.36	9.61	11.55	190	mDNSResponder 100, WindowServer 36, Antigravity Helper 20		646	11			wow-e2e-bench-mongo=3204007537,wow-e2e-bench-kafka=432096267
-1796673317	10.12	9.77	11.59	159	mDNSResponder 98, WindowServer 32, Antigravity Helper 17		662	10			wow-e2e-bench-mongo=3222131015,wow-e2e-bench-kafka=436266667
-1796673330	9.60	9.67	11.52	168	mDNSResponder 94, WindowServer 37, Antigravity Helper 15		561	6			wow-e2e-bench-mongo=3239882394,wow-e2e-bench-kafka=440519023
-1796673342	8.94	9.53	11.44	157	mDNSResponder 99, WindowServer 30, Antigravity Helper 16		830	12			wow-e2e-bench-mongo=3262364046,wow-e2e-bench-kafka=445469669
-1796673354	10.83	9.91	11.55	221	mDNSResponder 99, WindowServer 36, deleted 22		793	9			wow-e2e-bench-mongo=3285014972,wow-e2e-bench-kafka=450473948
-1796673366	10.95	9.96	11.55	164	mDNSResponder 100, WindowServer 29, Antigravity Helper 16		850	12			wow-e2e-bench-mongo=3312347312,wow-e2e-bench-kafka=454952319
-1796673379	11.20	10.05	11.55	165	mDNSResponder 99, WindowServer 34, Antigravity Helper 19		914	12			wow-e2e-bench-mongo=3336096827,wow-e2e-bench-kafka=459720691
-1796673391	12.46	10.37	11.65	148	mDNSResponder 98, WindowServer 27, Antigravity Helper 14		748	12			wow-e2e-bench-mongo=3360622905,wow-e2e-bench-kafka=464284573
-1796673403	11.92	10.37	11.62	175	mDNSResponder 99, WindowServer 34, Antigravity Helper 19		829	11			wow-e2e-bench-mongo=3386310616,wow-e2e-bench-kafka=468943017
-1796673416	11.32	10.29	11.58	148	mDNSResponder 98, WindowServer 23, Antigravity Helper 12		1321	33			wow-e2e-bench-mongo=3414668250,wow-e2e-bench-kafka=473608466
-1796673428	14.77	11.12	11.85	175	mDNSResponder 99, WindowServer 38, Antigravity Helper 21		1468	18			wow-e2e-bench-mongo=3474939011,wow-e2e-bench-kafka=478649352
-1796673440	19.06	12.14	12.20	145	mDNSResponder 99, WindowServer 24, Antigravity Helper 12		1518	17			wow-e2e-bench-mongo=3551485138,wow-e2e-bench-kafka=483185115
-1796673453	18.13	12.28	12.25	174	mDNSResponder 99, WindowServer 38, Antigravity Helper 19		1479	16			wow-e2e-bench-mongo=3623459563,wow-e2e-bench-kafka=487338013
+1796791893	20.46	13.73	11.92	24	sysmond 8, (docker-tools) 4, bash 2	cocache-redis 0.23%	232	3	0.3		wow-e2e-bench-mongo=3201134513,wow-e2e-bench-kafka=314080246
+1796791904	17.77	13.38	11.82	18	sysmond 3, Activity Monitor 3, Stats 2	cocache-redis 0.23%	158	0	0.0		wow-e2e-bench-mongo=3209935655,wow-e2e-bench-kafka=316858082
+1796791916	14.19	12.80	11.64	14	Claude Helper (Renderer) 2, UniversalControl 2, AppleCentauriAlpha 2	cocache-redis 0.28%	169	0	0.0		wow-e2e-bench-mongo=3216700154,wow-e2e-bench-kafka=319644273
+1796791929	12.39	12.46	11.53	19	UniversalControl 3, Claude Helper (Renderer) 3, AppleCentauriAlpha 3	cocache-redis 0.41%	204	0	0.4		wow-e2e-bench-mongo=3222931691,wow-e2e-bench-kafka=322720792
+1796791941	10.02	11.93	11.36	9	Claude Helper (Renderer) 3, AppleCentauriAlpha 1, wifip2pd 1	cocache-redis 0.31%	194	0	0.0		wow-e2e-bench-mongo=3228723899,wow-e2e-bench-kafka=326251904
+1796791953	8.62	11.57	11.24	29	Claude Helper (Renderer) 4, Stats 3, WindowServer 3	cocache-redis 0.27%	122	0	0.0		wow-e2e-bench-mongo=3234256942,wow-e2e-bench-kafka=329251508
+1796791966	7.98	11.34	11.16	24	WindowServer 4, Dock 4, sysmond 3	cocache-redis 0.40%	106	0	0.2		wow-e2e-bench-mongo=3239550582,wow-e2e-bench-kafka=332208768
+1796791978	6.72	10.90	11.01	26	sysmond 5, UniversalControl 4, Claude Helper (Renderer) 3	cocache-redis 0.37%	177	0	0.1		wow-e2e-bench-mongo=3244084920,wow-e2e-bench-kafka=335295062
+1796791990	6.37	10.69	10.93	29	sysmond 6, UniversalControl 3, Stats 3	cocache-redis 0.57%	211	0	0.0		wow-e2e-bench-mongo=3248866279,wow-e2e-bench-kafka=339030112
+1796792003	5.30	10.24	10.77	30	mdworker_shared 9, Claude Helper (Renderer) 4, Stats 3	cocache-redis 0.39%	112	0	0.1		wow-e2e-bench-mongo=3252931280,wow-e2e-bench-kafka=342188363
+1796792015	5.37	10.10	10.71	20	UniversalControl 4, AppleCentauriAlpha 3, Claude Helper (Renderer) 3	cocache-redis 0.22%	107	0	0.0		wow-e2e-bench-mongo=3257147199,wow-e2e-bench-kafka=345330123
+1796792027	4.84	9.75	10.57	30	Stats 7, Claude Helper (Renderer) 3, UniversalControl 3	cocache-redis 0.49%	136	0	0.0		wow-e2e-bench-mongo=3261404373,wow-e2e-bench-kafka=348263973
+1796792039	4.17	9.45	10.46	19	Stats 6, Claude Helper (Renderer) 3, Activity Monitor 2	cocache-redis 0.38%	108	0	0.2		wow-e2e-bench-mongo=3265213479,wow-e2e-bench-kafka=351369075
+1796792052	3.46	9.03	10.29	12	Claude Helper (Renderer) 4, AppleCentauriAlpha 2, WindowServer 2	cocache-redis 0.52%	226	0	0.1		wow-e2e-bench-mongo=3269181595,wow-e2e-bench-kafka=355210132
+1796792064	3.47	8.85	10.21	37	Stats 8, sysmond 5, UniversalControl 4	cocache-redis 0.39%	118	0	0.5		wow-e2e-bench-mongo=3272862058,wow-e2e-bench-kafka=358252892
+1796792076	2.78	8.43	10.04	11	claude 3, Stats 2, Claude Helper (Renderer) 2	cocache-redis 0.21%	183	7	0.0		wow-e2e-bench-mongo=3276879634,wow-e2e-bench-kafka=361293998
+1796792089	3.86	8.48	10.04	7	Claude Helper (Renderer) 2, AppleCentauriAlpha 1, wifip2pd 1	cocache-redis 0.22%	145	2	0.6		wow-e2e-bench-mongo=3281994346,wow-e2e-bench-kafka=364018800
+1796792101	3.42	8.23	9.93	20	Activity Monitor 4, Claude Helper (Renderer) 3, sysmond 3	cocache-redis 0.21%	156	3	0.0		wow-e2e-bench-mongo=3286811159,wow-e2e-bench-kafka=366759056
+1796792113	3.21	7.95	9.80	19	Stats 4, sysmond 3, Claude Helper (Renderer) 2	cocache-redis 0.21%	191	2	0.0		wow-e2e-bench-mongo=3292129670,wow-e2e-bench-kafka=370153536
+1796792125	3.01	7.75	9.71	17	sysmond 3, Claude Helper (Renderer) 2, UniversalControl 2	cocache-redis 0.22%	308	6	0.1		wow-e2e-bench-mongo=3300950841,wow-e2e-bench-kafka=373176365
+1796792138	3.65	7.66	9.64	16	Claude Helper (Renderer) 3, sysmond 3, AppleCentauriAlpha 2	cocache-redis 0.23%	222	2	0.0		wow-e2e-bench-mongo=3309321842,wow-e2e-bench-kafka=376149350
+1796792150	3.69	7.54	9.57	17	sysmond 5, Activity Monitor 3, Claude Helper (Renderer) 2	cocache-redis 0.22%	194	3	0.0		wow-e2e-bench-mongo=3316886848,wow-e2e-bench-kafka=378984658
+1796792162	3.25	7.25	9.43	24	UniversalControl 3, sysmond 3, AppleCentauriAlpha 3	cocache-redis 0.23%	330	8	0.8		wow-e2e-bench-mongo=3325285705,wow-e2e-bench-kafka=382332119
+1796792174	4.20	7.33	9.43	23	Google Chrome 3, UniversalControl 3, AppleCentauriAlpha 3	cocache-redis 0.21%	402	7	0.0		wow-e2e-bench-mongo=3336312811,wow-e2e-bench-kafka=385848593
+1796792187	4.53	7.26	9.37	21	sysmond 6, Claude Helper (Renderer) 3, Activity Monitor 2	cocache-redis 0.22%	250	5	0.0		wow-e2e-bench-mongo=3344714051,wow-e2e-bench-kafka=388744971
+1796792199	5.41	7.36	9.39	9	UniversalControl 2, AppleCentauriAlpha 2, Claude Helper (Renderer) 1	cocache-redis 0.23%	520	10	0.1		wow-e2e-bench-mongo=3358293854,wow-e2e-bench-kafka=391981713
+1796792211	5.98	7.39	9.36	18	UniversalControl 3, Stats 2, AppleCentauriAlpha 2	cocache-redis 0.26%	547	11	0.0		wow-e2e-bench-mongo=3376525123,wow-e2e-bench-kafka=395757610
+1796792223	6.92	7.54	9.39	13	WindowServer 4, Claude Helper (Renderer) 2, Stats 1	cocache-redis 0.23%	474	11	0.0		wow-e2e-bench-mongo=3395042416,wow-e2e-bench-kafka=399353132
+1796792236	6.45	7.43	9.33	11	WindowServer 4, Claude Helper (Renderer) 2, Claude Helper 1	cocache-redis 0.25%	661	13	0.0		wow-e2e-bench-mongo=3415887655,wow-e2e-bench-kafka=403681816
+1796792248	6.28	7.34	9.26	12	sysmond 3, Claude Helper (Renderer) 2, WindowServer 2	cocache-redis 0.23%	771	10	0.0		wow-e2e-bench-mongo=3440163221,wow-e2e-bench-kafka=407908682
+1796792260	6.32	7.31	9.23	13	WindowServer 3, sysmond 3, Claude Helper (Renderer) 2	cocache-redis 0.26%	598	12	0.0		wow-e2e-bench-mongo=3462639654,wow-e2e-bench-kafka=411578113
+1796792273	6.90	7.39	9.23	8	WindowServer 2, Claude Helper (Renderer) 2, Claude Helper 1	cocache-redis 0.22%	600	10	0.0		wow-e2e-bench-mongo=3484532480,wow-e2e-bench-kafka=415259686
+1796792285	7.01	7.40	9.21	9	WindowServer 3, Claude Helper (Renderer) 2, Activity Monitor 1	cocache-redis 0.23%	717	13	0.0		wow-e2e-bench-mongo=3506712872,wow-e2e-bench-kafka=419038175
+1796792297	6.88	7.34	9.15	12	WindowServer 3, Stats 2, Claude Helper (Renderer) 2	cocache-redis 0.23%	618	13	0.0		wow-e2e-bench-mongo=3530776456,wow-e2e-bench-kafka=422972446
+1796792309	7.55	7.48	9.18	10	WindowServer 3, Claude Helper (Renderer) 2, Stats 1	cocache-redis 0.20%	445	7	0.0		wow-e2e-bench-mongo=3554111026,wow-e2e-bench-kafka=426929867
+1796792322	9.06	7.81	9.27	12	Claude Helper (Renderer) 3, sysmond 3, WindowServer 2	cocache-redis 0.26%	1316	33	0.0		wow-e2e-bench-mongo=3601450459,wow-e2e-bench-kafka=431347325
+1796792334	12.55	8.61	9.54	8	WindowServer 3, Claude Helper (Renderer) 2, Claude Helper 1	cocache-redis 0.30%	1421	20	0.0		wow-e2e-bench-mongo=3675588927,wow-e2e-bench-kafka=436028219
+1796792346	15.67	9.49	9.83	10	WindowServer 2, Claude Helper (Renderer) 2, java 1	cocache-redis 0.23%	1601	33	0.0		wow-e2e-bench-mongo=3757724656,wow-e2e-bench-kafka=440194369
