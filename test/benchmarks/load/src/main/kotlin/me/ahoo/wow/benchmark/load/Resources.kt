@@ -399,9 +399,8 @@ class Resources(
         val script = "$READER_CLOCK; echo \"time|\$(now)\"; for id in \"\$@\"; do d=\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\$id*\" | head -1); " +
             "[ -n \"\$d\" ] && echo \"cgroup|\$id|\$(sed -n 's/^usage_usec //p' \"\$d/cpu.stat\")|" +
             "\$(cat \"\$d/memory.current\")|\$(cat \"\$d/memory.peak\" 2>/dev/null || echo -1)\"; done; $client"
-        val command = listOf("docker", "run", "--rm", "--cgroupns=host", "--network", "container:$store") +
-            samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
-            listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + containerIds.values
+        execute("docker", "rm", "-f", "$store-edge")
+        val command = edgeCommand(store, image, samplerCpus, read, script, containerIds.values)
         val output = execute(*command.toTypedArray(), timeoutSeconds = EDGE_TIMEOUT_SECONDS).orEmpty()
         val finished = System.currentTimeMillis()
         val cgroups = output.lineSequence().mapNotNull(Samples::cgroup).associateBy { it.id }
@@ -601,9 +600,8 @@ class Resources(
      */
     private fun kafkaOffsets(container: String): Map<String, Map<Int, Long>>? {
         val image = execute("docker", "inspect", "-f", "{{.Image}}", container)?.trim()?.ifEmpty { null } ?: return null
-        val command = listOf("docker", "run", "--rm", "--init", "--network", "container:$container") +
-            samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
-            listOf("--entrypoint", "kafka-get-offsets", image, "--bootstrap-server", "localhost:9092")
+        execute("docker", "rm", "-f", "$container-offsets")
+        val command = kafkaOffsetsCommand(container, image, samplerCpus)
         return execute(*command.toTypedArray(), timeoutSeconds = KAFKA_OFFSETS_TIMEOUT_SECONDS)?.let(::kafkaOffsetsOf)
     }
 
@@ -820,6 +818,33 @@ class Resources(
                     add(mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: $name"))
                 }
             }
+
+        /**
+         * The command of the clean mode's edge reader: `<store>-edge` (the harness's own name, so a host sampler counts it
+         * as the benchmark's and `bench.sh down` removes one left over), `--rm`, `--cgroupns=host` so the host's cgroup
+         * tree is in view, on the store's network, on [cpus] when set, the store's [image] with `sh` running [script]
+         * over the containers' [ids], the store's read in `WOW_READ`.
+         */
+        fun edgeCommand(
+            store: String,
+            image: String,
+            cpus: String?,
+            read: String,
+            script: String,
+            ids: Collection<String>,
+        ): List<String> =
+            listOf("docker", "run", "--rm", "--name", "$store-edge", "--cgroupns=host", "--network", "container:$store") +
+                cpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+                listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + ids
+
+        /**
+         * The command that reads Kafka's end offsets beside [container]: `<container>-offsets` (the harness's own name),
+         * `--rm`, `--init`, on its network, on [cpus] when set, Kafka's [image] running `kafka-get-offsets`.
+         */
+        fun kafkaOffsetsCommand(container: String, image: String, cpus: String?): List<String> =
+            listOf("docker", "run", "--rm", "--init", "--name", "$container-offsets", "--network", "container:$container") +
+                cpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+                listOf("--entrypoint", "kafka-get-offsets", image, "--bootstrap-server", "localhost:9092")
 
         /** How long a read of Kafka's end offsets may take, its container's start and the tool's JVM included. */
         private const val KAFKA_OFFSETS_TIMEOUT_SECONDS = 60L

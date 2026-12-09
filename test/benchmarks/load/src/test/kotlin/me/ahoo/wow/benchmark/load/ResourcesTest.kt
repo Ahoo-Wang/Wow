@@ -37,6 +37,34 @@ class ResourcesTest {
     }
 
     @Test
+    fun `the edge and offsets readers should run beside their container under the harness's names, on the sampler CPUs when set`() {
+        Resources.edgeCommand(
+            "wow-e2e-bench-mongo",
+            "sha256:m",
+            "0,3",
+            "R",
+            "S",
+            listOf("id1", "id2")
+        ).assert().isEqualTo(
+            listOf(
+                "docker", "run", "--rm", "--name", "wow-e2e-bench-mongo-edge", "--cgroupns=host",
+                "--network", "container:wow-e2e-bench-mongo", "--cpuset-cpus", "0,3",
+                "-e", "WOW_READ=R", "--entrypoint", "sh", "sha256:m", "-c", "S", "sh", "id1", "id2",
+            ),
+        )
+        Resources.edgeCommand("wow-e2e-bench-postgres", "sha256:p", null, "R", "S", emptyList()).assert()
+            .doesNotContain("--cpuset-cpus").contains("wow-e2e-bench-postgres-edge")
+        Resources.kafkaOffsetsCommand("wow-e2e-bench-kafka", "sha256:k", "15").assert().isEqualTo(
+            listOf(
+                "docker", "run", "--rm", "--init", "--name", "wow-e2e-bench-kafka-offsets",
+                "--network", "container:wow-e2e-bench-kafka", "--cpuset-cpus", "15",
+                "--entrypoint", "kafka-get-offsets", "sha256:k", "--bootstrap-server", "localhost:9092",
+            ),
+        )
+        Resources.kafkaOffsetsCommand("wow-e2e-bench-kafka", "sha256:k", null).assert().doesNotContain("--cpuset-cpus")
+    }
+
+    @Test
     fun `the mode should be clean unless diagnostic is asked for, anything else refused by name`() {
         Resources.Mode.of(null).assert().isEqualTo(Resources.Mode.CLEAN)
         Resources.Mode.of("clean").assert().isEqualTo(Resources.Mode.CLEAN)

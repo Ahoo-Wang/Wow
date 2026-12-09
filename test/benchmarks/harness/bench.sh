@@ -260,7 +260,7 @@ down() {
   docker rm -f "$CLICKHOUSE" "$ELASTICSEARCH" >/dev/null 2>&1 || true
   # The stores' sampling sessions' containers, should a load generator that ended unasked have left them (Resources.kt).
   local reader
-  for reader in mongo-counters mongo-published postgres-counters postgres-published; do
+  for reader in mongo-counters mongo-published mongo-edge postgres-counters postgres-published postgres-edge kafka-offsets; do
     docker rm -f "wow-e2e-bench-$reader" >/dev/null 2>&1 || true
   done
 }
