@@ -36,7 +36,7 @@ class PostgresFailureLedgerTenantIndexTest {
     /** The tenant index's definition, as the catalog gives it. */
     private fun definition(): String = connection { connection ->
         connection.prepareStatement("SELECT pg_get_indexdef(to_regclass(?))").use { query ->
-            query.setString(1, "\"${table}_tenant\"")
+            query.setString(1, "\"${table}__tenant\"")
             query.executeQuery().use { rows ->
                 rows.next()
                 rows.getString(1)
@@ -54,7 +54,7 @@ class PostgresFailureLedgerTenantIndexTest {
     fun `a pre-release's tenant index is refused until it is dropped, and ddl auto creates it again`() {
         val ledger = PostgresFailureLedger(PostgresFixture.dataSource, table)
         ledger.createSchema()
-        val index = "${table}_tenant"
+        val index = "${table}__tenant"
         execute("DROP INDEX \"$index\"")
         execute(
             "CREATE INDEX \"$index\" ON \"$table\" (service, subscription_context, subscription, tenant_id, context, " +
@@ -74,7 +74,7 @@ class PostgresFailureLedgerTenantIndexTest {
         val first = plan(statements.listTenantFirst, listOf("svc", "ctx", "sub", "t-1"))
         val after = plan(statements.listTenantAfter, listOf("svc", "ctx", "sub", "shop", "cart", "t-1", "c-1", "t-1"))
         listOf(first, after).forEach { plan ->
-            plan.assert().contains("Index Scan using ${table}_tenant on").doesNotContain("Sort")
+            plan.assert().contains("Index Scan using ${table}__tenant on").doesNotContain("Sort")
         }
         // The next page seeks to the key read last: its comparison is an index condition, no filter.
         after.assert().contains("ROW(context, aggregate, tenant_id, aggregate_id) > ROW(").doesNotContain("Filter")

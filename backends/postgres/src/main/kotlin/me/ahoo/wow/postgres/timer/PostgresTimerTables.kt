@@ -39,8 +39,8 @@ internal class PostgresTimerTables(private val context: String) {
         CREATE TABLE IF NOT EXISTS $REGISTRY (
             context text COLLATE "C" NOT NULL,
             aggregate text COLLATE "C" NOT NULL,
-            timer_table text COLLATE "C" NOT NULL UNIQUE,
-            PRIMARY KEY (context, aggregate)
+            timer_table text COLLATE "C" NOT NULL CONSTRAINT "${REGISTRY}__timer_table_key" UNIQUE,
+            CONSTRAINT "${REGISTRY}__pkey" PRIMARY KEY (context, aggregate)
         )
         """.trimIndent(),
     )
@@ -143,11 +143,15 @@ internal class PostgresTimerTables(private val context: String) {
 /** The timer table of one aggregate type, [base] its name, and its statements by owner. */
 internal class AggregateTimerTable(val aggregate: String, val base: String) {
     val table = "\"$base\""
-    private val dueIndex = PostgresIdentifiers.limited("${base}_due")
-    private val parkedIndex = PostgresIdentifiers.limited("${base}_parked")
+    val primaryKey: String = PostgresIdentifiers.limited(base, "pkey")
+    private val dueIndex = PostgresIdentifiers.limited(base, "due")
+    private val parkedIndex = PostgresIdentifiers.limited(base, "parked")
 
     /** The index of the due timers, which each branch of the due read uses. */
     val due: String get() = dueIndex
+
+    /** The index of the parked timers, which each branch of the parked read uses. */
+    val parked: String get() = parkedIndex
 
     fun ddl(): List<String> = listOf(
         """
@@ -180,7 +184,7 @@ internal class AggregateTimerTable(val aggregate: String, val base: String) {
             owner_id text,
             space_id text,
             skipped bigint NOT NULL,
-            PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
+            CONSTRAINT "$primaryKey" PRIMARY KEY (aggregate_tenant_id, aggregate_id, key)
         )
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table (partition, due_at, timer_id) " +

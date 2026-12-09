@@ -57,6 +57,35 @@ class PostgresTablesAndMappingTest {
     }
 
     @Test
+    fun `PostgresIdentifiers derived names keep their double-underscore suffix whole and hash only the base`() {
+        PostgresIdentifiers.limited("wow_log__c__order", "version_key").assert()
+            .isEqualTo("wow_log__c__order__version_key")
+        val exactFit = "a".repeat(PostgresIdentifiers.MAX_LENGTH - "__version_key".length)
+        PostgresIdentifiers.limited(exactFit, "version_key").assert().isEqualTo("${exactFit}__version_key")
+
+        // A 55-character base (past the cut for __version_key) cuts and hashes the base only, keeping __version_key.
+        val longBaseA = "wow_log__c__" + "a".repeat(42) + "1"
+        val longBaseB = "wow_log__c__" + "a".repeat(42) + "2"
+        val versionA = PostgresIdentifiers.limited(longBaseA, "version_key")
+        val versionB = PostgresIdentifiers.limited(longBaseB, "version_key")
+        val requestA = PostgresIdentifiers.limited(longBaseA, "request_key")
+        val pkeyA = PostgresIdentifiers.limited(longBaseA, "pkey")
+        listOf(versionA, versionB, requestA, pkeyA).forEach { derived ->
+            derived.length.assert().isLessThanOrEqualTo(PostgresIdentifiers.MAX_LENGTH)
+        }
+        versionA.assert().endsWith("__version_key").isNotEqualTo(versionB).isNotEqualTo(requestA)
+        versionB.assert().endsWith("__version_key")
+        requestA.assert().endsWith("__request_key")
+        pkeyA.assert().endsWith("__pkey")
+
+        assertThrows<IllegalArgumentException> { PostgresIdentifiers.limited("wow_log__c__order", "") }
+        assertThrows<IllegalArgumentException> { PostgresIdentifiers.limited("wow_log__c__order", "a__b") }
+        assertThrows<IllegalArgumentException> {
+            PostgresIdentifiers.limited("wow_log__c__order", "s".repeat(PostgresIdentifiers.MAX_LENGTH))
+        }
+    }
+
+    @Test
     fun `PostgresSnapshotStore KEY_ORDER orders by tenant then id using code-point order`() {
         val type = AggregateType("shop", "order")
         // U+FFFD sorts before U+1F600 by code point (Postgres COLLATE "C"), opposite of UTF-16 char order.

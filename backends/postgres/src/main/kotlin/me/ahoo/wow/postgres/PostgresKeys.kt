@@ -84,7 +84,7 @@ internal object PostgresKeys {
             }
         }
         indexes(statements).forEach { index ->
-            check(PostgresSchema.exists(connection, index.name)) {
+            check(PostgresSchema.exists(connection, index.name, PostgresSchema.Kind.INDEX)) {
                 "${unquoted(index.name)} of ${unquoted(index.table)} does not exist: create it as Wow's schema does " +
                     "(${index.statement}), or let ddl auto create it."
             }

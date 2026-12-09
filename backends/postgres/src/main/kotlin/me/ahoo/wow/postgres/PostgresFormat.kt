@@ -35,9 +35,10 @@ object PostgresFormat {
      */
     fun claim(connection: Connection, structure: String, version: Int) {
         PostgresSchema.execute(connection, listOf(FORMAT_TABLE))
+        val exists = tableOrMissing(connection, structure)
         val stored = recorded(connection, structure) ?: run {
             // The record is written before the table is created, so a table without one is not of a layout Wow recorded.
-            check(!tableExists(connection, structure)) {
+            check(!exists) {
                 "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
                     "Drop it, or restore its record with it."
             }
@@ -95,8 +96,8 @@ object PostgresFormat {
      * exists without a record.
      */
     fun validate(connection: Connection, structure: String, version: Int): Boolean {
-        val stored = if (tableExists(connection, TABLE)) recorded(connection, structure) else null
-        val exists = tableExists(connection, structure)
+        val stored = if (tableOrMissing(connection, TABLE)) recorded(connection, structure) else null
+        val exists = tableOrMissing(connection, structure)
         if (stored == null) {
             check(!exists) {
                 "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
@@ -140,7 +141,8 @@ object PostgresFormat {
     }
 
     /** The format records' table. */
-    private const val FORMAT_TABLE = "CREATE TABLE IF NOT EXISTS $TABLE (structure text COLLATE \"C\" PRIMARY KEY, version integer NOT NULL)"
+    private const val FORMAT_TABLE =
+        "CREATE TABLE IF NOT EXISTS $TABLE (structure text COLLATE \"C\" CONSTRAINT \"${TABLE}__pkey\" PRIMARY KEY, version integer NOT NULL)"
 
     /** The key of the advisory lock [creating] takes. */
     internal const val CREATION_LOCK = 0x776f775f666d74L
@@ -151,11 +153,30 @@ object PostgresFormat {
             query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
         }
 
+    /** Whether [name] exists in the current schema as a table; refuses when another kind of relation holds the name. */
+    private fun tableOrMissing(connection: Connection, name: String): Boolean {
+        val kind = relationKind(connection, name) ?: return false
+        check(kind in PostgresSchema.Kind.TABLE.relkinds) {
+            "$name exists as ${PostgresSchema.describeKind(kind)}, not a table: Wow cannot use it."
+        }
+        return true
+    }
+
+    /** The `pg_class.relkind` of [name] in the current schema (so an ungranted relation is not hidden), or null. */
+    private fun relationKind(connection: Connection, name: String): String? =
+        connection.prepareStatement(
+            "SELECT c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE n.nspname = current_schema() AND c.relname = ?",
+        ).use { query ->
+            query.setString(1, name)
+            query.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
+        }
+
     /** Whether [table] exists in the current schema (from `pg_class`, so an ungranted table is not hidden). */
     internal fun tableExists(connection: Connection, table: String): Boolean =
         connection.prepareStatement(
             "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
-                "WHERE n.nspname = current_schema() AND c.relname = ? AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
+                "WHERE n.nspname = current_schema() AND c.relname = ? AND c.relkind IN ('r', 'p')",
         ).use { query ->
             query.setString(1, table)
             query.executeQuery().use { it.next() }

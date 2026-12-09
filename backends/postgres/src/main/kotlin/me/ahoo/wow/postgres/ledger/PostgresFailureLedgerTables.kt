@@ -25,6 +25,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
     }
 
     val table = "\"$name\""
+    val primaryKey: String = PostgresIdentifiers.limited(name, "pkey")
+    val dueIndex: String = PostgresIdentifiers.limited(name, "due")
+    val tenantIndex: String = PostgresIdentifiers.limited(name, "tenant")
 
     val ddl = """
         CREATE TABLE IF NOT EXISTS $table (
@@ -43,12 +46,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
             from_incarnation text,
             skip_only boolean NOT NULL DEFAULT false,
             $RETRY_COLUMNS,
-            PRIMARY KEY ($KEY)
+            CONSTRAINT "$primaryKey" PRIMARY KEY ($KEY)
         )
     """.trimIndent()
-
-    private val dueIndex = PostgresIdentifiers.limited("${name}_due")
-    private val tenantIndex = PostgresIdentifiers.limited("${name}_tenant")
 
     /**
      * The table, then its indexes: on (service, subscription, partition, next attempt), which answers what is due in

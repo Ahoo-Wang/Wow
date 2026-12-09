@@ -193,7 +193,7 @@ internal class PostgresLogCatalog(
      * rather than leaving the table's entries to no tail; a transient failure is thrown as it is.
      */
     private fun ensureRecord(connection: Connection, table: AggregateLogTable): Boolean {
-        if (!PostgresSchema.exists(connection, table.log)) return false
+        if (!PostgresSchema.exists(connection, table.log, PostgresSchema.Kind.TABLE)) return false
         val holder = holderOf(connection, table)
         if (holder != null) {
             checkHeld(table, holder)

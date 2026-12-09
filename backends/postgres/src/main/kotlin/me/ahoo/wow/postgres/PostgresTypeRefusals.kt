@@ -147,7 +147,9 @@ internal class PostgresTypeRefusals(
     fun missingRefusal(connection: Connection, type: AggregateType): IllegalStateException? {
         val table = tables.aggregate(type.name)
         val exists = try {
-            PostgresSchema.exists(connection, table.log)
+            PostgresSchema.exists(connection, table.log, PostgresSchema.Kind.TABLE)
+        } catch (refused: IllegalStateException) {
+            return refused
         } catch (_: SQLException) {
             return null
         }
