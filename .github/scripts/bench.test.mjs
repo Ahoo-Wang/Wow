@@ -891,6 +891,11 @@ test('every run names its measurement mode; runs of different modes are refused 
     ])[0],
     /^Measurement modes: clean: e1-mongo-uniform@100k; diagnostic: e3-mongo-diag@1k\. .* repeated with `"mode": "diagnostic"` in bench-run\.json on the same refs before its causes are read\.$/,
   );
+  // Both modes keep the servers' signal lines, and the report says what they cost (#8665).
+  assert.match(
+    measurementLines([suite])[0],
+    /In both, every arm's servers count their overload and fallback signals and their query bounds once a second \(bench\.signals\); measured on and off on one build, they cost nothing beyond noise \(node CPU and allocation per operation within 1%\)\./,
+  );
   // Thresholds of another mode are named; the same mode's are not.
   assert.deepEqual(
     thresholdModeLines([suite], { 'e1-mongo-uniform@100k': { p50: 0.4 } }),

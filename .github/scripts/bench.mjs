@@ -111,6 +111,9 @@ const HEAD_MONGO = arm('head', 'mongo');
 const BASE_MONGO = arm('base', 'mongo');
 const HEAD_PG = arm('head', 'postgres');
 const BASE_PG = arm('base', 'postgres');
+// Measured ON against OFF on one build (#8665: MongoDB pinned at 7,629.2/s, clean mode, 3 rounds ABBA): node CPU per
+// operation 1.000, allocation per operation 1.001, store CPU per commit 0.983, p50 0.978 [0.762–1.290], every sign
+// mixed. So they stay on in both modes, and the report says what they cost.
 export const SIGNALS = { 'bench.signals.enabled': true };
 // The industry comparison's arms (test/benchmarks/README.md): Wow with no bus (`--wow.transport=none`, X-33), as the
 // Axon server has none, and Axon Framework 4 (`test/benchmarks/axon-server`), each on the one PostgreSQL. The `axon`
@@ -4162,7 +4165,7 @@ export function measurementLines(suites) {
     byMode.set(mode, [...(byMode.get(mode) ?? []), labelOf(suite)]);
   }
   return [
-    `Measurement modes: ${[...byMode].map(([mode, labels]) => `${mode}: ${labels.join(', ')}`).join('; ')}. A clean run reads nothing beside its measurement in the warm-up and the measured phase but its edges; a diagnostic one runs the samplers each second. A ratio beyond its threshold in a clean run is repeated with \`"mode": "diagnostic"\` in bench-run.json on the same refs before its causes are read.`,
+    `Measurement modes: ${[...byMode].map(([mode, labels]) => `${mode}: ${labels.join(', ')}`).join('; ')}. A clean run reads nothing beside its measurement in the warm-up and the measured phase but its edges; a diagnostic one runs the samplers each second. In both, every arm's servers count their overload and fallback signals and their query bounds once a second (bench.signals); measured on and off on one build, they cost nothing beyond noise (node CPU and allocation per operation within 1%). A ratio beyond its threshold in a clean run is repeated with \`"mode": "diagnostic"\` in bench-run.json on the same refs before its causes are read.`,
     '',
   ];
 }
