@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -131,6 +132,17 @@ class SnapshotLoadsTest {
         runCatching { SnapshotLoads(store, maxBatch = 8, inFlight = 2).load(ref("a")) }.exceptionOrNull()
             .assert().isInstanceOf(StorageUnavailableException::class.java).hasMessage(unavailable.message)
         alone.get().assert().isZero()
+    }
+
+    @Test
+    fun `a cancellation the store met should fail the loads, never cancel the waiting lanes`(): Unit = runBlocking {
+        val store = object : SnapshotStore by InMemorySnapshotStore() {
+            override suspend fun loadAll(refs: Collection<AggregateRef>) = throw CancellationException("the driver's")
+
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? = throw CancellationException("the driver's")
+        }
+        val outcome = async(Dispatchers.Default) { runCatching { SnapshotLoads(store, 8, 1).load(ref("a")) } }.await()
+        outcome.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
     }
 
     @Test

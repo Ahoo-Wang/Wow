@@ -524,6 +524,7 @@ class SharedStates(
      * older than the [SharedStateOptions.ttl], and passed by every reader of their type (the usual end of a view). A
      * diagnostic the benchmark's pipeline line reads; cumulative.
      */
+    @InternalWowApi
     class Evictions internal constructor() {
         internal val overCapacity = LongAdder()
         internal val overBytes = LongAdder()

@@ -35,8 +35,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * - **Read once**: a ref asked twice in a batch is read once, and both loads end with it. One aggregate's entries run
  *   in order on one lane, so that is rare; it is held anyway.
  * - **A failure lands on its own key**: a call that fails is retried key by key, once, so one snapshot that does not
- *   read fails its own load alone, as [SnapshotStore.load] would. A store unavailable fails the batch at once, and a
- *   cancellation is never retried: the leader's own puts its batch back ([LeaderBatches]).
+ *   read fails its own load alone, as [SnapshotStore.load] would. A store unavailable fails the batch at once. The
+ *   leader's own cancellation is never retried and puts its batch back ([LeaderBatches]); a cancellation the store met
+ *   while the leader runs is the store's failure, never the waiting lanes' own cancellation.
  * - **Counted** in [counts] when something reads them: each call's loads and the call ([SnapshotWriteCounts.loaded]).
  */
 internal class SnapshotLoads(
@@ -58,8 +59,6 @@ internal class SnapshotLoads(
         val refs = batch.mapTo(LinkedHashSet()) { it.ref }
         val found = try {
             store.loadAll(refs).also { counts()?.loaded(refs.size) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (unavailable: StorageUnavailableException) {
             currentCoroutineContext().ensureActive()
             batch.forEach { it.fail(unavailable) }
@@ -68,6 +67,8 @@ internal class SnapshotLoads(
             @Suppress("TooGenericExceptionCaught") // Whatever the call throws, each key is read alone once.
             failure: Exception,
         ) {
+            // The leader's own cancellation puts the batch back ([LeaderBatches]); a cancellation the store met is its
+            // failure, read key by key as any other.
             currentCoroutineContext().ensureActive()
             alone(batch, refs)
             return
@@ -81,9 +82,8 @@ internal class SnapshotLoads(
         val outcomes = refs.associateWith { ref ->
             try {
                 Result.success(store.load(ref)).also { counts()?.loaded(1) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (failure: Exception) {
+                currentCoroutineContext().ensureActive()
                 Result.failure(failure)
             }
         }
