@@ -52,8 +52,6 @@
           }
         },
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -97,8 +95,6 @@
           }
         },
         "parameters" : [ {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
           "$ref" : "#/components/parameters/Wow-Space"
         } ]
       }
@@ -145,7 +141,8 @@
           "431" : {
             "$ref" : "#/components/responses/wow.datasets.431"
           }
-        }
+        },
+        "x-wow-experimental" : true
       }
     },
     "/wow/dataset/{context}/{dataset}/query" : {
@@ -293,7 +290,8 @@
           "504" : {
             "$ref" : "#/components/responses/wow.dataset-query.504"
           }
-        }
+        },
+        "x-wow-experimental" : true
       },
       "get" : {
         "tags" : [ "wow" ],
@@ -373,7 +371,8 @@
           "503" : {
             "$ref" : "#/components/responses/wow.dataset-descriptor.503"
           }
-        }
+        },
+        "x-wow-experimental" : true
       }
     },
     "/eshop-ordering/order/{id}/await-stock-validation" : {
@@ -1541,8 +1540,6 @@
           "$ref" : "#/components/parameters/tracestate"
         }, {
           "$ref" : "#/components/parameters/baggage"
-        }, {
-          "$ref" : "#/components/parameters/If-Match"
         } ],
         "requestBody" : {
           "description" : "The command's body; `{}` for a command whose properties all have defaults.",
@@ -1585,9 +1582,6 @@
           },
           "410" : {
             "$ref" : "#/components/responses/wow.command.410"
-          },
-          "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
           },
           "413" : {
             "$ref" : "#/components/responses/wow.command.413"
@@ -3436,7 +3430,8 @@
         "properties" : {
           "kind" : {
             "type" : "string",
-            "enum" : [ "list", "paged", "cursor", "single", "count", "aggregate" ]
+            "enum" : [ "list", "paged", "cursor", "single", "count", "aggregate" ],
+            "description" : "The query's kind; `aggregate` is experimental: it, `groupBy`, `metrics`, `having` and its answer may still change in a 10.x minor."
           },
           "filter" : {
             "type" : "object",
@@ -3515,16 +3510,19 @@
             "type" : "array",
             "items" : {
               "type" : "object"
-            }
+            },
+            "x-wow-experimental" : true
           },
           "metrics" : {
             "type" : "array",
             "items" : {
               "type" : "object"
-            }
+            },
+            "x-wow-experimental" : true
           },
           "having" : {
-            "type" : [ "object", "null" ]
+            "type" : [ "object", "null" ],
+            "x-wow-experimental" : true
           }
         },
         "required" : [ "kind" ]
@@ -3588,7 +3586,7 @@
       },
       "wow.AggregationResult" : {
         "type" : "object",
-        "description" : "The groups and metrics of an aggregation, one row per group.",
+        "description" : "The groups and metrics of an aggregation, one row per group: experimental, as `kind: aggregate` is.",
         "properties" : {
           "rows" : {
             "type" : "array",
@@ -3597,7 +3595,8 @@
             }
           }
         },
-        "required" : [ "rows" ]
+        "required" : [ "rows" ],
+        "x-wow-experimental" : true
       },
       "wow.QueryDescriptor" : {
         "type" : "object",

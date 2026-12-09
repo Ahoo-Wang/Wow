@@ -23,7 +23,9 @@ import java.util.Locale
  * - [servers] are the base URLs of the document's `servers`; none by default, so a client reads the routes relative
  *   to where it fetched the document.
  * - [datasets] documents the dataset routes (`/wow/dataset`), which a node serves when it has a dataset
- *   backend; [manifestEndpoint] `GET /wow/manifest`; [openApiEndpoint] `GET /wow/openapi`.
+ *   backend: off unless the host says it serves them, as the document says what the node serves; the routes are
+ *   marked experimental (`x-wow-experimental`). [manifestEndpoint] `GET /wow/manifest`; [openApiEndpoint]
+ *   `GET /wow/openapi`.
  * - [errorStatuses] are the statuses the host configures for error codes (`wow.http.errors.[<code>].status`),
  *   which win over the Manifest's tables as they do at the edge.
  * - [securitySchemes] ([withSecuritySchemes]) are how a caller presents its identity, which the host fills from its
@@ -39,7 +41,7 @@ import java.util.Locale
 class OpenApiOptions @InternalWowApi constructor(
     val title: String = DEFAULT_TITLE,
     val servers: List<String> = emptyList(),
-    val datasets: Boolean = true,
+    val datasets: Boolean = false,
     val manifestEndpoint: Boolean = true,
     val openApiEndpoint: Boolean = true,
     val errorStatuses: Map<String, Int> = emptyMap(),
@@ -120,7 +122,7 @@ class OpenApiOptions @InternalWowApi constructor(
         fun of(
             title: String = DEFAULT_TITLE,
             servers: List<String> = emptyList(),
-            datasets: Boolean = true,
+            datasets: Boolean = false,
             manifestEndpoint: Boolean = true,
             openApiEndpoint: Boolean = true,
             errorStatuses: Map<String, Int> = emptyMap(),

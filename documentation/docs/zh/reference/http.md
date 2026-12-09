@@ -44,7 +44,7 @@ outline: deep
 | 方法和路径 | 返回 |
 | --- | --- |
 | `GET /wow/manifest` | 服务合并后的 Manifest，其中包括内部命令，标注为 `internal`；公开端口只在 `wow.http.manifest.enabled: true` 时提供（默认关闭），内部端口总是提供给集群中的服务 |
-| `GET /wow/openapi` | 这些路由的 OpenAPI 3.1 文档（`wow.http.openapi.enabled`）：其中没有内部命令；每个聚合的记录按它的 Manifest 给出类型，`state` 按状态的 schema，`access` 按它声明的访问属性 |
+| `GET /wow/openapi` | 这些路由的 OpenAPI 3.1 文档（`wow.http.openapi.enabled`）：其中没有内部命令；每个聚合的记录按它的 Manifest 给出类型，`state` 按状态的 schema，`access` 按它声明的访问属性。它列出节点提供的内容：有后端提供的查询模型，以及只在有数据集的节点上列出的数据集路由。10.x 的次版本中仍可能变化的部分标记为 `"x-wow-experimental": true`：数据集的各个操作，以及查询类型 `aggregate` 的成员（`groupBy`、`metrics`、`having`）和答复（`wow.AggregationResult`） |
 
 上下文自己的服务路由（它的代码声明的处理函数）按 Manifest 列出的样子提供。`wow.http.ops.enabled: true`（默认关闭）还提供运维人员的路由：`/wow/ops/parked` 下的停放条目，以及读取节点订阅的 `GET /wow/ops/subscriptions`（[运维控制台](../operate/ops-console)）。
 
@@ -57,7 +57,7 @@ outline: deep
 | `Wow-Request-Id` | 命令 | 调用方给请求的 ID：它标识的是请求本身，而非请求体的摘要。修改后的命令请使用新的 ID 发送；同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答（`duplicate`，不比较命令体），而用于另一种命令类型或同类型的另一个聚合（MongoDB 上为同一分区的聚合）时是 `409 wow.command.request-id-reused`。它从不以 `wow:` 开头：框架给自己的命令（定时器的、Saga 的）的请求 ID 以它开头；以它开头的请求 ID 是 `400 wow.command.malformed` |
 | `Wow-Wait` | 命令 | 回答之前要等到哪里（见下文）；默认 `snapshot`，没有快照的聚合为 `committed`，在那里显式的 `snapshot` 是 `wow.wait.invalid` |
 | `Wow-Wait-Timeout` | 命令 | 等待多久：`500ms`、`10s`、`1m`（单位紧跟数字）或 ISO-8601，至少 1 毫秒（`10 s` 和 `PT0.0001S` 是 `wow.wait.invalid`）；默认 `wow.wait.default-timeout`（10 秒）。更长的会被截到 `wow.wait.max-timeout`（1 分钟）：超时是客户端给自己的等待设的上限，节点的最大值再给它设上限 |
-| `If-Match` | 命令 | 聚合必须所处的版本，写成强标签：`"3"`，或状态读取写出的 `"3-…"`，其中的摘要不做比较；聚合处于其他版本时返回 `412 wow.aggregate.version-mismatch`。不指版本的标签（`W/"3"`、`"03"`、`"2147483648"`）或指两个版本时返回 `400 wow.request.malformed`。它的多行是一个列表（[实体标签](./protocols#entity-tags)） |
+| `If-Match` | 命令 | 聚合必须所处的版本，写成强标签：`"3"`，或状态读取写出的 `"3-…"`，其中的摘要不做比较；聚合处于其他版本时返回 `412 wow.aggregate.version-mismatch`。不指版本的标签（`W/"3"`、`"03"`、`"2147483648"`）或指两个版本时返回 `400 wow.request.malformed`。它的多行是一个列表（[实体标签](./protocols#entity-tags)）。快照重建和任务命令不接受它（`400 wow.request.malformed`）：它们作用于 Wow 的内置聚合，其版本没有状态读取能看到 |
 | `If-None-Match` | 状态读取、能力描述 | 上一次的 `ETag`；仍然有效时返回 `304`。无法解析的会被忽略：缓存条件失败时放行（[实体标签](./protocols#entity-tags)） |
 | `Accept: text/event-stream` | 命令、`list` 查询 | 服务端推送事件（见下文） |
 | `Last-Event-ID` | 流式的 `list` 查询 | 从哪个位置之后续读 |
@@ -67,7 +67,7 @@ outline: deep
 
 `wow.http.request-facts` 列出的请求头会复制进命令，并写进它的事件流。
 
-前缀 `Wow-` 属于 Wow。除了上面这些请求头，公开端口还接收 `Wow-Service`（它不读取）和开发身份请求头（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，只在开发 profile 下读取）。先升级节点，再升级客户端：客户端发送更新版本 Wow 的 `Wow-` 请求头时，旧节点会拒绝它。经公开端口以用户模式调用另一个服务的服务就是它的客户端，所以被调用的服务的节点先升级。内部端口仍然读取下一个次版本的对端发送的内容。
+前缀 `Wow-` 属于 Wow。除了上面这些请求头，公开端口还接收开发身份请求头（`Wow-User`、`Wow-Owner`、`Wow-Roles`、`Wow-Tenant`、`Wow-App`，只在开发 profile 下读取）。内部端口的请求头 `Wow-Service`、`Wow-Call` 和 `Wow-Reveal`，在每条公开路由上（包括运维路由）都返回 `403 wow.auth.forbidden`，无论请求带什么凭据。先升级节点，再升级客户端：客户端发送更新版本 Wow 的 `Wow-` 请求头时，旧节点会拒绝它。经公开端口以用户模式调用另一个服务的服务就是它的客户端，所以被调用的服务的节点先升级。内部端口仍然读取下一个次版本的对端发送的内容。
 
 ### Wow-Scope {#wow-scope}
 
@@ -109,6 +109,7 @@ Kotlin 客户端按交给客户端的 `Caller` 写出请求行事所在的作用
 | 分两行或更多行给出的 Wow 请求头（`Wow-Request-Id: r1` 和 `Wow-Request-Id: r2`），`Wow-Scope` 除外 | `400 wow.request.malformed`，指出它：追加一行的代理不能决定取值 |
 | 任何路由上的 `Wow-Call`（服务同步调用的请求头）：命令、查询、状态读取、服务路由 | `403 wow.auth.forbidden`，无论凭据如何：调用只在内部端口上接收 |
 | 任何路由上的 `Wow-Reveal`（服务读取对端 `DISPLAY` 值的请求头） | `403 wow.auth.forbidden`，无论凭据如何：公共端口上的读取是调用方的读取，`DISPLAY` 值会被掩码 |
+| 任何路由上（包括运维路由）的 `Wow-Service`（发往内部端口的请求指明的服务） | `403 wow.auth.forbidden`，无论凭据如何：公开端口不接受任何服务的请求 |
 | 路径中的矩阵参数（`/shop/cart/c-1;x=1/add-item`），包括不带参数名的 `;`（`c-1;`、`c-1;=v`），内部端口的调用路由也一样 | `400 wow.request.malformed`：没有路由接收它们 |
 | 类型不是 `application/json` 或 `application/<name>+json` 的请求体，参数不计（`*/*`、`application/*`、`image/x+json`），或者根本没有 `Content-Type` 的请求体（`Content-Length` 大于零，或带 `Transfer-Encoding`），在命令、查询、服务路由与运营路由上，内部端口的调用与读取也是 | `415`：浏览器不经预检发送的跨站请求体只能是简单类型或不带类型。没有请求体的请求不需要 `Content-Type`，发往命令或服务路由的 `POST` 除外 |
 | 发往命令（聚合的命令、生命周期命令或作业命令）或服务路由、不带 `Content-Type` 的 `POST`，无论有没有请求体；内部端口的命令路由也是 | `415`，同上：浏览器会不经预检、带着用户的 cookie 跨站发送这样的 `POST`，而路由会把空请求体读作 `{}`（[跨站请求](../operate/security#cross-site-requests)）。`PUT`、`PATCH` 与 `DELETE` 总要预检，所以不带请求体时不需要类型 |

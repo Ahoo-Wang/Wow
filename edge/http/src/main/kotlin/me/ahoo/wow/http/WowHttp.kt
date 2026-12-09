@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.http
 
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
@@ -26,10 +28,10 @@ import tools.jackson.databind.json.JsonMapper
  * What the host configures of the public routes (and the `wow.http.*` properties of the host).
  *
  * - [requestFacts] are the request headers copied into a command's headers, as they are named here; a name the
- *   framework reserves (`Wow-*`, `wow.*`) cannot be one. Beside them the edge records the standard request facts
- *   ([me.ahoo.wow.api.decide.RequestFacts]), which no request header sets: `app_id`, the caller's authenticated
- *   application, and on the public port `user_agent` and `remote_ip`, unless
- *   [clientFacts] is off; a listed name that is one of them is not copied.
+ *   framework reserves cannot be one, in any case: `Wow-*`, `wow.*`, under which the framework adds its later facts,
+ *   and the standard request facts ([RequestFacts]), which the edge records beside them and no request header sets:
+ *   `app_id`, the caller's authenticated application, and on the public port `user_agent` and `remote_ip`, unless
+ *   [clientFacts] is off.
  * - [clientFacts] records the client's address and `User-Agent` (`remote_ip`, `user_agent`) on the public port's
  *   commands, as 9.x did, for audit: personal data that cannot be erased once written, since events are never
  *   deleted. Off, neither is recorded.
@@ -65,7 +67,10 @@ class WowHttpOptions @InternalWowApi constructor(
     val spaceHeader: String = WowHeaders.SPACE,
 ) {
     init {
-        val reserved = requestFacts.filter { it.startsWith("wow-", ignoreCase = true) || it.startsWith("wow.") }
+        val reserved = requestFacts.filter {
+            it.startsWith("wow-", ignoreCase = true) || it.startsWith("wow.", ignoreCase = true) ||
+                it.lowercase() in RequestFacts.STANDARD
+        }
         require(reserved.isEmpty()) { "Request facts cannot take a name the framework reserves: $reserved" }
         require(requestFacts.none { it.isBlank() }) { "A request fact is named." }
         val invalid = errorStatuses.filterValues { it !in MIN_ERROR_STATUS..MAX_ERROR_STATUS }
@@ -151,8 +156,9 @@ internal object WowPaths {
     /**
      * The datasets the caller sees, and the root of each dataset's query route,
      * `/wow/dataset/{context}/{dataset}/query`: a dataset is not an aggregate of the Manifest, so its routes live
-     * under the framework's context rather than its own.
+     * under the framework's context rather than its own. Experimental, as dataset queries are.
      */
+    @ExperimentalWowApi
     const val DATASETS: String = "/wow/dataset"
 
     /** The last segment of a state read: `GET /{context}/{aggregate}/{id}/state`. */

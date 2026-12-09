@@ -31,8 +31,13 @@ class WowHttpOptionsTest {
 
     @Test
     fun `request facts cannot take a reserved name`() {
-        assertThrownBy<IllegalArgumentException> { WowHttpOptions(requestFacts = setOf("Wow-Tenant")) }
-        assertThrownBy<IllegalArgumentException> { WowHttpOptions(requestFacts = setOf("wow.tenant")) }
+        // The framework's prefixes, in any case, and the standard facts it records itself, in any case (#8636): a fact
+        // the framework adds later is keyed under wow., so no listed header can meet it.
+        listOf("Wow-Tenant", "wow.tenant", "Wow.Tenant", "WOW.x", "app_id", "remote_ip", "User_Agent", "APP_ID")
+            .forEach { name ->
+                assertThrownBy<IllegalArgumentException> { WowHttpOptions(requestFacts = setOf("X-Device", name)) }
+                    .hasMessageContaining(name)
+            }
         assertThrownBy<IllegalArgumentException> { WowHttpOptions(requestFacts = setOf(" ")) }
         assertThrownBy<IllegalArgumentException> { WowHttpOptions(errorStatuses = mapOf("x" to 200)) }
         assertThrownBy<IllegalArgumentException> { WowHttpOptions(errorStatuses = mapOf("x" to 600)) }

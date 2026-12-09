@@ -246,9 +246,11 @@ class Problem @InternalWowApi constructor(
  * by one); null for any other failure.
  */
 internal fun tooLargeProblem(failure: Throwable): Problem? =
-    causesOf(failure).firstOrNull { it is DataBufferLimitException }?.let {
-        Problem.ofStatus(HttpStatus.valueOf(CONTENT_TOO_LARGE), "The request body is larger than this server takes.")
-    }
+    causesOf(failure).firstOrNull { it is DataBufferLimitException }?.let { tooLargeProblem() }
+
+/** The 413 problem of a request whose body is larger than the codecs take, a problem of its status alone. */
+internal fun tooLargeProblem(): Problem =
+    Problem.ofStatus(HttpStatus.valueOf(CONTENT_TOO_LARGE), "The request body is larger than this server takes.")
 
 private const val CONTENT_TOO_LARGE = 413
 

@@ -228,19 +228,25 @@ class OrderingServerTest {
 
     /**
      * A public request that names a service in every header it can is no service identity, so the operational
-     * authorizer decides it: the development callers read no header as one and the public port reads no
-     * `Wow-Service`. Were it a service identity, `CommandAuthorizer.operational` would not ask, and the ordering's
+     * authorizer decides it: the development callers read no header as one, and the public port refuses `Wow-Service`
+     * (#8636). Were it a service identity, `CommandAuthorizer.operational` would not ask, and the ordering's
      * domain authorizer, which objects to `ShipOrder` alone, would let a buyer rebuild (#6662). A user named as the
      * service's subject is refused before that, as a subject the framework reserves (#7364).
      */
     @Test
     fun `a public request naming a service in every header is still an employee's to rebuild`() {
         val service = "eshop-basket-service"
+        val stated = server.http.post(
+            "/eshop-ordering/order/wow.snapshot.rebuild-snapshot",
+            """{"ids":["order-1"]}""",
+            headers = mapOf(WowHeaders.SERVICE to service, DevelopmentHeaders.USER to "buyer-1"),
+        ).problem!!
+        stated.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        stated.detail.assert().contains("the public port takes no service's request")
         val named = server.http.post(
             "/eshop-ordering/order/wow.snapshot.rebuild-snapshot",
             """{"ids":["order-1"]}""",
             headers = mapOf(
-                WowHeaders.SERVICE to service,
                 DevelopmentHeaders.USER to Caller.SERVICE_SUBJECT_PREFIX + service,
                 DevelopmentHeaders.OWNER to Caller.SERVICE_SUBJECT_PREFIX + service,
                 DevelopmentHeaders.ROLES to "service",
@@ -253,7 +259,6 @@ class OrderingServerTest {
             "/eshop-ordering/order/wow.snapshot.rebuild-snapshot",
             """{"ids":["order-1"]}""",
             headers = mapOf(
-                WowHeaders.SERVICE to service,
                 DevelopmentHeaders.USER to "buyer-1",
                 DevelopmentHeaders.OWNER to "buyer-1",
                 DevelopmentHeaders.ROLES to "service",

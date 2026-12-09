@@ -199,8 +199,9 @@ internal class RequestHeaders(
      * Each fact is cut to [MAX_FACT_LENGTH] characters: a fact lands in the immutable log, so no client
      * makes an entry grow with a header of its choosing.
      *
-     * No request sets a standard fact itself (the trust boundary): a listed name that is one of them,
-     * in any case, is not copied, on either port, and on the internal port, whose peer is a service of the cluster,
+     * No request sets a standard fact itself (the trust boundary): none of them can be listed, in any case
+     * ([me.ahoo.wow.http.WowHttpOptions] refuses one), a name that is one of them is not copied whoever passes it, on
+     * either port, and on the internal port, whose peer is a service of the cluster,
      * neither the address nor the `User-Agent` is recorded. A command forwarded to its owner over the cluster channel
      * keeps the facts the edge recorded.
      */

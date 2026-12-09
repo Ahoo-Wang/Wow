@@ -27,7 +27,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
-import me.ahoo.wow.http.RouteQuery
+import me.ahoo.wow.http.PublicRequests
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
@@ -104,8 +104,10 @@ import kotlin.time.Duration
  * ([OpsPaths.READ]) on each entry's aggregate, since an entry shows its failure's message: a listing
  * leaves out the entries the caller may not read, and without such an [authorizer] both reads are refused too. Errors are
  * problems as on the other public routes, a store that is unavailable `wow.storage.unavailable` with `Retry-After`.
- * No route of these reads a query parameter or `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a
- * parameter named in a violation and a `Wow-Scope` only when it does not parse (#7528).
+ * The public port's one filter ([PublicRequests]) is theirs too: an unknown `Wow-` header, matrix parameters and the
+ * internal port's headers are refused as on every public route. No route of these reads a query parameter or
+ * `Wow-Scope`: either is refused, 400 `wow.request.malformed`, a parameter named in a violation and a `Wow-Scope` only
+ * when it does not parse (#7528).
  */
 @InternalWowApi
 fun parkedRoutes(
@@ -134,7 +136,7 @@ fun parkedRoutes(
         POST("$parked/${OpsPaths.APPLY_RETRY_SPEC}") { request ->
             statuses.answering { handler.applyRetrySpec(request) }
         }
-    }.filter(RouteQuery(statuses).noneRead())
+    }.filter(PublicRequests.of(statuses, options))
 }
 
 /** The paths of the operator's routes, under the reserved context `wow`. */
@@ -224,7 +226,7 @@ private class ParkedHandler(
         val caller = authenticate(request)
         val body = body(request)
         val subscription = textOf(body, OpsPaths.SUBSCRIPTION)?.takeIf { it.isNotBlank() }?.let(::subscriptionOf)
-        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }?.let(::decodeCursor)
+        val after = textOf(body, OpsPaths.AFTER)?.takeIf { it.isNotBlank() }?.let(::cursorOf)
         val limit = body.get(OpsPaths.LIMIT)?.takeUnless { it.isNull }?.let { value ->
             value.takeIf { it.isInt }?.asInt()?.takeIf { it in 1..ParkedOps.MAX_LIMIT }
                 ?: throw badRequest("limit is a number from 1 to ${ParkedOps.MAX_LIMIT}: '$value'.")
@@ -444,6 +446,13 @@ private class ParkedHandler(
             ?.takeIf { it.isFinite() && !it.isNegative() }
             ?: throw badRequest("$name is a duration, such as 500ms, 3m, 1h 30m or PT3M: '$node'.")
 
+    /**
+     * The key a listing's `after` names; a cursor this listing did not write is refused as every member of an
+     * operator's body that does not read (#8636).
+     */
+    private fun cursorOf(cursor: String): ParkedKey =
+        decodeCursor(cursor) ?: throw badRequest("${OpsPaths.AFTER} is not a cursor of this listing.")
+
     /** The subscription [key] names, `<context>.<name>`. */
     private fun subscriptionOf(key: String): SubscriptionId = SubscriptionId.parse(key)
         ?: throw badRequest("A subscription is named <context>.<name>, as the configuration keys it: '$key'.")
@@ -510,7 +519,8 @@ internal fun encodeCursor(key: ParkedKey): String {
     return Base64.getUrlEncoder().withoutPadding().encodeToString(parts.joinToString(SEPARATOR).toByteArray())
 }
 
-private fun decodeCursor(cursor: String): ParkedKey {
+/** The key [cursor] names, a listing's `after`, or null when this listing did not write it. */
+private fun decodeCursor(cursor: String): ParkedKey? {
     val parts = try {
         String(Base64.getUrlDecoder().decode(cursor)).split(SEPARATOR)
     } catch (_: IllegalArgumentException) {
@@ -521,7 +531,7 @@ private fun decodeCursor(cursor: String): ParkedKey {
             ParkedKey(SubscriptionId(part[0], part[1]), AggregateType(part[2], part[3]).ref(part[4], part[5]))
         }.getOrNull()
     }
-    return key ?: throw ProblemException(Problem.ofStatus(HttpStatus.BAD_REQUEST, "Not a cursor of this listing."))
+    return key
 }
 
 private const val SEPARATOR = "\u0000"

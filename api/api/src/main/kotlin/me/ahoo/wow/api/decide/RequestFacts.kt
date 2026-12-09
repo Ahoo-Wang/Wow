@@ -24,6 +24,10 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *   authenticated; none for a caller without one.
  * - [REMOTE_IP] and [USER_AGENT], the client's address and `User-Agent`, on the public port alone.
  *
+ * These three keys are the framework's unprefixed ones, and stay the only ones: a fact the framework records later is
+ * keyed under `wow.`, never beside the headers a host lists (`wow.http.request-facts`), which may name neither a
+ * `wow.`-prefixed key nor one of these three, in any case (the host refuses to start).
+ *
  * A command a server derives (a saga's, an `@OnRejected` or `@OnCommitted` handler's compensation, a timer's)
  * has no request of its own: it inherits the facts of [PROPAGATED] from the event stream it derives
  * from, and only those, as 9.x propagated the application.

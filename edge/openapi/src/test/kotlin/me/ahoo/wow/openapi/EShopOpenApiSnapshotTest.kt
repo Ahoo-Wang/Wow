@@ -38,14 +38,14 @@ import kotlin.io.path.writeText
 /**
  * The documents of the eShop's five services (decision D159), each from the Manifest its node serves, assembled as the
  * node assembles it, against the snapshots in `src/test/resources/openapi/`: a snapshot is what `GET /wow/openapi`
- * serves. A change to the generator or to the eShop's contract shows here as a snapshot diff;
+ * serves, the dataset routes on the one service that serves datasets ([DATASETS]). A change to the generator or to the eShop's contract shows here as a snapshot diff;
  * `-Dwow-test.snapshot.update=true` rewrites them.
  */
 class EShopOpenApiSnapshotTest {
     @ParameterizedTest
     @ValueSource(strings = ["catalog", "basket", "ordering", "inventory", "payment"])
     fun `each eShop service's document should match its snapshot and be well formed`(context: String) {
-        val document = ManifestOpenApi.write(manifest(context))
+        val document = ManifestOpenApi.write(manifest(context), OpenApiOptions.of(datasets = context in DATASETS))
         OpenApiChecks.check(document)
         assertSnapshot(document, SNAPSHOTS.resolve("eshop-$context-service.json"))
     }
@@ -88,6 +88,13 @@ class EShopOpenApiSnapshotTest {
             "duplicate":false,"error":{"code":"x","message":"m","violations":[{"path":"p","code":"c","message":"m"}]},
             "results":{},"derived":[],"signalTime":1,"transformedFrom":{"command":"x","aggregateId":"y"},
             "chainEnded":true,"pending":[{"stage":"committed","context":"c"}]}"""
+
+        /**
+         * The services whose nodes serve datasets, so whose documents list the dataset routes: the ordering's, whose
+         * sales dataset (`META-INF/wow/dataset/eshop-ordering.sales.json`) its ClickHouse backend serves. Every other
+         * service's node serves none, and its document lists none (#8636).
+         */
+        private val DATASETS = setOf("ordering")
 
         /**
          * The peer contracts each service's class path carries: the contexts whose api module its domain depends on

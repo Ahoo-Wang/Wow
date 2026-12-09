@@ -223,6 +223,22 @@ class ServiceRouteOpenApiTest {
     }
 
     @Test
+    fun `a route should take the host's request id headers, which its handler reads, and no request fact`() {
+        val hosted = ManifestOpenApi.write(
+            bare(),
+            OpenApiOptions.of(requestIdHeaders = listOf("CoSec-Request-Id"), requestFacts = setOf("X-Region")),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val paths = hosted["paths"] as Map<String, Map<String, Map<String, Any?>>>
+        val names = (paths.getValue("/shop/hold").getValue("get")["parameters"] as List<Map<String, Any?>>).map {
+            it["name"] ?: it.getValue("\$ref").toString().substringAfterLast('/')
+        }
+        // The scope and the request id of its call (#8636): `CoSec-Request-Id` as `Wow-Request-Id` when that is absent.
+        names.assert().contains("Wow-Scope", "Wow-Request-Id", "CoSec-Request-Id").doesNotContain("X-Region")
+    }
+
+    @Test
     fun `a deprecated route should be a deprecated operation, and only that one`() {
         val legacy = bare().let { manifest ->
             val context = manifest.contexts.single()

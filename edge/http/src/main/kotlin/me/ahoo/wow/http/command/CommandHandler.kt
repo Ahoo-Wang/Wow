@@ -96,7 +96,8 @@ internal data class CommandTarget(
  *   which the command's admission continues;
  * - an operational command ([CommandTarget.operational]), a job's or the snapshot rebuild: on the public port, refused (403
  *   `wow.auth.forbidden`) unless one of the node's authorizers decides them ([CommandGateway.decidesOperational]),
- *   never allowed by default, and authorized by the node's authorizers otherwise, as any command;
+ *   never allowed by default, and authorized by the node's authorizers otherwise, as any command; with `If-Match`
+ *   refused on either port (400 `wow.request.malformed`), since the version it names is a built-in instance's;
  * - `Wow-Call`, the root command of a service's synchronous call: refused (403) on the public port;
  *   on the internal port (`internal`) required, from a service identity only, for a command [permits] lets it call
  *   (403 [CallPermits.COMMAND_FORBIDDEN] otherwise), and answered once its command is committed, never
@@ -174,6 +175,7 @@ internal class CommandHandler(
         Negotiation.checkAcceptable(request, alsoEventStream = true)
         // A POST takes its type with no body too, which a cross-site page cannot send without a preflight (#7331).
         Negotiation.checkJsonBody(request, typeRequired = request.method() == HttpMethod.POST)
+        refuseIfMatch(request, target)
         val expectedVersion = headers.expectedVersion(request, target.context, target.creates)
         val command = ServerCommandRequest(
             context = target.context,
@@ -221,6 +223,23 @@ internal class CommandHandler(
                 statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, refusedWithoutAuthorizer(target, internal)),
             )
         }
+    }
+
+    /**
+     * A built-in aggregate's command, a job's or the snapshot rebuild ([CommandTarget.operational]), takes no `If-Match`,
+     * on either port: the version it would compare is the built-in instance's, which no state read shows, not that of an
+     * aggregate the caller sees (the rebuild names the user's aggregates in its body, a sharded job is an instance per
+     * partition). It is refused, naming the header, rather than taken as a condition the caller cannot mean.
+     */
+    private fun refuseIfMatch(request: ServerRequest, target: CommandTarget) {
+        if (!target.operational || request.headers().header(WowHeaders.IF_MATCH).isEmpty()) return
+        throw ProblemException(
+            statuses.problemOf(
+                FrameworkCodes.REQUEST_MALFORMED,
+                "${target.command} takes no ${WowHeaders.IF_MATCH}: it acts on Wow's built-in ${target.aggregate} " +
+                    "aggregate, whose version no state read shows.",
+            ),
+        )
     }
 
     /**

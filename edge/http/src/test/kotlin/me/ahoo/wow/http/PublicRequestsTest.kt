@@ -29,6 +29,7 @@ class PublicRequestsTest {
     private val notTaken = mapOf(
         WowHeaders.CALL to "a service's call, taken on the internal port alone (403 on the public one)",
         WowHeaders.REVEAL to "a service's read of its peer's DISPLAY values, on the internal port alone (403 here)",
+        WowHeaders.SERVICE to "the service a request to the internal port names, on that port alone (403 here)",
         WowHeaders.REBUILDING to "a response's header, on a snapshot query's answer",
     )
 

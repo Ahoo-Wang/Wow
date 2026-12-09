@@ -168,7 +168,10 @@ class OpenApiRouteTest {
             }
             // Each header once (OpenAPI 3.1, Operation Object): If-Match and CoSec-Request-Id not a second time.
             headers.groupBy { it }.filterValues { it.size > 1 }.keys.assert().isEmpty()
-            headers.assert().contains("if-match", "cosec-request-id", "x~region")
+            headers.assert().contains("cosec-request-id", "x~region")
+            // A built-in aggregate's command, the rebuild's or a job's, takes no If-Match (#8636).
+            val builtIn = command["operationId"].asString().let { "wow.snapshot." in it || "wow.schedule." in it }
+            ("if-match" in headers).assert().describedAs(command["operationId"].asString()).isEqualTo(!builtIn)
             command["parameters"].values().first { it["name"]?.asString() == "X~Region" }["in"].asString().assert()
                 .isEqualTo("header")
         }

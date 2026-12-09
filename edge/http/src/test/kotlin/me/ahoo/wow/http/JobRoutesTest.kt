@@ -70,6 +70,21 @@ class JobRoutesTest {
     }
 
     @Test
+    fun `a job command takes no If-Match, whose version would be the job instance's, which no state read shows`() {
+        // Each row: an If-Match an operator might send, every one refused before the command runs (#8636).
+        listOf("\"1\"", "\"1-0123456789abcdef\"", "*", "W/\"1\"").forEach { ifMatch ->
+            commands.forEach { (path, body) ->
+                val refused =
+                    node.post(path, body, user = OPERATOR, headers = tenantLevel + (WowHeaders.IF_MATCH to ifMatch))
+                refused.status.assert().withFailMessage { refused.body.toString() }.isEqualTo(400)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+                refused.body["detail"].asString().assert().contains("takes no If-Match")
+            }
+        }
+        node.commands.assert().isEmpty()
+    }
+
+    @Test
     fun `the authorizer refuses a job command to a buyer and to a tenant-level caller who is no operator`() {
         commands.forEach { (path, body) ->
             val buyer = node.post(path, body, user = "alice")
@@ -296,7 +311,7 @@ class JobRoutesTest {
             headers = defaultTenant + (WowHeaders.IF_MATCH to "\"1\""),
         )
         withVersion.status.assert().isEqualTo(400)
-        withVersion.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        withVersion.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
     }
 
     @Test

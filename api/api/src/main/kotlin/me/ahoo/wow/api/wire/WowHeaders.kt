@@ -49,7 +49,8 @@ object WowHeaders {
      * `spring.application.name`, on its forwards, wait signals, synchronous calls and peer reads. It is a statement,
      * not a credential: the internal port is reachable by the platform's own pods alone (a NetworkPolicy), and the
      * name serves to catch a misconfiguration, such as a call a service does not list or a forward to another
-     * service's node. The public port never reads it.
+     * service's node. Refused (403) on the public port, as [CALL] and [REVEAL] are: no service's request is taken
+     * there.
      */
     const val SERVICE: String = "Wow-Service"
 
