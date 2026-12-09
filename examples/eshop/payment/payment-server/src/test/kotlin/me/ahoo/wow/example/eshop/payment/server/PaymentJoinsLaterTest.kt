@@ -11,63 +11,48 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
-
 package me.ahoo.wow.example.eshop.payment.server
 
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderItem
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus
+import me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed
 import me.ahoo.wow.example.eshop.payment.api.payment.PaymentStatus
 import me.ahoo.wow.kernel.memory.InMemoryTopics
-import me.ahoo.wow.spi.state.PublishedState
-import me.ahoo.wow.spi.state.StateEventPayload
-import me.ahoo.wow.spi.state.StateEventRecord
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.test.server.eventually
+import me.ahoo.wow.test.server.publishStateEvent
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
-import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 
 /**
  * The ordering's order stream as it is before the payment service first starts: the stock of an order was already
  * confirmed, so the order waits for its payment. The payment service is given these topics.
  */
-@OptIn(InternalWowApi::class) // writes the order's state record as its service's sink would (EnvelopeCodec)
 object ConfirmedBeforeTopics {
-    fun topics(): InMemoryTopics = InMemoryTopics(1).also { topics ->
+    fun topics(): InMemoryTopics = InMemoryTopics(1).apply {
         val order = PaymentJoinsLaterTest.ORDER
-        val record = StateEventRecord.of(
+        publishStateEvent(
             ref = order,
+            event = OrderStockConfirmed,
+            state = OrderStateView(
+                items = listOf(OrderItem("kite", BigDecimal("21.00"), 2)),
+                confirmedProducts = setOf("kite"),
+                status = OrderStatus.STOCK_CONFIRMED,
+                totalAmount = BigDecimal("42.00"),
+            ),
             version = 5,
+            commandType = EshopOrderingContract.Order.Commands.CONFIRM_ORDER_STOCK,
             commandId = "command-${order.id}",
             requestId = "request-${order.id}",
-            commandType = "eshop-ordering.order.ConfirmOrderStock",
-            commitTime = System.currentTimeMillis(),
-            events = listOf(
-                StateEventPayload.of("eshop-ordering.order.OrderStockConfirmed", 1, json.createObjectNode())
-            ),
-            state = PublishedState.of(
-                5,
-                "fingerprint",
-                // The order's state as the ordering writes it: the fields its generated OrderStateView requires.
-                json.readTree(
-                    """{"items":[{"productId":"kite","unitPrice":21.00,"quantity":2}],"confirmedProducts":["kite"],""" +
-                        """"status":"STOCK_CONFIRMED","totalAmount":42.00}""",
-                ),
-            ),
         )
-        // Placed as the sink places it, in its log's partition, the ordering's log of one partition named.
-        runBlocking { topics.send("wow.eshop-ordering.order.state", listOf(EnvelopeCodec.placed(record, 1))) }
     }
-
-    private val json: JsonMapper = JsonMapper.builder().build()
 }
 
 /**
