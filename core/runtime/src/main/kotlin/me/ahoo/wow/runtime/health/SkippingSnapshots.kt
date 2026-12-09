@@ -33,12 +33,20 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  */
 internal class SkippingSnapshots(private val store: SnapshotStore, private val activity: StoreActivity) :
     SnapshotStore by store {
-    override suspend fun load(ref: AggregateRef): SnapshotRecord? {
+    override suspend fun load(ref: AggregateRef): SnapshotRecord? = gated { store.load(ref) }
+
+    /** [refs] loaded as [load] gates one: skipped, or called and its outcome recorded, once for the call. */
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+        gated { store.loadAll(refs) }
+
+    // The skip and the three rethrows of what the call met, each recorded as [load] always did.
+    @Suppress("ThrowsCount")
+    private suspend fun <T> gated(call: suspend () -> T): T {
         if (activity.loadsSkipped) {
             throw SnapshotLoadSkippedException("the store ${activity.name} does not answer lately")
         }
         val loaded = try {
-            store.load(ref)
+            call()
         } catch (timedOut: TimeoutCancellationException) {
             activity.loadFailed()
             throw timedOut

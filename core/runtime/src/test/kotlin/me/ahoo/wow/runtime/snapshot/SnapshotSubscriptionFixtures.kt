@@ -170,6 +170,12 @@ abstract class SnapshotSubscriptionFixtures {
             loads.incrementAndGet()
             return delegate.load(ref)
         }
+
+        /** The subscription's batched loads of its entries without a view, each ref a load. */
+        override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
+            loads.addAndGet(refs.size)
+            return delegate.loadAll(refs)
+        }
     }
 
     protected val codec = EventCodec()

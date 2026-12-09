@@ -53,6 +53,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  *   as the log's appends merge across partitions: a write carries what any partition handed meanwhile. Each entry's
  *   handling, and so its wait signal and checkpoint, ends only once the write that covers it is durable, and a
  *   snapshot the store fails parks only its own aggregate.
+ * - **Batched loads**: an entry without a view loads its aggregate's snapshot with the loads waiting with it, one
+ *   [SnapshotStore.loadAll] of at most [writeBatch] ([SnapshotLoads]), at most the store's steady writes in flight at
+ *   once.
  * - **The state**: read as every state consumer of the context reads it ([EntryDecoder.stateEvents]),
  *   as the reader [SystemSubscriptions.SNAPSHOT] of the context's shared [views]: the view taken when the stream
  *   committed on this node; without one (a replay, an ownership change, a command run on another node) the stored
@@ -121,6 +124,17 @@ class SnapshotSubscription(
     )
 
     /**
+     * The loads of the entries without a view, read together ([SnapshotLoads]): at most a write batch a call, at most the
+     * steady writes' count of calls at once.
+     */
+    private val loads = SnapshotLoads(
+        store,
+        writeBatch,
+        inFlight = writesInFlight ?: store.writesInFlight,
+        counts = { writes.countsIfRead },
+    )
+
+    /**
      * What the subscription's writes took, wrote and spent, and the loads and log reads of its entries without a view
      * ([SnapshotWriteCounts]), counted from the first call of this on: a diagnostic, which it keeps only once read.
      */
@@ -185,8 +199,7 @@ class SnapshotSubscription(
             save(snapshotOf(model, stream, view.state, known, view.deleted, view.schedules), partition)
             return
         }
-        val stored = store.load(ref)
-        writes.countsIfRead?.loaded(1)
+        val stored = loads.load(ref)
         if (stored != null && stored.version >= version) {
             remember(ref, FirstCommit.of(stored), stored.version)
             return
