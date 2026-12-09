@@ -189,6 +189,52 @@ class Resources(
         kafkaBefore = kafkaContainer?.let { System.currentTimeMillis() to kafkaOffsets(it) }
     }
 
+    private val usageSamples = mutableListOf<Pair<Long, Map<String, Long>>>()
+
+    /**
+     * Starts the settle's reader of [containers]' CPU (#8666): one container beside them, `<first>-usage` (the
+     * harness's own name), `--cgroupns=host` so it reads each cgroup's `usage_usec` from the host's side, on
+     * [samplerCpus], printing `@<epoch ms>,<name>=<usec>,…` every second ([Samples.usage]). False with no container.
+     */
+    fun startUsage(): Boolean {
+        val first = containers.firstOrNull() ?: return false
+        val ids = containers.mapNotNull { name ->
+            execute("docker", "inspect", "-f", "{{.Id}}", name)?.trim()?.ifEmpty { null }?.let { "$name=$it" }
+        }
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", first)?.trim()?.ifEmpty { null } ?: return false
+        execute("docker", "rm", "-f", "$first-usage")
+        val script = "$READER_CLOCK; dirs=''; for pair in \"\$@\"; do dirs=\"\$dirs \${pair%%=*}=" +
+            "\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\${pair#*=}*\" | head -1)\"; done; " +
+            "while :; do line=\"@\$(now)\"; for pair in \$dirs; do " +
+            "u=\$(sed -n 's/^usage_usec //p' \"\${pair#*=}/cpu.stat\" 2>/dev/null); " +
+            "[ -n \"\$u\" ] && line=\"\$line,\${pair%%=*}=\$u\"; done; echo \"\$line\"; sleep 1; done"
+        stream(
+            listOf("docker", "run", "--rm", "--init", "--name", "$first-usage", "--cgroupns=host") +
+                samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
+                listOf("--entrypoint", "sh", image, "-c", script, "sh") + ids,
+        ) { line -> Samples.usage(line)?.let { synchronized(usageSamples) { usageSamples += it } } }
+        return true
+    }
+
+    /** Each container's cores between the reader's last two samples ([startUsage]); empty before two. */
+    fun containerCores(): Map<String, Double> {
+        val (before, after) = synchronized(usageSamples) {
+            if (usageSamples.size < 2) return emptyMap()
+            usageSamples[usageSamples.size - 2] to usageSamples.last()
+        }
+        val seconds = (after.first - before.first) / MILLIS_PER_SECOND.toDouble()
+        if (seconds <= 0) return emptyMap()
+        return after.second.mapNotNull { (name, usec) ->
+            before.second[name]?.let { name to (usec - it) / MICROS_PER_SECOND / seconds }
+        }.toMap()
+    }
+
+    /** Stops the settle's reader and removes its container. */
+    fun stopUsage() {
+        samplers.forEach { it.destroy() }
+        containers.firstOrNull()?.let { execute("docker", "rm", "-f", "$it-usage") }
+    }
+
     /**
      * The clean mode's start edge, before the measured clock starts: the servers' CPU, allocations and collectors, and
      * every container's cgroup counters and the store's counters from one reader beside the store. Nothing in the
@@ -849,6 +895,8 @@ class Resources(
         /** How long a read of Kafka's end offsets may take, its container's start and the tool's JVM included. */
         private const val KAFKA_OFFSETS_TIMEOUT_SECONDS = 60L
 
+        private const val MICROS_PER_SECOND = 1_000_000.0
+
         /** How long an edge read may take, its container's start included. */
         private const val EDGE_TIMEOUT_SECONDS = 20L
         private const val BYTES_PER_MB = 1_048_576.0
@@ -880,6 +928,8 @@ class Resources(
             // The serverStatus commands MongoDB answered: the product sends none, so between two edges they are the
             // harness's own reads (#8669).
             "server_status_commands",
+            // WiredTiger's checkpoints taken (#8666): a run whose measured window holds one says so.
+            "checkpoints",
         )
         private val MONGO_ONCE get() = MONGO_LOOP.removePrefix("while (true) ").removeSuffix(" sleep(1000); }") + " }"
 
@@ -892,7 +942,8 @@ class Resources(
                 "t['transactions committed'], w.num ?? 0, w.totalMillis ?? 0, lat.writes?.ops ?? 0, " +
                 "lat.writes?.latency ?? 0, lat.transactions?.ops ?? 0, lat.transactions?.latency ?? 0, " +
                 "x.totalAborted ?? 0, x.retriedCommandsCount ?? 0, " +
-                "s.metrics?.operation?.writeConflicts ?? 0, s.metrics?.commands?.serverStatus?.total ?? 0]" +
+                "s.metrics?.operation?.writeConflicts ?? 0, s.metrics?.commands?.serverStatus?.total ?? 0, " +
+                "t['transaction checkpoints'] ?? 0]" +
                 ".map(Number).join(' ')); sleep(1000); }"
 
         /**
@@ -909,6 +960,7 @@ class Resources(
             "transactions_committed",
             "wtime_waits",
             "wtime_ms",
+            "checkpoints",
         )
 
         /** PostgreSQL's database counters and WAL statistics (`track_wal_io_timing` gives the times), once a second. */
@@ -916,6 +968,9 @@ class Resources(
             "epoch", "xact_commit", "xact_rollback", "tup_inserted", "tup_updated", "tup_deleted", "tup_fetched",
             "tup_returned", "blks_read", "blks_hit", "wal_records", "wal_fpi", "wal_bytes", "wal_buffers_full", "wal_write",
             "wal_sync", "wal_write_time", "wal_sync_time", "checkpoint_buffers", "bgwriter_buffers",
+            // The checkpoints the checkpointer took by time and on request, and the autovacuums and autoanalyzes of the
+            // database's tables (#8666): a run whose measured window holds one says so.
+            "checkpoints_timed", "checkpoints_requested", "autovacuums", "autoanalyzes",
         )
 
         /**
@@ -933,13 +988,19 @@ class Resources(
             "wal_sync_time",
             "checkpoint_buffers",
             "bgwriter_buffers",
+            "checkpoints_timed",
+            "checkpoints_requested",
+            "autovacuums",
+            "autoanalyzes",
         )
 
         private fun postgresQuery(database: String): String =
             "select extract(epoch from clock_timestamp()), d.xact_commit, d.xact_rollback, d.tup_inserted, d.tup_updated, " +
                 "d.tup_deleted, d.tup_fetched, d.tup_returned, d.blks_read, d.blks_hit, w.wal_records, w.wal_fpi, " +
                 "w.wal_bytes, w.wal_buffers_full, w.wal_write, w.wal_sync, w.wal_write_time, w.wal_sync_time, " +
-                "c.buffers_written, b.buffers_clean " +
+                "c.buffers_written, b.buffers_clean, c.num_timed, c.num_requested, " +
+                "(select coalesce(sum(autovacuum_count), 0) from pg_stat_user_tables), " +
+                "(select coalesce(sum(autoanalyze_count), 0) from pg_stat_user_tables) " +
                 "from pg_stat_database d, pg_stat_wal w, pg_stat_checkpointer c, pg_stat_bgwriter b " +
                 "where d.datname = '$database';"
 

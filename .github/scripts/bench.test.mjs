@@ -680,6 +680,41 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     }).map(a => a.kind),
     ['start edge late', 'container CPU not read', 'run failed'],
   );
+  // The store's maintenance inside the measured window is a row of its own (#8666); none, nothing.
+  const maintained = metrics({
+    resources: {
+      stores: {
+        postgres: {
+          delta: {
+            checkpoints_timed: 1,
+            checkpoints_requested: 0,
+            autovacuums: 2,
+            autoanalyzes: 0,
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(maintained.storeMaintenance, {
+    'PostgreSQL checkpoints (timed)': 1,
+    'PostgreSQL autovacuums': 2,
+  });
+  assert.deepEqual(
+    anomaliesOf({ name: 'r', status: 'failed', metrics: maintained }).filter(
+      a => a.kind === 'store maintenance in the window',
+    ),
+    [
+      {
+        kind: 'store maintenance in the window',
+        detail: 'PostgreSQL checkpoints (timed) 1, PostgreSQL autovacuums 2',
+      },
+    ],
+  );
+  assert.deepEqual(
+    metrics({ resources: { stores: { mongo: { delta: { checkpoints: 0 } } } } })
+      .storeMaintenance,
+    {},
+  );
   // A run that failed is flagged as failed, not for its stream.
   assert.deepEqual(
     anomaliesOf({ status: 'failed', metrics: missing }).map(a => a.kind),

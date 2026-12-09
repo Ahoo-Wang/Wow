@@ -260,7 +260,7 @@ down() {
   docker rm -f "$CLICKHOUSE" "$ELASTICSEARCH" >/dev/null 2>&1 || true
   # The stores' sampling sessions' containers, should a load generator that ended unasked have left them (Resources.kt).
   local reader
-  for reader in mongo-counters mongo-published mongo-edge postgres-counters postgres-published postgres-edge kafka-offsets; do
+  for reader in mongo-usage mongo-counters mongo-published mongo-edge postgres-usage postgres-counters postgres-published postgres-edge kafka-offsets; do
     docker rm -f "wow-e2e-bench-$reader" >/dev/null 2>&1 || true
   done
 }
@@ -490,7 +490,8 @@ setup() {
     # warm-up starts from the steady state rather than from that backlog.
     local settle_pids="" settle_started=$SECONDS
     for n in $(seq 1 "$NODES"); do settle_pids="${settle_pids}node-$n:${SERVER_PIDS[$((n - 1))]},"; done
-    load settle --targets="$TARGET_LIST" --pids="${settle_pids%,}" --out="$OUT" \
+    load settle --targets="$TARGET_LIST" --pids="${settle_pids%,}" --out="$OUT" --containers="$CONTAINERS" \
+      ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} \
       | tee "$OUT/settle.log" >&2
     settle_seconds=$((SECONDS - settle_started))
   fi
@@ -554,7 +555,8 @@ resume() {
   PIDS=${PIDS%,}
   # The run before may have left the nodes a backlog, as a prime does: wait until they are quiet.
   local settle_started=$SECONDS
-  load settle --targets="$TARGET_LIST" --pids="$PIDS" --out="$OUT" | tee "$OUT/settle.log" >&2
+  load settle --targets="$TARGET_LIST" --pids="$PIDS" --out="$OUT" --containers="$CONTAINERS" \
+    ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} | tee "$OUT/settle.log" >&2
   if [ "$S_STORE" = postgres ] && [ "$S_JFR" = true ]; then
     postgres_sql "select pg_stat_statements_reset();" >/dev/null || true
   fi

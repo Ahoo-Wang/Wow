@@ -247,8 +247,9 @@ private fun prime(client: Client, targets: List<URI>, options: Options): Int {
 /**
  * After the prime (performance item 2): the prime runs closed loop at full speed and leaves the nodes
  * work behind it, such as their subscriptions' backlog, which a short warm-up does not absorb on a small runner, so
- * the measured phase would start with a queue. Waits until every node of `--pids` used less than `--quiet-cores` of
- * CPU for `--quiet-seconds` seconds in a row, at most `--max-seconds`; prints each second's cores and writes
+ * the measured phase would start with a queue. Waits until every node of `--pids`, and every container of
+ * `--containers` (the store's and the bus's, read from beside them, #8666), used less than `--quiet-cores` of CPU for
+ * `--quiet-seconds` seconds in a row, at most `--max-seconds`; prints each second's cores and writes
  * `settle.json` (the seconds it took, whether it got quiet, the series) to `--out`. Not getting quiet is not a
  * failure: the run goes on and the results say so.
  */
@@ -261,14 +262,23 @@ private fun settle(options: Options): Int {
     val series = mutableListOf<Map<String, Double>>()
     var before = resources.cpuSeconds()
     var quietFor = 0
-    while (quietFor < quietSeconds && series.size < maxSeconds) {
-        Thread.sleep(MILLIS_PER_SECOND)
-        val now = resources.cpuSeconds()
-        val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) }
-        before = now
-        series += cores
-        quietFor = if (cores.values.all { it < quietCores }) quietFor + 1 else 0
-        println("[settle] ${series.size}s: ${cores.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }}")
+    // The store's and the bus's containers too (#8666), from a reader beside them: the work a prime leaves a store
+    // (its checkpoints, its autovacuum) is not the nodes'.
+    val watchingContainers = resources.startUsage()
+    try {
+        while (quietFor < quietSeconds && series.size < maxSeconds) {
+            Thread.sleep(MILLIS_PER_SECOND)
+            val now = resources.cpuSeconds()
+            val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) } + resources.containerCores()
+            before = now
+            series += cores
+            quietFor = if (cores.values.all { it < quietCores }) quietFor + 1 else 0
+            println(
+                "[settle] ${series.size}s: ${cores.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }}"
+            )
+        }
+    } finally {
+        if (watchingContainers) resources.stopUsage()
     }
     val seconds = (System.nanoTime() - started) / OpenLoop.NANOS_PER_SECOND.toDouble()
     val quiet = quietFor >= quietSeconds
@@ -278,7 +288,15 @@ private fun settle(options: Options): Int {
     )
     options.optional("out")?.let {
         File(it).apply { mkdirs() }.resolve("settle.json").writeText(
-            Json.write(mapOf("seconds" to seconds, "quiet" to quiet, "quietCores" to quietCores, "cores" to series)) +
+            Json.write(
+                mapOf(
+                    "seconds" to seconds,
+                    "quiet" to quiet,
+                    "quietCores" to quietCores,
+                    "containersWatched" to watchingContainers,
+                    "cores" to series,
+                ),
+            ) +
                 "\n",
         )
     }

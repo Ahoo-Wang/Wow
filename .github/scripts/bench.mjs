@@ -1098,6 +1098,13 @@ export function anomaliesOf(run, { overload = false, noise } = {}) {
   // A clean run's edges, as its load generator named them (a start edge read late, a container's CPU not read).
   for (const { kind, detail } of run.metrics?.edgeAnomalies ?? [])
     found.push({ kind, detail });
+  // The store's own maintenance inside the measured window: a bimodal store state can decide a pair's ratio.
+  const maintenance = Object.entries(run.metrics?.storeMaintenance ?? {});
+  if (maintenance.length > 0)
+    found.push({
+      kind: 'store maintenance in the window',
+      detail: maintenance.map(([key, n]) => `${key} ${n}`).join(', '),
+    });
   if (run.status !== 'ok') {
     found.push({
       kind: 'run failed',
@@ -2337,7 +2344,29 @@ export function metrics(result) {
     ...publishedOf(resources.publishedStream),
     // A clean run's edges, as its load generator named them: a start edge read late, a container's CPU not read.
     edgeAnomalies: resources.anomalies ?? [],
+    // The stores' own maintenance between the measured phase's edges (#8666): checkpoints, autovacuums, autoanalyzes.
+    storeMaintenance: maintenanceOf(resources.stores),
   };
+}
+
+/**
+ * The stores' maintenance a run's measured window held, from their counters at its edges (#8666): PostgreSQL's
+ * checkpoints (by time and on request), autovacuums and autoanalyzes, MongoDB's checkpoints; only the non-zero ones,
+ * none from a result before these counters.
+ */
+export function maintenanceOf(stores) {
+  const found = {};
+  const pg = stores?.postgres?.delta ?? {};
+  const mongo = stores?.mongo?.delta ?? {};
+  for (const [key, value] of [
+    ['PostgreSQL checkpoints (timed)', pg.checkpoints_timed],
+    ['PostgreSQL checkpoints (requested)', pg.checkpoints_requested],
+    ['PostgreSQL autovacuums', pg.autovacuums],
+    ['PostgreSQL autoanalyzes', pg.autoanalyzes],
+    ['MongoDB checkpoints', mongo.checkpoints],
+  ])
+    if (value > 0) found[key] = value;
+  return found;
 }
 
 /** A result's publishedStream as `published` ('sampled' or 'missing') and, when missing, `publishedMissing`. */
