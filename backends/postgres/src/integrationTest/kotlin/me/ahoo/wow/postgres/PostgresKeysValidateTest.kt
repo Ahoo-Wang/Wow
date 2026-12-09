@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.postgres.timer.PostgresTimerStore
@@ -326,6 +327,139 @@ class PostgresKeysValidateTest {
                 .contains("GRANT TEMPORARY ON DATABASE <database> TO <role>")
             connection.autoCommit.assert().isTrue()
         }
+    }
+
+    @Test
+    fun `a failure ledger whose revision default is dropped or changed should be refused, and an equivalent cast passes`() {
+        val table = PostgresFixture.newContext("ledger").replace('-', '_')
+        PostgresFailureLedger(dataSource, table = table).createSchema()
+
+        execute("ALTER TABLE \"$table\" ALTER COLUMN revision DROP DEFAULT")
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                PostgresFailureLedger(dataSource, table = table, ddl = ddl).createSchema()
+            }.message.assert().contains(
+                "$table.revision is bigint NOT NULL, where Wow's schema makes bigint NOT NULL DEFAULT 0"
+            )
+        }
+
+        execute("ALTER TABLE \"$table\" ALTER COLUMN revision SET DEFAULT 1")
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                PostgresFailureLedger(dataSource, table = table, ddl = ddl).createSchema()
+            }.message.assert().contains(
+                "$table.revision is bigint NOT NULL DEFAULT 1, where Wow's schema makes bigint NOT NULL DEFAULT 0",
+            )
+        }
+
+        execute("ALTER TABLE \"$table\" ALTER COLUMN revision SET DEFAULT '0'::bigint")
+        PostgresFailureLedger(dataSource, table = table, ddl = Ddl.VALIDATE).createSchema()
+    }
+
+    @Test
+    fun `a snapshot registry whose removed or generation default differs should be refused, and equivalent casts pass`() {
+        PostgresFixture.isolated("shape_defaults").use { isolated ->
+            val context = PostgresFixture.newContext("shape")
+            PostgresSnapshotStore(isolated, context).createTable("order")
+            isolated.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute(
+                        "ALTER TABLE ${PostgresSnapshotTables.TABLES} ALTER COLUMN removed SET DEFAULT true"
+                    )
+                    statement.execute(
+                        "ALTER TABLE ${PostgresSnapshotTables.TABLES} ALTER COLUMN generation DROP DEFAULT"
+                    )
+                }
+            }
+
+            listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+                assertThrows<IllegalStateException> {
+                    PostgresSnapshotStore(isolated, context, ddl = ddl).createTable("order")
+                }.message.assert().contains(
+                    "${PostgresSnapshotTables.TABLES}.removed is boolean NOT NULL DEFAULT true, " +
+                        "where Wow's schema makes boolean NOT NULL DEFAULT false",
+                    "${PostgresSnapshotTables.TABLES}.generation is integer NOT NULL, " +
+                        "where Wow's schema makes integer NOT NULL DEFAULT 1",
+                )
+            }
+
+            isolated.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute(
+                        "ALTER TABLE ${PostgresSnapshotTables.TABLES} ALTER COLUMN removed SET DEFAULT 'false'::boolean",
+                    )
+                    statement.execute(
+                        "ALTER TABLE ${PostgresSnapshotTables.TABLES} ALTER COLUMN generation SET DEFAULT 1"
+                    )
+                }
+            }
+            PostgresSnapshotStore(isolated, context, ddl = Ddl.VALIDATE).createTable("order")
+        }
+    }
+
+    @Test
+    fun `an unexpected default on a nullable column should be refused, while DEFAULT NULL passes`() {
+        val context = PostgresFixture.newContext("shape")
+        PostgresSnapshotStore(dataSource, context).createTable("order")
+        val tables = PostgresSnapshotTables(context, "order")
+
+        execute("ALTER TABLE ${tables.snapshot} ALTER COLUMN stale_version SET DEFAULT 0")
+        assertThrows<IllegalStateException> {
+            PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable("order")
+        }.message.assert().contains(
+            "${tables.base}.stale_version is integer DEFAULT 0, where Wow's schema makes integer"
+        )
+
+        execute("ALTER TABLE ${tables.snapshot} ALTER COLUMN stale_version SET DEFAULT NULL")
+        PostgresSnapshotStore(dataSource, context, ddl = Ddl.VALIDATE).createTable("order")
+    }
+
+    @Test
+    fun `wow_format itself should be shape-checked for its columns and primary key`() {
+        PostgresFixture.isolated("shape_format").use { isolated ->
+            val context = PostgresFixture.newContext("shape")
+            PostgresSnapshotStore(isolated, context).createTable("order")
+
+            isolated.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("ALTER TABLE ${PostgresFormat.TABLE} ALTER COLUMN version DROP NOT NULL")
+                }
+            }
+            listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+                assertThrows<IllegalStateException> {
+                    PostgresSnapshotStore(isolated, context, ddl = ddl).createTable("order")
+                }.message.assert().contains(
+                    "${PostgresFormat.TABLE}.version is integer, where Wow's schema makes integer NOT NULL",
+                )
+            }
+
+            isolated.connection.use { connection ->
+                connection.createStatement().use { statement ->
+                    statement.execute("ALTER TABLE ${PostgresFormat.TABLE} ALTER COLUMN version SET NOT NULL")
+                    statement.execute(
+                        "ALTER TABLE ${PostgresFormat.TABLE} DROP CONSTRAINT ${PostgresFormat.TABLE}_pkey"
+                    )
+                }
+            }
+            assertThrows<IllegalStateException> {
+                PostgresSnapshotStore(isolated, context, ddl = Ddl.VALIDATE).createTable("order")
+            }.message.assert().contains("${PostgresFormat.TABLE} has no unique key on (structure)")
+        }
+    }
+
+    @Test
+    fun `extra columns and extra checks pass, while an INCLUDE column does not satisfy a unique key`() {
+        val context = PostgresFixture.newContext("shape")
+        val table = madeLog(context)
+        execute("ALTER TABLE ${table.log} ADD COLUMN audit_note text")
+        execute(
+            "ALTER TABLE ${table.log} ADD CONSTRAINT audit_check CHECK (audit_note IS NULL OR length(audit_note) > 0)"
+        )
+        log(context, Ddl.VALIDATE).createTable("order")
+
+        execute("ALTER TABLE ${table.log} DROP CONSTRAINT \"${table.requestKey}\"")
+        execute("CREATE UNIQUE INDEX \"included_request\" ON ${table.log} (tenant_id) INCLUDE (request_id)")
+        refusal(context, Ddl.VALIDATE).assert().contains(table.base, "tenant_id, request_id", table.requestKey)
     }
 
     /** The name of [table]'s primary key, as PostgreSQL named it. */

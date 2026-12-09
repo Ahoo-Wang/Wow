@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.model.IndexOptions
+import com.mongodb.client.model.Indexes
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -155,6 +158,76 @@ class TargetCheckpointFormatTest {
         assertThrows<IllegalStateException> { MongoCheckpointTable(NineXMongoStore.client, unrecorded).createSchema() }
             .message!!.assert().startsWith("wow_migrate_checkpoint exists without a format record")
             .contains("Drop it")
+    }
+
+    @Test
+    fun `a PostgreSQL target refuses wow_migrate_imported_key when its sequence default is dropped`() {
+        val dataSource = postgres()
+        PostgresCheckpointTable(dataSource).createSchema()
+        dataSource.execute("ALTER TABLE ${PostgresCheckpointTable.KEYS_TABLE} ALTER COLUMN sequence DROP DEFAULT")
+
+        assertThrows<IllegalStateException> { PostgresCheckpointTable(dataSource).createSchema() }.message!!.assert()
+            .contains(
+                "${PostgresCheckpointTable.KEYS_TABLE}.sequence is bigint NOT NULL",
+                "nextval('${PostgresCheckpointTable.KEYS_TABLE}_sequence_seq'::regclass)",
+            )
+    }
+
+    @Test
+    fun `a MongoDB target validates wow_migrate_imported_key_by_name by its keys and options, not its name alone`() {
+        val databaseName = "wow_migrate_index_${databases.incrementAndGet()}"
+        MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.AUTO).createSchema()
+        MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema()
+
+        val keys = NineXMongoStore.client.getDatabase(databaseName).getCollection(MongoCheckpointTable.KEYS)
+        keys.dropIndex("wow_migrate_imported_key_by_name")
+
+        assertThrows<IllegalStateException> {
+            MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema()
+        }.message!!.assert().contains("wow_migrate_imported_key_by_name", "does not exist")
+
+        // Wrong key specification under the expected name.
+        keys.createIndex(
+            Indexes.ascending("checkpoint", "prepare_key"),
+            IndexOptions().name("wow_migrate_imported_key_by_name"),
+        )
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
+            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "its key is")
+        }
+
+        // Right keys but wrong uniqueness option.
+        keys.dropIndex("wow_migrate_imported_key_by_name")
+        keys.createIndex(
+            Indexes.ascending("checkpoint", "prepare_key", "_id"),
+            IndexOptions().name("wow_migrate_imported_key_by_name").unique(true),
+        )
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
+            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "it is unique, and Wow's is not")
+        }
+
+        // Right keys under another name.
+        keys.dropIndex("wow_migrate_imported_key_by_name")
+        keys.createIndex(
+            Indexes.ascending("checkpoint", "prepare_key", "_id"),
+            IndexOptions().name("other_name"),
+        )
+        listOf(Ddl.VALIDATE, Ddl.AUTO).forEach { ddl ->
+            assertThrows<IllegalStateException> {
+                MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = ddl).createSchema()
+            }.message!!.assert().contains("wow_migrate_imported_key_by_name", "other_name")
+        }
+
+        // Exact definition passes validate.
+        keys.dropIndex("other_name")
+        keys.createIndex(
+            Indexes.ascending("checkpoint", "prepare_key", "_id"),
+            IndexOptions().name("wow_migrate_imported_key_by_name"),
+        )
+        MongoCheckpointTable(NineXMongoStore.client, databaseName, ddl = Ddl.VALIDATE).createSchema()
     }
 
     private companion object {

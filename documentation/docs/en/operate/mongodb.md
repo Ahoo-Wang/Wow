@@ -158,7 +158,7 @@ On a sharded cluster the service connects to the mongos routers (`mongodb://mong
 - A new log or timer collection is split at each partition and its chunks spread over the shards in turn, while it is empty; a new snapshot collection starts with one chunk, and the balancer spreads it by data size.
 - The counters, the registries, the checkpoints, leases and ledger are small and stay unsharded on the database's primary shard.
 - The connection's user needs to shard: the `clusterManager` role, or `enableSharding` and `splitChunk`/`moveChunk` on the database.
-- `wow.mongo.sharding: none` (or a store's `sharding: none`) leaves the collections unsharded, for operators who shard them; so do `wow.ddl: validate` and `none`.
+- `wow.mongo.sharding: none` (or a store's `sharding: none`) leaves the collections unsharded, for operators who shard them; so do `wow.ddl: validate` and `none`. Under `auto` and `validate`, a `shard_key` index that already exists is compared with Wow's definition (keys, direction or `hashed`, and options) and refused when it differs, while an unsharded collection without one passes.
 - **A partition is the unit that moves.** Its chunk cannot split, so a partition grows past the chunk size and the balancer leaves it where it is. When adding shards, move partitions with `moveChunk` (with `forceJumbo`), or set the balancer's `attemptToBalanceJumboChunks`. With the default 64 partitions, each of S shards takes about 64 / S; a hot partition is a hot shard.
 - To give services their own shards, set each database's primary shard (`enableSharding` with `primaryShard`) before the service starts.
 

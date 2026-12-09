@@ -113,6 +113,8 @@ class MongoReservationStore(
             if (sharded) {
                 // Sharded by tenant, then the key's hash, so the keys of a tenant spread over the shards.
                 MongoShards.shardReservations(client, database, collection)
+            } else if (ddl.checks) {
+                MongoShards.checkReservations(database, collection)
             }
         }
     }
