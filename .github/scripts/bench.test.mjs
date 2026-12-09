@@ -656,6 +656,30 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     ])[0],
     /^Published stream: its heads and checkpoints are read every second, its lag in seconds every 5 s in the measured phase, and everything every second from the drain;/,
   );
+  // A clean run's edge anomalies, as its load generator named them, are rows of their own.
+  const edged = metrics({
+    resources: {
+      anomalies: [
+        {
+          kind: 'start edge late',
+          detail:
+            "the start edge's read finished 0.40 s after the measured clock started",
+        },
+        {
+          kind: 'container CPU not read',
+          detail: 'container CPU not read: wow-e2e-bench-kafka',
+        },
+      ],
+    },
+  });
+  assert.deepEqual(
+    anomaliesOf({
+      name: 'r',
+      status: 'failed',
+      metrics: edged,
+    }).map(a => a.kind),
+    ['start edge late', 'container CPU not read', 'run failed'],
+  );
   // A run that failed is flagged as failed, not for its stream.
   assert.deepEqual(
     anomaliesOf({ status: 'failed', metrics: missing }).map(a => a.kind),
@@ -865,7 +889,7 @@ test('every run names its measurement mode; runs of different modes are refused 
       suite,
       { name: 'e3-mongo-diag', dataset: '1k', measurement: 'diagnostic' },
     ])[0],
-    /^Measurement modes \(#8669\): clean: e1-mongo-uniform@100k; diagnostic: e3-mongo-diag@1k\. .* repeated with `"mode": "diagnostic"` in bench-run\.json on the same refs before its causes are read\.$/,
+    /^Measurement modes: clean: e1-mongo-uniform@100k; diagnostic: e3-mongo-diag@1k\. .* repeated with `"mode": "diagnostic"` in bench-run\.json on the same refs before its causes are read\.$/,
   );
   // Thresholds of another mode are named; the same mode's are not.
   assert.deepEqual(

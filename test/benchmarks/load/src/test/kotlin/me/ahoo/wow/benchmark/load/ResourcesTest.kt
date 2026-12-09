@@ -56,4 +56,25 @@ class ResourcesTest {
             )
         Report.notReadLines(mapOf("mode" to "diagnostic")).assert().isEmpty()
     }
+
+    @Test
+    fun `a start edge read late and a container whose cgroup was not found should be anomalies by name`() {
+        Resources.edgeAnomalies(9_000L, 10_000L, emptyList()).assert().isEmpty()
+        val anomalies = Resources.edgeAnomalies(11_250L, 10_000L, listOf("wow-e2e-bench-kafka"))
+        anomalies.assert().isEqualTo(
+            listOf(
+                mapOf(
+                    "kind" to "start edge late",
+                    "detail" to "the start edge's read finished 1.25 s after the measured clock started",
+                ),
+                mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: wow-e2e-bench-kafka"),
+            ),
+        )
+        Resources.edgeAnomalies(null, 10_000L, emptyList()).assert()
+            .isEqualTo(listOf(mapOf("kind" to "start edge missing", "detail" to "no start edge was read")))
+        Report.notReadLines(mapOf("anomalies" to anomalies)).assert().containsExactly(
+            "Anomaly: the start edge's read finished 1.25 s after the measured clock started.",
+            "Anomaly: container CPU not read: wow-e2e-bench-kafka.",
+        )
+    }
 }

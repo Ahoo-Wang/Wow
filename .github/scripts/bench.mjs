@@ -1092,6 +1092,9 @@ export function anomaliesOf(run, { overload = false, noise } = {}) {
     });
   }
   found.push(...signalAnomalies(s));
+  // A clean run's edges, as its load generator named them (a start edge read late, a container's CPU not read).
+  for (const { kind, detail } of run.metrics?.edgeAnomalies ?? [])
+    found.push({ kind, detail });
   if (run.status !== 'ok') {
     found.push({
       kind: 'run failed',
@@ -2329,6 +2332,8 @@ export function metrics(result) {
     // Whether the published stream the run asked for was sampled: 'sampled', 'missing' (its session read nothing,
     // publishedMissing says why), undefined when none was asked for (--no-bus).
     ...publishedOf(resources.publishedStream),
+    // A clean run's edges, as its load generator named them: a start edge read late, a container's CPU not read.
+    edgeAnomalies: resources.anomalies ?? [],
   };
 }
 
@@ -4157,7 +4162,7 @@ export function measurementLines(suites) {
     byMode.set(mode, [...(byMode.get(mode) ?? []), labelOf(suite)]);
   }
   return [
-    `Measurement modes (#8669): ${[...byMode].map(([mode, labels]) => `${mode}: ${labels.join(', ')}`).join('; ')}. A clean run reads nothing beside its measurement in the warm-up and the measured phase but its edges; a diagnostic one runs the samplers each second. A ratio beyond its threshold in a clean run is repeated with \`"mode": "diagnostic"\` in bench-run.json on the same refs before its causes are read.`,
+    `Measurement modes: ${[...byMode].map(([mode, labels]) => `${mode}: ${labels.join(', ')}`).join('; ')}. A clean run reads nothing beside its measurement in the warm-up and the measured phase but its edges; a diagnostic one runs the samplers each second. A ratio beyond its threshold in a clean run is repeated with \`"mode": "diagnostic"\` in bench-run.json on the same refs before its causes are read.`,
     '',
   ];
 }

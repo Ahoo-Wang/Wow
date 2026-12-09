@@ -259,17 +259,53 @@ host_record() {
   } >>"$1"
 }
 
-# Each of the benchmark's containers' cumulative CPU, `name=usec` comma-separated: its cgroup's `usage_usec` (the
-# containers have no CPU limit).
-bench_container_usage() {
-  local name
+# The benchmark's containers' cumulative CPU, each cgroup's `usage_usec` (the containers have no CPU limit), read from
+# the host's side by one reader beside them, never by an exec into one (#8669): wow-e2e-bench-usage, from the image of
+# a container already there, `--cgroupns=host` so the host's cgroup tree is in view, on the VM's last CPU, writes
+# `name=usec` comma-separated to $1/bench-usage.txt every SAMPLE_SECONDS until usage_stop.
+USAGE_FILE=""
+usage_start() {
+  local name id image pairs=()
   for name in $(docker ps --format '{{.Names}}' --filter name=wow-e2e-bench-); do
-    printf '%s=%s\n' "$name" "$(docker exec "$name" sh -c "sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat" 2>/dev/null)"
-  done | grep -E '=[0-9]+$' | paste -sd, -
+    [ "$name" != wow-e2e-bench-usage ] || continue
+    id=$(docker inspect -f '{{.Id}}' "$name" 2>/dev/null) && pairs+=("$name=$id")
+  done
+  [ ${#pairs[@]} -gt 0 ] || return 0
+  image=$(docker inspect -f '{{.Image}}' "${pairs[0]%%=*}")
+  USAGE_FILE="$1/bench-usage.txt"
+  docker rm -f wow-e2e-bench-usage >/dev/null 2>&1 || true
+  # shellcheck disable=SC2016 # the reader's own shell expands its variables
+  docker run -d --rm --name wow-e2e-bench-usage --cgroupns=host \
+    --cpuset-cpus="$(($(docker info --format '{{.NCPU}}') - 1))" -v "$1:/out" --entrypoint sh "$image" -c '
+      dirs=""
+      for pair in "$@"; do
+        dirs="$dirs ${pair%%=*}=$(find /sys/fs/cgroup -maxdepth 5 -type d -name "*${pair#*=}*" | head -1)"
+      done
+      while :; do
+        line=""
+        for pair in $dirs; do
+          usec=$(sed -n "s/^usage_usec //p" "${pair#*=}/cpu.stat" 2>/dev/null)
+          [ -n "$usec" ] && line="$line${line:+,}${pair%%=*}=$usec"
+        done
+        echo "$line" >/out/.bench-usage.tmp && mv /out/.bench-usage.tmp /out/bench-usage.txt
+        sleep "$0"
+      done' "$SAMPLE_SECONDS" "${pairs[@]}" >/dev/null
+}
+
+usage_stop() {
+  docker rm -f wow-e2e-bench-usage >/dev/null 2>&1 || true
+  [ -z "$USAGE_FILE" ] || rm -f "$USAGE_FILE"
+  USAGE_FILE=""
+}
+
+# The containers' cumulative CPU as the usage reader last wrote it (usage_start).
+bench_container_usage() {
+  [ -n "$USAGE_FILE" ] && [ -f "$USAGE_FILE" ] && cat "$USAGE_FILE"
 }
 
 # Samples the host into $1 every SAMPLE_SECONDS until sampler_stop.
 sampler_start() {
+  usage_start "$(dirname "$1")"
   printf 'epoch\tload1\tload5\tload15\tforeignCpu\ttopForeign\tforeignContainers\thostCpu\tgeneratorThread\tallowedJvmCpu\tforeignJvms\tbenchContainersUsec\n' >"$1"
   (
     while :; do
@@ -297,6 +333,7 @@ sampler_stop() {
     wait "$SAMPLER" 2>/dev/null
   fi
   SAMPLER=""
+  usage_stop
 }
 
 # The server JVMs of the session, `<node> <pid>` a line: the java processes started with --wow.node.id=node-<n>.

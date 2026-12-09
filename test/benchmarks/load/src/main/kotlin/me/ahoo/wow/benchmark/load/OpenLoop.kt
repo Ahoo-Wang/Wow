@@ -190,7 +190,7 @@ class OpenLoop(
         private const val START_DELAY_NANOS = 100_000_000L
 
         /** How long before the measured phase the `edge` phase comes: time for the clean mode's start-edge reads. */
-        const val EDGE_LEAD_SECONDS = 3
+        const val EDGE_LEAD_SECONDS = 5
         private const val SPIN_NANOS = 100_000L
         private const val DRAIN_MARGIN_SECONDS = 5L
 

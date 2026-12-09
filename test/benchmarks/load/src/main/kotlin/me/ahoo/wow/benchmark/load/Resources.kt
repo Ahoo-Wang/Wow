@@ -128,7 +128,7 @@ class Resources(
 
     /** The clean mode's edges: when each was read, and every container's cgroup counters then. */
     private var edgeStart: Edge? = null
-    private var edgeEnd: Edge? = null
+    private var cpuBeforeAt = 0L
     private var containerIds: Map<String, String> = emptyMap()
 
     /** What [stop] captured, once it has; [complete] adds the published stream and the Kafka offsets. */
@@ -202,6 +202,7 @@ class Resources(
         allocatedBefore = allocations.mapValues { (_, reader) -> reader?.read() }
         gcBefore = allocations.mapValues { (_, reader) -> reader?.readGc() }
         cpuBefore = cpuSeconds()
+        cpuBeforeAt = System.currentTimeMillis()
         edgeStart = readEdge()
     }
 
@@ -312,24 +313,27 @@ class Resources(
         stoppedAt = System.currentTimeMillis()
         val loadCpu = ProcessTreeCpu.since(loadCpuBefore, ProcessTreeCpu.snapshot())
         val end = readEdge()
-        edgeEnd = end
         val cpuAfter = cpu()
+        val cpuAfterAt = System.currentTimeMillis()
         val allocatedAfter = allocations.mapValues { (_, reader) -> reader?.read() }
         val gcAfter = allocations.mapValues { (_, reader) -> reader?.readGc() }
         published?.let(::samplePublished)
         allocations.values.forEach { it?.close() }
         val seconds = (stoppedAt - startedAt) / MILLIS_PER_SECOND.toDouble()
         val start = edgeStart
-        // The servers' CPU and the containers' over the edges' own span, which holds the measured phase.
-        val span = if (start != null) (end.at - start.at) / MILLIS_PER_SECOND.toDouble() else seconds
+        // The containers' CPU over the span between the cgroup reads (Samples.cgroupContainers), the servers' over
+        // their own reads' span: each holds the measured phase.
+        val serverSpan = (cpuAfterAt - cpuBeforeAt) / MILLIS_PER_SECOND.toDouble()
+        val containerFigures = if (start != null) {
+            Samples.cgroupContainers(containerIds, start.cgroups, end.cgroups, start.at, end.at)
+        } else {
+            emptyMap()
+        }
         return mapOf(
             "mode" to mode.label,
             "seconds" to seconds,
-            "edges" to mapOf(
-                "startSecond" to start?.let { (it.at - startedAt) / MILLIS_PER_SECOND.toDouble() },
-                "endSecond" to (end.at - startedAt) / MILLIS_PER_SECOND.toDouble(),
-                "spanSeconds" to span,
-            ),
+            "edges" to edgesOf(start, end),
+            "anomalies" to edgeAnomalies(start?.finished, startedAt, containers - containerFigures.keys),
             "processes" to processes.mapValues { (name, pid) ->
                 val after = cpuAfter[name]
                 val cpu = ((after?.get("cpuSeconds") as Number?)?.toDouble() ?: 0.0) - (cpuBefore[name] ?: 0.0)
@@ -337,7 +341,7 @@ class Resources(
                 mapOf(
                     "pid" to pid,
                     "cpuSeconds" to cpu,
-                    "averageCores" to if (span > 0) cpu / span else 0.0,
+                    "averageCores" to if (serverSpan > 0) cpu / serverSpan else 0.0,
                     "allocatedBytes" to allocated,
                     "allocationsMissing" to if (allocated == null) allocations[name]?.missing ?: "the attach failed" else null,
                     "rssEndMb" to after?.get("rssMb"),
@@ -349,7 +353,7 @@ class Resources(
                 "averageCores" to loadCpu / seconds,
                 "availableProcessors" to Runtime.getRuntime().availableProcessors(),
             ),
-            "containers" to if (start != null) Samples.cgroupContainers(containerIds, start.cgroups, end.cgroups, start.at, end.at) else emptyMap(),
+            "containers" to containerFigures,
             "stores" to stores(startedAt..stoppedAt),
             "notRead" to NOT_READ_IN_CLEAN,
             "samplers" to "clean: at the edge phase (before the measured clock) and at the stop, one reader beside the " +
@@ -358,8 +362,26 @@ class Resources(
         )
     }
 
-    /** One edge: when it was read, and each container's cgroup counters (id to usage µs, memory now, memory peak). */
-    private class Edge(val at: Long, val cgroups: Map<String, Samples.Cgroup>)
+    /**
+     * One edge: when its cgroup counters were read, by the reader's own clock ([at], epoch milliseconds), each
+     * container's counters (id to usage µs, memory now, memory peak), and when the read began and finished on this
+     * machine's clock.
+     */
+    private class Edge(val at: Long, val cgroups: Map<String, Samples.Cgroup>, val began: Long, val finished: Long)
+
+    /** The edges' times against the measured phase's start, in seconds: when each was read and how long its read took. */
+    private fun edgesOf(start: Edge?, end: Edge): Map<String, Any?> {
+        fun second(at: Long) = (at - startedAt) / MILLIS_PER_SECOND.toDouble()
+        fun took(edge: Edge) = (edge.finished - edge.began) / MILLIS_PER_SECOND.toDouble()
+        return mapOf(
+            "startSecond" to start?.let { second(it.at) },
+            "startReadSeconds" to start?.let(::took),
+            "startReadDoneSecond" to start?.let { second(it.finished) },
+            "endSecond" to second(end.at),
+            "endReadSeconds" to took(end),
+            "spanSeconds" to start?.let { (end.at - it.at) / MILLIS_PER_SECOND.toDouble() },
+        )
+    }
 
     /**
      * The clean mode's edge read: one short-lived container beside the store (its image, its network, `--cgroupns=host`
@@ -367,22 +389,27 @@ class Resources(
      * host's side and not from within the container, then the store's counters once, as its sampler prints them.
      */
     private fun readEdge(withStore: Boolean = true): Edge {
-        val at = System.currentTimeMillis()
-        val store = postgresContainer ?: mongoContainer ?: containers.firstOrNull() ?: return Edge(at, emptyMap())
-        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null }
-            ?: return Edge(at, emptyMap())
+        val began = System.currentTimeMillis()
+        val none = { Edge(began, emptyMap(), began, System.currentTimeMillis()) }
+        val store = postgresContainer ?: mongoContainer ?: containers.firstOrNull() ?: return none()
+        val image = execute("docker", "inspect", "-f", "{{.Image}}", store)?.trim()?.ifEmpty { null } ?: return none()
         val client = if (withStore) edgeClient(store) else "true"
         val read = if (postgresContainer != null) postgresQuery(postgresDatabase) else MONGO_ONCE
-        val script = "for id in \"\$@\"; do d=\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\$id*\" | head -1); " +
+        val script = "$READER_CLOCK; echo \"time|\$(now)\"; for id in \"\$@\"; do d=\$(find /sys/fs/cgroup -maxdepth 5 -type d -name \"*\$id*\" | head -1); " +
             "[ -n \"\$d\" ] && echo \"cgroup|\$id|\$(sed -n 's/^usage_usec //p' \"\$d/cpu.stat\")|" +
             "\$(cat \"\$d/memory.current\")|\$(cat \"\$d/memory.peak\" 2>/dev/null || echo -1)\"; done; $client"
         val command = listOf("docker", "run", "--rm", "--cgroupns=host", "--network", "container:$store") +
             samplerCpus?.let { listOf("--cpuset-cpus", it) }.orEmpty() +
             listOf("-e", "WOW_READ=$read", "--entrypoint", "sh", image, "-c", script, "sh") + containerIds.values
         val output = execute(*command.toTypedArray(), timeoutSeconds = EDGE_TIMEOUT_SECONDS).orEmpty()
+        val finished = System.currentTimeMillis()
         val cgroups = output.lineSequence().mapNotNull(Samples::cgroup).associateBy { it.id }
+        // The reader's own time of its cgroup reads; this machine's when its clock line is missing.
+        val at = output.lineSequence().firstNotNullOfOrNull { line ->
+            line.takeIf { it.startsWith("time|") }?.substringAfter('|')?.trim()?.toLongOrNull()
+        } ?: began
         if (withStore) output.lineSequence().forEach(::keepStoreSample)
-        return Edge(at, cgroups)
+        return Edge(at, cgroups, began, finished)
     }
 
     /** The store's client line of an edge reader: one read of its counters, from the `WOW_READ` variable. */
@@ -749,6 +776,40 @@ class Resources(
         private const val DEFAULT_CLOCK_TICKS = 100.0
         private const val DEFAULT_PAGE_BYTES = 4_096.0
         private val HEAP_USED = listOf("S0U", "S1U", "EU", "OU")
+
+        /**
+         * The edge reader's clock, `now`: epoch milliseconds from GNU date (MongoDB's image), else from busybox's
+         * adjtimex query (the PostgreSQL image's busybox date has no fraction of a second).
+         */
+        private const val READER_CLOCK =
+            "now() { t=\$(date +%s%3N 2>/dev/null); if [ \${#t} -eq 13 ]; then echo \"\$t\"; else " +
+                "a=\$(busybox adjtimex 2>/dev/null); s=\$(echo \"\$a\" | sed -n 's/.*tv_sec: *//p'); " +
+                "u=000000\$(echo \"\$a\" | sed -n 's/.*tv_usec: *//p'); u=\${u#\"\${u%??????}\"}; " +
+                "echo \"\$s\${u%???}\"; fi; }"
+
+        /**
+         * What a clean run's edges make of it, by name: no start edge, or one whose read finished ([startFinished])
+         * after the measured clock started ([startedAt]), its read then inside the phase; and each container whose
+         * cgroup was not found at an edge ([unread]).
+         */
+        fun edgeAnomalies(startFinished: Long?, startedAt: Long, unread: List<String>): List<Map<String, String>> =
+            buildList {
+                if (startFinished == null) {
+                    add(mapOf("kind" to "start edge missing", "detail" to "no start edge was read"))
+                } else if (startFinished > startedAt) {
+                    val late = (startFinished - startedAt) / MILLIS_PER_SECOND.toDouble()
+                    add(
+                        mapOf(
+                            "kind" to "start edge late",
+                            "detail" to "the start edge's read finished %.2f s after the measured clock started"
+                                .format(late),
+                        ),
+                    )
+                }
+                for (name in unread) {
+                    add(mapOf("kind" to "container CPU not read", "detail" to "container CPU not read: $name"))
+                }
+            }
 
         /** How long an edge read may take, its container's start included. */
         private const val EDGE_TIMEOUT_SECONDS = 20L

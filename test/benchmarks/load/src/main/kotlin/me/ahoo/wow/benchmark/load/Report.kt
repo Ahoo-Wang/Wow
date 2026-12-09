@@ -250,10 +250,14 @@ object Report {
         }
     }
 
-    /** A clean run's lines for what it did not read (Resources.NOT_READ_IN_CLEAN), so the report does not imply them. */
+    /**
+     * A clean run's lines for its edges' anomalies (a start edge read late, a container's CPU not read) and for what it
+     * did not read (Resources.NOT_READ_IN_CLEAN), so the report does not imply them.
+     */
     @Suppress("UNCHECKED_CAST")
     fun notReadLines(resources: Map<String, Any?>): List<String> =
-        (resources["notRead"] as List<String>?).orEmpty().map { "Not read in clean mode: $it." }
+        (resources["anomalies"] as List<Map<String, String>>?).orEmpty().map { "Anomaly: ${it["detail"]}." } +
+            (resources["notRead"] as List<String>?).orEmpty().map { "Not read in clean mode: $it." }
 
     /** The published stream's line: its appends and publications a second, its worst lag and its catch-up. */
     @Suppress("UNCHECKED_CAST")
