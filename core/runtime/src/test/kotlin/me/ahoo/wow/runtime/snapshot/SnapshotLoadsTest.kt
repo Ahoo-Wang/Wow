@@ -121,6 +121,31 @@ class SnapshotLoadsTest {
     }
 
     @Test
+    fun `a store failing every key alone should be tried for three keys, the rest of the batch failing untried`(): Unit =
+        runBlocking {
+            val alone = AtomicInteger()
+            val base = stored(*List(10) { "s$it" }.toTypedArray())
+            val failing = object : SnapshotStore by base {
+                override suspend fun loadAll(refs: Collection<AggregateRef>) = throw IllegalStateException("store slow")
+
+                override suspend fun load(ref: AggregateRef): SnapshotRecord? {
+                    alone.incrementAndGet()
+                    throw IllegalStateException("store slow")
+                }
+            }
+            val gate = HeldStore(failing)
+            val loads = SnapshotLoads(gate, maxBatch = 16, inFlight = 1)
+            val first = async(Dispatchers.Default) { runCatching { loads.load(ref("s0")) } }
+            eventually { gate.inFlight.get() == 1 }
+            val rest = (1 until 10).map { async(Dispatchers.Default) { runCatching { loads.load(ref("s$it")) } } }
+            eventually { loads.waiting == 9 }
+            gate.release()
+            (listOf(first.await()) + rest.awaitAll()).all { it.isFailure }.assert().isTrue()
+            // One alone for the first batch's single key, three for the batch of nine: the rest fail untried.
+            alone.get().assert().isEqualTo(1 + SnapshotLoads.FAILED_IN_A_ROW)
+        }
+
+    @Test
     fun `a store unavailable should fail every load of the call at once, none retried`(): Unit = runBlocking {
         val unavailable = StorageUnavailableException("down")
         val alone = AtomicInteger()

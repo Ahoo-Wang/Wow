@@ -35,7 +35,10 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * - **Read once**: a ref asked twice in a batch is read once, and both loads end with it. One aggregate's entries run
  *   in order on one lane, so that is rare; it is held anyway.
  * - **A failure lands on its own key**: a call that fails is retried key by key, once, so one snapshot that does not
- *   read fails its own load alone, as [SnapshotStore.load] would. A store unavailable fails the batch at once. The
+ *   read fails its own load alone, as [SnapshotStore.load] would; and only while keys still read: after
+ *   [FAILED_IN_A_ROW] keys in a row failed alone, the rest of the batch fails with that failure, untried. So a store that
+ *   fails every call costs four calls, not a batch's worth, and the leader is not held for them. A store unavailable
+ *   ([StorageUnavailableException]: on MongoDB and PostgreSQL a timeout or a lost connection) fails the batch at once. The
  *   leader's own cancellation is never retried and puts its batch back ([LeaderBatches]); a cancellation the store met
  *   while the leader runs is the store's failure, never the waiting lanes' own cancellation.
  * - **Counted** in [counts] when something reads them: each call's loads and the call ([SnapshotWriteCounts.loaded]).
@@ -76,20 +79,41 @@ internal class SnapshotLoads(
         batch.forEach { it.result.complete(found[it.ref]) }
     }
 
-    /** Each of [refs] loaded alone, after the batch's call failed: a failure is then its own key's. */
+    /**
+     * Each of [refs] loaded alone, after the batch's call failed, so a failure is its own key's; once [FAILED_IN_A_ROW]
+     * keys in a row failed, the rest fail with the last failure, untried: the store, not a key, is failing.
+     */
     @Suppress("TooGenericExceptionCaught") // Any failure of one load is that key's.
     private suspend fun alone(batch: List<Load>, refs: Set<AggregateRef>) {
-        val outcomes = refs.associateWith { ref ->
-            try {
-                Result.success(store.load(ref)).also { counts()?.loaded(1) }
-            } catch (failure: Exception) {
-                currentCoroutineContext().ensureActive()
-                Result.failure(failure)
+        val outcomes = LinkedHashMap<AggregateRef, Result<SnapshotRecord?>>()
+        var failedInRow = 0
+        var last: Exception? = null
+        for (ref in refs) {
+            val failing = last
+            outcomes[ref] = if (failedInRow >= FAILED_IN_A_ROW && failing != null) {
+                Result.failure(failing)
+            } else {
+                try {
+                    Result.success(store.load(ref)).also {
+                        counts()?.loaded(1)
+                        failedInRow = 0
+                    }
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    failedInRow++
+                    last = failure
+                    Result.failure(failure)
+                }
             }
         }
         batch.forEach { load ->
             outcomes.getValue(load.ref).fold({ load.result.complete(it) }, { load.fail(it) })
         }
+    }
+
+    internal companion object {
+        /** The keys in a row that may fail alone before the rest of a failed batch fails untried. */
+        const val FAILED_IN_A_ROW = 3
     }
 
     class Load(val ref: AggregateRef) : LeaderBatches.Request<SnapshotRecord?>() {
