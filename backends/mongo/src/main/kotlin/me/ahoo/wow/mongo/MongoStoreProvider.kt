@@ -198,7 +198,7 @@ internal class MongoStore(
     private val appendTimeout: Duration = MongoEventLogOptions.DEFAULT_APPEND_TIMEOUT,
     private val sharding: MongoSharding = MongoSharding.AUTO,
     val operationTimeout: Duration = MongoTimeouts.OPERATION,
-    gauge: MongoPoolGauge? = null,
+    private val gauge: MongoPoolGauge? = null,
     /** The read preference of the store's snapshot and `events` queries; the primary when not set. */
     val queryReadPreference: String? = null,
 ) : Store(config) {
@@ -309,6 +309,7 @@ internal class MongoStore(
             sharding = sharding,
             operationTimeout = operationTimeout,
             store = name,
+            pool = gauge,
         ).let { Opened.of(it, it::createSchema) }
 
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> =
