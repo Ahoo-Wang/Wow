@@ -129,8 +129,7 @@ Three nodes on this one host: the nodes, the stores and the load generator divid
 | PostgreSQL | 3 | E3 | uniform | 8,116.2/s, at 1,024 clients | 7,111.7/s, at 256 clients, p99 61.2 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 <!-- performance:end -->
 
-MongoDB's figures above were measured on the `mongo:8.0.38` image as shipped; with its allocator variable set, its uniform E1 ceiling at 1,024 clients rose from about 11,400/s to 29,100–29,400/s (#8681, [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)). They stand until the next snapshot replaces them.
-
+MongoDB's figures above were measured on the `mongo:8.0.38` image as shipped; with its allocator variable set, its uniform E1 ceiling at 1,024 clients rose from about 11,400/s to 29,100–29,400/s ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)). They stand until the next snapshot replaces them.
 
 ### A cold cache {#cold-cache}
 
