@@ -1,30 +1,30 @@
-## begin 2026-12-07T12:08:33-0800
-uptime: 12:08  up 1 day, 10:17, 4 users, load averages: 64.41 38.58 25.26
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
+## begin 2026-12-08T21:10:00-0800
+uptime: 21:10  up 2 days, 19:19, 1 user, load averages: 42.81 29.98 20.04
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
-  98.8 491 mDNSResponder
-  25.0 419 WindowServer
-  13.2 1430 Antigravity Helper
-  7.5 611 sysmond
-  5.0 2043 Antigravity Helper (Renderer)
-  4.2 488 symptomsd
-  2.3 864 Stats
-  2.3 80316 bash
-allowed JVMs (% of one core): none 
+  6.6 864 Stats
+  5.2 419 WindowServer
+  1.9 65261 desktop app
+  1.9 2551 Activity Monitor
+  1.6 611 sysmond
+  1.5 488 symptomsd
+  1.1 594 AppleCentauriAlpha
+  1.1 360 configd
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:
-## end 2026-12-07T12:09:52-0800
-uptime: 12:09  up 1 day, 10:19, 4 users, load averages: 58.32 42.44 27.85
-swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
+## end 2026-12-08T21:11:19-0800
+uptime: 21:11  up 2 days, 19:20, 1 user, load averages: 63.39 38.58 24.14
+swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
 busiest other processes (% of one core):
-  99.0 491 mDNSResponder
-  37.1 419 WindowServer
-  22.7 1430 Antigravity Helper
-  9.7 611 sysmond
-  5.8 2043 Antigravity Helper (Renderer)
-  5.2 2551 Activity Monitor
-  3.3 594 AppleCentauriAlpha
-  1.8 488 symptomsd
-allowed JVMs (% of one core): none 
+  15.2 1 launchd
+  3.9 419 WindowServer
+  3.0 65261 desktop app
+  2.0 488 symptomsd
+  1.2 64852 desktop app
+  1.0 651 ContinuityCaptureAgent
+  0.9 594 AppleCentauriAlpha
+  0.8 864 Stats
+allowed JVMs (% of one core):  16604 17270 54712 79240 87988 0.0
 other JVMs:

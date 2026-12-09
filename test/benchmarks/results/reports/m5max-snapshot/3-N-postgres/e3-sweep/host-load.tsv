@@ -1,25 +1,25 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796673826	59.68	30.68	19.80	173	mDNSResponder 100, WindowServer 25, Antigravity Helper 13		206	3			wow-e2e-bench-postgres=363631840,wow-e2e-bench-kafka=161113617
-1796673837	47.42	29.39	19.53	169	mDNSResponder 100, WindowServer 27, Antigravity Helper 16		302	8			wow-e2e-bench-postgres=365588258,wow-e2e-bench-kafka=164554165
-1796673850	40.98	28.61	19.36	177	mDNSResponder 100, WindowServer 36, Antigravity Helper 22		313	1			wow-e2e-bench-postgres=367905416,wow-e2e-bench-kafka=168052394
-1796673862	35.43	27.83	19.19	151	mDNSResponder 98, WindowServer 25, Antigravity Helper 16		265	1			wow-e2e-bench-postgres=370142127,wow-e2e-bench-kafka=171544002
-1796673874	30.46	27.07	19.07	161	mDNSResponder 98, WindowServer 32, Antigravity Helper 18		781	4			wow-e2e-bench-postgres=376571764,wow-e2e-bench-kafka=175785126
-1796673887	27.47	26.54	18.98	153	mDNSResponder 99, WindowServer 26, Antigravity Helper 15		744	10			wow-e2e-bench-postgres=387335832,wow-e2e-bench-kafka=181455136
-1796673899	23.67	25.74	18.82	175	mDNSResponder 99, WindowServer 31, Antigravity Helper 19		804	4			wow-e2e-bench-postgres=398207525,wow-e2e-bench-kafka=186986209
-1796673911	21.11	25.12	18.68	162	mDNSResponder 99, WindowServer 31, Antigravity Helper 17		1158	9			wow-e2e-bench-postgres=410491773,wow-e2e-bench-kafka=192564938
-1796673924	25.16	25.77	19.03	170	mDNSResponder 99, WindowServer 36, Antigravity Helper 20		1114	8			wow-e2e-bench-postgres=429286645,wow-e2e-bench-kafka=198972083
-1796673936	22.90	25.27	18.93	156	mDNSResponder 99, WindowServer 30, Antigravity Helper 16		852	6			wow-e2e-bench-postgres=444645435,wow-e2e-bench-kafka=205020323
-1796673948	21.66	24.88	18.90	163	mDNSResponder 99, WindowServer 34, Antigravity Helper 19		1081	9			wow-e2e-bench-postgres=457051000,wow-e2e-bench-kafka=210331777
-1796673961	24.41	25.34	19.13	158	mDNSResponder 99, WindowServer 30, Antigravity Helper 16		1316	11			wow-e2e-bench-postgres=475416567,wow-e2e-bench-kafka=217010431
-1796673973	21.97	24.75	19.03	170	mDNSResponder 99, WindowServer 38, Antigravity Helper 20		1343	12			wow-e2e-bench-postgres=493371787,wow-e2e-bench-kafka=223462364
-1796673986	19.49	24.13	18.87	167	mDNSResponder 99, WindowServer 31, Antigravity Helper 16		1316	12			wow-e2e-bench-postgres=512250983,wow-e2e-bench-kafka=229986602
-1796673998	20.11	24.00	18.92	176	mDNSResponder 98, WindowServer 41, Antigravity Helper 20		1558	17			wow-e2e-bench-postgres=532473661,wow-e2e-bench-kafka=236561931
-1796674010	29.00	25.75	19.60	186	mDNSResponder 99, git 30, WindowServer 28		1536	19			wow-e2e-bench-postgres=552562659,wow-e2e-bench-kafka=242823179
-1796674023	34.42	27.05	20.16	180	mDNSResponder 99, WindowServer 43, Antigravity Helper 21		1429	13			wow-e2e-bench-postgres=571607523,wow-e2e-bench-kafka=249543288
-1796674035	39.46	28.37	20.71	160	mDNSResponder 100, WindowServer 29, Antigravity Helper 16		1537	14			wow-e2e-bench-postgres=591788925,wow-e2e-bench-kafka=255801440
-1796674047	40.78	29.05	21.04	177	mDNSResponder 99, WindowServer 43, Antigravity Helper 21		1554	14			wow-e2e-bench-postgres=612445727,wow-e2e-bench-kafka=261800589
-1796674060	42.88	30.08	21.55	173	mDNSResponder 100, WindowServer 30, Antigravity Helper 15		1578	17			wow-e2e-bench-postgres=632296764,wow-e2e-bench-kafka=267628613
-1796674072	50.59	32.13	22.37	223	mDNSResponder 100, WindowServer 42, language_server 42		1507	13			wow-e2e-bench-postgres=652373100,wow-e2e-bench-kafka=273532111
-1796674085	56.22	34.18	23.27	174	mDNSResponder 98, WindowServer 32, Antigravity Helper 17		1469	14			wow-e2e-bench-postgres=676189968,wow-e2e-bench-kafka=279558823
-1796674097	64.43	36.64	24.27	177	mDNSResponder 98, WindowServer 41, Antigravity Helper 23		1478	12			wow-e2e-bench-postgres=700747037,wow-e2e-bench-kafka=285394587
-1796674109	69.84	39.20	25.40	178	mDNSResponder 100, WindowServer 37, Antigravity Helper 17		835	2			wow-e2e-bench-postgres=723740848,wow-e2e-bench-kafka=291175519
+1796792712	49.41	25.00	15.96	48	WindowServer 16, desktop app 7, desktop app 6	unrelated-container 0.30%	85	1	0.0		wow-e2e-bench-postgres=332193730,wow-e2e-bench-kafka=144473555
+1796792724	42.50	24.32	15.83	38	WindowServer 11, Stats 7, sysmond 5	unrelated-container 0.22%	200	6	0.0		wow-e2e-bench-postgres=334981491,wow-e2e-bench-kafka=147611297
+1796792736	34.49	23.44	15.66	27	WindowServer 10, desktop app 8, desktop app 4	unrelated-container 0.24%	156	2	0.0		wow-e2e-bench-postgres=337266668,wow-e2e-bench-kafka=150871906
+1796792749	29.87	22.82	15.53	101	java 56, WindowServer 16, desktop app 15	unrelated-container 0.22%	281	14	0.1		wow-e2e-bench-postgres=341225819,wow-e2e-bench-kafka=154562785
+1796792761	25.75	22.16	15.38	7	desktop app 2, WindowServer 2, desktop app 1	unrelated-container 0.26%	625	5	2.1		wow-e2e-bench-postgres=349511519,wow-e2e-bench-kafka=159167652
+1796792773	21.87	21.48	15.26	13	WindowServer 3, sysmond 3, desktop app 3	unrelated-container 0.29%	196	1	0.0		wow-e2e-bench-postgres=357733878,wow-e2e-bench-kafka=164067284
+1796792786	19.36	20.96	15.15	15	sysmond 4, WindowServer 3, desktop app 2	unrelated-container 0.30%	347	2	0.0		wow-e2e-bench-postgres=363359293,wow-e2e-bench-kafka=168104463
+1796792798	20.86	21.15	15.31	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.27%	1057	9	0.1		wow-e2e-bench-postgres=375729280,wow-e2e-bench-kafka=173607204
+1796792810	19.99	20.95	15.31	14	WindowServer 3, desktop app 2, launchd 2	unrelated-container 0.24%	774	6	0.0		wow-e2e-bench-postgres=387845291,wow-e2e-bench-kafka=178740597
+1796792823	16.78	20.20	15.14	19	sysmond 8, WindowServer 2, desktop app 2	unrelated-container 0.25%	768	5	0.1		wow-e2e-bench-postgres=399291714,wow-e2e-bench-kafka=183941587
+1796792835	14.72	19.65	15.00	12	WindowServer 3, Activity Monitor 2, desktop app 2	unrelated-container 0.28%	1306	12	0.2		wow-e2e-bench-postgres=412987836,wow-e2e-bench-kafka=189326456
+1796792847	17.72	20.10	15.25	10	desktop app 2, Stats 2, WindowServer 2	unrelated-container 0.25%	1296	11	0.2		wow-e2e-bench-postgres=432787283,wow-e2e-bench-kafka=195420431
+1796792860	17.07	19.88	15.23	15	sysmond 4, WindowServer 3, Activity Monitor 2	unrelated-container 0.27%	1355	13	0.2		wow-e2e-bench-postgres=452347975,wow-e2e-bench-kafka=201425952
+1796792872	23.15	21.11	15.74	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.26%	1094	10	0.3		wow-e2e-bench-postgres=469875031,wow-e2e-bench-kafka=207316419
+1796792884	27.75	22.18	16.19	13	sysmond 3, WindowServer 3, desktop app 2	unrelated-container 0.24%	1527	14	0.1		wow-e2e-bench-postgres=491250635,wow-e2e-bench-kafka=213366943
+1796792897	31.83	23.35	16.71	15	sysmond 3, WindowServer 3, desktop app 2	unrelated-container 0.25%	1515	16	0.2		wow-e2e-bench-postgres=512075238,wow-e2e-bench-kafka=219288423
+1796792909	35.60	24.43	17.17	9	desktop app 2, WindowServer 2, desktop app 2	unrelated-container 0.23%	1346	13	0.0		wow-e2e-bench-postgres=533879923,wow-e2e-bench-kafka=225397449
+1796792921	34.35	24.71	17.40	11	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.26%	1505	13	0.2		wow-e2e-bench-postgres=554947119,wow-e2e-bench-kafka=231430649
+1796792934	38.51	25.92	17.91	10	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.24%	1578	18	0.1		wow-e2e-bench-postgres=576492410,wow-e2e-bench-kafka=237009065
+1796792946	38.48	26.33	18.15	14	Stats 3, WindowServer 3, desktop app 2	unrelated-container 0.25%	1492	13	0.2		wow-e2e-bench-postgres=597706639,wow-e2e-bench-kafka=242872772
+1796792958	41.13	27.55	18.73	12	WindowServer 3, desktop app 2, sysmond 2	unrelated-container 0.26%	1539	15	0.3		wow-e2e-bench-postgres=619621293,wow-e2e-bench-kafka=248317623
+1796792971	42.62	28.31	19.10	10	desktop app 2, WindowServer 2, desktop app 2	unrelated-container 0.25%	1472	15	0.2		wow-e2e-bench-postgres=644971910,wow-e2e-bench-kafka=253997557
+1796792983	46.66	29.95	19.85	12	WindowServer 4, desktop app 2, Stats 2	unrelated-container 0.25%	1319	9	0.2		wow-e2e-bench-postgres=670612576,wow-e2e-bench-kafka=259529730
+1796792996	45.67	30.32	20.10	10	desktop app 3, WindowServer 3, desktop app 2	unrelated-container 0.25%	337	1	0.0		wow-e2e-bench-postgres=692087834,wow-e2e-bench-kafka=264399494

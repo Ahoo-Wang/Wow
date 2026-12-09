@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796675682	52.28	31.77	24.43	188	mDNSResponder 98, WindowServer 36, Antigravity Helper 23		255	0			wow-e2e-bench-mongo=3195844388,wow-e2e-bench-kafka=494199863
-1796675694	45.49	31.26	24.38	173	mDNSResponder 99, WindowServer 37, Antigravity Helper 17		1564	16			wow-e2e-bench-mongo=3259385839,wow-e2e-bench-kafka=499174984
-1796675707	46.56	31.94	24.69	181	mDNSResponder 99, WindowServer 43, Antigravity Helper 21		1450	15			wow-e2e-bench-mongo=3338295158,wow-e2e-bench-kafka=504397301
-1796675719	48.28	32.99	25.20	184	mDNSResponder 99, WindowServer 38, Antigravity Helper 19		1530	16			wow-e2e-bench-mongo=3418303465,wow-e2e-bench-kafka=509599248
-1796675731	45.27	32.87	25.24	176	mDNSResponder 99, WindowServer 35, Antigravity Helper 18		1524	18			wow-e2e-bench-mongo=3494855588,wow-e2e-bench-kafka=514735593
-1796675744	53.41	35.31	26.25	174	mDNSResponder 99, WindowServer 39, Antigravity Helper 21		1538	17			wow-e2e-bench-mongo=3573850215,wow-e2e-bench-kafka=520316200
-1796675756	53.48	35.93	26.58	159	mDNSResponder 99, WindowServer 33, Antigravity Helper 17		1503	17			wow-e2e-bench-mongo=3652305131,wow-e2e-bench-kafka=525919060
+1796793818	34.88	30.61	26.43	31	Stats 6, WindowServer 5, sysmond 4	unrelated-container 0.44%	226	0	0.0		wow-e2e-bench-mongo=2375927460,wow-e2e-bench-kafka=255467685
+1796793830	36.08	30.96	26.60	139	deleted 21, mds 12, cloudd 11	unrelated-container 0.24%	1543	18	0.0		wow-e2e-bench-mongo=2445502447,wow-e2e-bench-kafka=260276548
+1796793843	34.94	30.92	26.66	9	WindowServer 2, desktop app 2, desktop app 2	unrelated-container 0.24%	1512	15	0.3		wow-e2e-bench-mongo=2531102167,wow-e2e-bench-kafka=265210732
+1796793855	34.81	31.00	26.73	13	Stats 3, WindowServer 3, desktop app 2	unrelated-container 0.23%	1440	12	0.0		wow-e2e-bench-mongo=2617803422,wow-e2e-bench-kafka=270146952
+1796793868	36.88	31.62	27.03	12	WindowServer 3, desktop app 2, Activity Monitor 2	unrelated-container 0.22%	1303	12	0.0		wow-e2e-bench-mongo=2703712164,wow-e2e-bench-kafka=275022662
+1796793880	38.57	32.12	27.26	9	WindowServer 3, desktop app 2, Activity Monitor 2	unrelated-container 0.25%	1353	13	9.0		wow-e2e-bench-mongo=2786096573,wow-e2e-bench-kafka=279985749
+1796793892	43.08	33.43	27.81	14	sysmond 3, WindowServer 3, desktop app 2	unrelated-container 0.25%	1367	12	0.0		wow-e2e-bench-mongo=2866807525,wow-e2e-bench-kafka=284750808

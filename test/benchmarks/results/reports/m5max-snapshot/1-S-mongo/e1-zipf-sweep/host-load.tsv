@@ -1,24 +1,24 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796672713	20.01	16.68	14.20	169	mDNSResponder 100, WindowServer 29, Antigravity Helper 14		254	0			wow-e2e-bench-mongo=2496107162,wow-e2e-bench-kafka=250067776
-1796672725	17.79	16.31	14.10	167	mDNSResponder 99, WindowServer 34, Antigravity Helper 21		398	4			wow-e2e-bench-mongo=2500475408,wow-e2e-bench-kafka=252977121
-1796672737	15.08	15.79	13.95	164	mDNSResponder 100, WindowServer 26, Antigravity Helper 13		269	2			wow-e2e-bench-mongo=2504932839,wow-e2e-bench-kafka=255783079
-1796672750	13.16	15.35	13.82	185	mDNSResponder 98, WindowServer 40, Antigravity Helper 27		267	2			wow-e2e-bench-mongo=2509091930,wow-e2e-bench-kafka=258517194
-1796672762	11.92	15.01	13.72	146	mDNSResponder 99, WindowServer 23, Antigravity Helper 14		519	3			wow-e2e-bench-mongo=2516048452,wow-e2e-bench-kafka=262419049
-1796672774	10.75	14.61	13.60	180	mDNSResponder 90, WindowServer 39, Antigravity Helper 30		309	2			wow-e2e-bench-mongo=2521865455,wow-e2e-bench-kafka=265336232
-1796672787	10.87	14.51	13.57	151	mDNSResponder 98, WindowServer 24, Antigravity Helper 13		350	5			wow-e2e-bench-mongo=2529415890,wow-e2e-bench-kafka=268630299
-1796672799	13.13	14.81	13.70	164	mDNSResponder 94, WindowServer 35, Antigravity Helper 20		581	7			wow-e2e-bench-mongo=2539031723,wow-e2e-bench-kafka=272166745
-1796672811	11.94	14.51	13.60	160	mDNSResponder 90, WindowServer 32, Antigravity Helper 23		514	6			wow-e2e-bench-mongo=2550932700,wow-e2e-bench-kafka=275990215
-1796672823	11.75	14.36	13.57	177	mDNSResponder 82, WindowServer 39, Antigravity Helper 29		524	6			wow-e2e-bench-mongo=2562379396,wow-e2e-bench-kafka=279699434
-1796672836	10.39	13.99	13.44	171	mDNSResponder 87, WindowServer 38, Antigravity Helper 26		643	9			wow-e2e-bench-mongo=2571618244,wow-e2e-bench-kafka=283924380
-1796672848	10.72	13.89	13.42	162	mDNSResponder 96, WindowServer 36, Antigravity Helper 18		699	9			wow-e2e-bench-mongo=2588278535,wow-e2e-bench-kafka=288065445
-1796672860	12.16	14.08	13.49	163	mDNSResponder 100, WindowServer 34, Antigravity Helper 18		656	10			wow-e2e-bench-mongo=2606232136,wow-e2e-bench-kafka=292506111
-1796672872	10.96	13.71	13.37	161	mDNSResponder 97, WindowServer 31, Antigravity Helper 16		689	10			wow-e2e-bench-mongo=2625904959,wow-e2e-bench-kafka=296924696
-1796672885	10.76	13.59	13.33	163	mDNSResponder 98, WindowServer 35, Antigravity Helper 19		913	16			wow-e2e-bench-mongo=2651813236,wow-e2e-bench-kafka=301412663
-1796672897	10.63	13.47	13.29	148	mDNSResponder 99, WindowServer 25, Antigravity Helper 13		887	16			wow-e2e-bench-mongo=2680920231,wow-e2e-bench-kafka=306011672
-1796672909	9.97	13.18	13.19	172	mDNSResponder 98, WindowServer 36, Antigravity Helper 19		842	15			wow-e2e-bench-mongo=2711883987,wow-e2e-bench-kafka=310767237
-1796672922	11.67	13.43	13.27	149	mDNSResponder 99, WindowServer 24, Antigravity Helper 13		929	16			wow-e2e-bench-mongo=2746507407,wow-e2e-bench-kafka=315526374
-1796672934	12.81	13.56	13.32	166	mDNSResponder 98, WindowServer 37, Antigravity Helper 19		909	16			wow-e2e-bench-mongo=2781575100,wow-e2e-bench-kafka=320170715
-1796672946	15.84	14.16	13.54	143	mDNSResponder 100, WindowServer 23, Antigravity Helper 11		971	18			wow-e2e-bench-mongo=2815617102,wow-e2e-bench-kafka=325076513
-1796672959	15.92	14.24	13.57	178	mDNSResponder 99, WindowServer 38, Antigravity Helper 20		1249	24			wow-e2e-bench-mongo=2856397484,wow-e2e-bench-kafka=330276072
-1796672971	16.63	14.43	13.65	154	mDNSResponder 99, WindowServer 25, Antigravity Helper 13		1313	25			wow-e2e-bench-mongo=2911889382,wow-e2e-bench-kafka=335565905
-1796672983	18.54	14.95	13.85	176	mDNSResponder 99, WindowServer 39, Antigravity Helper 19		1211	20			wow-e2e-bench-mongo=2975587195,wow-e2e-bench-kafka=340737973
+1796791607	16.70	14.11	11.85	19	sysmond 6, Stats 4, bash 2	unrelated-container 0.32%	73	0	0.0		wow-e2e-bench-mongo=2649965882,wow-e2e-bench-kafka=228026926
+1796791620	14.13	13.65	11.71	19	desktop app 8, sysmond 4, Activity Monitor 2	unrelated-container 0.23%	132	5	0.0		wow-e2e-bench-mongo=2653928483,wow-e2e-bench-kafka=230697763
+1796791632	11.29	13.04	11.53	5	desktop app 2, WindowServer 1, AppleCentauriAlpha 1	unrelated-container 0.21%	158	2	0.7		wow-e2e-bench-mongo=2658163795,wow-e2e-bench-kafka=233313482
+1796791644	10.16	12.74	11.44	29	WindowServer 5, Stats 5, desktop app 3	unrelated-container 0.21%	113	2	0.0		wow-e2e-bench-mongo=2662196510,wow-e2e-bench-kafka=235980463
+1796791656	8.86	12.33	11.32	11	sysmond 3, desktop app 3, Activity Monitor 2	unrelated-container 0.23%	407	5	0.0		wow-e2e-bench-mongo=2668183159,wow-e2e-bench-kafka=239628182
+1796791669	7.87	12.01	11.22	6	desktop app 1, AppleCentauriAlpha 1, UniversalControl 1	unrelated-container 0.22%	263	6	0.3		wow-e2e-bench-mongo=2676105244,wow-e2e-bench-kafka=242716382
+1796791681	7.52	11.71	11.12	10	sysmond 3, desktop app 2, AppleCentauriAlpha 1	unrelated-container 0.21%	129	2	0.0		wow-e2e-bench-mongo=2682955998,wow-e2e-bench-kafka=245555149
+1796791693	8.33	11.75	11.15	14	sysmond 3, Stats 2, Activity Monitor 2	unrelated-container 0.23%	228	4	0.0		wow-e2e-bench-mongo=2688909622,wow-e2e-bench-kafka=248264518
+1796791706	8.65	11.70	11.13	6	desktop app 2, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.24%	309	7	0.2		wow-e2e-bench-mongo=2698361451,wow-e2e-bench-kafka=251202618
+1796791718	7.39	11.27	10.99	8	desktop app 2, AppleCentauriAlpha 1, Activity Monitor 1	unrelated-container 0.23%	286	4	0.0		wow-e2e-bench-mongo=2707274750,wow-e2e-bench-kafka=255045218
+1796791730	7.07	11.08	10.93	27	Stats 6, UniversalControl 3, WindowServer 3	unrelated-container 0.22%	438	9	0.0		wow-e2e-bench-mongo=2715005731,wow-e2e-bench-kafka=257932984
+1796791742	7.14	10.90	10.86	12	WindowServer 2, desktop app 2, Dock 1	unrelated-container 0.23%	404	8	0.0		wow-e2e-bench-mongo=2727715603,wow-e2e-bench-kafka=261453341
+1796791755	6.59	10.65	10.78	8	desktop app 2, AppleCentauriAlpha 1, Activity Monitor 1	unrelated-container 0.23%	481	10	0.0		wow-e2e-bench-mongo=2744881151,wow-e2e-bench-kafka=264989840
+1796791767	9.16	10.99	10.89	5	desktop app 1, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.23%	496	10	0.0		wow-e2e-bench-mongo=2762390213,wow-e2e-bench-kafka=268586012
+1796791779	9.45	10.99	10.89	17	sysmond 3, WindowServer 3, Stats 2	unrelated-container 0.24%	725	18	0.0		wow-e2e-bench-mongo=2787544271,wow-e2e-bench-kafka=273048558
+1796791791	9.10	10.84	10.84	10	UniversalControl 2, AppleCentauriAlpha 2, desktop app 1	unrelated-container 0.25%	906	16	0.0		wow-e2e-bench-mongo=2817855235,wow-e2e-bench-kafka=277756951
+1796791804	9.91	10.95	10.88	6	desktop app 1, dasd 1, AppleCentauriAlpha 1	unrelated-container 0.22%	826	15	0.1		wow-e2e-bench-mongo=2850350102,wow-e2e-bench-kafka=281960306
+1796791816	9.47	10.80	10.83	6	desktop app 1, AppleCentauriAlpha 1, UniversalControl 1	unrelated-container 0.24%	854	17	0.0		wow-e2e-bench-mongo=2883894938,wow-e2e-bench-kafka=286024382
+1796791828	10.85	11.04	10.91	16	sysmond 3, UniversalControl 3, AppleCentauriAlpha 2	unrelated-container 0.24%	781	18	0.1		wow-e2e-bench-mongo=2918577773,wow-e2e-bench-kafka=290200966
+1796791841	13.50	11.62	11.12	4	desktop app 1, AppleCentauriAlpha 1, wifip2pd 1	unrelated-container 0.23%	822	17	0.0		wow-e2e-bench-mongo=2952692862,wow-e2e-bench-kafka=294428659
+1796791853	13.20	11.63	11.13	4	desktop app 1, Activity Monitor 1, AppleCentauriAlpha 1	unrelated-container 0.21%	1139	25	0.0		wow-e2e-bench-mongo=2993963951,wow-e2e-bench-kafka=298874832
+1796791865	16.46	12.37	11.40	13	WindowServer 3, desktop app 2, desktop app 2	unrelated-container 0.25%	1333	22	0.0		wow-e2e-bench-mongo=3059067571,wow-e2e-bench-kafka=303607343
+1796791878	18.77	13.10	11.67	18	UniversalControl 3, sysmond 3, AppleCentauriAlpha 2	unrelated-container 0.24%	1261	23	0.0		wow-e2e-bench-mongo=3129280635,wow-e2e-bench-kafka=308425260

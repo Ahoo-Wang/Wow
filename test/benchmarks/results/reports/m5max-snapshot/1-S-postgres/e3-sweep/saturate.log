@@ -1,14 +1,14 @@
-1796670882 [settle] 1s: node-1 0.03
-1796670883 [settle] 2s: node-1 0.00
-1796670884 [settle] 3s: node-1 0.01
-1796670884 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796670885 [bench] server build 385f3accbf, load generator 385f3accbf
-1796670925 [saturate] E3: concurrency=1 throughput=196.0/s p50=4ms errors={}
-1796670965 [saturate] E3: concurrency=4 throughput=883.7/s p50=3ms errors={}
-1796671005 [saturate] E3: concurrency=16 throughput=2145.7/s p50=6ms errors={}
-1796671045 [saturate] E3: concurrency=64 throughput=4218.2/s p50=12ms errors={}
-1796671085 [saturate] E3: concurrency=256 throughput=8651.8/s p50=28ms errors={}
-1796671126 [saturate] E3: concurrency=1024 throughput=9491.7/s p50=88ms errors={}
-1796671168 [saturate] E3: concurrency=4096 throughput=6321.5/s p50=307ms errors={http-429-wow.command.busy=417117, http-504-wow.wait.timeout=770}
-1796671168 [saturate] saturation: 9491.7/s at concurrency 1024
-1796671168 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/m5max-snapshot-rc1-385f3accbf/1-S-postgres/e3-sweep
+1796789818 [settle] 1s: node-1 0.00
+1796789819 [settle] 2s: node-1 0.02
+1796789820 [settle] 3s: node-1 0.00
+1796789820 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
+1796789820 [bench] server build d64fb61ad0, load generator d64fb61ad0
+1796789860 [saturate] E3: concurrency=1 throughput=521.2/s p50=1ms errors={}
+1796789900 [saturate] E3: concurrency=4 throughput=814.2/s p50=3ms errors={}
+1796789940 [saturate] E3: concurrency=16 throughput=1798.3/s p50=6ms errors={}
+1796789980 [saturate] E3: concurrency=64 throughput=4884.8/s p50=11ms errors={}
+1796790020 [saturate] E3: concurrency=256 throughput=8436.3/s p50=26ms errors={}
+1796790060 [saturate] E3: concurrency=1024 throughput=8837.8/s p50=85ms errors={}
+1796790103 [saturate] E3: concurrency=4096 throughput=6222.6/s p50=288ms errors={http-429-wow.command.busy=422730, http-504-wow.wait.timeout=488}
+1796790103 [saturate] saturation: 8837.8/s at concurrency 1024
+1796790103 [bench] results in <checkout>/test/benchmarks/results/e2e/rc2/m5max-snapshot/1-S-postgres/e3-sweep

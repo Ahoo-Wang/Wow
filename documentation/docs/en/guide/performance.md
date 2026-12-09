@@ -9,8 +9,8 @@ outline: deep
 What one Wow node does with a command, how fast it does it on stated hardware, how it compares with Axon Framework 4 under one set of rules, and where it stops. Every number on this page is written from a committed benchmark report when the documentation is built, and each names the build, the CPU and the JDK it was measured on.
 
 ::: tip In one screen
-- **On a 4-core cloud runner**, one node sharing <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> cores with the database and Kafka (the load generator on <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> more), sustains writes at <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,700.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->193.5 ms<!-- /perf --> (runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->), and <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->303.8/s<!-- /perf --> on MongoDB (runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->); each store ran on a runner of its own, so the two are not compared ([On a 4-core cloud runner](#on-a-4-core-cloud-runner)).
-- **On an 18-core workstation**, one node sustains writes at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->37,677.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->49.4 ms<!-- /perf -->, at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> clients ([How far one node goes](#how-far-one-node-goes-on-a-workstation)).
+- **On a 4-core cloud runner**, one node sharing <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> cores with the database and Kafka (the load generator on <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> more), sustains writes at <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,838.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->89.1 ms<!-- /perf --> (runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 7763<!-- /perf -->), and <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->2,448.8/s<!-- /perf --> on MongoDB (runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V45<!-- /perf -->); each store ran on a runner of its own, so the two are not compared ([On a 4-core cloud runner](#on-a-4-core-cloud-runner)).
+- **On an 18-core workstation**, one node sustains writes at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->38,888.5/s<!-- /perf --> on PostgreSQL within a p99 of <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->198.7 ms<!-- /perf -->, at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->4,096<!-- /perf --> clients ([How far one node goes](#how-far-one-node-goes-on-a-workstation)).
 - **Against Axon Framework 4** on one PostgreSQL, under the same rules, Wow's peak on the saga chain is <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:lo -->1.9<!-- /perf -->–<!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:hi -->2.3<!-- /perf --> times Axon's with the node and PostgreSQL on <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> cores, and <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo -->5.2<!-- /perf -->–<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi -->5.4<!-- /perf --> times on 18 cores ([Against Axon Framework 4](#against-axon-framework-4)).
 
 Sizing a deployment instead? See [Capacity planning](../operate/performance).
@@ -52,15 +52,17 @@ One node on a GitHub Actions runner of 4 cores and 15–16 GB, 100,000 accounts.
 
 Each figure is from the build, the JDK and the runner its row names. The scenarios are those of [What was measured](#what-was-measured).
 
-**GitHub Actions, one 4-core runner a suite**: [actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md), build `385f3accbf`.
+**GitHub Actions, one 4-core runner a suite**: [actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md), build `d64fb61ad0`.
+
+These rows ran on 2 CPU models, which each row names: two rows on different models do not compare the stores, nor the scenarios.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | one | E1 | uniform | 3,240.6/s, closed loop | 303.8/s, open loop, p99 59.4 ms | EPYC 9V74, JDK 25.0.5.1+2, `385f3accbf` |
-| MongoDB | one | E2 | uniform | ≥ 1,835.1/s, closed loop | 114.7/s, open loop, p99 162.8 ms | EPYC 9V74, JDK 25.0.5.1+2, `385f3accbf` |
-| MongoDB | one | E3 | uniform | 1,103.1/s, closed loop | 103.4/s, open loop, p99 186.4 ms | EPYC 9V74, JDK 25.0.5.1+2, `385f3accbf` |
-| PostgreSQL | one | E1 | uniform | 3,401/s, closed loop | 1,700.5/s, open loop, p99 193.5 ms | EPYC 9V74, JDK 25.0.5.1+2, `385f3accbf` |
-| PostgreSQL | one | E3 | uniform | 1,818.1/s, closed loop | 113.6/s, open loop, p99 165.9 ms | EPYC 9V74, JDK 25.0.5.1+2, `385f3accbf` |
+| MongoDB | one | E1 | uniform | 4,897.5/s, closed loop | 2,448.8/s, open loop, p99 142.3 ms | EPYC 9V45, JDK 25.0.5.1+2, `d64fb61ad0` |
+| MongoDB | one | E2 | uniform | 2,762.5/s, closed loop | 1,381.3/s, open loop, p99 177.2 ms | EPYC 9V45, JDK 25.0.5.1+2, `d64fb61ad0` |
+| MongoDB | one | E3 | uniform | 1,830/s, closed loop | 571.9/s, open loop, p99 147.5 ms | EPYC 9V45, JDK 25.0.5.1+2, `d64fb61ad0` |
+| PostgreSQL | one | E1 | uniform | 3,677/s, closed loop | 1,838.5/s, open loop, p99 89.1 ms | EPYC 7763, JDK 25.0.5.1+2, `d64fb61ad0` |
+| PostgreSQL | one | E3 | uniform | ≥ 1,584.9/s, closed loop | 792.4/s, open loop, p99 153.6 ms | EPYC 7763, JDK 25.0.5.1+2, `d64fb61ad0` |
 <!-- performance:end -->
 
 Not measured on the runner: the sustainable rates of E2 on PostgreSQL and of E4. Each sustainable rate is a single 5-probe bisection on a shared runner, so transient p99 spikes above 200 ms can lower the bisected rate; see [the Actions snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-sustainable-rates) for the probes beside the fixed-rate cliff steps.
@@ -69,8 +71,8 @@ Not measured on the runner: the sustainable rates of E2 on PostgreSQL and of E4.
 
 Most of the time a service runs far below its peak. There, a write's latency is mostly the database's sync to disk, not the node's code.
 
-- **A saga chain on the cloud runner, PostgreSQL**: transfers at <!-- perf:actions-snapshot/cliff.postgres.E3.50:value -->50/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p50Ms -->3.3 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p99Ms -->26.2 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.postgres.E3.500:value -->500/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p50Ms -->2.1 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p99Ms -->150.5 ms<!-- /perf --> (<!-- perf:actions-snapshot/cliff.postgres.E3.500:cpu -->EPYC 9V45<!-- /perf -->, build <!-- perf:actions-snapshot/cliff.postgres.E3.500:commit -->`385f3accbf`<!-- /perf -->).
-- **The same on MongoDB**: at <!-- perf:actions-snapshot/cliff.mongo.E3.50:value -->50/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p50Ms -->6 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p99Ms -->21.5 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.mongo.E3.300:value -->300/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p50Ms -->15.2 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p99Ms -->107 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.mongo.E3.500:value -->500/s<!-- /perf --> (near the runner's MongoDB CPU limit), p50 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p50Ms -->57.6 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p99Ms -->1,744.9 ms<!-- /perf --> with <!-- perf:actions-snapshot/cliff.mongo.E3.500:failed -->0<!-- /perf --> failures (<!-- perf:actions-snapshot/cliff.mongo.E3.500:cpu -->EPYC 7763<!-- /perf -->).
+- **A saga chain on the cloud runner, PostgreSQL**: transfers at <!-- perf:actions-snapshot/cliff.postgres.E3.50:value -->50/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p50Ms -->3.2 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p99Ms -->10.9 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.postgres.E3.500:value -->500/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p50Ms -->10.4 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p99Ms -->105.5 ms<!-- /perf --> (<!-- perf:actions-snapshot/cliff.postgres.E3.500:cpu -->EPYC 7763<!-- /perf -->, build <!-- perf:actions-snapshot/cliff.postgres.E3.500:commit -->`d64fb61ad0`<!-- /perf -->).
+- **The same on MongoDB**: at <!-- perf:actions-snapshot/cliff.mongo.E3.50:value -->50/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p50Ms -->6.5 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p99Ms -->26.5 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.mongo.E3.300:value -->300/s<!-- /perf -->, p50 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p50Ms -->15.7 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p99Ms -->87.6 ms<!-- /perf -->; at <!-- perf:actions-snapshot/cliff.mongo.E3.500:value -->500/s<!-- /perf --> (near the runner's MongoDB CPU limit), p50 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p50Ms -->54.8 ms<!-- /perf --> and p99 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p99Ms -->2,228.2 ms<!-- /perf --> with <!-- perf:actions-snapshot/cliff.mongo.E3.500:failed -->0<!-- /perf --> failures (<!-- perf:actions-snapshot/cliff.mongo.E3.500:cpu -->EPYC 7763<!-- /perf -->).
 - **What this means for a reader:** storage with fast, steady syncs is what lowers light-load latency.
 
 ## How far one node goes on a workstation
@@ -84,32 +86,32 @@ Closed-loop sweeps from 1 to 4,096 clients on an Apple M5 Max (18 cores, 64 GB),
 
 Each figure is from the build, the JDK and the runner its row names. The scenarios are those of [What was measured](#what-was-measured).
 
-**Apple M5 Max, 18 cores, 64 GB, one host**: [m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md), build `385f3accbf`.
+**Apple M5 Max, 18 cores, 64 GB, one host**: [m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md), build `d64fb61ad0`.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | one | E1 | one hot account | 9,204.7/s, at 1,024 clients | 8,317/s, at 256 clients, p99 119.3 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| MongoDB | one | E1 | uniform | 14,022.2/s, at 256 clients | 14,022.2/s, at 256 clients, p99 34.6 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| MongoDB | one | E1 | Zipf | 14,040/s, at 1,024 clients | 13,643.2/s, at 256 clients, p99 42.5 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| MongoDB | one | E3 | uniform | 5,263.7/s, at 256 clients | 5,263.7/s, at 256 clients, p99 91.6 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | one | E1 | one hot account | 11,486.1/s, at 256 clients | 11,486.1/s, at 256 clients, p99 71.7 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | one | E1 | uniform | 37,677.5/s, at 1,024 clients | 37,677.5/s, at 1,024 clients, p99 49.4 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | one | E1 | Zipf | 17,561.9/s, at 256 clients | 17,561.9/s, at 256 clients, p99 36.6 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | one | E3 | uniform | 9,491.7/s, at 1,024 clients | 8,651.8/s, at 256 clients, p99 47.4 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
+| MongoDB | one | E1 | one hot account | 10,337.7/s, at 1,024 clients | 9,727.9/s, at 256 clients, p99 90.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E1 | uniform | 14,709.1/s, at 256 clients | 14,709.1/s, at 256 clients, p99 31.5 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E1 | Zipf | 14,921.7/s, at 1,024 clients | 14,243.3/s, at 256 clients, p99 42.5 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | one | E3 | uniform | 5,482.5/s, at 256 clients | 5,482.5/s, at 256 clients, p99 81.9 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | one hot account | 10,295.7/s, at 1,024 clients | 10,085.1/s, at 256 clients, p99 155.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | uniform | 40,793/s, at 1,024 clients | 38,888.5/s, at 4,096 clients, p99 198.7 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E1 | Zipf | 18,694.6/s, at 256 clients | 18,694.6/s, at 256 clients, p99 35.3 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | one | E3 | uniform | 8,837.8/s, at 1,024 clients | 8,436.3/s, at 256 clients, p99 69.1 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 
 Three nodes on this one host: the nodes, the stores and the load generator divide the same cores, so these rows show what a cluster costs (forwarding between the nodes), not what it gains. Scaling across separate machines has not been measured.
 
 | Store | Nodes | Scenario | Keys | Peak | Sustainable | CPU, JDK, build |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | uniform | 13,204/s, at 1,024 clients | 11,569.6/s, at 256 clients, p99 42.2 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| MongoDB | 3 | E3 | uniform | 4,160.6/s, at 256 clients | 4,160.6/s, at 256 clients, p99 107 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | 3 | E1 | uniform | 21,417.7/s, at 1,024 clients | 21,417.7/s, at 1,024 clients, p99 107.5 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
-| PostgreSQL | 3 | E3 | uniform | 7,221.8/s, at 1,024 clients | 6,180/s, at 256 clients, p99 66 ms | Apple M5 Max, JDK 25.0.5+8, `385f3accbf` |
+| MongoDB | 3 | E1 | uniform | 12,970.1/s, at 256 clients | 12,970.1/s, at 256 clients, p99 36.4 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| MongoDB | 3 | E3 | uniform | 4,415.9/s, at 256 clients | 4,415.9/s, at 256 clients, p99 154.6 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | 3 | E1 | uniform | 24,635.2/s, at 1,024 clients | 24,635.2/s, at 1,024 clients, p99 93.7 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
+| PostgreSQL | 3 | E3 | uniform | 8,116.2/s, at 1,024 clients | 7,111.7/s, at 256 clients, p99 61.2 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 <!-- performance:end -->
 
 ## A hot aggregate
 
-One aggregate's commands run one after another on its owner, so one hot account bounds what any single aggregate takes, whatever the cluster's size. On the workstation one hot account peaks at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,486.1/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,204.7/s<!-- /perf --> on MongoDB; keys drawn from a Zipf distribution peak at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->17,561.9/s<!-- /perf --> and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,040/s<!-- /perf -->. Spread load over aggregates where the model allows.
+One aggregate's commands run one after another on its owner, so one hot account bounds what any single aggregate takes, whatever the cluster's size. On the workstation one hot account peaks at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,295.7/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,337.7/s<!-- /perf --> on MongoDB; keys drawn from a Zipf distribution peak at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,694.6/s<!-- /perf --> and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,921.7/s<!-- /perf -->. Spread load over aggregates where the model allows.
 
 ## Past the peak
 
@@ -119,17 +121,17 @@ The limit that remains: a saga's command waits on a subscription, and admission 
 
 ## A cold cache
 
-With a million accounts and nothing cached, on the cloud runner (build <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`385f3accbf`<!-- /perf -->; runners <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf --> for PostgreSQL and <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->Xeon 6975P-C<!-- /perf --> for MongoDB):
+With a million accounts and nothing cached, on the cloud runner (build <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`d64fb61ad0`<!-- /perf -->; runners <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf --> for PostgreSQL and <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->EPYC 9V74<!-- /perf --> for MongoDB):
 
-- a write at <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> answers within a p99 of <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->6.2 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->25.3 ms<!-- /perf --> on MongoDB;
-- a point read at <!-- perf:actions-snapshot/cold.postgres.E4-state:value -->500/s<!-- /perf --> within <!-- perf:actions-snapshot/cold.postgres.E4-state:p99Ms -->3.2 ms<!-- /perf --> and <!-- perf:actions-snapshot/cold.mongo.E4-state:p99Ms -->4.6 ms<!-- /perf -->.
+- a write at <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> answers within a p99 of <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->10.8 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->45.3 ms<!-- /perf --> on MongoDB;
+- a point read at <!-- perf:actions-snapshot/cold.postgres.E4-state:value -->500/s<!-- /perf --> within <!-- perf:actions-snapshot/cold.postgres.E4-state:p99Ms -->3.5 ms<!-- /perf --> and <!-- perf:actions-snapshot/cold.mongo.E4-state:p99Ms -->5.2 ms<!-- /perf -->.
 
 ## Three nodes, and a node lost
 
-Three nodes on one cloud runner, sharing <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpus.server -->3<!-- /perf --> cores with the database and Kafka (build <!-- perf:actions-snapshot/cluster.postgres.e1-steady:commit -->`385f3accbf`<!-- /perf -->; runners <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpu -->EPYC 9V74<!-- /perf --> for PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-steady:cpu -->Xeon 8573C<!-- /perf --> for MongoDB):
+Three nodes on one cloud runner, sharing <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpus.server -->3<!-- /perf --> cores with the database and Kafka (build <!-- perf:actions-snapshot/cluster.postgres.e1-steady:commit -->`d64fb61ad0`<!-- /perf -->; runners <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpu -->EPYC 7763<!-- /perf --> for PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-steady:cpu -->EPYC 9V74<!-- /perf --> for MongoDB):
 
-- **In steady state**, writes at <!-- perf:actions-snapshot/cluster.postgres.e1-steady:value -->150/s<!-- /perf --> answer within a p99 of <!-- perf:actions-snapshot/cluster.postgres.e1-steady:p99Ms -->156.7 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-steady:p99Ms -->21.1 ms<!-- /perf --> on MongoDB.
-- **A node stopped mid-run:** its partitions move to the others in seconds. The worst second's p99 of writes was <!-- perf:actions-snapshot/cluster.postgres.e1-handover:worstSecondP99Ms -->2,113.5 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-handover:worstSecondP99Ms -->3,571.7 ms<!-- /perf --> on MongoDB; <!-- perf:actions-snapshot/cluster.postgres.e1-handover:failed -->0<!-- /perf --> and <!-- perf:actions-snapshot/cluster.mongo.e1-handover:failed -->0<!-- /perf --> writes failed. Through the same hand-over, <!-- perf:actions-snapshot/cluster.mongo.e3-handover:failed -->0<!-- /perf --> saga chains failed on MongoDB (p99 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:p99Ms -->720.9 ms<!-- /perf -->) and <!-- perf:actions-snapshot/cluster.postgres.e3-handover:failed -->0<!-- /perf --> on PostgreSQL (p99 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:p99Ms -->745.5 ms<!-- /perf -->), one run each, at build <!-- perf:actions-snapshot/cluster.mongo.e3-handover:commit -->`385f3accbf`<!-- /perf --> ([the report](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-cluster-and-hand-over-e5) has every run, and [How a cluster recovers](#recovery) holds the controlled before/after pairs of the recovery fixes).
+- **In steady state**, writes at <!-- perf:actions-snapshot/cluster.postgres.e1-steady:value -->150/s<!-- /perf --> answer within a p99 of <!-- perf:actions-snapshot/cluster.postgres.e1-steady:p99Ms -->13.9 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-steady:p99Ms -->74.2 ms<!-- /perf --> on MongoDB.
+- **A node stopped mid-run:** its partitions move to the others in seconds. The worst second's p99 of writes was <!-- perf:actions-snapshot/cluster.postgres.e1-handover:worstSecondP99Ms -->2,965.5 ms<!-- /perf --> on PostgreSQL and <!-- perf:actions-snapshot/cluster.mongo.e1-handover:worstSecondP99Ms -->3,194.9 ms<!-- /perf --> on MongoDB; <!-- perf:actions-snapshot/cluster.postgres.e1-handover:failed -->0<!-- /perf --> and <!-- perf:actions-snapshot/cluster.mongo.e1-handover:failed -->0<!-- /perf --> writes failed. Through the same hand-over, <!-- perf:actions-snapshot/cluster.mongo.e3-handover:failed -->0<!-- /perf --> saga chains failed on MongoDB (p99 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:p99Ms -->1,433.6 ms<!-- /perf -->) and <!-- perf:actions-snapshot/cluster.postgres.e3-handover:failed -->0<!-- /perf --> on PostgreSQL (p99 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:p99Ms -->1,003.5 ms<!-- /perf -->), one run each, at build <!-- perf:actions-snapshot/cluster.mongo.e3-handover:commit -->`d64fb61ad0`<!-- /perf --> ([the report](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-cluster-and-hand-over-e5) has every run, and [How a cluster recovers](#recovery) holds the controlled before/after pairs of the recovery fixes).
 - **Not measured: scaling across separate machines.** These nodes share one machine with the database, so they show what a cluster costs, not what it gains. [Capacity planning](../operate/performance) gives the bound, and the run to make on your own machines.
 
 ### How a cluster recovers {#recovery}
