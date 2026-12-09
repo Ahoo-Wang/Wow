@@ -6,7 +6,7 @@ outline: deep
 
 # 升级部署
 
-服务通过滚动更新升级：新节点在旧节点旁边启动，分区移到它们上面，然后旧节点停止。有一段时间，两个版本同时运行，面对同一个数据库和同样的主题。本页说明是什么让这件事保持安全，无论是升级 Wow 还是升级你自己的代码。
+服务通过滚动更新升级：新节点在旧节点旁边启动，分区移到它们上面，然后旧节点停止。有一段时间，两个版本同时运行，面对同一个数据库和同样的主题。本页说明是什么让这件事保持安全，无论是升级 Wow 还是升级你自己的代码。从 10.0.0 预发布版迁移不是滚动更新：它的节点停止，本版本的节点在空的存储上启动（[从 10.0.0 预发布版升级](#from-a-10-0-0-pre-release)）。
 
 ## 两个版本并行 {#two-versions-side-by-side}
 
@@ -21,7 +21,7 @@ outline: deep
 - **改变自身某部分含义的 Manifest** 在 `requires` 中列出一个标记。不理解该标记的读者会拒绝这份 Manifest，而不是误读它。
 - **不兼容的改变**要等下一个主版本，由它的迁移来处理。
 
-所以一次只升一个次版本，并让每次发布完成之后再开始下一次。
+所以一次只升一个次版本，并让每次发布完成之后再开始下一次。这条规则从 10.0.0 起适用：预发布版不与本版本并行运行（[从 10.0.0 预发布版升级](#from-a-10-0-0-pre-release)）。
 
 ## 你的代码：事件 {#your-code-events}
 
@@ -48,7 +48,7 @@ outline: deep
 
 **Java record 命令的聚合 ID。** 当 `@JsonProperty` 或 `@JsonNaming` 为记录的 `@AggregateId` 组件改名时，Manifest 的 `idProperty` 现在是这个名称，即 Jackson 读取的字段；此前它是组件的名称。由 Manifest 生成的客户端按 `idProperty` 指明聚合 ID：请重新生成。此前记录的基线写的是组件的名称，因此比较 `idProperty` 的检查会把聚合 ID 读作改由另一个字段给出，这是破坏性的改变。
 
-**从这个版本起检查读法不同的改变。** 命令的聚合 ID 改由命令体的另一个字段给出，或不再由命令体给出（`idProperty`），会像删除字段一样让检查失败：客户端用这个字段指明聚合。与其他破坏性改变一样，它需要服务的下一个主版本，或者在旧命令旁边新增一条命令。检查不再把以下改变报告为破坏性的：重命名命令或事件并把旧名称（简单名或全名）保留为别名（新增性的）；把别名在简单名和全名之间改写（没有改变）；把多态字段改为可选（新增性的）。备选项有重叠且保持原样的 `anyOf` 或 `oneOf` 没有改变，而此前会把其中一个备选项报告为新增或破坏性的。Wow 预发布版记录的基线若以组件名称写着 Java record 命令的聚合 ID（见上一段：这个版本改为按 Jackson 写出的名称），会读作聚合 ID 改由另一个字段给出：运行一次 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking`，它在兼容线内记录新的 `idProperty`，并记在 `build/wow/manifest-baseline.txt` 中，然后评审并提交基线（服务处于其主版本首个版本的预发布版，例如 `1.0.0-beta.1` 时，无需该标志即可记录）。
+**从这个版本起检查读法不同的改变。** 命令的聚合 ID 改由命令体的另一个字段给出，或不再由命令体给出（`idProperty`），会像删除字段一样让检查失败：客户端用这个字段指明聚合。与其他破坏性改变一样，它需要服务的下一个主版本，或者在旧命令旁边新增一条命令。检查不再把以下改变报告为破坏性的：重命名命令或事件并把旧名称（简单名或全名）保留为别名（新增性的）；把别名在简单名和全名之间改写（没有改变）；把多态字段改为可选（新增性的）。备选项有重叠且保持原样的 `anyOf` 或 `oneOf` 没有改变，而此前会把其中一个备选项报告为新增或破坏性的。Wow 预发布版记录的基线（其中包括以组件名称写着 Java record 命令聚合 ID 的基线，见上一段：这个版本改为按 Jackson 写出的名称）要重新记录（[Manifest 与构建](#the-manifest-and-the-build)），其差异中会出现新的 `idProperty`。
 
 **与契约成员同名的聚合。** 名称的帕斯卡命名形式为 `NAME`、`Errors` 或 `Wait` 的聚合，在其上下文生成的契约中是 `<Name>Aggregate`，Kotlin 与 TypeScript 一致：名为 `errors` 的聚合是 `ErrorsAggregate`，名为 `wait` 的聚合是 `WaitAggregate`。聚合 `wait` 的 TypeScript 客户端读取 `<Context>Contract.WaitAggregate`，此前读取 `<Context>Contract.Wait`；在没有共享错误码的上下文中，聚合 `errors` 的 Kotlin 对端读取 `<Context>Contract.ErrorsAggregate`，此前读取 `<Context>Contract.Errors`：重新生成客户端，或重新构建 api 模块，并按编译器报告的位置改名。
 
@@ -75,30 +75,24 @@ outline: deep
 
 ## 跨服务的固定租户 {#a-fixed-tenant-across-services}
 
-类型的固定租户（`wow.aggregates.[<context>.<aggregate>].tenant`）是它所在服务自己的配置。发往另一个服务的命令（saga 的、定时器的，或经命令主题转发的调用方的）会带上发送方代行的租户（`actingTenant`，见[主题上的命令](../reference/protocols#commands-on-a-topic)），目标服务据此决定自己类型的租户（见[固定的租户](../guide/ownership#a-fixed-tenant)）。10.0.0-beta.12 及更早的版本不带这个字段，它们的命令入口也不应用固定租户。所以只要这类命令的任何一端还有这些版本的节点在运行：
-
-- **发送方旧、目标新。** 命令没有代行租户，它的 ref 里的租户就算指名：发往目标固定在另一个租户的类型的命令，会以 `wow.command.malformed` 被拒绝。saga 的 `@OnRejected` 处理器会收到它，没有处理器时，订阅会挂起派生它的聚合；不会有命令落到固定租户之外。等发送方的节点全部升级后，重试挂起的条目：命令会带着代行租户重新派生，并落在固定租户。
-- **发送方新、目标旧。** 旧的命令入口读不到代行租户，也不应用固定租户：它在 ref 指名的租户里执行命令，目标服务的其他节点不会去那里找它。先升级固定了某个类型租户的服务，再升级向这个类型发送命令的服务。
-- **在同一个服务内**，旧节点停止之前，仍按以前的方式在执行所在的租户里派生、触发它的命令。
+类型的固定租户（`wow.aggregates.[<context>.<aggregate>].tenant`）是它所在服务自己的配置。发往另一个服务的命令（saga 的、定时器的，或经命令主题转发的调用方的）会带上发送方代行的租户（`actingTenant`，见[主题上的命令](../reference/protocols#commands-on-a-topic)），目标服务据此决定自己类型的租户（见[固定的租户](../guide/ownership#a-fixed-tenant)）。10.0.0-beta.12 及更早的版本不带这个字段，它们的命令入口也不应用固定租户。
 
 **ACCEPTED 与 COMMITTED 的 ref。** 经命令主题转发的命令，由发送它的节点回答 `ACCEPTED`，带着发送方给出的 ref，即发送方的租户。它的 `COMMITTED` 由目标的命令入口发出信号，指名目标决定的租户。客户端如果只等待发往另一个服务的固定类型的命令的 `ACCEPTED`，读到的是发送方的租户；要读到命令落在哪里，就等待 `COMMITTED`。
 
 ## 发布的事件流里的敏感值 {#sensitive-values-on-a-published-stream}
 
-10.0.0-beta.14 及更早版本按提交时的样子发布每个值，`@Sensitive` 的也一样。之后的版本在写入时脱敏，每个 `DISPLAY` 值也脱敏，除非属主声明这个事件流揭示它们（[敏感值](../guide/published-streams#sensitive-values)）。之前发布的内容仍然留着：
+10.0.0-beta.14 及更早版本按提交时的样子发布每个值，`@Sensitive` 的也一样。之后的版本在写入时脱敏，每个 `DISPLAY` 值也脱敏，除非属主声明这个事件流揭示它们（[敏感值](../guide/published-streams#sensitive-values)）。
 
-- **主题上。** 旧节点写的记录保留它们的值，直到主题的保留期删掉它们；transport sink 不会重新发布它们。要更早清掉，就新建一个主题（`@AggregateRoot(topic)`，这是契约的破坏性变更），等消费者都读新主题后删掉旧的。新主题只带从那以后发布的内容，所以从它开头重建的投影也从那时开始。
-- **发布期间。** 属主的旧节点在停下之前一直发布原值，所以这段时间消费者可能同时收到原值和掩码的记录。
+- **之前发布的记录**保留写入时的每个值。它们在预发布版的主题上，本版本不保留这些主题（[从 10.0.0 预发布版升级](#from-a-10-0-0-pre-release)）：删除这些主题时，或主题的保留期删掉它们时，它们才消失。
 - **需要 `DISPLAY` 原值的消费者**在属主升级后拿到的是掩码，除非属主声明这个事件流揭示它们。在属主开始遮盖它们的那个版本里一并声明，消费者就永远看不到掩码。
 
 ## 更长的聚合 ID {#longer-aggregate-ids}
 
-10.0.0-beta.16 及更早的版本拒绝百分号编码后长于 256 个字符的聚合 ID，也就是 28 个中文、日文或韩文字符。之后的版本接受 UTF-8 编码后至多 512 字节的 ID，也就是 170 个这样的字符（[聚合 ID](../reference/http#aggregate-ids)）。只有两端都接受时，ID 才能比以前更长：
+10.0.0-beta.16 及更早的版本拒绝百分号编码后长于 256 个字符的聚合 ID，也就是 28 个中文、日文或韩文字符。之后的版本接受 UTF-8 编码后至多 512 字节的 ID，也就是 170 个这样的字符（[聚合 ID](../reference/http#aggregate-ids)）。与之相关的有三件事：
 
 - **先升级网关。** CoSec 8.0.0-beta.5 及更早的版本拒绝按收到时（编码后）长于 256 个字符的路径段，在服务收到请求之前就回答 400。先把网关升级到 CoSec 8.0.0-beta.6 或更新的版本（它按解码后计数路径段），再升级服务。
-- **再升级每个节点。** 服务还有旧节点在运行时，旧节点以 `wow.command.malformed` 拒绝更长的 ID，转发调用的旧对端也一样。新节点接受的创建之后，发给这个聚合的命令可能被旧节点拒绝。Saga 发给旧目标的命令也同样被拒绝。在这个服务、以及向它发送命令的每个服务的每个节点都运行新版本之前，不要让客户端或 Saga 以更长的 ID 创建聚合。
 - **路由。** Manifest 里按 ID 的路由除 ID 之外长于 512 个字符，或有一段长于 256 个字符时，构建会拒绝它，并指出这条路由和要缩短的名字。
-- **Elasticsearch。** 文档的 ID 由租户和聚合 ID 组成。UTF-8 编码后至多 512 字节时，它保持原样，所以索引不需要重建。更长的（长租户之后的长 ID，以前的版本写不进去）由它的前缀加上整体的 SHA-256 组成。
+- **Elasticsearch。** UTF-8 编码后至多 512 字节时，文档的 ID 由租户和聚合 ID 组成；更长的（长租户之后的长 ID）由它的前缀加上整体的 SHA-256 组成。
 
 ## 不能改变的设置 {#settings-that-must-not-change}
 
@@ -155,61 +149,76 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 ## 从 10.0.0 预发布版升级 {#from-a-10-0-0-pre-release}
 
-10.0.0 的预发布版（`alpha`、`beta`、`rc`）对它存储的数据与它的 API 都不做兼容承诺。它的存储不会带过来：请在空的存储上启动本版本。预发布版写入的 MongoDB 日志没有按租户限定的访问键，所以在一次盖章重写这些流的属性之前，对 owner 或 space 的相等查不到它们。Elasticsearch 上的检索存储也在这些存储之列：预发布版创建的索引 `[<prefix>_]wow_snapshot__<context>__<aggregate>` 或 `[<prefix>_]wow_events__<context>__<aggregate>` 是一个具体索引，而本版本把这个名字留作别名，存储会拒绝它并指出它的名字（[索引及其别名](./elasticsearch#indices-and-aliases)）。请在本版本启动之前删除这些索引。仍然沿用了日志的部署从日志把它们重新填上：快照副本靠提高该类型的快照代数并重启节点（[存储与格式](#stores-and-formats)），事件索引靠它的 Sink 的新一代，即 `wow.stores.<name>.sink.generation`（[重建](./elasticsearch#rebuild)）。从 9.x 迁移的服务请按 [从 9.x 迁移](../migrate/) 进行。
+10.0.0 的预发布版（`alpha`、`beta`、`rc`）对它存储的数据、它发送的内容与它的 API 都不做兼容承诺。从任何一个预发布版迁到本版本的部署都遵循两条规则，本节其余内容都以它们为前提：
 
-### 滚动升级之前 {#before-the-rollout}
+- **预发布版存储的一切都不保留，任何后端都一样，它的主题也一个都不保留。** 本版本把每个聚合、每个创建请求放进另一个分区：分区哈希现在在 64 位 FNV-1a 之后以 MurmurHash3 的 `fmix64` 收尾（[主题上的命令](../reference/protocols#commands-on-a-topic)）。它的存储只读取本版本写入的形状，PostgreSQL 的索引名与约束名也变了。预发布版的存储与本版本一样记为格式 1，所以格式检查不会拒绝它们：请让每个服务在空的存储上启动，PostgreSQL、MongoDB、Elasticsearch 与 ClickHouse 都一样，ops 服务与分析目录的存储也在内，并使用新的 Kafka 主题（[Kafka 上的发布流](#published-streams-on-kafka)）。在 Elasticsearch 上，先删除预发布版的索引：在 `ddl: auto` 与 `validate` 下，占用了本版本留作别名的名字的索引会被拒绝，并指出它的名字（[索引及其别名](./elasticsearch#indices-and-aliases)）。预发布版提交的内容没有任何工具转换；历史来自 9.x 的服务，从它的 9.x 存储把历史重新导入空的存储（[迁移数据](../migrate/data)）。
+- **预发布版的节点与本版本的节点不能并行运行**，同一个服务内不行，互相调用的两个服务之间也不行。它们把每个聚合放进不同的分区，节点之间的线上格式也不同：例如等待的来源不再写明节点的内部地址，而 10.0.0-rc.1 要求有它。所以这次迁移是先停止再启动，而不是滚动升级：停止预发布版的每个节点，再启动本版本的节点。`wow-service` chart 自己的更新会先启动新 Pod 再停止旧 Pod，所以请在本版本的 Pod 启动之前停止预发布版的 Pod。从 10.0.0 起，相邻次版本的节点可以并行运行，部署一次升级一个次版本（[两个版本并行](#two-versions-side-by-side)）。
 
-从预发布版滚动升级时，它的节点会与本版本的节点并存一段时间。每个服务升级之前：
+下文列出的是其他变化：应用的代码、配置、客户端，以及读取 Wow 的表、主题与指标的工具。从 9.x 迁移的服务请按 [从 9.x 迁移](../migrate/) 进行。
 
-- **让它的 Saga、反应器和定时器追上。** 每个读取自己上下文日志的 Saga 与反应器的 `wow.subscription.backlog` 为 0，`wow.subscription.parked.aggregates` 为 0，升级期间也没有到期的定时器。读取另一个上下文主题的 Saga 或反应器不会从它到达的检查点继续：它按起点读取重新创建的主题（[Kafka 上发布的事件流](#published-streams-on-kafka)）。Wow 为处理函数发出的命令、决策函数的调用和定时器派生的请求 ID 在本版本中变了，Wow 给自己的命令的 ID 也以 `wow:` 开头：升级前处理过、升级后又被处理一次的提交或定时器，会以目标认不出的 ID 把它的命令再发一次。
-- **先升级被调用的服务，再升级调用方。** 节点先于它的客户端升级，而通过公开端口以用户模式调用另一个服务的服务就是它的客户端（[HTTP API](../reference/http)）。内部端口仍能读取下一个次版本的对端发来的内容。
-- **ops 服务与向它发布的服务一起升级。** 停放条目最近一次自动重试改名为 `lastRetryAt`，改名前后双方互相拒绝对方的记录；双方都运行本版本之后，服务会重新发布它的条目（[存储与格式](#stores-and-formats)）。预发布版的台账还会发布到默认租户 `(0)`，本版本的 ops 服务拒绝这样的记录（[安全](#security)）。
-- **预发布版的节点与本版本的节点之间不会转发。** 节点拒绝它读不了的格式的转发（`refused: "unknown-format"`）以及根本读不了的转发（`refused: "malformed"`，原先答 400），于是发送方自己执行命令。它对另一种格式的等待信号和 `Wow-Call` 答 400（`wow.command.malformed`），并把另一种格式的转发回复读作结果未知。集群通道的转发与回复用 `format` 指明格式，原先是 `v`，`Wow-Call` 也带上格式。因过大被拒绝的一批等待信号会对半拆开重发，而不是丢弃。所有结构都是格式 1，所以本版本的节点之间没有任何变化。
-- **Kafka。** 发布或读取状态主题、或从命令主题接收命令的服务，按[Kafka 上发布的事件流](#published-streams-on-kafka)去做。
+### 升级之前 {#before-the-rollout}
+
+本版本启动时不带预发布版的任何东西：它的主题中尚未取走的命令、尚未触发的定时器、停放条目、订阅的位置都没有。由投影填充的你自己的读模型仍保留预发布版投影的内容，而本版本的投影从空日志的开头开始：请把它与存储一起清空。
+
+- **客户端与服务一起升级。** 服务公开端口的客户端，包括 Wow 的 TypeScript 与 Kotlin 客户端，以及以用户模式调用另一个服务的服务，与它调用的服务一起升级：双方都会拒绝或误读对方的一部分请求与应答（[安全](#security)、[HTTP 与 problem](#http-and-problems)）。
+- **Kafka。** 发布或读取状态主题、或从命令主题接收命令的服务，按[Kafka 上的发布流](#published-streams-on-kafka)去做。
 
 ### 存储与格式 {#stores-and-formats}
 
-**分区哈希改以 MurmurHash3 的 `fmix64` 收尾。** 每个聚合的槽位与分区、以及每个创建请求的分区都会改变：预发布版写下的存储（日志、定时器、失败账本、检查点）以及命令主题和状态主题都不能沿用——请在空的存储与主题上启动本版本。向命令主题写入的外部生产者把它的分区哈希更新为在 64 位 FNV-1a 之后加上 `fmix64`（[主题上的命令](../reference/protocols#commands-on-a-topic)）。
-
-`ddl: validate` 或 `ddl: none` 下的存储（`wow.ddl`，或某个存储的 `wow.stores.<name>.ddl`）会把每个日志或定时器的表或集合记录在登记表 `wow_log_aggregate` 或 `wow_timer_aggregate` 中，缺少这条记录就不再继续。在 PostgreSQL 上，`validate` 下账户无权插入缺失记录的节点被拒绝，并指明表、登记表和那一行：存储为其提供事件查询的类型在启动时，其他类型在第一次追加或读取时；`none` 下，这张表第一次追加、读取或定时时同样被拒绝。在 MongoDB 上，这样的集合第一次追加或第一次定时会失败，并指明要插入的文档。预发布版则照常启动并丢失投递：别的节点的尾部读不到这张表，它的定时器也永远不会到期。为存储的账户授予两个登记表的 `INSERT`，或者插入拒绝信息指明的每条记录。在 MongoDB 上，存储先读登记表再写：账号对两个登记表需要 `find`，只有写入缺失的记录才需要 `insert`，每当日志有访问遍历要做时还需要对 `wow_log_aggregate` 和日志集合（`wow_log__<context>__<aggregate>`，每次访问盖章都会更新其中的事件流）的 `update`；由 `ddl: auto` 创建的 schema 已经有这些记录（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)）。MongoDB 存储还会在 `ddl: validate` 和 `ddl: auto` 下，把每个与 Wow 的索引同名的索引（`version_key`、`request_key`、`timer_due` 等）与本版本创建的定义比较：手工或由工具建立、键或键的顺序不同、缺少 `unique`、稀疏、部分过滤条件不同或带排序规则的索引会让启动失败，并指明每处差异。删掉它并以 `ddl: auto` 启动一次，或者按消息给出的定义创建它；删掉一个并不唯一的唯一键之前，先检查集合中被它放进来的重复项。
+`ddl: validate` 或 `ddl: none` 下的存储（`wow.ddl`，或某个存储的 `wow.stores.<name>.ddl`）会把每个日志或定时器的表或集合记录在登记表 `wow_log_aggregate` 或 `wow_timer_aggregate` 中，缺少这条记录就不再继续。在 PostgreSQL 上，`validate` 下账户无权插入缺失记录的节点被拒绝，并指明表、登记表和那一行：存储为其提供事件查询的类型在启动时，其他类型在第一次追加或读取时；`none` 下，这张表第一次追加、读取或定时时同样被拒绝。在 MongoDB 上，这样的集合第一次追加或第一次定时会失败，并指明要插入的文档。为存储的账户授予两个登记表的 `INSERT`，或者插入拒绝信息指明的每条记录。在 MongoDB 上，存储先读登记表再写：账号对两个登记表需要 `find`，只有写入缺失的记录才需要 `insert`，每当日志有访问遍历要做时还需要对 `wow_log_aggregate` 和日志集合（`wow_log__<context>__<aggregate>`，每次访问盖章都会更新其中的事件流）的 `update`；由 `ddl: auto` 创建的 schema 已经有这些记录（[PostgreSQL](./postgresql#manage-the-schema)、[MongoDB](./mongodb#the-collections)）。MongoDB 存储还会在 `ddl: validate` 和 `ddl: auto` 下，把每个与 Wow 的索引同名的索引（`version_key`、`request_key`、`timer_due`、`shard_key` 等）与本版本创建的定义比较：手工或由工具建立、键或键的顺序不同、缺少 `unique`、稀疏、部分过滤条件不同或带排序规则的索引会让启动失败，并指明每处差异。删掉它并以 `ddl: auto` 启动一次，或者按消息给出的定义创建它；删掉一个并不唯一的唯一键之前，先检查集合中被它放进来的重复项。
 
 **PostgreSQL：启动时检查 Wow 各表的键。** 在 `wow.ddl: auto` 与 `validate` 下，PostgreSQL 存储拒绝缺少 Wow schema 中唯一键的表（日志表的版本键或请求键、任何表的主键），并指出表和键；在 `validate` 下也拒绝缺少 Wow schema 中索引的表，并指出该索引。由 Wow 创建的 schema 照常通过；手工应用的 schema 必须保留 Wow 语句中的每个 `PRIMARY KEY` 与 `UNIQUE`。
 
-**PostgreSQL 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate_tenant_id`/`aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；快照的 `operator` 与 `first_operator` JSONB 对象使用 `snake_case` 键（`id`、`tenant_id`、`acted_elsewhere`）；`wow_lease_member` 以 `service`、`membership` 与 `node` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate` 与 `last_retry_at`；存储的枚举值是它们的小写连字符名称；所有派生的索引与约束名（包括每张表显式命名的 `<table>__pkey` 主键）均以 `__` 连接。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。
+**PostgreSQL、Elasticsearch 与 ClickHouse：与 Wow 的 schema 不同的表会被拒绝。** 在 `ddl: auto` 和 `validate` 下，存储现在会把它们的表与这个版本所建的 schema 比较，而不只比较键和格式记录。PostgreSQL 存储在声明的列类型、排序规则、可空性或默认值不同、缺少声明的列、缺少 `CHECK`，或索引定义不同时拒绝启动，并逐一指出它和 Wow 的 schema 所建的样子，`wow_format` 本身也按 Wow 的 schema 检查；存储的账户需要数据库上的 `TEMPORARY` 权限（默认已授予）。之后 Wow 在同一格式内新增的列，由 `ddl: auto` 添加，`validate` 会指名拒绝。Elasticsearch 存储在索引以另一种方式映射某个声明的参数时拒绝，并指出其路径。ClickHouse Sink 拒绝另一种引擎、`ORDER BY` 或 `PARTITION BY` 的表，并在 `auto` 下把修改后的 `wow.aggregates.[<context>.<aggregate>].clickhouse.history.ttl` 应用到已有的历史表（`MODIFY TTL` 或 `REMOVE TTL`），`validate` 则给出这些语句。由 Wow 自己的语句建立的 schema 照常通过。
 
-**MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`operator` 与 `first_operator` 子文档使用 `snake_case` 键（`id`、`tenant_id`、`acted_elsewhere`），快照的空访问属性标记为 `access_null`；`wow_lease_member` 以 `service`、`membership` 与 `node` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
+**你自己的查询与工具读取的名字。** 读取 Wow 的表或集合的查询、仪表盘、备份脚本或你自己的工具，按这些名字读取它们（[PostgreSQL](./postgresql)、[MongoDB](./mongodb#the-collections)）：
 
-**10.0 预发布版留下的存储，其检查点表与租约表要重建。** `wow_checkpoint` 以服务、组和主题的世代为检查点的键，每一项各占一列（`service`、`lease_group`、`incarnation`），`wow_lease` 以服务和组为租约的键（`service`、`lease_group`）；`wow_lease_member` 以服务、成员关系和节点为成员的键（`service`、`membership`、`node`），并按节点所属服务内的名字列出它服务的组。主题的读取方遇到过的世代是 `wow_topic_incarnation` 中的行，不再是检查点；上下文的命令摄入把检查点保存在它自己的组 `intake:<context>` 里。预发布版的存储不做转换。在这个版本第一次启动之前，停下服务的所有节点，删除 `wow_checkpoint`、`wow_lease` 与 `wow_lease_member`（在 MongoDB 上删除这些集合）；在 `ddl: auto` 下，这次启动会重新创建它们，并一同创建 `wow_topic_incarnation`。之后每个订阅按它的起点策略开始（`wow.subscriptions.[<context>.<name>].start`）：从头开始的订阅会重新读取它的流，每一条记录都再读一遍；从末尾开始的订阅不会读取旧检查点与末尾之间的内容。摄入也从它的起点、即开头读取命令主题（只取账本命令的节点则从末尾读取）：主题保留的每条命令都会再取一次，其中已提交的每一条都按重复的请求应答。
+- **日志。** 事件数据是 `events[].body`。分区计数器是 `wow_log_partition__<context>`，过去是 `wow_log__<context>__partition`；在 MongoDB 上，日志的分区数是 `wow_log_aggregate` 中的文档 `wow_log_partition__<context>#partitions`。在 PostgreSQL 上，请求的作废记录是它的日志表中的一行，流的各列都是 `NULL`。
+- **定时器与预留**在 PostgreSQL 上以 `aggregate_tenant_id` 与 `aggregate_id` 指明其聚合，定时器的作用域与操作者是扁平的列；在 MongoDB 上以 `aggregate: {tenant_id, id}` 指明。MongoDB 的定时器在没有值时把 `correlation_id`、`causation_id` 与 `outcome` 存为 `null`，而 `operator`、`owner_id` 与 `space_id` 为 null 时不写入文档。
+- **操作者**，包括快照的 `operator` 与 `first_operator`，使用 `snake_case` 键（`id`、`tenant_id`、`acted_elsewhere`）；在 MongoDB 上，快照的空访问属性标记是 `access_null`。
+- **失败台账**使用 `aggregate` 与 `last_retry_at`，存储的枚举值是它们的小写连字符名称。
+- **检查点与租约。** `wow_checkpoint` 以服务、组和主题的世代为检查点的键，每一项各占一列（`service`、`lease_group`、`incarnation`），`wow_lease` 以服务和组为租约的键（`service`、`lease_group`）。`wow_lease_member` 以服务、成员关系和节点为成员的键（`service`、`membership`、`node`），记录每个节点的 Wow 版本（`wow_version`），并按节点所属服务内的名字列出它服务的组。主题的读取方遇到过的世代是 `wow_topic_incarnation` 中的行；上下文的命令摄入把检查点保存在它自己的组 `intake:<context>` 里。
+- **PostgreSQL 的派生名**以 `__` 连接表名与后缀：表的主键是 `<table>__pkey`，它的键与索引是 `<table>__version_key`、`<table>__request_key`、`<table>__due`、`<table>__owner_ix`、`<table>__tenant` 等；整个名字会超过 63 字节时，截断并哈希的是后缀之前的表名。不要这样命名你自己的索引或表：Wow 给表或索引起的名字若被另一种关系占用，会被拒绝并指出占用它的关系，Wow 在这个名字下什么都不记录。
 
-**快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 存储的快照与事件文档使用 `snake_case` 字段名（含 `operator`、`first_operator`、`access_present` 与 `access_null`）；查询记录保持 camelCase 字段名。快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `state_revision`，带访问属性的事件文档必须带它们所属的 `access_version`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
+**查询索引按定义命名，在启动路径之外构建，由运维删除。** 在 PostgreSQL 和 MongoDB 上，查询索引现在命名为 `<前缀>__wq_<16 位十六进制数字>`，这些数字是其定义的指纹。在 PostgreSQL 上，前缀完整保留声明的名字（只有它本身超过 42 个字符时才截断），前面是 42 个字符里剩下的位置能容下的表名部分；在 MongoDB 上，前缀就是声明的名字。定义改了，就是另一个名字下的另一个索引，建在它所替换的索引旁边；被替换的索引继续服务，原样保留。不要给自己的索引起以 `__wq_` 加 16 位十六进制数字结尾的名字。
 
-**`wow_catalog` 以小写名称记录其取值并保留不认识的敏感级别，ClickHouse Sink 会拒绝表里没有位置的插入。** `ownership` 为 `owner` 或 `tenant`，敏感值的 `level` 为 `display` 或 `confidential`，`access` 为 `policy` 或 `default`；自行读取 `wow_catalog` 的工具应读取这些名称。节点不认识的敏感级别（更新版本的）会按原样保存在 `wow_catalog` 中，并按 `CONFIDENTIAL` 脱敏，绝不更少。Sink 的每次插入在任何 `ddl` 模式下都会拒绝表里没有对应列或元组元素的字段，而以前 ClickHouse 会把它丢掉：在 `ddl: none` 下保留的预发布版表会让聚合被搁置，直到重建（删掉它并提高 Sink 的代数）。搁置条目的原因写明 ClickHouse 的错误码，节点搁置时的警告日志写明字段。
+**节点在查询索引建好之前就启动。** 在 `wow.ddl: auto` 下，节点启动时不再等待它的查询索引：它立即启动，在后台建索引，在索引都存在之前不会就绪，就绪检查的 `queryIndexes` 部分会指出缺失或正在构建的索引。因此，在大表上新增或修改索引的滚动发布会等待构建：构建结束之前新 Pod 不会就绪，而旧 Pod 继续服务；部署的进度期限或 `helm --wait` 可能需要放宽。chart 的启动探针现在读取存活检查。`wow.ddl: validate` 的行为不变：请先以新名字建好这些索引（在 `auto` 下运行一次即可）。
 
-**ClickHouse Sink 的表把事件数据命名为 `body`。** `_state_events.events` 是 `Array(Tuple(name, revision, body))`，`_events` 有 `body` 列，原来都叫 `payload`；数据集与查询读取 `body`，目录中的敏感路径是 `events.body.<path>` 与 `body.<path>`。10.0 预发布版写的表随升级重建，与它的其他存储一样：Sink 会拒绝它们并指出列；删掉它们并提高 Sink 的代数，由新一代从日志重新填充。表里可以有运维自己的列，Sink 不会改动它们。
+**新版本不再计划的索引由运维删除。** 新版本不再计划的索引会一直保留，直到运维删除它：在 `wow.http.ops.enabled` 时调用 `POST /wow/ops/query-indexes/drop-unplanned`，请求体为 `{"aggregate": "<context>.<aggregate>"}`，按运维动作 `wow.query.DropUnplannedIndexes` 授权（[ops 服务与控制台](./ops-console#query-indexes)）。请在不再有早先版本的节点运行之后再调用它。在有自己的空间请求头的宿主上（开启 CoSec 时是 `CoSec-Space-Id`），这条路由与其他运维路由一样从该请求头读取调用方的空间，原先读的是 `Wow-Space`：指明了自己并不在其中行事的空间的调用方，以 403 `wow.auth.forbidden` 拒绝。
 
-**ClickHouse Sink 的表把状态的指纹命名为 `schema_fingerprint`，把事件在所属提交中的位置命名为 `event_index`。** `_state_events` 与 `_state` 有 `schema_fingerprint` 列，`_events` 有 `event_index` 列，以前分别是 `state_fingerprint` 与 `sequence`；读取它们的数据集或查询改用新列名。10.0 预发布版写下的表随升级重建。在 `ddl: auto` 与 `ddl: validate` 下，Sink 在第一次写入之前拒绝这些表，并指出每一列；在 `ddl: none` 下，ClickHouse 拒绝它的插入。无论哪种情况，聚合都会停放，直到表被重建。先把每个节点滚动更新到本版本，并把 `wow.clickhouse.sink.generation` 加一。然后删除 Sink 的表与视图（[表](./clickhouse#the-tables)），新的一代会从日志重新填充它们；其间停放的条目由自动重试重试，或由运维人员在运维控制台中重试。**只有在前一版本的最后一个节点退出之后才能删除 Sink 的表：** 在 `ddl: auto` 下，前一版本的节点会在下一次检查表时（每分钟一次）按它自己的布局重新创建缺失的表，而本版本的 Sink 会拒绝那张表。Kotlin 中，`ClickHouseSinkProvider.SINK_GENERATION` 改为 `GENERATION`。
+**PostgreSQL：同一个角色。** 一个服务的所有节点请用同一个数据库角色运行：节点从 `pg_stat_progress_create_index` 读取另一个节点的构建，而这个视图只向 `pg_read_all_stats` 的成员显示其他角色的会话。
 
-Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代从日志重新填满：清空它（删除具体索引 `<name>--1`，或删掉 Sink 的表），把 `wow.stores.<name>.sink.generation`（Elasticsearch）或 `wow.clickhouse.sink.generation`（ClickHouse）加一，再滚动重启节点。这项配置默认 1，保持 Sink 原有的名字；只能调高。旧一代的检查点和停放条目留着，ops 服务把它们列为 `orphans`，启动时也会告警；跳过它的停放条目。
+**MongoDB：不受 Wow 管理的索引，以及运维的事务。** Wow 从不删除名字不受它管理的索引：运维在计划的索引旁边建的索引会一直保留，直到运维用 `db.<collection>.dropIndex("<name>")` 删除它。MongoDB 视为与计划的索引相同、但带有别的选项（隐藏、过期时间）的索引会被拒绝，并指出它：在 `auto` 下，节点在它被删掉或改成与计划完全相同之前不会就绪；在 `validate` 下，启动被拒绝。在副本集上，遇到运维打开的事务时，建索引每次尝试最多拖住集合的写入一秒；经由 mongos 时，它会拖住写入直到那个事务结束，最多 `transactionLifetimeLimitSeconds`：新版本建索引期间，请避免在 Wow 的集合上运行长的多文档事务。
 
-**Sink 加高后的一代以 `@<n>` 命名。** 加高到第 n 代的 Sink，其订阅命名为 `<processor>@<n>.<aggregate>`（`wow.clickhouse-sink@2.order`、`wow.elasticsearch-sink@2.order`），与快照表的回填（`…#order@2`）一致，以前命名为 `<processor>-g<n>.<aggregate>`。第 1 代（默认）的 Sink 名称不变。在本版本之前加高过代数的 Sink 以新名称作为新的订阅运行。它从日志开头把它的流再次写入同样的表或索引，这些表或索引对每个提交只保留一份：Elasticsearch 中答以 409 的 `create` 视为已写入，ClickHouse 的 `ReplacingMergeTree` 会把重放的行合并掉。旧名称留下的检查点与停放条目既不会在启动时告警，也不会列为孤儿。删除这些检查点：在 PostgreSQL 上用 `DELETE FROM wow_checkpoint WHERE subscription ~ '^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\.'`，在 MongoDB 上用 `db.wow_checkpoint.deleteMany({ subscription: /^wow\.(clickhouse|elasticsearch)-sink-g[0-9]+\./ })`；并跳过它的停放条目。
+**MongoDB：创建认领保存 `claimed_at`，首次从末尾启动可能略早于末尾。** MongoDB 的创建认领（`wow_claim__<context>__<aggregate>`）现在保存 `claimed_at`，即该请求第一次认领的时间，运维可以据此清理旧认领；MongoDB 和 Elasticsearch 的运维页说明了认领和事件索引如何增长、各自如何清理（[MongoDB](./mongodb#the-collections)、[Elasticsearch](./elasticsearch#event-search)）。在 MongoDB 上，当有追加在途时首次从末尾启动的 saga 或 reactor，也可能处理在它启动前刚提交的几个条目。
 
-停放条目最近一次自动重试的开始时刻改名为 `lastRetryAt`，与 `nextRetryAt` 并列：SPI（`ParkedAggregate`、`ParkedAmendment.Restate`）、服务发给 ops 的记录、运维路由的 JSON 与 ops 控制台都随之改名。失败台账把它存为 `last_retry_at`，MongoDB 与 PostgreSQL都一样。预发布版本的存储不带过来；要在已有的 MongoDB 存储里保留这个值，启动本版本之前先改名：`db.wow_failure_ledger.updateMany({retry_at: {$exists: true}}, {$rename: {retry_at: "last_retry_at"}})`。
+**快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`。**Elasticsearch 文档的字段名是 `snake_case`。** 存储的快照与事件文档使用 `snake_case` 字段名（含 `operator`、`first_operator`、`access_present` 与 `access_null`）；查询记录保持 camelCase 字段名。快照表登记索引的映射是 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档写明它的 `state_revision`，带访问属性的事件文档写明它们所属的 `access_version`。
 
-删除了快照表（Elasticsearch 的索引、PostgreSQL 的表、MongoDB 的集合）而保留它在 `wow_snapshot_table` 里的记录时，这张表不再被重新建出并当作已追平来提供服务。存储把它记为已移除；该类型的快照查询回答 409 `wow.query.dataset-unavailable`，并写明类型与存储；它的命令与状态读取照常从日志进行；不再向它写入，也不会有聚合因此被搁置。预发布版本写下的存储不沿用。针对更早的 `wow-spi` 编译的第三方快照存储需要重新编译。
+**`wow_catalog` 以小写名称记录其取值并保留不认识的敏感级别，ClickHouse Sink 会拒绝表里没有位置的插入。** `ownership` 为 `owner` 或 `tenant`，敏感值的 `level` 为 `display` 或 `confidential`，`access` 为 `policy` 或 `default`；自行读取 `wow_catalog` 的工具应读取这些名称。节点不认识的敏感级别（更新版本的）会按原样保存在 `wow_catalog` 中，并按 `CONFIDENTIAL` 脱敏，绝不更少。Sink 的每次插入在任何 `ddl` 模式下都会拒绝表里没有对应列或元组元素的字段，而以前 ClickHouse 会把它丢掉，聚合随之被搁置：搁置条目的原因写明 ClickHouse 的错误码，节点搁置时的警告日志写明字段。
 
-**在记录之下被删除的快照表，通过提高它的代数重新填充。**每张快照表都记录一个代数，首次认领时为 1。要重新填充节点报告为在记录之下被删除的表（或被原地清空的表），删除它或让它保持删除，把 `wow.aggregates.[<context>.<aggregate>].snapshot.generation`（查询副本用 `.query.snapshot.generation`）提高到错误中写明的代数之上，再逐个重启节点：第一个以提高后的代数启动的节点会重新建出这张表，由名为 `…#<aggregate>@<n>` 的回填从日志开头填充它，在追上之前它的查询回答 `rebuilding`。只能提高它：降低的配置项会被警告，记录中的代数仍然有效。在 PostgreSQL 与 Elasticsearch 上，登记表原地取得 `generation`，没有它的记录取 1；在 MongoDB 上，没有它的记录会被拒绝，并写明该记录与字段（预发布版本的存储不会被沿用）。
+**ClickHouse Sink 的表把事件数据命名为 `body`。** `_state_events.events` 是 `Array(Tuple(name, revision, body))`，`_events` 有 `body` 列，原来都叫 `payload`；数据集与查询读取 `body`，目录中的敏感路径是 `events.body.<path>` 与 `body.<path>`。表里可以有运维自己的列，Sink 不会改动它们。
+
+**ClickHouse Sink 的表把状态的指纹命名为 `schema_fingerprint`，把事件在所属提交中的位置命名为 `event_index`。** `_state_events` 与 `_state` 有 `schema_fingerprint` 列，`_events` 有 `event_index` 列，以前分别是 `state_fingerprint` 与 `sequence`；读取它们的数据集或查询改用新列名。Kotlin 中，`ClickHouseSinkProvider.SINK_GENERATION` 改为 `GENERATION`。
+
+**Sink 加高后的一代以 `@<n>` 命名。** Elasticsearch 上的事件索引或 ClickHouse 数仓，靠加高它的 Sink 的代数从日志重新填充：`wow.stores.<name>.sink.generation` 或 `wow.clickhouse.sink.generation`，默认 1（[重建](./elasticsearch#rebuild)、[重建数仓](./clickhouse#rebuild-the-warehouse)）。加高到第 n 代的 Sink，其订阅命名为 `<processor>@<n>.<aggregate>`（`wow.clickhouse-sink@2.order`、`wow.elasticsearch-sink@2.order`），与快照表的回填（`…#order@2`）一致，以前命名为 `<processor>-g<n>.<aggregate>`。第 1 代（默认）的 Sink 名称不变。
+
+停放条目最近一次自动重试的开始时刻改名为 `lastRetryAt`，与 `nextRetryAt` 并列：SPI（`ParkedAggregate`、`ParkedAmendment.Restate`）、服务发给 ops 的记录、运维路由的 JSON 与 ops 控制台都随之改名。失败台账把它存为 `last_retry_at`，MongoDB 与 PostgreSQL 都一样。
+
+删除了快照表（Elasticsearch 的索引、PostgreSQL 的表、MongoDB 的集合）而保留它在 `wow_snapshot_table` 里的记录时，这张表不再被重新建出并当作已追平来提供服务。存储把它记为已移除；该类型的快照查询回答 409 `wow.query.dataset-unavailable`，并写明类型与存储；它的命令与状态读取照常从日志进行；不再向它写入，也不会有聚合因此被搁置。针对更早的 `wow-spi` 编译的第三方快照存储需要重新编译。
+
+**在记录之下被删除的快照表，通过提高它的代数重新填充。**每张快照表都记录一个代数，首次认领时为 1。要重新填充节点报告为在记录之下被删除的表（或被原地清空的表），删除它或让它保持删除，把 `wow.aggregates.[<context>.<aggregate>].snapshot.generation`（查询副本用 `.query.snapshot.generation`）提高到错误中写明的代数之上，再逐个重启节点：第一个以提高后的代数启动的节点会重新建出这张表，由名为 `…#<aggregate>@<n>` 的回填从日志开头填充它，在追上之前它的查询回答 `rebuilding`。只能提高它：降低的配置项会被警告，记录中的代数仍然有效。
 
 预发布版本拒绝把 Elasticsearch 存储作为聚合类型自己的快照存储；这个版本接受它（[Elasticsearch](./elasticsearch#only-snapshot-store)）。快照留在数据库、在 Elasticsearch 上另有副本的部署无需改动。想让类型的状态只存一份的部署，在类型的 `snapshot.store` 中指定 Elasticsearch 存储。这个存储随后从日志回填，期间该类型答 `rebuilding`（[重建与重放](./replay)）。
 
 失败账本的停放条目改用有界的形式命名和访问，所以任何可能存在的聚合的条目，ops 服务都记录得下，运维人员也都能经网关访问到（[运维控制台](./ops-console)）：
 
-- **ops 服务的 `parked` 聚合以哈希命名。** 条目的 id 是 `p` 加 32 位十六进制数字，即它的服务、订阅与聚合 SHA-256 的前 128 位，原先这些字段是拼接起来的。服务、订阅、租户与 id 仍是条目的字段，与以前一样。ops 服务只在字段算出的那个 id 之下记录条目。本版本的 ops 服务从空库开始，和预发布版本的所有存储一样：记录在旧 id 之下的条目会一直未决，因为服务之后的记录都去了新 id。各服务自己的账本保留着条目，下一次扫描会重新发布它们。
+- **ops 服务的 `parked` 聚合以哈希命名。** 条目的 id 是 `p` 加 32 位十六进制数字，即它的服务、订阅与聚合 SHA-256 的前 128 位，原先这些字段是拼接起来的。服务、订阅、租户与 id 仍是条目的字段，与以前一样。ops 服务只在字段算出的那个 id 之下记录条目。
 - **服务的运维路由在请求体里指明条目。** 每条都是 `/wow/ops/parked` 之下、路径不含数据的 `POST`：`list`（请求体里是 `subscription`、`after`、`limit`）、`entry`、`retry`、`skip`、`mark-recoverable` 与 `apply-retry-spec`，条目由 `subscription`、`context`、`aggregate`、`tenantId` 与 `id` 指明。拼过 `GET /wow/ops/parked?…`、`GET /wow/ops/parked/{subscription}/{context}/{aggregate}/{tenant}/{id}` 或其 `POST …/retry` 路径的脚本、Webhook 接收方或网关策略，都改用这些路由。
 - **`Ledger.parkedId` 返回哈希**，签名不变；解析过它旧形式的代码，改读条目的字段。
 
-所属服务按操作所指的那一次停放答复运维人员的操作：对它已不再持有的停放所做的重试、跳过、标记或重试规格，只对那一次停放发布为已解决，所以 ops 服务让更晚的停放保持未解决。让条目保持原样的答复（例如再次应用未变的重试规格）现在会结束 ops 控制台显示为待处理的请求。修复在两端：仍在旧运行时上的服务会发布不带日期的解决结果，并复用条目的请求 ID，所以除了 ops 服务，也要升级发布台账的各个服务（[ops 服务与控制台](./ops-console)）。
+所属服务按操作所指的那一次停放答复运维人员的操作：对它已不再持有的停放所做的重试、跳过、标记或重试规格，只对那一次停放发布为已解决，所以 ops 服务让更晚的停放保持未解决。让条目保持原样的答复（例如再次应用未变的重试规格）现在会结束 ops 控制台显示为待处理的请求（[ops 服务与控制台](./ops-console)）。
 
-**ops 服务记录的运维请求指明它们的停放。** 通过 ops 服务跳过（`POST /ops/parked/{id}/skip`）要指明它丢弃的那次停放，即条目显示的 `{"failedAt": <纪元毫秒>}`，没有它的跳过以 400 `wow.command.malformed` 拒绝；重试、标记与重试规格仍可不带它，作用于条目当前的停放。ops 控制台总是发送它；通过 ops 服务跳过的脚本也要发送。`parked` 聚合记录的四种请求，`RetryRequested`、`SkipRequested`、`MarkRecoverableRequested` 与 `ApplyRetrySpecRequested`，都以必填字段携带 `failedAt`。10.0.0-alpha.1 到 alpha.5 记录的跳过请求没有它，alpha.1 到 beta.1 记录的标记与重试规格请求也没有；这些版本的重试请求是 `ResumeRequested`，之后的版本都不再读取它。按上文升级的 ops 服务从空库开始（自 beta.17 起，条目以哈希命名），所以不会持有这些事件。仍保留了这些版本的 ops 存储时，这样的条目无法重放。运维人员对它的操作以 500 `wow.command.failed` 答复，什么也不提交。所属服务对它的下一条记录在 ops 服务的命令入口失败，入口把条目停放在 ops 服务自己的停放条目里（`ops.wow.commands`），条目从此不再跟随所属服务。它的历史仍按存储的原样读取。让 ops 服务从空库开始：各服务在下一次扫描（`wow.ops.publish.interval`，默认 30 秒）时重新发布它的账本持有的每个条目，连同条目上待处理的请求，控制台随之重新列出它们。ops 存储里已解决条目和过往请求的历史不会重建。
+**ops 服务记录的运维请求指明它们的停放。** 通过 ops 服务跳过（`POST /ops/parked/{id}/skip`）要指明它丢弃的那次停放，即条目显示的 `{"failedAt": <纪元毫秒>}`，没有它的跳过以 400 `wow.command.malformed` 拒绝；重试、标记与重试规格仍可不带它，作用于条目当前的停放。ops 控制台总是发送它；通过 ops 服务跳过的脚本也要发送。`parked` 聚合记录的四种请求，`RetryRequested`、`SkipRequested`、`MarkRecoverableRequested` 与 `ApplyRetrySpecRequested`，都以必填字段携带 `failedAt`。
 
 ### 配置 {#configuration}
 
@@ -221,7 +230,7 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 节点只在 `wow.dev-profiles` 中的某个 profile（默认是 `dev` 与 `local`）中才运行于开发模式。`test` 或 `demo` profile 不再算：依赖它的节点会作为部署拒绝启动，所以要把这个 profile 列入 `wow.dev-profiles`，或者改用 `dev`。回环的 `wow.internal.host` 或 `wow.node.address` 不再让节点成为开发节点：这样的节点在没有 `CallerResolver` 时把公开端口上的每个请求都当作匿名调用方处理，没有数据库时退回内存，绑定在回环上、位于 sidecar 之后的部署也是如此。没有开发 profile 时，它现在拒绝任何部署都会拒绝的东西：没有持久后端、没有 `CallerResolver`、主题在内存中。依赖回环内部端口的本地运行改为激活 `dev`；部署要给节点提供数据库和 `CallerResolver`（或 CoSec）。没有开发 profile 的 `wowServer` 测试同样会被拒绝：给它 `"dev"`（`wowServer<App>("dev")`），或者部署需要的东西（显式指定 `wow.backend=memory`、一个 `CallerResolver`）。`wowServer(…, topics = …)` 需要开发 profile。
 
-列出了快照存储的预发布版，要在启动本版本之前修改配置。配置项 `wow.snapshot.stores`、`wow.snapshot.primary`，以及聚合的 `snapshot.stores` 和 `snapshot.primary` 已经移除，每一个都会拒绝启动，并指出它自己。用 `wow.snapshot.store` 或聚合的 `snapshot.store` 为每个类型指定它唯一的存储。保留了检索副本的部署（`snapshot.stores: [main, search]` 加 `query.snapshot.store: search`）去掉 `snapshot.stores`、保留 `query.snapshot.store`：副本的订阅名不变，仍是 `wow.snapshot:search`，所以它的索引和检查点都保留，也不会重新读取任何东西。
+列出了快照存储的预发布版，要在启动本版本之前修改配置。配置项 `wow.snapshot.stores`、`wow.snapshot.primary`，以及聚合的 `snapshot.stores` 和 `snapshot.primary` 已经移除，每一个都会拒绝启动，并指出它自己。用 `wow.snapshot.store` 或聚合的 `snapshot.store` 为每个类型指定它唯一的存储。保留了检索副本的部署（`snapshot.stores: [main, search]` 加 `query.snapshot.store: search`）去掉 `snapshot.stores`、保留 `query.snapshot.store`：副本的订阅名不变，仍是 `wow.snapshot:search`。
 
 提供者的选项，无论在 `wow.<type>` 下（`wow.kafka.*`、`wow.mongo.*`、对等发现的、数据集后端的），还是在 `wow.stores.<name>` 下属于某个存储自己的，现在都按 Spring 绑定的每一种写法读取，与配置键检查的读法一致：环境变量（`WOW_KAFKA_COMMANDINTAKE_ENABLED`）或驼峰写法（`commandIntake.enabled`）与短横线写法的键含义相同，两者同时出现时按环境的顺序决定。预发布版本只按某个文件中的短横线键读取提供者的选项：没有文件设置其短横线写法的环境变量或驼峰键能通过启动检查，却不会被读取。这样的设置现在会生效；请检查部署以这种方式设置了什么。Wow 自带的 eShop 支付服务的 chart 设置了 `WOW_KAFKA_COMMANDINTAKE_ENABLED: "true"`，预发布版本忽略了它：它的命令接收现在会运行。`deploy/` 中 eShop 的购物车、库存、订单、支付服务与 ops 服务的 values 设置了 `WOW_KAFKA_DDL: validate`，预发布版本按 `auto` 运行：本版本的节点不创建主题，缺少主题时不启动，正如这些 README 所说，所以请先创建主题。
 
@@ -247,9 +256,9 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 **配置键与取值改名。** `wow.timers.claim-timeout` 改为 `wow.timers.claim-ttl`，`wow.kafka.topics.partition-refresh` 改为 `wow.kafka.topics.partition-refresh-interval`，`wow.subscription.read-retry.error-after` 改为 `wow.subscription.read-retry.error-after-attempts`，`wow.wait.unknown-contexts: reject` 改为 `refuse`；旧名称会拒绝启动。`0` 关闭所有可以关闭的上限：`wow.timers.expires-after`、`wow.timers.max-fire-rate` 和各重试的 `timeout` 接受 `0`，`reindex-requests-per-second` 以 `0` 而不再以 `-1` 表示不限速。存储或传输的时长与主机的键读法相同（`5S`、`500ms`、`PT5S`）；`1m 30s` 与 `1.5s` 会被拒绝。
 
-**两个缓存的键改用同类的用词。** `wow.query.count-cache.max-entries` 改为 `wow.query.count-cache.capacity`，与其他缓存按数量命名其上限一致；`wow.shared-states.max-age` 改为 `wow.shared-states.ttl`；对应的环境变量是 `WOW_QUERY_COUNTCACHE_CAPACITY` 与 `WOW_SHAREDSTATES_TTL`。在本版本的节点上，旧名称作为未知键拒绝启动；在前一版本的节点上，新名称同样拒绝启动。所以键要与镜像在同一次滚动更新中修改：任一版本的节点带着另一版本的键重启都无法启动。Kotlin 中的选项按键命名：`QueryCountCacheOptions.maxEntries` 改为 `capacity`（`DEFAULT_CAPACITY`），`SharedStateOptions.maxAge` 改为 `ttl`（`DEFAULT_TTL`）。
+**两个缓存的键改用同类的用词。** `wow.query.count-cache.max-entries` 改为 `wow.query.count-cache.capacity`，与其他缓存按数量命名其上限一致；`wow.shared-states.max-age` 改为 `wow.shared-states.ttl`；对应的环境变量是 `WOW_QUERY_COUNTCACHE_CAPACITY` 与 `WOW_SHAREDSTATES_TTL`。旧名称作为未知键拒绝启动：请随镜像一起修改它们。Kotlin 中的选项按键命名：`QueryCountCacheOptions.maxEntries` 改为 `capacity`（`DEFAULT_CAPACITY`），`SharedStateOptions.maxAge` 改为 `ttl`（`DEFAULT_TTL`）。
 
-**会什么也不做的设置拒绝启动。** `wow.http.errors` 中框架不会回答的 `wow.` 下的错误码、`wow.http.request-facts` 中的 `app_id`、`user_agent` 或 `remote_ip`、不是上下文名称的 `wow.ops.publish.context`、高于其存储 `ceiling` 的自适应查询 `floor`，以及高于 `topics.replication-factor` 的 Kafka `topics.min-insync-replicas`，现在都会拒绝启动并指出键；此前它们都被忽略。类路径上没有任何 Manifest 声明的应用 `wow.http.errors` 错误码以一条警告启动。
+**会什么也不做的设置拒绝启动。** `wow.http.errors` 中框架不会回答的 `wow.` 下的错误码、`wow.http.request-facts` 中的 `app_id`、`user_agent` 或 `remote_ip`、不是上下文名称的 `wow.ops.publish.context`、高于其存储 `ceiling` 的自适应查询 `floor`，以及高于 `topics.replication-factor` 的 Kafka `topics.min-insync-replicas`，现在都会拒绝启动并指出键；此前它们都被忽略。`wow.http.request-facts` 拒绝这三个名字时不区分大小写，也拒绝以 `wow.` 或 `Wow-` 开头的名字，框架把这些名字留给它自己的事实。类路径上没有任何 Manifest 声明的应用 `wow.http.errors` 错误码以一条警告启动。
 
 **每个被拒绝的设置都指出它的键。** 越界的 `wow.log.partitions` 与 `wow.memory.topic-retention`、存储自己的查询设置、`wow.subscriptions` 条目的重试与停放设置，以及 `wow.query.budgets.in-process.default-list-size`，现在拒绝启动时指出所设置的键；此前有的指向另一个键、错误的组，或者不指出任何键。
 
@@ -261,6 +270,18 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 订阅为停放之后被跳过的条目（或主题再次投递的副本）留下的 `handle` 或 `process` Span，结束时的 `wow.outcome` 现在是 `skipped` 而不是 `ok`。把这些 Span 上的 `ok` 当作「已处理」的看板或告警不再把这些跳过计入。参考 › 可观测性列出了这些 Span 的结果取值。
 
+**处理函数的一次尝试和命令的一次决策都有时间上限。** 本就需要运行更久的，设置自己的上限：
+
+- **订阅处理函数的一次尝试**现在默认最多运行 5 分钟（`wow.subscription.retry.timeout`）；此前没有上限，内置订阅与定时任务同样适用。超时的尝试会被取消并计为一次失败的尝试，是它的聚合自身的失败：在该聚合的预算内重试，然后聚合被停放，无论多少个聚合超时都不会暂停分区。`wow.subscription.paused.partitions` 上的告警不再因挂起的处理函数触发；请改看 `wow.subscription.stalled` 与 `wow.subscription.parked.aggregates`。
+- **确实需要运行更久的处理函数**（例如批处理任务）请设置自己的超时，或设为 `0` 表示不限：`@Retry(timeout = "20m")`、`wow.subscriptions.[<context>.<name>].retry.timeout`，任务用 `wow.schedules.<job>.retry.timeout`（[失败与重试](../guide/failures#give-a-handler-its-own-budget)）。`@Retry(timeout = "0")` 现在表示不限，与配置中的 `0` 一致。`wow.clickhouse.sink.insert-interval` 超过 2 分 30 秒的 ClickHouse Sink 需要至少两倍于该间隔的超时。
+- **处理函数调用的下游如果可能挂起**超过处理函数的超时，而你希望它的故障暂停分区、而不是停放聚合，就要给它一个比处理函数超时更短的自身时限，并把它分类为系统性（把它的异常列进处理函数的 `@Retry(systemic)`，或用 `FailureClassifier`）。
+- **做 I/O 的决策函数或 after 钩子**（`suspend`、`@Blocking`，或返回 Reactor 类型的）现在每次尝试最多运行 2 分钟（`wow.executor.decide-timeout`）。超过之后，命令以 `wow.command.decide-timeout`（504）应答，什么都没有提交；用同一个请求 ID 重试是安全的。决策本就需要运行更久的聚合类型设置 `wow.aggregates.[<context>.<aggregate>].decide-timeout`，或设为 `0` 表示不限。
+- **`@Blocking` 函数的线程会被中断**：在它的上限处，以及节点停止时，处理函数如此，决策函数和 after 钩子也如此。在途的 JDBC 语句或 HTTP 调用会失败，被中断的事务不会提交，调用正在使用的 `FileChannel` 会被关闭。
+
+**运行过久的尝试会被报告为停滞。** 订阅的一次处理运行 1 分钟及以上时，其分区现在会被报告为停滞：指标 `wow.subscription.stalled` 显示它，健康的 `subscriptions` 组件变为 DEGRADED 并在 `stalled` 下列出该分区，节点在停滞开始时记一行 WARN、解除时记一行 INFO。就绪状态不受影响。本就运行更久的处理器（例如批处理作业）在其超时旁边一并调高阈值：`wow.subscriptions.[<context>.<name>].stalled-after`，作业用 `wow.schedules.<job>.stalled-after`；`wow.subscription.stalled-after` 对全部生效。
+
+**没有系统性失败支撑的暂停会到期。** 已暂停的订阅分区，若其探测在一分钟内既没有处理成功、也没有失败被分类为系统性（例如因十秒内三个聚合失败而暂停的分区），现在会恢复（`wow.subscription.systemic.max-inferred-pause`），失败的聚合被停放，处理函数的缺陷因此出现在失败台账中，而不再使分区停住。可能更长时间不可用的下游应通过 `@Retry(systemic)` 或 `FailureClassifier` 分类为系统性，以便继续不受时间限制地暂停。
+
 ### 安全 {#security}
 
 Wow 的运维命令（定时作业的命令、快照重建、对停放条目的操作及其读取）只有在某个授权器决定它们时，才在公开端口和运维路由上被允许（[授权命令](./security#authorize-commands)）。应用自己的 `CommandAuthorizer` 若是因为不反对而放行了它们，或在 `action.isOperational` 的 `when` 分支里裁决它们，现在会被拒绝（403 `wow.auth.forbidden`），宿主在启动时会说明。把这条规则移到它自己的 Bean：`CommandAuthorizer.operational { caller, action -> … }`，它只被问到这些命令；裁决它们的授权器类把 `decidesOperational` 覆写为 `true`。由 CoSec 决定运维人员的服务（`wow.cosec.authorizer.enabled`）无需改动。调用方的角色是 `caller.roles` 和 `caller.hasRole(…)`：`DevelopmentHeaders.ROLES_ATTRIBUTE` 和 `CoSecCallerResolver.ROLES` 已移除，由 `Caller.ROLES` 代替，测试中的调用方用 `Caller.of(…, roles = listOf(…))` 给出角色。`CommandGateway.authorizes` 改为 `decidesOperational`。
@@ -271,9 +292,9 @@ Wow 的运维命令（定时作业的命令、快照重建、对停放条目的�
 
 打开 `wow.cosec.authorizer.enabled` 时，如果调用方不是 CoSec 为该请求认证的主体，CoSec 的授权器现在拒绝它的命令（包括 Wow 的运维命令）和服务路由调用。这样的调用方来自三种情况：你自己的 `CallerResolver` 把 CoSec 的主体映射成另一个主体或租户，或者为匿名请求给出调用方；你的代码在处理请求时以另一个调用方发出命令。它们原来被放行，现在得到 `403 wow.auth.forbidden`。请以请求的调用方发出这样的命令，或者不用这个开关，改用你自己的 `CommandAuthorizer` 决定这类调用方。不由请求携带的命令（Saga、定时器、定时任务、内部端口）不变。在 CoSec 不在服务内做决定的地方（CoSec 网关之后、`wow.cosec.mode: gateway`，CoSec 关闭，或者没有 wow-cosec）打开这个开关，现在会拒绝启动并说明原因。请在那里去掉它，那些请求由网关授权。
 
-**转发的调用方请求由提供服务授权。** 一个服务经另一个服务的命令主题转发到那个服务类型的调用方请求，现在还会由提供服务的命令授权器在接收处、准入调用方之后、读取命令体之前再授权一次；转发服务的授权器照旧先决定。提供服务的授权器被告知这个调用方是调用服务为之担保的（`CommandAction.vouched`，和服务模式请求一样），带着转发服务解析出的属性和角色，所在的租户和作用域由提供服务决定。拒绝以它的码和文字经命令的等待返回；只等到 `ACCEPTED` 的等待看不到它，命令不会执行。提供服务打开了 `wow.cosec.authorizer.enabled` 时，CoSec 拒绝每个这样的请求，`403 wow.auth.forbidden`，而以前它会执行。升级这样的服务之前，请让这些调用方带着凭据以用户模式调用它，或者不用这个开关，改用你自己的 `CommandAuthorizer` 决定它们。你自己的授权器现在也会被询问这些调用方。授权器出错时只让这个请求失败：`FAILED`，存储不可用时为 `wow.storage.unavailable`，和在端口上一样；其他失败为 `wow.command.failed`，而端口把它当作意外错误回答，即不带 Wow 码的 500（或应用自己的映射）；不会因此重试、暂停或停放任何东西。计划止于 `ACCEPTED` 的转发请求，在授权器出错期间不会执行，并留下一行 WARN，和被拒绝时一样。只有订阅自己为 `wow.commands` 设置的单次尝试超时（如果设置了）会因授权器而重试并停放一个条目，针对卡住的授权器；节点停止时，条目留待再次投递。一条请求已答复 `FAILED` 的记录被再次投递时，会再次询问授权器，并可能提交。应用自己的 `FailureClassifier` 对接收处授权器的失败没有发言权。转发服务以自己身份发出的命令、saga 和定时器的命令，以及服务自己按主题路由的命令，在接收处不授权。滚动升级期间，不论先升级哪一方，在两个服务都运行本版本之前不会新增拒绝：上一版本的转发服务不把记录标为调用方请求，上一版本的提供服务不读这个标记，所以接收处照旧不授权。提供服务的节点新旧混合时，转发的请求在接收处是否授权，取决于拥有它所在分区的节点的版本。
+**转发的调用方请求由提供服务授权。** 一个服务经另一个服务的命令主题转发到那个服务类型的调用方请求，现在还会由提供服务的命令授权器在接收处、准入调用方之后、读取命令体之前再授权一次；转发服务的授权器照旧先决定。提供服务的授权器被告知这个调用方是调用服务为之担保的（`CommandAction.vouched`，和服务模式请求一样），带着转发服务解析出的属性和角色，所在的租户和作用域由提供服务决定。拒绝以它的码和文字经命令的等待返回；只等到 `ACCEPTED` 的等待看不到它，命令不会执行。提供服务打开了 `wow.cosec.authorizer.enabled` 时，CoSec 拒绝每个这样的请求，`403 wow.auth.forbidden`，而以前它会执行。升级这样的服务之前，请让这些调用方带着凭据以用户模式调用它，或者不用这个开关，改用你自己的 `CommandAuthorizer` 决定它们。你自己的授权器现在也会被询问这些调用方。授权器出错时只让这个请求失败：`FAILED`，存储不可用时为 `wow.storage.unavailable`，和在端口上一样；其他失败为 `wow.command.failed`，而端口把它当作意外错误回答，即不带 Wow 码的 500（或应用自己的映射）；不会因此重试、暂停或停放任何东西。计划止于 `ACCEPTED` 的转发请求，在授权器出错期间不会执行，并留下一行 WARN，和被拒绝时一样。只有订阅自己为 `wow.commands` 设置的单次尝试超时（如果设置了）会因授权器而重试并停放一个条目，针对卡住的授权器；节点停止时，条目留待再次投递。一条请求已答复 `FAILED` 的记录被再次投递时，会再次询问授权器，并可能提交。应用自己的 `FailureClassifier` 对接收处授权器的失败没有发言权。转发服务以自己身份发出的命令、saga 和定时器的命令，以及服务自己按主题路由的命令，在接收处不授权。
 
-**转发的调用方所持的平台角色由提供服务拒绝。** 一个服务经另一个服务的命令主题转发到那个服务类型的调用方请求，现在在提供服务的接收处按提供服务的平台角色判定，与它的端口上一样：`(platform)` 以外租户的调用方持有其中之一时，以 `403 wow.auth.forbidden` 和端口的详情拒绝，在提供服务准入这个调用方、询问它的授权器之前；而以前它的授权器或访问策略凭这个角色放行了请求。拒绝经命令的等待返回；只等到 `ACCEPTED` 的等待看不到它，命令不会执行。受影响的是声明了平台角色（它的 `PlatformRoles` bean，CoSec 的跨作用域角色也在其中）、并接收由未声明同样角色的服务转发来的调用方请求的服务，那个转发服务的边缘放过了这样的调用方。升级它之前，请在身份服务中把持有这些角色的账号移到 `(platform)`，与边缘的规则一样（[平台角色](./security#platform-roles)），或者不再把属于租户自己的名称声明为平台角色。接收处只判定转发服务标为调用方请求的记录，所以滚动升级期间，请求到达本版本的提供服务节点之前不会新增拒绝；服务自己按主题路由的命令在那里不按这些角色判定。
+**转发的调用方所持的平台角色由提供服务拒绝。** 一个服务经另一个服务的命令主题转发到那个服务类型的调用方请求，现在在提供服务的接收处按提供服务的平台角色判定，与它的端口上一样：`(platform)` 以外租户的调用方持有其中之一时，以 `403 wow.auth.forbidden` 和端口的详情拒绝，在提供服务准入这个调用方、询问它的授权器之前；而以前它的授权器或访问策略凭这个角色放行了请求。拒绝经命令的等待返回；只等到 `ACCEPTED` 的等待看不到它，命令不会执行。受影响的是声明了平台角色（它的 `PlatformRoles` bean，CoSec 的跨作用域角色也在其中）、并接收由未声明同样角色的服务转发来的调用方请求的服务，那个转发服务的边缘放过了这样的调用方。升级它之前，请在身份服务中把持有这些角色的账号移到 `(platform)`，与边缘的规则一样（[平台角色](./security#platform-roles)），或者不再把属于租户自己的名称声明为平台角色。接收处只判定转发服务标为调用方请求的记录，所以服务自己按主题路由的命令在那里不按这些角色判定。
 
 **命令主题上其他服务发出的命令受 `wow.callers` 约束。** 携带其他服务身份（`caller.service = true`，非提供服务自己的 `service:<name>`）的非转发命令记录，现在在提供服务的命令接收处、读取命令体之前按 `wow.callers.<service>.commands` 检查，与内部端口一致：未列入该服务允许列表的命令（`@InternalCommand` 或领域命令）、拼写不匹配的条目，或未列出的 `wow.*` 系统命令，会经命令的等待（或拒绝回执）以 `wow.call.command-forbidden` 拒绝，而以前它们会执行。升级提供服务之前，请把其他服务以自己身份发往其命令主题的每条领域命令、`@InternalCommand` 和 `wow.*` 系统命令列入 `wow.callers.<service>.commands`（[关上内部端口](./security#close-the-internal-port)）。Saga 派生的命令、定时器的命令（`caller = null`）以及提供服务自己的身份不受影响。
 
@@ -328,9 +349,9 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 **节点写不了的回执会停放它的命令。** 上下文的节点把每条回执写到命令记录指明的上下文的回执主题。代理仍在应答节点、而那个主题缺失、拒绝节点写入或某个分区不接受写入时，命令接收处现在会先重试这条命令，再把它停放在 `wow.commands` 下，原因写明该主题；该聚合在主题上的后续命令排在它后面等待，分区里的其他聚合继续处理。预发布版本会暂停分区：主题缺失或被拒绝时，直到有人创建主题或授予写权限；分区没有 leader 或同步副本太少时，直到它重新接受写入，这种情况会自行恢复。现在这类命令会被停放，它们的自动重试会在主题能接收回执后处理它们。请给每个上下文的主体授予给它发命令的那些上下文的回执主题的 `Write` 权限（[限制命令主题](./security#restrict-the-command-topics)），并在主题能接收回执后重试这样停放的命令。
 
-**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；把 ops 的策略绑定在 `(platform)` 的租户文档中（不是 CoSec 的平台文档）；并把 ops 服务与向它发布的服务一起升级。ops 存储在 `(0)` 中保存的内容不会被带过来：每个服务的台账在下一次扫描时重新发布仍在停放的条目，各自开始新的历史；已解决的条目和此前记录的全部历史留在 `(0)` 中，没有读者看得到。
+**ops 的角色是平台角色，停放条目在 `(platform)` 中。** 各服务的台账把每个租户的停放条目发布到平台租户 `(platform)`，此前发布到默认租户 `(0)`；ops 服务把它的 `ops.parked` 类型固定在那里。`ops.operator` 与 `ops.viewer` 是平台角色：别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝（[平台角色](./security#platform-roles)）。CoSec 自己决定 ops 服务的请求时（`wow.cosec.authorizer.enabled: true`），条目的读者除了要被 CoSec 对查询路由的策略放行，现在还须持有 `ops.viewer` 或 `ops.operator`；此前只由这些策略决定。把运维人员和查看者的账号移到 `(platform)`，在 CoSec 或签发它们的任何身份服务中；并把 ops 的策略绑定在 `(platform)` 的租户文档中（不是 CoSec 的平台文档）。
 
-**等待的来源只携带服务名和节点 ID，从不携带内部地址。** 存储在日志行（`transport`）、已发布主题记录（`transport.wait`）、转发以及 `Wow-Call` 头中的 `WaitContext.origin` 现在只包含 `{"service", "node"}`，不再有 `address` 字段。每个发信号的节点在自己这一侧把 `(service, node)` 解析为内部 `host:port`——同一服务内从活着的租约成员解析，跨服务经对端发现（支持时直接用 `wow-node` 元数据，否则向来自 `wow.peer.discovery`、`wow.peers` 或 `wow.peer.services.<service>` 的种子节点请求 `GET /wow/internal/members`）解析。离开 Kubernetes 且未启用 Spring Cloud 发现时，在需要向上游服务回传等待信号、但未在 `wow.peers` 中列出该上游服务的下游服务上配置 `wow.peer.services.<service>=http://host:port`。此次改动前预发布版写入的记录带有 `origin.address`；GA 前不保留兼容层，无法解析来源的等待会干净丢弃。
+**等待的来源只写明它的服务和节点，从不写内部地址。** 等待的来源（`WaitContext.origin`）在日志行的 `transport`、发布记录的 `transport.wait`、转发以及 `Wow-Call` 中只有 `{"service", "node"}`，过去还带着节点的内部地址（`address`）。给等待发信号的节点自己找出来源的内部 `host:port`：同一服务内，从它的租约存储中活着的成员里找；另一个服务的，从发现的实例元数据中找（若元数据写明节点，例如 Spring Cloud 的 `wow-node`），否则向那个服务的一个节点请求 `GET /wow/internal/members`，这个节点经 `wow.peer.services.<service>`、它某个上下文的 `wow.peers` 条目或 `wow.peer.discovery` 找到。找不到来源的信号不会发出。不在 Kubernetes 上、也没有 Spring Cloud 的发现时，若一个服务要向它未在 `wow.peers` 中列出的另一个服务回传等待信号，请在它上面设置 `wow.peer.services.<service>=http://<host>:<port>`。在 Kotlin 中，`Origin.of(service, node)` 不再接收地址，`Origin.address` 已移除。
 
 **Kotlin 客户端在作用域旁保留自己的租户，不带租户的保留目标也能认出。** Kotlin 命令客户端（节点的 `CommandClient`，以及用户模式与服务模式下的 `HttpCommandClient`）在目标写了作用域时，现在一并发送调用方自己的租户，与命令路由和查询客户端已有的读法一致；只写调用方自己租户的目标仍然什么也不发送。类型固定在另一个租户时，下面四种请求现在被拒绝为 `wow.command.malformed`：
 
@@ -342,6 +363,12 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 反过来，只以另一种形式保留的调用方自己的位置，从 Kotlin 客户端写全时（自己的所有者是 `(shared)` 的调用方写 `TargetScope.of(ownTenant, Scope("(shared)"))`，以及在视图库中带着自己的租户写出 `(shared)` 的共享写入者），现在不是目标，租户与作用域不变，记录为调用方自己的请求；原先客户端丢掉租户，使它成了完全按保留形式写出的目标，记录为在别处行事。
 
 不带租户（即调用方自己的租户）指明的保留目标（`(platform)` 的调用方写 `owner="(system)"`），原先被拒绝为 403，现在放行。请先升级节点再升级客户端：预发布版本的节点会以 403 拒绝本版本客户端带着调用方自己租户发出的不带租户的保留目标，例如视图库的 `(shared)`。
+
+**指明别的租户的保留目标，只开放受其所有者限制的聚合。** 指明的租户不是调用方自己租户的保留目标（`ReservedTargets`），现在只开放受其所有者限制的聚合（调用方此时处在目标的作用域里）：不受访问策略约束的 `Ownership.OWNER` 聚合，或其策略要求该所有者的受约束聚合（`ownerAndSpace(caller)`，单独出现或作为合取项）。在它之下对其他类型的读取和命令一律答 403 `wow.auth.forbidden`，`Ownership.TENANT` 的聚合也在其中。
+
+- 只按声明判定的策略需加上 `ownerAndSpace(caller)`，否则就不要再保留该目标。如果服务的调用方依赖通过保留目标读写别的租户里属于租户的聚合，请改为给这些调用方跨作用域的权限。
+- 保留了指明租户却未指明所有者的目标的服务不再能启动：请指明目标保留的所有者，或不指明租户。
+- 构造内部 `QueryTargets`、`ScopeQueryPolicy` 或 `CommandGateway` 的代码，需传入所有权（`QueryOwnership.of(manifest)`）、保留目标开放什么（`AccessPolicies.ownerRestrictions`，或 `OwnerRestrictions.BY_OWNERSHIP`）以及节点的 `WritePolicies`。
 
 ### HTTP 与 problem {#http-and-problems}
 
@@ -357,9 +384,11 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 内部端口的调用路由现在与公共端口一样，拒绝带矩阵参数的路径：对 `/shop/cart/c-1;x=1/add-item` 的调用会得到 400 `wow.request.malformed`。Wow 的客户端不受影响。
 
+**公开端口拒绝 `Wow-Service`，运维路由使用公开路由的过滤器。** 公开端口现在在每条路由上都以 403 `wow.auth.forbidden` 拒绝 `Wow-Service`，与它拒绝 `Wow-Call` 和 `Wow-Reveal` 一样，以前它接收这个请求头后丢弃：服务应通过对端的内部端口调用它（`wow.peers.<context>.url`）。运维路由（`/wow/ops/parked/…`、`GET /wow/ops/subscriptions`、`POST /wow/ops/query-indexes/drop-unplanned`）拒绝其他每条公开路由都拒绝的内容：不认识的 `Wow-` 请求头、给出两次的 Wow 请求头、矩阵参数，以及内部端口的请求头。停放条目列表的 `after` 若不是该列表写出的游标，答以 400 `wow.command.malformed`，以前是不带内容的 400。快照重建和任务路由现在在两个端口上都以 400 `wow.request.malformed` 拒绝 `If-Match`，而此前带它的请求会得到答复：请从这些请求中去掉该请求头。
+
 无法解析的 `Wow-Scope` 请求头（同一个成员给出两次、成员没有值、在查询以外的路由上指明多个租户）现在在每个路由上都回答 `400 wow.request.malformed`。之前，命令上是 `wow.command.malformed`，读取或数据集路由上是 `wow.query.malformed`，服务路由上是 `wow.route.malformed`。格式正确的 `Wow-Scope` 指明了类型拒绝的内容时，仍保留所在路由的码。按旧码识别这个请求头的客户端，改为匹配 `wow.request.malformed`。
 
-Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<timer>#<slot>`）、Saga 派生的命令和补偿、决策函数发出的调用，以及台账的记录。调用方的请求 ID 都不能以它开头：以 `wow:` 开头的 `Wow-Request-Id`（或 `CoSec-Request-Id`，或进程内的 `CommandRequest.requestId`）会以 `400 wow.command.malformed` 拒绝。否则任何人都能抢先以框架将要发送的 ID 提交，使框架自己的命令被当作已处理。新的 ID 对升级有什么要求，见[滚动升级之前](#before-the-rollout)。
+Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<timer>#<slot>`）、Saga 派生的命令和补偿、决策函数发出的调用，以及台账的记录。调用方的请求 ID 都不能以它开头：以 `wow:` 开头的 `Wow-Request-Id`（或 `CoSec-Request-Id`，或进程内的 `CommandRequest.requestId`）会以 `400 wow.command.malformed` 拒绝。否则任何人都能抢先以框架将要发送的 ID 提交，使框架自己的命令被当作已处理。
 
 停顿的请求体，即连续 30 秒没有任何内容到达，现在会得到 `408` 回答，连接随之关闭，公共端口和内部端口都是如此。请求已被回答（`401`、`404`）之后仍在到达、并停顿同样久的请求体也一样。`wow.http.read-timeout` 设置这个上限。它计时的是两次读取之间的间隔，而不是整个请求：持续发送的上传无论多久都不会被切断，回答、查询流和等待也不会。确实需要让请求体停顿更久的客户端，在服务上调高这个配置项。它计时的是请求体没有被读取的时间，不论是谁停止了读取：应用自己的路由如果以流的方式读取请求体、并在 30 秒里不再请求任何内容（晚订阅，或在两段之间暂停），也会得到 `408`，即使客户端仍在发送；这时应调高这个配置项，或者不停顿地读取请求体。在请求中途断开的客户端，不再被记录为意外错误。在 HTTP/1.1 上，写出 `408` 时仍在发送的客户端读到的是它，而不是连接重置：服务端先关闭连接上自己的一侧，读取并丢弃客户端仍在发送的内容，最多 5 秒，然后关闭连接，与 `413` 之后的做法相同。
 
@@ -376,23 +405,57 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 - `wow.http.request-facts` 指定的请求头，以及集成在 `Wow-Request-Id` 之外读取的请求 id 头（`CoSec-Request-Id`），作为每条命令的参数；
 - 开着 CoSec 时，在每个操作上列出它的 429 `wow.request.rate-limited` 和 503 `wow.auth.unavailable`。
 
-基于这份文档生成的客户端能看到这些请求头和状态码。构建时写出的文档不变。`OpenApiOptions` 的构造函数多了三个参数；按名传参的调用不受影响。
+基于这份文档生成的客户端能看到这些请求头和状态码；构建时写出的文档不列出它们。文档只在提供数据集的节点上列出数据集路由，所以构建时生成的 `build/wow/openapi.json` 不列出它们；文档还用 `x-wow-experimental` 标记在 10.x 的次版本中仍可能改变的部分：数据集操作，以及查询中 `kind: aggregate` 的成员（`groupBy`、`metrics`、`having`）和它的应答 `wow.AggregationResult`。`OpenApiOptions` 用 `OpenApiOptions.of(...)` 创建：它的构造函数是 Wow 内部的。
 
-**任务命令的路由以其系统名结尾。** 上下文的任务命令从 `POST /<context>/wow.schedule/{id}/enable-job`（以及 `reschedule-job`、`disable-job`）改为 `POST /<context>/schedule/{id}/wow.schedule.enable-job`、`.../wow.schedule.reschedule-job` 和 `.../wow.schedule.disable-job`，与聚合的生命周期命令以 `wow.lifecycle.*` 结尾一致。旧路径与任何没有路由的路径一样应答 `404`。按 Manifest 的路由发送它们的客户端无需改动；生成的 TypeScript 客户端需重新生成，手写的路径需改正。匹配 `/<context>/wow.schedule/**` 的网关或授权规则现在什么也匹配不到：改为匹配最后一段 `wow.schedule.*`。CoSec 策略不变，因为它的动作指明的是命令。上下文有任务的服务用 `updateWowManifestBaseline` 在 Manifest 基线里记录这三条移动的路由，并且不能再声明首段为 `schedule` 的服务路由。在基线的兼容线内，更新会拒绝这三条移动的路由，每条都是一条被删除的路由：运行一次 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking`，它在兼容线内记录它们，并记在 `build/wow/manifest-baseline.txt` 中，然后评审并提交基线（服务处于其主版本首个版本的预发布版，例如 `1.0.0-beta.1` 时，无需该标志即可记录）。
+**任务命令的路由以其系统名结尾。** 上下文的任务命令从 `POST /<context>/wow.schedule/{id}/enable-job`（以及 `reschedule-job`、`disable-job`）改为 `POST /<context>/schedule/{id}/wow.schedule.enable-job`、`.../wow.schedule.reschedule-job` 和 `.../wow.schedule.disable-job`，与聚合的生命周期命令以 `wow.lifecycle.*` 结尾一致。旧路径与任何没有路由的路径一样应答 `404`。按 Manifest 的路由发送它们的客户端无需改动；生成的 TypeScript 客户端需重新生成，手写的路径需改正。匹配 `/<context>/wow.schedule/**` 的网关或授权规则现在什么也匹配不到：改为匹配最后一段 `wow.schedule.*`。CoSec 策略不变，因为它的动作指明的是命令。上下文有任务的服务在重新记录 Manifest 基线时记录这三条移动的路由（[Manifest 与构建](#the-manifest-and-the-build)），并且不能再声明首段为 `schedule` 的服务路由。
+
+**分片任务按名称寻址，`EnableJob` 不再带分区。** `wow.schedule.EnableJob` 里的 `partition` 已移除：带上它的请求体 `{"job": "…", "partition": …}` 会被拒绝，答 `400 wow.command.malformed`，请发送 `{"job": "…", "rule": …}`。在 Kotlin 里，`EnableJob.of(job, rule)` 不带分区：去掉这个参数并重新编译。任务的路由不再接受分片的 id：`POST /<context>/schedule/<job>~<partition>~<n>/wow.schedule.*` 会被拒绝，答 `400 wow.schedule.job-invalid`。请在 `default` 租户里按声明的任务名寻址分片任务，即 `POST /<context>/schedule/<job>/wow.schedule.*`：宿主会把启用、重新调度和停用应用到每个分区的实例上。
 
 分析目录不再转发数据集行所引用服务的内部命令（`@InternalCommand`）：行不提供任何内部命令，发送内部命令的请求答以 `400 wow.command.unhandled`，以前目录会把它发往该服务的内部端口并被执行。直接调用内部命令在该服务的公开端口上是 `404`，转发也绕不过这一点。经由目录发送过内部命令的控制台或脚本，改为从拥有该命令的服务发送，或者把该命令改为公开命令。
 
-**停放 webhook 的 `at` 是纪元毫秒。** Wow 的 JSON（`wow.ops.webhook.format: generic`）把 `at`（条目停放或重试用尽的时间）写成纪元毫秒数，与 `entry` 中的每个时间一样，以前写的是 ISO-8601 字符串（`"2023-11-14T22:13:20Z"`）。读取 `at` 的接收方读一个数；服务的节点滚动更新期间它会收到两种形状，所以在前一版本的最后一个节点退出之前两种都要接受。Markdown 摘要 `text` 和企业微信格式仍把时间写给人读。
+**停放 webhook 的 `at` 是纪元毫秒。** Wow 的 JSON（`wow.ops.webhook.format: generic`）把 `at`（条目停放或重试用尽的时间）写成纪元毫秒数，与 `entry` 中的每个时间一样，以前写的是 ISO-8601 字符串（`"2023-11-14T22:13:20Z"`）。读取 `at` 的接收方读一个数。Markdown 摘要 `text` 和企业微信格式仍把时间写给人读。
+
+**订阅所在的组按它的各部分给出。** 运维路由和停放 webhook 的 JSON（`wow.ops.webhook.format: generic`）把订阅运行所在的组写成 `service`、`group`（它在服务内的名字）和 `incarnation`（它读取的主题的世代，不读主题时省略），过去 `group` 是组拼接后的键。指标的标签 `wow.group` 只是组的名字（`sales-service/sales` 变为 `sales`），订阅的指标新增 `wow.incarnation`：匹配拼接值的仪表盘或告警改为匹配这些部分。上下文的命令摄入运行在它自己的组 `intake:<context>` 里（[存储与格式](#stores-and-formats)）。在代码里构建的 `WebhookNotifier` 不再接收 `service`。
+
+**列表、聚合、数据集列表和系统视图的应答是对象。** 它们此前都是裸的 JSON 数组：
+
+- `POST /<context>/<aggregate>/<model>/query` 和 `POST /wow/dataset/<context>/<dataset>/query` 在 `kind: "list"` 且以 JSON 应答时，给出 `{"list": [...], "limited": <bool>}`：从 `list` 读记录，并检查 `limited`。
+- 同样的路由在 `kind: "aggregate"` 时给出 `{"rows": [...]}`。
+- `GET /wow/dataset` 给出 `{"datasets": [...]}`。
+- 视图存储的 `GET /view-store/system-views` 给出 `{"views": [...]}`。
+
+在 OpenAPI 文档里，查询的响应和 `GET /wow/dataset` 引用对象 schema `wow.ListResult`、`wow.AggregationResult` 和 `wow.DatasetList`。TypeScript 客户端返回同样的对象（[TypeScript 包](#typescript-packages)），在 Kotlin 里 `ViewStoreRoutes.systemViews` 返回 `SystemViewList`。
+
+**状态追踪按 `next` 翻页，它的提交与事件查询的记录同一布局。** `GET /<context>/<aggregate>/{id}/state/trace` 有两处变化：
+
+- 对存在且调用方可见的聚合，`from` 超过它的头部时答 `200` 和 `{"ref": …, "commits": [], "next": null}`，此前答 `404 wow.aggregate.not-found`；不存在或被隐藏的聚合仍然答这个 404。每个应答都带 `next`，即下一页的 `from`，到追踪末尾时为 `null`。此前在 `404` 或在一页少于 `limit` 时停止翻页的客户端，改为在 `next` 为 `null` 时停止。
+- 每个提交采用事件查询记录的布局：原来的 `scope: { ownerId, spaceId }` 是平铺的 `ownerId` 和 `spaceId`，另外还有 `aggregateId` 和 `tenantId`，每个提交都带 `operator`，匿名调用方时为 `null`。它的 `access` 在声明的属性之外还包含内置的 `owner` 和 `space`。在 OpenAPI 文档里，`wow.CommitView` 引用 `wow.EventStream`，`wow.Scope` 这个 schema 已移除。
+
+**开启 CoSec 的宿主从 `CoSec-Space-Id` 读取空间。** 开启 CoSec（`cosec.enabled=true`）时，OpenAPI 文档在每个操作和 `components.parameters` 里列出 `CoSec-Space-Id`，此前列出的是 `Wow-Space`。向这样的宿主发送 `Wow-Space` 的请求答 `400 wow.request.malformed`，并指出 `CoSec-Space-Id`；此前不一致时被拒绝为 403，一致时被接受。请发送 `CoSec-Space-Id`；TypeScript 客户端在 `WowClientOptions` 里传入 `spaceHeader: 'CoSec-Space-Id'`，或使用 `CoSecConfigurer` 的 `spaceIdProvider`。
+
+**两个新的命令错误码，客户端要接受它不认识的错误码。**
+
+- **`wow.command.decide-timeout`（504）。** 决策运行超过了它的上限（[配置](#configuration)）：什么都没有提交，用同一个请求 ID 重试是安全的。决策自己的 `withTimeout`、存储语句或查询用完了时间时，现在也这样应答，而不是 `wow.command.failed`（500）。
+- **`wow.command.request-voided`（409）。** 这个请求没有提交，以后也不会提交：客户端要用新的请求 ID 重新发送命令。一条命令的追加卡住、超过键预留 30 秒的存活时间，而另一个聚合拿走了这个键时，现在这样应答，不再在没有键的情况下提交。`wow.reservation.losses` 不再计入这种情况。
+- **错误码的集合是开放的。** 客户端必须接受它不认识的错误码，并按 problem 的 `retry` 成员行事。
+
+**另一个聚合提交过的请求 ID 会被拒绝。** 一条命令所带的请求 ID 若已被同类型的另一个聚合提交，现在会以 `wow.command.request-id-reused`（409）拒绝，过去则作为那个聚合的重复请求回答。每条命令都应使用自己的请求 ID。MongoDB 的请求键只在分区内唯一，所以发给另一个分区聚合的这类命令仍会提交：MongoDB 日志在一个类型内可能存有同一请求 ID 两次，把它复制到 PostgreSQL 时会在第二条上因请求键失败。
 
 ### Manifest 与构建 {#the-manifest-and-the-build}
 
-**Manifest 不再写出 Kotlin 视图名。** Manifest 里的状态只有 `schema` 与 `fingerprint`；生成的 `<State>View` 的二进制名 `state.view` 已从 Manifest、它的 JSON Schema、OpenAPI 文档与 `@ahoo-wang/wow-client` 的 `StateManifest` 中移除。api 模块的契约 jar 改为在 `META-INF/wow/contract.json` 旁的 `META-INF/wow/state-views.txt` 列出它的视图，`wow-cocache` 读这份清单。请用本版本重新构建每个 api 模块：早先 beta 构建的契约 jar 没有清单，`wow-cocache` 不会为其中的视图提供 `StateViewCache`。打成 shaded jar 时把各份清单拼接起来，与合并契约一样。
+**基线记录它的 schema 生成器的修订号。** 每个提交的 `manifest/baseline.json` 都有一个正整数 `generatorRevision`，这个版本是 1。预发布版记录的基线没有它，读不出来：`checkWowManifest` 失败，`updateWowManifestBaseline` 也拒绝在它之上记录。用 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking -Pwow.manifest.discardHistory` 重新记录基线，这次记录不与原来的基线做任何比较，然后审查它的差异并提交。这一次记录涵盖本页提到的基线的每处改变，预发布版的基线不必再做别的更新。
+
+**Manifest 不再写出 Kotlin 视图名。** Manifest 里的状态只有 `schema` 与 `fingerprint`；生成的 `<State>View` 的二进制名 `state.view` 已从 Manifest、它的 JSON Schema、OpenAPI 文档与 `@ahoo-wang/wow-client` 的 `StateManifest` 中移除。api 模块的契约 jar 改为在 `META-INF/wow/contract.json` 旁的 `META-INF/wow/state-views.txt` 列出它的视图，`wow-cocache` 读这份清单。清单以 `#format 1` 开头：`wow-cocache` 在启动时拒绝没有这个标记、或含有别的 `#` 行的清单，并指出它，所以请用本版本重新构建每个 api 模块。打成 shaded jar 时把各份清单拼接起来，每份各带一个标记，与合并契约一样。
 
 **`requires` 标记可以写在上下文或聚合上。** Manifest 用 `requires` 列出读者要按原意读它必须理解的标记。现在标记除了写在整份 Manifest 上，也可以写在某个上下文或聚合上，只对那一部分有效。不理解某个标记的读者拒绝整份 Manifest，并指明它写在哪里：JVM 的读者（宿主、构建、对端的契约）、`@ahoo-wang/wow-client` 的 `checkManifest` 与 TypeScript 生成器都如此。对端的契约与生成的客户端的路由部分保留所保留部分的标记。`checkWowManifest` 把任一层级新增的标记判为破坏。更早版本的读者会忽略写在上下文或聚合上的标记：这类标记从本版本起才起保护作用，所以要在 API 冻结之前落地。格式 1 尚未定义任何标记，所以现在没有 Manifest 因此改变。
 
 **取不出标识符的名字或拒绝码在构建时被拒绝。** 模型里的每个名字，聚合、命令、事件、处理器和处理函数的名字，无论由 `@Name` 写出还是取自类名或函数名，都是一个字母后接字母、数字、`_` 和 `-`（`[A-Za-z][A-Za-z0-9_-]*`）。拒绝码（`@ErrorCode`）是以点连接的若干段，每段是一个字母或数字后接字母、数字、`_` 和 `-`。其他写法，编译器在声明处拒绝，内核的模型 DSL 在构建模型时拒绝，`generateWowContract` 与 `wow-generator` 拒绝含有它的 Manifest，并点名那一项。它们还拒绝同一上下文里名字得出同一个生成名的两个聚合（`order-item` 与 `order_item`），`generateWowContract` 还拒绝一个聚合里名字得出同一个常量的两个命令（`PlaceOrder` 与 `place-order`）。处理办法：在报错点名的声明上写一个合乎该形式的 `@Name`，或改正拒绝码；两个名字得出同一个标识符时，用 `@Name` 给其中一个另取名字。服务参数仍用 `@DependencyName` 限定，而不是 `@Name`。
 
+**会共用存储的名字被拒绝，对端读取的文件带有格式。** 构建时以及读取 Manifest 时，上下文名是 kebab-case（`[a-z][a-z0-9]*(?:-[a-z0-9]+)*`）：连续两个连字符和末尾的连字符都被拒绝。聚合名中 `_` 与 `-` 不能连续出现两个（`[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?`）。同一上下文中，两个聚合的名字不能只在大小写或 `-` 与 `_` 上不同（`Order-Item` 与 `order_item`）：每个存储都把名字转为小写并把 `-` 读作 `_`，它们会共用表。请用 `@Name` 或 `@BoundedContext(name)` 改名。服务模块的 `META-INF/wow/service.json`、api 模块的 `META-INF/wow/schema-overrides.json` 及其契约 jar 的 `META-INF/wow/state-views.txt` 现在带有格式标记（`"format": 1`，或首行 `#format 1`），没有标记的文件在启动时、或在读取它的构建中被拒绝：请用本版本重新构建每个服务模块和 api 模块。
+
 **同一个常量的两个拒绝码，以及只有大小写不同的名字，在生成契约时被拒绝。** 名字得出某个 `Errors` 中同一个常量的两个拒绝码，例如 `invalid-item` 与 `invalid_item`（都是 `INVALID_ITEM`），过去会让第二个拒绝码没有常量；现在 `generateWowContract` 和 `wow-generator` 拒绝它们，并点名两个拒绝码：给其中一个换一个拒绝码。同一上下文里生成名只有大小写不同的两个聚合，例如 `orderItem` 与 `orderitem`，在两者是文件的地方同样被拒绝，因为 macOS 和 Windows 会把它们当作同一个文件：Kotlin 契约的对象（class 文件）与状态视图，以及 TypeScript 客户端的目录（即聚合与上下文的名字）。用 `@Name` 给其中一个另取名字。共用一个契约包、状态类又同名的两个上下文同样被拒绝，因为它们的视图会是同一个文件：给其中一个状态类改名，或让每个上下文各有自己的契约包。
+
+**`schedule` 与 `snapshot` 是保留的聚合名，`partition` 不再保留。** 每个上下文都为它内置的任务聚合与快照重建聚合保留 `schedule` 与 `snapshot`（不区分 ASCII 大小写）。在任何上下文里，取这两个名字之一的聚合都会在构建时被编译器、Manifest 的合并、`generateWowContract`、kernel 的模型 DSL 与 `wow-generator` 拒绝：用 `@Name` 给它改名。聚合可以叫 `partition`，日志的分区计数器不再占用这个名字（[存储与格式](#stores-and-formats)）。
 
 **Manifest 的 JSON Schema 按语法约束名称与错误码。** `META-INF/wow/manifest.schema.json` 以及 OpenAPI 文档的 `wow.Manifest` 现在为聚合、命令、事件和订阅的名称以及上下文的错误码携带 `pattern`。它们正是 Wow 编译器和两个契约生成器原本就执行的规则，所以 Wow 写出的 Manifest 依然有效。指南 › Manifest 与兼容 给出格式的每一种语法：名称、码、`$defs` 的键和可为 null 的引用。
 
@@ -414,7 +477,7 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 **会读取 swagger `@Schema` 的标题与描述。** 用 `io.swagger.v3.oas.annotations.media.Schema` 为类和属性写文档的服务（9.x 的服务即如此），这些文字重新出现在它的 Manifest 和生成的客户端中：`@Schema` 的 `title` 被读作它所在的类或属性的摘要，`description` 被读作描述，前提是 Wow 自己的 `@Summary` 或 `@Description` 没有写。无需改写任何代码。只读这两个属性：`name`、`hidden`、`requiredMode`、`nullable` 等都不改变什么，其他 swagger 注解也都不读。在 Kotlin 属性上写 `@get:Schema`、`@field:Schema` 或不带目标的 `@Schema`；接口属性上的 `@Schema` 不会为覆盖它的类写文档。用 `updateWowManifestBaseline` 记录新的基线：文字的改动对兼容检查不是变更。
 
-**展开成员的必填名称带上前缀。** 带 `@JsonUnwrapped(prefix = …)` 或 `suffix` 的属性，以 Jackson 写出的名称（`home_street`）列出其类型的属性，`required` 却用类型自己的名称（`street`），任何请求体里都没有这些名称：JSON Schema 校验器、OpenAPI 文档对命令请求的校验和生成的客户端都会看到永远不存在的必填属性。现在两者都带上前缀和后缀。Manifest 基线里有这种属性的服务需要重新记录基线：在基线的兼容线内，更新会把每一个都当作字段改为必填而拒绝，所以运行一次 `./gradlew updateWowManifestBaseline -Pwow.manifest.allowBreaking`，它记录这些变化并写入 `build/wow/manifest-baseline.txt`，然后审阅并提交基线（处于其主版本首个版本预发布阶段的服务，例如 `1.0.0-beta.1`，无需该参数即可记录），并重新生成它的 TypeScript 客户端。
+**展开成员的必填名称带上前缀。** 带 `@JsonUnwrapped(prefix = …)` 或 `suffix` 的属性，以 Jackson 写出的名称（`home_street`）列出其类型的属性，`required` 却用类型自己的名称（`street`），任何请求体里都没有这些名称：JSON Schema 校验器、OpenAPI 文档对命令请求的校验和生成的客户端都会看到永远不存在的必填属性。现在两者都带上前缀和后缀。Manifest 基线里有这种属性的服务在重新记录基线时记录它（见上文），并重新生成它的 TypeScript 客户端。
 
 **带前缀或后缀、包着其类型自己的展开成员的展开成员会让构建停下。** 对于带前缀或后缀、且其类型自己还展开一个成员的 `@JsonUnwrapped` 成员，Jackson 写出内层成员的属性时不带外层的前缀或后缀，读入时却要求带上。这样的状态的快照会被拒绝而改为重放日志，事件体读不出来或把可空的值读成 null，由 Jackson 写出的命令（转发到另一个节点、被调度、或由 Kotlin 客户端发送）会被拒绝；schema 描述的是读入的样子而不是存储的样子，脱敏路径也是如此。现在构建会在这样的状态、事件或命令上停下，并指明该成员及其类型展开的成员。请只在内层成员上写前缀或后缀，或者把内层的值作为一个属性持有（[Manifest](../guide/manifest)）。
 
@@ -434,9 +497,15 @@ Wow 给自己的命令的请求 ID 以 `wow:` 开头：定时器的（`wow:<time
 
 **持有为接口、抽象类或没有类型 id 的密封类型的值，以及以类作键的 map，会让构建停下。** 这样的持有类型此前按它自己声明的属性描述，而 Wow 的 JSON 写出的是所持有的值的类，按那个类自己的属性：属性更多的类会在 schema 没有声明的名字下写出它们，读取会丢掉它们，发布事件流却原样携带；值类型会在声明为对象的地方写出其成员的值，被原样答出（`val code: Code` 持有 `@Sensitive value class Secret(val value: String) : Code`）。以没有键文本的类（数据类、接口、`Any`、基于类的值类型）作键的 map，此前描述为其值组成的 map，而 Jackson 把每个键写成它的 `toString`，其中包含该类的值，`@Sensitive` 的值也在内，写在任何掩码都到不了的名字下（`Map<Card, String>`，写成 `"Card(holder=h, number=N-1)"`）。现在两者都会让构建停下：持有类型在每个位置（属性、元素、map 的值、类型参数、引用所指之物、事件和命令的属性、any-getter 的值）停下并被指明；map 则指明属性和键，any-getter 自己的 map 也一样。请在 `wow { schemaOverrides }` 中声明持有类型的 schema，给它类型标识以及它持有的那些类，或者持有具体类；没有类型 id 的密封类型，以及标注了 `@JsonSerialize(as = …)` 或 `@JsonDeserialize(as = …)` 的类型，做法相同。用 `String`、数字、枚举或写成它们之一的值类型作 map 的键，给键的类一个 `@JsonKey` 成员或给属性或 any-getter 一个键序列化器（`@JsonSerialize(keyUsing = …)`），或者把条目作为对象列表持有；声明的 schema 不会解除键的停下，`@JsonKey` 成员是敏感值的键像敏感值类型的键一样被拒绝。原始 map 或以 `Any` 作键的 map 也会停下。平台类型、Wow 查询协议的类型（`me.ahoo.wow.api.query`）、有类型标识的类型，以及作为自身持有的开放类，仍按以前的方式描述（[Manifest 与兼容](../guide/manifest#a-type-written-by-a-custom-serializer)）。
 
+**Manifest 门禁在每个版本上都拒绝让服务自己的历史不可读的改变。** 以下改变现在在每条兼容线上都会让 `checkWowManifest` 失败：删除事件而没有把它的每个名称列入 `@AggregateRoot(retiredEvents)`；删除事件的 `@Alias`；降低事件的 `@Revision`；在原地改变事件的结构，使已存储的记录不再能读（在同一修订号下改变字段类型、收窄它、使其必填，或把字符串读作另一个类，例如 `OffsetDateTime` 改为 `LocalDateTime`）；删除或重命名聚合或上下文（它的名称就是日志和快照的存储键）。后一个主版本和 `X.0.0-…` 预发布版以前会放过它们，现在也同样失败。请改为保持历史可读：停用事件，保留别名，提高修订号并配上 `@Upgrade`，用 `@Name` 或 `@BoundedContext(name)` 保留名称。如果这段历史被放弃（没有任何存储保存它，或者有意连同日志删除一个聚合），就用 `updateWowManifestBaseline -Pwow.manifest.discardHistory` 记录这个改变。`-Pwow.manifest.allowBreaking` 不再记录它，在读不出来的基线之上重新记录现在需要同时带上两个标志。
+
+**schema 的键是模型的名字，不是 JVM 类名。** Manifest 的 `$defs` 的键，以及 OpenAPI 文档 `components.schemas` 里的名字，是中立的模型键（`<context>.<aggregate>`、`<context>.<aggregate>.<Name>`、`<owner>.<LocalName>`），此前是 JVM 二进制类名，例如 `me.ahoo.example.OrderState`。重新记录 Manifest 基线（见上文），并重新生成 OpenAPI 与 TypeScript 客户端；按类名匹配 `$defs` 的键或组件的工具改为匹配新的键。手写的、需要解析 JVM 类的 Manifest 或对端契约，要在它的 `$defs` 条目上带 `x-wow-class`：`#/$defs/<key>` 不再被当作类名读取。生成的 TypeScript 状态类型命名为 `<Aggregate>State`（`OrderState`、`ViewPreferencesState`），此前在两者不同时取状态类的简单名。
+
+**kernel 找不到的命令函数会让构建停下。** kernel 按命令所读的类找命令函数，所以接收密封类型、接口或抽象类的函数处理不了它的任何命令，这些命令会被回答 `wow.command.unhandled`。编译器现在拒绝这样的函数，并列出密封类型的各个命令：每个命令类各用一个函数接收，共用的代码放进根的私有函数。用 kernel 的模型 DSL（`AggregateModelBuilder`）构建的模型，在构建时拒绝接口、抽象类、`Any` 或 `Command` 作为 `decide` 或 `evolve` 的键，也拒绝 `include` 或 `exclude` 指名的类既不是它决策的命令、也不是生命周期或调度命令的后置钩子。
+
 ### Kotlin API {#kotlin-api}
 
-在一次处理中向同一目标发多条同类型命令的 Saga，要给每条一个 `CommandRequest.requestId`，即它所涉及的业务键，例如它预留的商品；按事件类型逐个处理的处理函数只在一次调用发多条时才需要键（[向同一目标发多条命令](../guide/sagas#several-commands-to-one-target)）。没有键时，这次处理作为 Saga 自身的错误失败，它的聚合停放，消息会指出处理函数、命令类型与目标。升级之前，先在本版本上运行领域的 `sagaSpec` 与 `scheduleSpec` 测试；但规格只有覆盖到发多条命令的那次处理时才会暴露它，而这可能取决于数据：eShop 的到货作业只有在某次触发读到同一商品的两次到货时（例如补跑错过的早晨），才会向同一库存发两条入库命令。用 `call` 发多条这类命令的处理函数，在第二条被拒绝之前已经发出了第一条，所以加上键之后，第一条会以它的键再执行一次：要在升级之前修好这样的 Saga，而不是等它停放之后。仍然沿用了存储的部署会发现，按事件类型逐个处理的处理函数派生的 ID 变了，所以升级前处理过、升级后又被重新投递的提交，会把它的命令再发送一次。这样的升级之前，按[滚动升级之前](#before-the-rollout)去做。
+在一次处理中向同一目标发多条同类型命令的 Saga，要给每条一个 `CommandRequest.requestId`，即它所涉及的业务键，例如它预留的商品；按事件类型逐个处理的处理函数只在一次调用发多条时才需要键（[向同一目标发多条命令](../guide/sagas#several-commands-to-one-target)）。没有键时，这次处理作为 Saga 自身的错误失败，它的聚合停放，消息会指出处理函数、命令类型与目标。升级之前，先在本版本上运行领域的 `sagaSpec` 与 `scheduleSpec` 测试；但规格只有覆盖到发多条命令的那次处理时才会暴露它，而这可能取决于数据：eShop 的到货作业只有在某次触发读到同一商品的两次到货时（例如补跑错过的早晨），才会向同一库存发两条入库命令。用 `call` 发多条这类命令的处理函数，在第二条被拒绝之前已经发出了第一条，所以加上键之后，第一条会以它的键再执行一次：要在升级之前修好这样的 Saga，而不是等它停放之后。
 
 决策函数中保留下来的调用，若在命令按更新的状态再次决策时请求了别的东西（同一位置换了目标、命令类型或命令体），现在会让命令以 `wow.command.failed` 失败，过去它被答以第一次调用的提交：撤销这样的调用并改用 `scope.attemptKey()`，或者给它一个业务请求 ID。在 `onAppendFailure` 中撤销 Wow 调用，或作废以 `scope.command.requestId` 为键的第三方动作的决策函数，要用 `scope.attemptKey()` 作为这个动作的键：`CommandRequest.requestId = scope.attemptKey()`，或第三方的幂等键。否则下一次尝试或调用方的重试会被答以已被撤销的动作（[撤销外部动作](../guide/aggregates#undo-an-outside-act)）。
 
@@ -454,7 +523,7 @@ after 钩子（`@AfterCommand`、`afterCommand`）调用 `reject(...)`，或其�
 
 `wow-spi` 与 `wow-query` 的每个公开声明现在都标明了级别。大多数是 `@WowSpi`：后端用的，次版本可能改变，使用时需要 `@OptIn(WowSpi::class)`，TCK 的测试套件也一样；其余是 `@InternalWowApi`，Wow 自己的，其中有 `QueryGateway`、`HttpQueries`、`KernelOptions`、`ManifestMerger` 与 `ManifestFragment`。从一份 Manifest 构造 `ContractDirectory` 用 `ContractDirectory.of`。`WowJson`、`ReadAuthorizer`、`MaskStrategyResolver` 与 `QueryCountCache` 仍是应用 API。
 
-应用用不到的几个声明离开了公开 API：`wow-client` 的 `ClientMode`、`HttpCommandClient` 与 `HttpQueryApi`（用 `WowClient` 的构建器）、测试 DSL 的 spec 构造函数（用 `aggregateSpec`、`sagaSpec`、`scheduleSpec`）、`JobState` 的 setter、TCK 套件的常量（`TAIL_TIMEOUT_MS` 改为 `tailTimeout`），以及改为 Wow 内部的 `CommandWire`、`CallerWire`、`ReplyTo`、`EnvelopeCodec`（命令主题以协议页为契约）与 `WowHttpContract`。`ServerCommandRequest` 用 `of` 构造，各项以命名参数给出：`ServerCommandRequest.of(command, ref, caller = caller, wait = plan)`。`WowContainers` 的镜像标签不再是常量。
+应用用不到的几个声明离开了公开 API：`wow-client` 的 `ClientMode`、`HttpCommandClient` 与 `HttpQueryApi`（用 `WowClient.service(...)` 或 `WowClient.user(...)`）、测试 DSL 的 spec 构造函数（用 `aggregateSpec`、`sagaSpec`、`scheduleSpec`）、`JobState` 的 setter、TCK 套件的常量（`TAIL_TIMEOUT_MS` 改为 `tailTimeout`），以及改为 Wow 内部的 `CommandWire`、`CallerWire`、`ReplyTo`、`EnvelopeCodec`（命令主题以协议页为契约）与 `WowHttpContract`。`ServerCommandRequest` 用 `of` 构造，各项以命名参数给出：`ServerCommandRequest.of(command, ref, caller = caller, wait = plan)`。`WowContainers` 的镜像标签不再是常量。
 
 又有一些声明改为 Wow 内部。Kafka 传输的组成部分 `KafkaPartitionedSource`、`KafkaTopicAdmin`、`KafkaTopicProducer` 与 `KafkaOptions` 改为 `@InternalWowApi`，`TopicDurability` 改为 `wow-kafka` 模块内部：`KafkaTransportProvider`、它的选项与 `OffsetGapPolicy` 仍是公开的，传输在 `wow.kafka.*` 下配置（[Kafka](./kafka)）。`WaitSignal`、`CommandRoutes.JOBS` 与 `SystemCommands.JOBS`，以及宿主中仍然公开的 `@Bean` 方法（`wowJsonMapper`、`wowObserver`、`wowOtelQueryObserver`、`wowParkedMetrics`、`wowTracingTopicProducers`、`wowDataSource`、`wowMongoClient`、`wowMongoPoolGauge`、`wowTopicProducer`、`wowPartitionedSource`、`wowTopicAdmin`）也改为内部：这些 Bean 的名字不变，应用自己的 Bean 仍像以前一样取代它们。Gradle 插件的 `WowPlugin.CONTRACT_ATTRIBUTE` 与 `WowPlugin.version` 改为插件内部。`LedgerRequest`，即账本中搁置条目携带的运维请求，改为 SPI 级别（`@OptIn(WowSpi::class)`），与持有它的账本记录一样。
 
@@ -474,7 +543,28 @@ after 钩子（`@AfterCommand`、`afterCommand`）调用 `reject(...)`，或其�
 - **应用自己的 schema。** springdoc 从应用的类推导出的 schema 可能有变化：以缩写开头的 getter 保留其大小写（`getETag()` 是 `ETag`，不再是 `etag`）；Kotlin 类的非空属性列为 `required`；唯一公开构造函数的、不对应任何属性的参数，成为 `writeOnly` 属性。由 `/v3/api-docs` 生成的客户端会看到这些变化。Wow 路由的文档不变，`/v3/api-docs` 中和 `GET /wow/openapi` 中都一样。
 - **Jackson。** swagger-core 3 要求 Jackson 3.2，高于 Spring Boot 4.2.0 管理的 3.1；用 `platform(...)` 引入 Boot BOM 的 Gradle 构建，在类路径上有 springdoc 的地方会解析为 3.2。Wow 的 JSON 在两者上都能运行；[Jackson](#jackson) 说明构建和启动时检查什么，以及如何只保留一个 Jackson。
 
-`wow-spring-cloud` 扩展运行在 CoSky 的正式版 8.0.0 上（[Spring Cloud](./spring-cloud)）。使用 CoSky 8.0.0-rc.3 的服务可以直接换成 8.0.0：自 rc.3 以来 CoSky 没有改动代码。
+`wow-spring-cloud` 扩展运行在 CoSky 8.0.1 上，它是 CoSky 正式版 8.0.0 的补丁版本（[Spring Cloud](./spring-cloud)）。使用 CoSky 8.0.0-rc.3 或 8.0.0 的服务可以直接换成 8.0.1：从 rc.3 到 8.0.0 CoSky 没有改动代码，它的发布说明称 8.0.1 可以从 8.0.0 直接替换。
+
+**在 Wow 之外编写的存储或传输要实现变更后的端口。** `wow-spi` 的端口（`@WowSpi`）变了，自己的后端在跟上之前不再能编译：
+
+- **`EventLog`** 要实现 `frontier(partition)`。它返回它能判断的最高序号，在该序号及以下不会再有条目提交：当序号由一个保持到提交为止的计数器发放时，就是它的 head。它要实现 `voidRequest`，并以 `RequestLookup?` 应答 `findByRequestId`：已提交的事件流本身，或者 `RequestLookup.Voided`。`appendedElsewhere`、`lineage` 和 `handedOff` 不再有默认实现，`Store` 的 `durable` 和 `probe()` 也一样。
+- **`ReservationStore`。** `reserve` 返回 `ReserveOutcome`，且绝不接手另一个所有者已过期的待定预留，而是以 `ReserveOutcome.Expired` 报告它。实现 `takeOver`，它只在那一条预留（同一所有者、同一过期时间、同样的持有、仍已过期）仍持有键时替换它。`reserve`、`takeOver` 和 `abandon` 接收 `ReservationAttempt`，`Reservation.holds` 是 `List<ReservationHold>`。
+- **`CheckpointStore`** 以 `(service, name, incarnation, subscription, partition)` 为检查点的键：它的成员接收 `CheckpointGroup`，即 `CheckpointGroup.of(LeaseGroup.of(service, name), incarnation)`，此前接收字符串；它还要在自己的一张表上实现 `recordIncarnation` 和 `incarnations`。
+- **`LeaseStore`** 以 `(service, name, partition)` 为租约的键：`acquire`、`renew`、`release` 和 `owners` 接收 `LeaseGroup`，即 `LeaseGroup.of(service, name)`，此前接收字符串，`Lease.group` 与 `Lease.of` 也一样；它按原样存储成员的 `groups`。它以 `(service, membership, node)` 为成员的键：`heartbeat`、`members` 和 `leave` 接收 `membership`（服务自己的成员关系为 `""`），此前调用方把它拼在服务名后（`<service>/<membership>`）；心跳只删除它自己成员关系中过期的成员。`Observer` 的 `handling` 和 `ParkedNotice` 的 `group` 接收 `CheckpointGroup`：读 `group.group.service`、`group.group.name` 和 `group.incarnation`。
+- **`PartitionedSource.readAt`** 已移除：实现删掉它的覆盖即可。写出 Wow 状态事件的生产者要写 `wow-partitions` 头（[Kafka 上的发布流](#published-streams-on-kafka)）。
+- **`ContextBackends.of`** 接收它的七个存储，不再有默认值：`log, checkpoints, leases, ledger, snapshots, reservations, timers`。有意不提供快照、预留或定时器存储时显式传 `null`，有调度或 `@OnSchedule` 任务的上下文要提供 `TimerStore`。自己的 `QueryApi` 要实现 `of(Caller, TargetScope)`。
+- **TCK。** 继承 `EventLogSpec` 的测试现在会运行作废记录的用例，`ReservationStoreSpec` 和 `ReservationHoldsSpec` 检查预留的规则。继承 `EventLogSpec` 或 `StoreTck` 的测试要先回答套件的新钩子才能编译：`opensOneStorePerContext`、`requestKeySpansType`（日志的请求键是覆盖整个聚合类型，还是像 MongoDB 那样只覆盖一个分区），以及 `holdingLog`、`refused`、`unwritableType`、`failingReadAfterWrite` 和 `createSnapshots`，存储没有对应情形的返回 `null`（`StoreTck` 只要求 `refused`，除非测试另行说明，它把 `requestKeySpansType` 当作 `true`）。`TopicTransportSpec` 的子类删掉 `deleteBefore` 的覆盖。
+
+**命令、路由和读取共用一个 `Authorization`。** `me.ahoo.wow.runtime.admission.Authorization` 和 `me.ahoo.wow.query.policy.ReadAuthorization` 合为一个类型 `me.ahoo.wow.spi.auth.Authorization`（`Allowed`、`Denied`、`Denied.of`）：修改 import，`ReadAuthorizer` 的 `authorize` 返回它。`ReadAuthorizer` 的拒绝现在接受任何非空白的错误码，应用自己的也可以。
+
+**`WowClient` 由它的模式的工厂创建。** `WowClient.builder()` 和 `WowClient.Builder` 已移除。在 Spring Boot 宿主之外自己创建 `WowClient` 的代码，调用 `WowClient.service(name, endpoints, WowClientOptions(timeout = 5.seconds))`，用户模式用 `WowClient.user(credential, endpoints, options)`。在 Java 里，选项是 `WowClientOptions.DEFAULT.withTimeout(Duration.ofSeconds(5))`，默认值够用时用两个参数的工厂。
+
+**GA 之前最后定下的声明。**
+
+- **树的子节点。** `ITreeState.children` 和 `TreeState.children`（`wow-models`）是 `Set<F>`，一个不可修改的有序集合，此前是 `SortedSet<F>`，`TreeState` 的这个属性是 final 的。重新编译；直接修改 `children` 的代码改为发出树的事件。
+- **三个记录用 `of` 创建。** `ParkedEntry`（`ops-api`）、`SystemView` 和 `ViewEntry`（`view-store-api`）用 `ParkedEntry.of(...)`、`SystemView.of(...)` 和 `ViewEntry.of(...)` 创建：它们的构造函数、`copy` 和 `componentN` 离开了公开 API。它们的 JSON 不变。
+- **`CommandRequest.Builder.timeout(java.time.Duration)`** 不再接受 `null`。Kotlin 调用方的 `timeout(null)` 解析为 `timeout(kotlin.time.Duration?)`；Java 调用方不调用 `timeout(...)`，或传入一个时长。
+- **只有 Wow 自己使用的声明离开了公开 API**：`AccessAttribute.BUILT_IN` 和 `isValueType`，`ScopeAccess.allows` 和 `valueOf`，`RequestFacts.STANDARD` 和 `PROPAGATED`，`Ledger.COMMANDS` 和 `nameOf`，`Lifecycle`、`Schedules` 和 `ScheduleJobs` 的 `COMMANDS`、`EVENTS` 和 `nameOf`，以及 `ScheduleJobs.isJobName`；运行时的 `SubscriptionDirectory` 和 `ContractDirectory`；`wow-query` 的 `QueryAdmission`，以及 `QueryBudget` 的构造函数和检查；TCK 的 `ValueSemanticsSpec`；`OpenApiOptions` 的构造函数（用 `OpenApiOptions.of(...)`）和 `DevelopmentCallerResolver` 的构造函数。请继续使用名称常量、`Ledger.parkedId` 和 `targetOf`、`ScheduleJobs.typeOf` 和 `ScopeAccess.of`。
 
 ### TypeScript 包 {#typescript-packages}
 
@@ -536,7 +626,7 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 
 **TypeScript：续读用尽后丢失的查询流、`terms` 键与 `/testing` 的问题。** 被截断或连接丢失、续读次数用尽的流式查询，现在以 `WowProblemError` `wow.peer.unavailable` 拒绝（网络的错误是它的 `cause`），与 Kotlin 客户端一样，此前以 `TypeError` 或网络的错误拒绝。聚合查询中以生成类型声明为 `string` 的字段（`int64`、`bigint`、`decimal`）分组的 `terms` 键，以该字符串到达，于是超出 2^53 的两个分组不再合并。`@ahoo-wang/wow-client/testing` 的 `problemOf` 与 `problemResponse` 构造服务写出的问题：错误目录的 `retry` 与标题，以及 `Retry-After`。
 
-`@ahoo-wang/wow-client` 以命令声明的等待再加 5 秒为界约束它的整个应答，与 Kotlin 客户端一样；没有声明的命令以客户端选项的 `defaultWaitMs` 再加 5 秒为界，没有给出时是一分钟再加 5 秒（[命令](../typescript/commands#when-a-command-fails)）：服务默认等待超过一分钟的部署，设置 `defaultWaitMs`，或者让每条命令声明它的等待。超过这个界限，请求被中止，调用以 `wow.command.unknown` reject，过去一个沉默的节点会让调用一直挂着。应答或事件流在开始之后丢失或无法读取的命令也以同样的方式 reject，过去它以网络自己的错误 reject：只对 `retry` 允许重试的 `WowProblemError` 重试的调用方，现在也会以请求 ID 重试这些情况，这是安全的。对聚合 `.` 或 `..` 的命令或状态读取（以及空 id 的状态读取）在发送之前就以 `TypeError` 拒绝，过去 URL 会把它送到另一个路由；续读查询流时得到的 `Retry-After` 超过 `resume.maxDelayMs`（默认 5 秒）时，流立即以那个 problem 失败，而不是等它过去。
+`@ahoo-wang/wow-client` 以命令声明的等待再加 5 秒为界约束它的整个应答，与 Kotlin 客户端一样；没有声明的命令以客户端选项的 `defaultWaitMs` 再加 5 秒为界，没有给出时是一分钟再加 5 秒（[命令](../typescript/commands#when-a-command-fails)）：服务默认等待超过一分钟的部署，设置 `defaultWaitMs`，或者让每条命令声明它的等待。超过这个界限，请求被中止，调用以 `wow.command.unknown` reject，过去一个沉默的节点会让调用一直挂着。应答或事件流在开始之后丢失或无法读取的命令也以同样的方式 reject，过去它以网络自己的错误 reject：只对 `retry` 允许重试的 `WowProblemError` 重试的调用方，现在也会以请求 ID 重试这些情况，这是安全的。对聚合 `.` 或 `..` 的命令或状态读取（以及空 id 的状态读取）在发送之前就以 `TypeError` 拒绝，过去 URL 会把它送到另一个路由；续读查询流时得到的 `Retry-After` 超过 `resume.maxRetryAfterMs`（默认 5 秒）时，流立即以那个 problem 失败，而不是等它过去。
 
 `@ahoo-wang/wow-client` 在每个 `POST` 上都带 `Content-Type: application/json`，不论有没有请求体，这是服务的要求（[跨站请求](./security#cross-site-requests)）：不带请求体调用的服务路由（`ServiceRoutes.call`，或生成的 `<Context>Routes` 中不接收请求体的路由的方法）此前不带类型发送，服务以 `415` 拒绝它。不带请求体的 `DELETE` 照旧不带类型。升级这个包即可，别的不用改。
 
@@ -613,17 +703,28 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 
 **wow-view-engine：跨币种金额的平均参考线不再画出。** 金额的币种由每条记录自己持有时，若图表平均参考线所读的各行各自只有一种币种、却不是同一种（美元的一天挨着日元的一天），这条线不再画出：图表在上方说明原因，线的缺口读作 `{ kind: 'average', gap: 'not-additive' }`。中位线照旧画出。`CartesianGap` 的参考线成员（`kind: 'average' | 'median'`）的 `gap` 多了 `'not-additive'`：对这个 `gap` 做穷尽 `switch` 的宿主要为它加一个分支。原因用新的消息键 `label.chart.gap.statistic-not-additive` 说出：宿主自己的消息里没有这个键时显示内置的英文句子，因为宿主的消息合并在引擎的措辞之上；写成 `MessageOverrides` 的覆盖照旧编译，类型写成 `Record<MessageKey, string>` 的整份目录要补上这个键。存储的视图与配置不变。
 
+**TypeScript 包：只发布 ESM。** `@ahoo-wang/wow-client` 和 `@ahoo-wang/wow-generator` 不再发布 CommonJS 包（`dist/*.cjs`、`dist/*.d.cts`）、`main` 入口和 `require` 导出条件：五个发布的包都只有 ESM（`"type": "module"`）。CommonJS 应用运行在 Node.js 22.12.0 或更高版本上，即这些包的 `engines.node`，在那里 `require()` 无需标志就能加载只有 ESM 的包。CommonJS 的 TypeScript 项目从 `"module": "node16"` 改为 `"module": "nodenext"`，或迁移到 ES 模块或 `"moduleResolution": "bundler"`。
+
+**wow-client：结果是对象，追踪的布局，开放的 `retry`，以及每个服务路由上的请求 ID。**
+
+- **结果是对象**，与路由的应答一致（[HTTP 与 problem](#http-and-problems)）。`QueryModelClient.list` 返回 `ListResult<R>`（`{ list, limited }`），`QueryModelClient.aggregate` 返回 `AggregationResult<ROW>`（`{ rows }`），`DatasetClient.list` 返回 `DatasetList`（`{ datasets }`）。在 wow-react 里，`useListQuery` 和 `useAggregateQuery` 的 `result` 就是这个对象。在 wow-view-engine 里，`ViewSource.aggregate` 和 `memorySource(...).aggregate` 返回 `AggregationResult`：读取 `.rows`。
+- **状态追踪。** `StateTrace` 有 `next: number | null`，测试里的 `StateTrace` 字面量也要给出它。`CommitView<S, E, A>` 继承 `EventStream<E, A>`：原来读 `commit.scope` 的代码改读 `commit.ownerId` 和 `commit.spaceId`，`commit.access` 是 `StreamAccess<A>`，即声明的属性加上内置的 `owner` 和 `space`。`Scope` 接口不再导出：`Wow-Scope` 的目标是 `TargetScope`。
+- **`Problem.retry` 是开放的**，即 `RetryAdvice | (string & {})`：需要封闭的 `RetryAdvice` 的代码读取 `WowProblemError.retry` 或调用 `retryOf(problem)`。类型 `Ownership` 已移除；请读取 `AggregateManifest['ownership']`。`new CommandRejectedError(result)` 对没有 `error` 的结果抛出 `TypeError`。
+- **服务路由的请求 ID。** `ServiceRouteCall.requestId` 已移除：在选项里传入 `{ requestId }`，选项是 `ServiceRouteOptions`，即 `ServiceRoutes.call` 的第四个参数、生成的路由方法的最后一个参数，并重新生成客户端。服务路由的调用现在总是发送 `Wow-Request-Id`，没有给出时由客户端生成一个 UUIDv7，并在失败时记住它，供 `requestIdOf(error)` 和 `WowProblemError.requestId` 读取。
+- **查询模型的描述符。** `QueryModelDescriptor.variants`、`VariantDescriptor` 和 `VariantsDescriptor` 已移除：V10 服务端不发送 `variants`，事件的变体在 `events` 字段的 schema 里。wow-view-engine 的 `FieldDefinition.variantKey` 和 `FieldDefinition.variants` 随之移除。
+- **开启 CoSec 的宿主的空间头**是 `CoSec-Space-Id`：在 `WowClientOptions` 里传入 `spaceHeader: 'CoSec-Space-Id'`（[HTTP 与 problem](#http-and-problems)）。
+
 ### Chart {#the-chart}
 
 服务的构建现在可以渲染它的 Kubernetes 清单：`wow { kubernetes { values.from(…); namespace = … } }` 让 `generateWowKubernetes` 进入 `assemble`，它把插件自带的 `wow-service` chart 渲染成纯 YAML 的 Kustomize base，即 `build/wow/k8s/`，供 `kubectl apply -k` 使用（[配合 Kustomize](./kubernetes#with-kustomize)）。没有任何破坏：安装 chart 的部署无需改动，没有写 values 的构建什么也不渲染。写了 values 的构建第一次渲染时把 Helm v4.3.1 获取到 Gradle 用户目录；`wow.helm.mirror` 与 `wow.helm.executable` 供无法访问 `get.helm.sh` 的构建使用。原先用 `helm template` 手工渲染 chart 的部署，可以改为在构建里写明同样的 values 文件。
 
 服务插件中渲染 Kubernetes 清单的任务改名为 `generateWowKubernetes`（原为 `generateWowManifests`）：点名它的构建脚本或 CI 需要改用新名字。`WowPlugin` 伴生对象中除插件 id（`ID`、`API_ID`、`SERVICE_ID`）以外的常量改为 internal；构建脚本用字符串点名任务与配置。
 
-`wow-service` chart 拒绝更多预发布版能渲染的 value（[Kubernetes](./kubernetes)）。chart 自己设置的键，在 `config`、`settings` 和 `env` 中都会被拒绝，Spring 能绑定的任何写法都算（例如 `WOW_WAIT_MAX_TIMEOUT` 或 `server_port`）：停止的上限（`wow.wait.max-timeout`、`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`：设置 `shutdown.*`）、端口（`server.port`、`wow.internal.port`：设置 `ports.*`）、节点的身份和地址、`POD_NAME` 和 `POD_IP`，以及 `env` 中的 `SPRING_APPLICATION_JSON`。开启 `networkPolicy.public.onlyGateway`（默认）时，`networkPolicy.public.from` 中不按标签指明 Pod 的条目（`podSelector` 为空或没有、`ipBlock`）会被拒绝：指明网关的 Pod，或设置 `onlyGateway: false`。生成的 values 把代码调用的对端写作 `service.contractPeers`，chart 按服务把你的 `service.peers` 与它们合并：重新生成 values（`generateWowHelmValues`，`assemble` 会运行它），你的文件给某个对端写了命名空间时，内部策略也会重新放行每个对端。预发布版生成的、带 `service.peers` 的 values 文件仍能渲染，按部署自己的对端来读。
+`wow-service` chart 拒绝更多预发布版能渲染的 value（[Kubernetes](./kubernetes)）。chart 自己设置的键，在 `config`、`settings` 和 `env` 中都会被拒绝，Spring 能绑定的任何写法都算（例如 `WOW_WAIT_MAX_TIMEOUT` 或 `server_port`）：停止的上限（`wow.wait.max-timeout`、`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`：设置 `shutdown.*`）、端口（`server.port`、`wow.internal.port`：设置 `ports.*`）、节点的身份和地址、`POD_NAME` 和 `POD_IP`，以及 `env` 中的 `SPRING_APPLICATION_JSON`。`networkPolicy.public.onlyGateway: true` 时，`networkPolicy.public.from` 中不按标签指明 Pod 的条目（`podSelector` 为空或没有、`ipBlock`）会被拒绝：指明网关的 Pod，或保持 `onlyGateway` 关闭。生成的 values 把代码调用的对端写作 `service.contractPeers`，chart 按服务把你的 `service.peers` 与它们合并：重新生成 values（`generateWowHelmValues`，`assemble` 会运行它），你的文件给某个对端写了命名空间时，内部策略也会重新放行每个对端。预发布版生成的、带 `service.peers` 的 values 文件仍能渲染，按部署自己的对端来读。
 
 `wow-service` chart 的 `autoscaling.keda.minReplicas` 至少是 1，和 HPA 的一样：设为 0 的 values 文件会被 schema 拒绝。ScaledObject 唯一的触发器是服务自己的 Pod 上报的积压，所以被 KEDA 缩到零的服务再也回不来（[Kubernetes](./kubernetes)）。
 
-**chart 要求点名网关的命名空间。** `networkPolicy.public.onlyGateway` 为真（默认）时，`networkPolicy.public.from` 的每个条目都要点名网关所在的命名空间，否则 chart 不渲染：在网关模式下这条规则是服务唯一的认证，只按 Pod 标签、不限命名空间的规则让任何命名空间的所有者都能冒充网关。在条目的 `namespaceSelector` 里用 `kubernetes.io/metadata.name` 点名它，或者去掉 `namespaceSelector`，表示 release 自己的命名空间：
+**chart 要求点名网关的命名空间。** `networkPolicy.public.onlyGateway` 为真时，`networkPolicy.public.from` 的每个条目都要点名网关所在的命名空间，否则 chart 不渲染：在网关模式下这条规则是服务唯一的认证，只按 Pod 标签、不限命名空间的规则让任何命名空间的所有者都能冒充网关。在条目的 `namespaceSelector` 里用 `kubernetes.io/metadata.name` 点名它，或者去掉 `namespaceSelector`，表示 release 自己的命名空间：
 
 ```yaml
 networkPolicy:
@@ -637,9 +738,22 @@ networkPolicy:
             app.kubernetes.io/component: gateway
 ```
 
+使用默认的网关标签时，`networkPolicy.public.gatewayNamespace` 点名这个命名空间，`networkPolicy.public.sameNamespace: true` 表示 release 自己的命名空间，都不必重复 `from`；两者互斥，也都与自己写的 `from` 互斥。
+
+**chart 不再自行声明只有网关能访问服务。** `networkPolicy.public.onlyGateway` 现在默认为 `false`。网关模式（`wow.cosec.mode: gateway`）的服务启动所需的声明 `COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true`，只有在你设置它之后才会写出。
+
+values 不变地升级网关模式的 release 时，本版本的 Pod 不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。所以要在升级之前，在以下条件成立后设置 `networkPolicy.public.onlyGateway: true`：`networkPolicy.public.from` 只放行网关的 Pod，集群的网络插件执行 NetworkPolicy，并且没有东西绕过 Pod 网络到达这些 Pod：
+
+- 没有别的策略向它们放行更多；
+- 没有第二个网络；
+- 它们所在的节点上没有你不像信任网关那样信任的东西；
+- 没有人能对它们做 port-forward 或 exec。
+
+设置之后，以下情况 chart 拒绝渲染：`publicService.type` 为 `NodePort` 或 `LoadBalancer`，有 ServiceMonitor 或 PodMonitor 抓取 HTTP 端口，以及 `ports.internal` 等于 `ports.http`。它们都会让网关以外的东西访问到公开端口。你在 `config` 里声明的边界（`only-gateway-can-reach` 或 `only-trusted-callers-can-reach`）是你自己的，chart 一概不检查。
+
 ### CoSec {#cosec}
 
-本版本使用 CoSec 8 的正式版 CoSec 8.0.0，以及 CoCache 8.2.0。从 8.0.0-rc.1 或 rc.2 升级，无需任何改动，也没有先后顺序：自 rc.1 以来 CoSec 没有改动 JVM 源码。从 8.0.0-beta.9 升级同样不需要顺序：服务、网关与控制平面可以按任意顺序升级，如 CoSec 的[升级：从 8.0.0-beta.9](https://cosec.ahoo.me/operations/upgrading-previews#from-8-0-0-beta-9) 所述。网关模式的服务无论模式如何设置，都接受最多 16 KB 的请求头，即身份的 8 KB 加上其他请求头的 8 KB，所以为此设置过 `server.max-http-request-header-size: 16KB` 的服务可以删掉这个配置项；超过上限的请求答 431，并写明服务器采用的上限。自己构建 `TokenAuthenticator`、读取 `ChangeEvent.change` 或实现 CoSec 控制存储的应用，按 CoSec 的页面去做；Wow 自己的代码都不用它们。使用 `@ahoo-wang/cosec-fetcher` 的前端安装不带标签的 8.0.0，可以换到 fetcher 8，也可以留在 6.1。CoSec 8 的镜像不发布 `latest`，请按版本或摘要固定网关。`wow-cosec` 在 10.0 中仍是试验性的：某个 10.x 次版本会去掉这个标记。
+本版本使用 CoSec 8.0.1 和 CoCache 8.2.1，分别是 CoSec 8 的正式版 CoSec 8.0.0 和 CoCache 8.2.0 的补丁版本，不改变 API、线上形式和配置。从 8.0.0-rc.1 或 rc.2 升级，无需任何改动，也没有先后顺序：自 rc.1 以来 CoSec 没有改动 JVM 源码。从 8.0.0-beta.9 升级同样不需要顺序：服务、网关与控制平面可以按任意顺序升级，如 CoSec 的[升级：从 8.0.0-beta.9](https://cosec.ahoo.me/operations/upgrading-previews#from-8-0-0-beta-9) 所述。网关模式的服务无论模式如何设置，都接受最多 16 KB 的请求头，即身份的 8 KB 加上其他请求头的 8 KB，所以为此设置过 `server.max-http-request-header-size: 16KB` 的服务可以删掉这个配置项；超过上限的请求答 431，并写明服务器采用的上限。自己构建 `TokenAuthenticator`、读取 `ChangeEvent.change` 或实现 CoSec 控制存储的应用，按 CoSec 的页面去做；Wow 自己的代码都不用它们。使用 `@ahoo-wang/cosec-fetcher` 的前端安装不带标签的 8.0.1，可以换到 fetcher 8，也可以留在 6.1。CoSec 8 的镜像不发布 `latest`，请按版本或摘要固定网关。`wow-cosec` 在 10.0 中仍是试验性的：某个 10.x 次版本会去掉这个标记。
 
 从 8.0.0-beta.8 升级，全部变化见 CoSec 的[升级：从 8.0.0-beta.8](https://cosec.ahoo.me/operations/upgrading-previews#from-8-0-0-beta-8)；Wow 的部署会遇到的是：
 
@@ -653,7 +767,7 @@ networkPolicy:
 - **两步之间。** 在 8.0.0-beta.8 网关之后的人，或在第 2 步之前登录的人，会被升级后的宿主读作工作负载：请求照旧决定，但批准变更和紧急授权（break-glass）要等网关升级、此人重新登录之后才行。升级前已批准的变更，升级后要重新批准。Wow 不依据凭据属于谁做任何决定，它的调用方也不记载这一点。
 - **每个凭据都说明它属于谁。** CoSec 的 `Identity.Credential` 在方法之后多了一个必填的 `kind`（`Identity.Credential.Kind.PERSON` 或 `WORKLOAD`），登录的 `TokenSubject` 在 `id` 之后、校验器的 `VerifiedToken` 在 `app` 之后也一样：你自己的 `Authenticator`、登录或 `TokenVerifier` 不说明是哪一种就编译不过。用户的登录属于人；机器出示的任何凭据属于工作负载。现在决定谁可以批准变更、成为控制面的信任根或使用紧急授权的，是这个 kind，而不是方法的名字。你自己的校验器还要拒绝 JWS `crit` 头里指名了它不理解的东西的令牌（`TokenNotUnderstoodException`，回答 503）。Wow 不构造这些对象。
 - **自己写身份或签令牌的测试。** `wow-cosec` 的 `CoSecIdentity` 写入 `auth.kind` 为 `person`，`cosec-testkit` 的 `IdentityHeader.forSubject` 写人的、`forWorkload` 写工作负载的。自己写这个请求头的测试也要写 `auth.kind`，测试为网关签的令牌要带声明 `cosec.kind`：缺了它们，人会被读作工作负载，而且什么都不会失败。请求头里拼错的成员现在被当作不存在，而不再被拒绝。
-- **`@ahoo-wang/cosec-fetcher`。** 使用 CoSec 客户端的前端换到 8.0.0，安装时不带标签。刷新、注销或切换租户现在只发往客户端信任的端点（`isTrusted`，相对 Fetcher 的 `baseURL` 解析），并且不跟随重定向。通过一个 `baseURL` 就是认证服务的独立 Fetcher 发送的，如[认证](../typescript/authentication)的配置，不受影响；在已配置的 Fetcher 上发往另一个源的，需要把那个源加入 `isTrusted`。Wow 的控制台不做刷新，不受影响。
+- **`@ahoo-wang/cosec-fetcher`。** 使用 CoSec 客户端的前端换到 8.0.1，安装时不带标签。刷新、注销或切换租户现在只发往客户端信任的端点（`isTrusted`，相对 Fetcher 的 `baseURL` 解析），并且不跟随重定向。通过一个 `baseURL` 就是认证服务的独立 Fetcher 发送的，如[认证](../typescript/authentication)的配置，不受影响；在已配置的 Fetcher 上发往另一个源的，需要把那个源加入 `isTrusted`。Wow 的控制台不做刷新，不受影响。
 
 CoSec 8.0.0-beta.9 的其他变化涉及网关（默认最多写 6 KB 的身份，原来是 8 KB）、控制面和签发 CoSec 令牌的应用：这些按 CoSec 的那一页处理。从 8.0.0-beta.7 升级，全部变化见 CoSec 的[升级：从 8.0.0-beta.7](https://cosec.ahoo.me/operations/upgrading-previews#from-8-0-0-beta-7)；Wow 的部署会遇到的是：
 
@@ -675,20 +789,16 @@ CoSec 8.0.0-beta.8 的其他变化涉及网关、控制面、签发 CoSec 令牌
 
 ### Kafka 上的发布流 {#published-streams-on-kafka}
 
-10.0 预发布版写过的状态主题随升级重新创建，与它的存储一样（[主题](./kafka#topics)）。自预发布版以来，发布的事件流有这些变化：
+预发布版的主题不保留（[从 10.0.0 预发布版升级](#from-a-10-0-0-pre-release)）：在本版本第一次启动之前，删除它的状态主题、命令主题与回执主题（[主题](./kafka#topics)）。在 `wow.kafka.ddl: auto` 下，节点按日志的分区数重新创建它的上下文的主题；在 `validate` 下，请先创建它们（[创建主题](./kafka#creating-topics)）。向命令主题写入的外部生产者把它的分区哈希更新为在 64 位 FNV-1a 之后加上 `fmix64`（[主题上的命令](../reference/protocols#commands-on-a-topic)）。自预发布版以来，发布的事件流有这些变化：
 
-- **记录进入它的聚合所在的分区。** 发布流的记录现在发往它的聚合在上下文日志中的分区，并在 `wow-partitions` 头中注明日志的分区数（[分区](./kafka#partitions)）。预发布版按键的哈希把它放在主题的各分区之间。发布的节点在它的某个主题的分区少于 `wow.log.partitions` 时也拒绝启动，无论 `wow.kafka.ddl` 怎么设。
+- **记录进入它的聚合所在的分区。** 发布流的记录现在发往它的聚合在上下文日志中的分区，并在 `wow-partitions` 头中注明日志的分区数（[分区](./kafka#partitions)）。预发布版按键的哈希把它放在主题的各分区之间。没有这个头的记录（其他生产者可能写出）会作为无法解码的停放，不再按键的哈希放置。发布的节点在它的某个主题的分区少于 `wow.log.partitions` 时也拒绝启动，无论 `wow.kafka.ddl` 怎么设。
 - **每次提交都有一条记录。** 聚合的事件全部已退役的提交以不带事件的记录发布，只设置或取消定时的提交带着它的定时事件发布，所以聚合在主题上的版本从它的第一条记录起连续不断。Wow 的订阅跳过不带事件的记录；外部的消费者要把 `events` 当作可能为空来读。
 - **缺失的版本会停放。** 读取另一个上下文状态主题的订阅，在收到的记录高于它所见最后一个版本的下一个版本时，把聚合停放在缺失的版本上，并把这个聚合后来的记录压在它后面。迟到的记录一到，它的自动重试就按顺序解决；运维人员的重试接受这个缺口，从下一个存在的版本继续，跳过则丢弃被压住的记录。停放原因写明 `wow.subscription.version-gap`（[状态主题没有送达的版本](../guide/failures#version-gap)）。
-- **事件的数据是 `body`。** 信封所携带的记录里，每个事件是 `{name, revision, body}`，原先是 `{name, revision, payload}`，与日志和事件查询模型一致；信封自己的 `payload`（即这条记录）不变。仍以旧写法到达订阅的记录会停放它的聚合：请跳过它，因为重试读到的是同一条记录。
+- **事件的数据是 `body`。** 信封所携带的记录里，每个事件是 `{name, revision, body}`，原先是 `{name, revision, payload}`，与日志和事件查询模型一致；信封自己的 `payload`（即这条记录）不变。
 - **不再带客户端地址。** 记录的 `headers` 中不再带客户端的地址和 `User-Agent`（`remote_ip`、`user_agent`）：它们是个人数据，留在请求到达的服务那里。`app_id` 与宿主列出的请求事实照旧带上。原先读取它们的消费者，在获准的前提下，改从源服务自己的记录中读取。
-- **只有读者可能应答时，等待才随记录发出，且不带内部地址。** 只有在等待没有过截止时间、并且它下一跳是发布方之外另一个上下文的订阅，或者没有指明上下文时，记录才携带调用方的等待上下文，且只指明发起方服务名和节点 ID（`service`、`node`，从不带内部地址；[已发布的主题](./security#published-topics)）。预发布版本把它连同来源内部地址一起随被等待命令的每条记录发布。读一条等待在发布方上下文里继续或结束、或者已过截止时间的记录的消费者，读不到它了。Wow 的读者在自己这一侧经对端发现和 `GET /wow/internal/members` 解析 `(service, node)`。
-- **记录只带它的 schema 描述的内容。** 传输 Sink 像读取一样给状态和事件体脱敏，所以它略去封闭对象没有声明的属性，以及 JSON 种类不是 schema 所允许的值（[敏感值](../guide/published-streams#sensitive-values)），以前它按存储的样子发布它们。从记录里读这样的值的消费者再也读不到它：在属主的 schema 里描述它，或在属主提供它的地方读它。属主的旧节点在停下之前仍按存储的样子发布这样的值，新节点则略去它们。[状态视图缓存](../guide/extensions/cocache)的条目也同样变化。没有任何内容被略去、其类型的 schema 也不遮盖任何值的记录，像以往一样按编解码器的文本发出；被掩码改动的记录，或其类型的 schema 遮盖某个值的记录，像遮盖过的记录以往那样从解析后的树写出：值不变，数字写成十进制数的记号（`1.0E20` 写成 `1.0E+20`，`1.2345678E7` 写成 `12345678`，`-0.0` 写成 `0.0`），写了两次的键取最后一个值。
-- **重新创建的主题是另一个主题。** 订阅在主题上按主题 id（broker 给每次创建的主题的 id）分别保存检查点，所以删除后以同一个名字重新创建的主题，无论多长，都按每个订阅的起点读取，读其他服务事件流的订阅从头读起。正在读它的节点在下一次查看新增分区时跟上新主题，启动的节点也这样读；每个节点记一条告警，写明主题、两个 id 和旧主题的检查点，这些检查点保留、不再读取（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)）。旧主题里订阅尚未读到的内容随主题一起丢失，它在旧主题里停放的聚合只能跳过。broker 当时没有给出主题 id 时保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）。读取方服务的账号需要它所读主题的 `DESCRIBE` 权限，`READ` 已包含它。
-
-所以预发布版的状态主题都要重新创建，一个也不保留：升级前后保留的主题，在删除预发布版的检查点之后会被从起点重新读取，而它的每一条记录都会让每个订阅方停放它的聚合。重新创建时不需要安排订阅方的先后：每个订阅都从起点读新主题。在发布它的服务不再提交任何东西时（不向它发命令、没有调度作业、没有到期的定时器：[滚动升级之前](#before-the-rollout)），删除每个状态主题，再以 `wow.log.partitions` 个分区重新创建它，并且只让本版本的节点向它发布。
-
-重新创建的命令主题对上下文的命令摄入来说同样是另一个主题，而摄入只在启动时读取一次主题 id（[持久的命令摄入](./kafka#durable-command-intake)）。先停止向它发送命令，等摄入取走它里面的命令，或者接受摄入尚未取走的命令随主题一起丢失（用同一个请求 id 重试会再发送一次）；删除它，再以与日志相同的分区数重新创建；然后重启该服务的每一个节点，节点从头取走新主题。没有重启的节点会点名拒绝对它的每次读取，或者在那一页所述的那一种情况下，从旧偏移量继续读下去，直到重启。broker 当时没有给出主题 id 时摄入保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）；删除之后，摄入会再次取走命令主题里仍保留的命令，其中已提交的每一条都按重复的请求应答。
+- **只有读者可能应答时，等待才随记录发出，且不带内部地址。** 只有在等待没有过截止时间、并且它下一跳是发布方之外另一个上下文的订阅，或者没有指明上下文时，记录才携带调用方的等待上下文，它的来源只写明等待开始所在的服务和节点（`service`、`node`），从不写内部地址（[已发布的主题](./security#published-topics)）。预发布版本把它连同来源的内部地址一起随被等待命令的每条记录发布。读一条等待在发布方上下文里继续或结束、或者已过截止时间的记录的消费者，读不到它了。Wow 的读者自己找出来源的地址（[安全](#security)）。
+- **记录只带它的 schema 描述的内容。** 传输 Sink 像读取一样给状态和事件体脱敏，所以它略去封闭对象没有声明的属性，以及 JSON 种类不是 schema 所允许的值（[敏感值](../guide/published-streams#sensitive-values)），以前它按存储的样子发布它们。从记录里读这样的值的消费者再也读不到它：在属主的 schema 里描述它，或在属主提供它的地方读它。[状态视图缓存](../guide/extensions/cocache)的条目也同样变化。没有任何内容被略去、其类型的 schema 也不遮盖任何值的记录，像以往一样按编解码器的文本发出；被掩码改动的记录，或其类型的 schema 遮盖某个值的记录，像遮盖过的记录以往那样从解析后的树写出：值不变，数字写成十进制数的记号（`1.0E20` 写成 `1.0E+20`，`1.2345678E7` 写成 `12345678`，`-0.0` 写成 `0.0`），写了两次的键取最后一个值。
+- **重新创建的主题是另一个主题。** 订阅在主题上按主题 id（broker 给每次创建的主题的 id）分别保存检查点，所以删除后以同一个名字重新创建的主题，无论多长，都按每个订阅的起点读取，读其他服务事件流的订阅从头读起。正在读它的节点在下一次查看新增分区时跟上新主题，启动的节点也这样读；每个节点记一条告警，写明主题、两个 id 和旧主题的检查点，这些检查点保留、不再读取（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)）。旧主题里订阅尚未读到的内容随主题一起丢失，它在旧主题里停放的聚合只能跳过。broker 当时没有给出主题 id 时保存的检查点不带代，在采纳或删除它们之前节点拒绝启动（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）。重新创建的命令主题对上下文的命令摄入来说同样是另一个主题，而摄入只在启动时读取一次主题 id：重新创建它之后，重启该服务的每一个节点（[持久的命令摄入](./kafka#durable-command-intake)）。读取方服务的账号需要它所读主题的 `DESCRIBE` 权限，`READ` 已包含它。
 
 **接收端拒绝的命令会让它的聚合的下一条命令等待。** 拒绝，或什么都没改变的命令，不在日志里留下任何东西。预发布版的接收端立即继续执行该聚合的下一条命令，所以崩溃之后再次读到的命令按它那时看到的状态决定，可能在发送方已被告知它被拒之后提交。现在该聚合在主题上的下一条命令要等到接收端的检查点存储到它之后，接收端会立即保存：它晚一次检查点存储写入执行，分区里更早的命令仍在执行时更久；这样的命令接连出现时，接收端写检查点比 `wow.subscription.checkpoint-interval` 更频繁（[持久的命令摄入](./kafka#durable-command-intake)）。只有主题上的命令等待：经其他途径到达该聚合的提交（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发）不受约束，在这样的提交之后再次读到的命令仍按它看到的状态决定。
 
@@ -710,6 +820,8 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 已迁移服务自身上下文的 Saga 或 Reactor 无论怎样启动，都会略过其日志中切换点之前导入的历史，而不只是在首次从日志末尾启动时如此，正如它略过对端发布为已导入的记录；投影仍从中构建，补偿对已导入条目的停放重试仍会处理。首次切换看不到任何差别。在通过导出回退之后再次切换时，第二次导入追加的历史只由 9.x 的 Saga 处理：为回退而停止 V10 之前，让每个订阅的积压（`wow.subscription.backlog`）降到零，包括服务自身的 Saga（[切换](../migrate/cutover)）。
 
 从 9.x 一对一移植的 Saga 不会保持 9.x 给它各函数的顺序，先前的页面没有说明这一点；它们所说的返回 `Unit` 的 `@OnRejected` 处理函数保留 9.x 的行为，只对处理函数彼此不依赖的 Saga 成立。V10 的每个处理函数是一个有自己检查点的订阅：积压之后，一个处理函数从较晚事件派生的命令，可能先于另一个从较早事件派生的命令到达目标，而接受所有错误码的处理函数会接受这次拒绝，于是这个步骤丢失，唯一的痕迹是 `wow.saga.rejection` 下的一行 INFO 日志。请检查每个移植过来的 Saga 中读取同一个聚合、向同一种目标聚合类型发命令的处理函数，并把这些步骤放在一个处理函数里派生（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。
+
+**migrate-data 严格读取自身的状态。** 这个工具把它的两张表 `wow_migrate_checkpoint` 与 `wow_migrate_imported_key` 记录在 `wow_format` 里，并按它所创建的样子检查它们，包括键列（在 PostgreSQL 上是 `text COLLATE "C"`）和键的索引。它的检查点，无论在文件里还是在目标里，都写明格式（`"format": 1`），`<checkpoint>.reservations.jsonl` 文件以 `{"format":1}` 开头：没有格式的会被拒绝；工具的每个版本都会写入它，只有手工编辑过的文件才会缺少它。更新版本的工具写下的也会被拒绝，并指出本版本不认识的内容：请用那个版本继续。用预发布版尝试过的迁移从它的 9.x 源头重新开始，导入空的存储（[迁移数据](../migrate/data)）：把它的检查点文件和预留键文件与存储一起删掉。
 
 ### 查询 {#queries}
 
@@ -745,18 +857,18 @@ migrate-data 的 `compare` 和 `export` 发现差异时以 `4` 退出（以前�
 
 **数据集的身份列和事件时间列不能是敏感列。** 数据集的 `identity` 或 `eventTime` 指向它声明为 `sensitive` 的列（无论哪个级别）、其表的来源所保护的列（sink 的 `_state_flat` 中状态上 `@Sensitive` 属性对应的扁平列），或其内部或上层有敏感字段的列，会让节点无法启动，并指出数据集、该列及其角色；之后加入的这样的数据集在加入时被拒绝。由 `QuerySchemaSource` bean 这样保护的数据集，它的每个查询都会以 `500 wow.query.failed` 失败。这样的数据集原先按原值比较受保护的值：调用方的 `id` 和 `ids` 过滤能精确匹配它，列表和分页也按它排序。请在每个数据集文件和代码中构建的每个 `QueryDataset` 里，把 `identity` 和 `eventTime` 改为不持有敏感值的列（[从服务发布数据集](../guide/datasets#protection)）。调用方对数据集 schema 所保护的列的 `id`、`ids`、`tenant-id`、`owner-id` 或 `space-id` 过滤现在会被拒绝（`protected-comparison`），与直接指明该列的过滤相同，`QueryFilter` 写入的这类过滤也一样；节点自己追加的调用方作用域、路由选择和各策略的限制不受影响。分析目录在起草时就已拒绝这样的定义。
 
-**分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。预发布版本的存储不会被沿用：请在空的存储上启动这个版本的分析目录（[分析目录控制台](./analytics-catalog-console)）。
+**分析目录把共享维度命名为 `tenantless`。** 没有租户列的数据源用 `ReviseSource` 的 `tenantless` 声明，原先是 `platform`；`SourceRevised`、数据源的状态（`state.tenantless`）以及已发布数据集的作用域（`scope.tenantless`）都使用同一个名字；控制台称之为共享维度。仍写 `platform` 的命令体会被拒绝（`unknown-property`），所以分析目录命令的客户端要随服务一起升级；控制台属于服务本身，随服务一起升级。
 
 **快照关闭的聚合的状态读取，像快照开启时一样掩码和准入。** 只要服务有一个 `QueryPolicy` 或一个受治理的聚合，`@AggregateRoot(snapshot = false)` 聚合的状态读取（最新、某个版本或某个时间）和追踪中的状态就按空 schema 掩码和准入：它的 `@Sensitive` 值被原样返回，`CONFIDENTIAL` 的也不例外；受治理的这种聚合，除了服务以外没有调用方读得到。现在这种读取按状态的 schema 掩码、按它的访问属性准入，与快照开启时一样。快照开启的聚合、没有策略的服务都没有变化。
 
 **读取会略去 JSON 种类不是 schema 所允许的值。** 状态读取、快照查询、事件查询和定时的命令，以前按存储的样子应答 schema 描述为另一种类的值，比如声明对象处的字符串、声明字符串处的对象；现在像发布的记录一样略去它：属性被移除，数组的元素为 `null`，载荷的根为 `null`（[脱敏止步之处](../guide/queries#where-masking-stops)）。这样的值处或值之下有掩码时，读取像以往一样失败。节点对每个 schema 和路径记一行 WARN 日志，只记一次。出现这样的日志时，schema 没有描述 Wow 的 JSON 在那里写出的内容：声明这个属性的 schema（`wow { schemaOverrides }`）或改变它的类型，值就会重新被应答。
 
-**分析目录拒绝绑定 Wow 表 JSON 列中未声明的子路径。** `wow_catalog` 在格式 1 内新增了 `declared_paths Array(String)` 列：ClickHouse Sink 会写出聚合状态和事件 schema 声明的所有子路径（`ddl: auto` 下自动补列；`ddl: none` 下需在升级 Sink 前执行 `ALTER TABLE <db>.wow_catalog ADD COLUMN IF NOT EXISTS declared_paths Array(String)`）。分析目录读取尚无此列的旧 `wow_catalog` 时按空集合处理，并拒绝 Wow 表文档列中未列于此的任何子路径——包括运行时子类、开放对象或新节点尚未进入已采纳 schema 的字段（[数据集与分析目录](../data/datasets#define-a-dataset)）。对于绑定了 Wow 文档列子路径的数据集，请先升级各服务的 ClickHouse Sink（待其写出新的 `wow_catalog` 行）再触发重新编译。
+**分析目录拒绝绑定 Wow 表 JSON 列中未声明的子路径。** `wow_catalog` 有 `declared_paths Array(String)` 列：ClickHouse Sink 会写出聚合状态和事件 schema 声明的所有子路径。分析目录拒绝 Wow 表文档列中未列于此的任何子路径——包括运行时子类、开放对象或新节点尚未进入已采纳 schema 的字段（[数据集与分析目录](../data/datasets#define-a-dataset)）。
 
 ### 测试工具 {#the-test-kit}
 
 用测试 DSL 编写的规格会按节点的处理方式检查命令。请针对这个版本重新构建测试：`aggregateSpec` 和 `aggregateSpecTests` 新增了 `policy` 参数。
-- **为规格给出聚合的访问策略**，只要服务为该聚合注册了策略：`aggregateSpec(model, caller = …, policy = …)`。这时命令按其调用方的声明来决定。
+- **为规格给出聚合的访问策略**，只要服务为该聚合注册了策略：`aggregateSpec(model, caller = …, policy = …)`。这时命令按其调用方的声明来决定。声明了访问属性、却没有给出 `policy` 的模型的规格现在会失败，与节点启动时一样，此前它在没有访问策略的情况下运行。
 - **指定了 `scope` 的命令要由该作用域中的调用方发出**：`caller = Caller.owner("alice")`，或 `Caller.of(scope = …, subject = …)`。没有调用方的命令属于匿名调用方，网关不允许它指定作用域。
 - **超过长度限制的 ID 按格式错误失败**，即长度超过 256 个字符的请求 ID、租户、所有者或空间的 ID。
 - **Saga 规格像节点那样为定时的命令命名**：按目标的模型（用 `givenAggregate` 给出），或测试类路径上目标的契约。若规格向两者都没有描述的目标定时发送命令，就给出其中之一。
@@ -777,3 +889,10 @@ Saga 的处理函数若用它在同一次处理里从 `context.ids` 取出的 ID
 领域、处理器和服务测试所用的内存日志，以及宿主的内存存储，现在拒绝 PostgreSQL 和 MongoDB 拒绝的内容。版本有间隔或跨两个上下文的组（`appendAll`）在写入任何内容之前抛出持久日志抛出的 `IllegalArgumentException`，过去它的前几个流已提交、之后才是冲突；宿主的内存存储拒绝在 `openLog(context)` 给出的日志上追加别的上下文的流，过去会提交它。这样的测试在生产中本来就会遇到这个异常：每个日志只追加一个上下文，组中同一聚合的版本要连续。
 
 规格中决策时发出的调用取节点派生的请求 ID，所以原先通过的规格现在可能像节点一样失败。
+
+**测试 DSL 不再出现 SPI 类型，目标只有一种给法。** 在 `wow-test`（`me.ahoo.wow.test`）里：
+
+- `AggregateSpec.givenRecords` 接收 `PublishedEvent`：原来传 `EventRecord.of(name, revision, body)` 的测试改传 `PublishedEvent.of(name, revision, body)`，并去掉它的 `@OptIn(WowSpi::class)`。
+- `AggregateSpec.timer(key)` 返回 `ScheduledTimer?`：把它的 `status` 与 `ScheduledTimer.Status` 比较，此前测试与 `me.ahoo.wow.spi.timer.TimerStatus` 比较。
+- 接收 `scope: Scope?` 的 `whenCommand` 和 `givenCommands` 重载已移除：向保留下来的那个重载传 `target = TargetScope.of(scope = …)`。
+- 接收 `tenantId` 和 `scope` 的 `routeCall` 重载已移除：调用 `routeCall(caller, target = TargetScope.of(tenantId, scope), queries, commands, requestId)`，它不需要 opt-in。实验性的重载不再给 `reserved` 默认值。
