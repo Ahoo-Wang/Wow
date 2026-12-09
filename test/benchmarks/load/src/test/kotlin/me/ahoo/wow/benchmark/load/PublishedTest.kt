@@ -63,16 +63,36 @@ class PublishedTest {
             it.context.assert().isEqualTo("transfer")
             it.aggregate.assert().isEqualTo("account")
             it.subscription.assert().isEqualTo("wow.transport-sink.account")
-            it.postgresQuery().assert().contains("from \"wow_log_partition__transfer\" p")
+            it.postgresQuery().assert().contains("from :\"counters\" p")
                 .contains("from \"wow_log__transfer__account\" l")
                 .contains("where subscription = 'wow.transport-sink.account'")
             it.mongoLoop().assert().contains("db.getCollection('wow_log__transfer__account')")
-                .contains("db.getCollection('wow_log_partition__transfer')")
+                .contains("db.getCollection(counters)")
                 .contains("saved.find({subscription: 'wow.transport-sink.account'})")
         }
         assertThrows<IllegalArgumentException> { PublishedStream.of("transfer") }
         assertThrows<IllegalArgumentException> { PublishedStream.of("a.b.c") }
         assertThrows<IllegalArgumentException> { PublishedStream.of("transfer.account' or 'x") }
+    }
+
+    @Test
+    fun `the partition counters should be read under the name the store holds, the current one first`() {
+        val stream = PublishedStream.of("transfer.account")
+        stream.counters.assert().containsExactly("wow_log_partition__transfer", "wow_log__transfer__partition")
+        // PostgreSQL: once, before the statement \watch repeats, the first of the two tables that exists, else the
+        // first; the statement reads the table by that variable.
+        val (gset, statement) = stream.postgresQuery().split("\n", limit = 2)
+        gset.assert().isEqualTo(
+            "select coalesce(to_regclass('\"wow_log_partition__transfer\"')::text, " +
+                "to_regclass('\"wow_log__transfer__partition\"')::text, 'wow_log_partition__transfer') as counters \\gset",
+        )
+        statement.assert().contains("from :\"counters\" p").doesNotContain("\\gset")
+            .doesNotContain("wow_log_partition__transfer").doesNotContain("wow_log__transfer__partition")
+        // MongoDB: the first of the two collections the database lists, else the first.
+        stream.mongoLoop().assert().contains(
+            "const names = db.getCollectionNames(), counters = ['wow_log_partition__transfer', " +
+                "'wow_log__transfer__partition'].find(n => names.includes(n)) ?? 'wow_log_partition__transfer'; ",
+        )
     }
 
     @Test

@@ -39,17 +39,26 @@ class PublishedStream(val context: String, val aggregate: String) {
     val subscription: String = "wow.transport-sink.$aggregate"
 
     private val log = "wow_log__${context}__$aggregate"
-    private val counters = "wow_log_partition__$context"
+
+    /**
+     * The names the log's partition counters may have: the current one first, then the one before #8623
+     * (`wow_log__<context>__partition`). The run reads whichever its server's store holds, so a server built before the
+     * rename is sampled as one built after it, and a pair of the two pays the same sampler (#8659).
+     */
+    val counters: List<String> = listOf("wow_log_partition__$context", "wow_log__${context}__partition")
 
     /**
      * The statement psql repeats: one row a partition, `epoch|partition|head|checkpoint|commit time|aggregate`, the
      * checkpoint -1 before the sink's first save there and the commit time -1 (its aggregate empty) when nothing of the
      * aggregate lies above it. The partition's counter is its head (it commits with the append); the oldest commit is
-     * one read of the log's key, `(partition, sequence)`.
+     * one read of the log's key, `(partition, sequence)`. Before it, once, `\gset` names the counters' table the store
+     * holds of [counters] (the first that `to_regclass` finds, else the first); `\watch` then repeats the statement.
      */
     fun postgresQuery(): String =
-        "select extract(epoch from now()), p.partition, p.sequence, coalesce(c.position, -1), " +
-            "coalesce(n.commit_time, -1), coalesce(n.aggregate_id, '') from \"$counters\" p " +
+        "select coalesce(" + counters.joinToString(", ") { "to_regclass('\"$it\"')::text" } +
+            ", '${counters.first()}') as counters \\gset\n" +
+            "select extract(epoch from now()), p.partition, p.sequence, coalesce(c.position, -1), " +
+            "coalesce(n.commit_time, -1), coalesce(n.aggregate_id, '') from :\"counters\" p " +
             "left join (select partition, max(position) as position from wow_checkpoint " +
             "where subscription = '$subscription' group by partition) c on c.partition = p.partition " +
             "left join lateral (select l.commit_time, l.aggregate_id from \"$log\" l where l.partition = p.partition " +
@@ -62,7 +71,9 @@ class PublishedStream(val context: String, val aggregate: String) {
      */
     fun mongoLoop(): String =
         "const log = db.getCollection('$log'), saved = db.getCollection('wow_checkpoint'); " +
-            "const parts = db.getCollection('$counters').find({}, {_id: 1}).toArray().map(d => d._id)" +
+            "const names = db.getCollectionNames(), counters = [" +
+            counters.joinToString(", ") { "'$it'" } + "].find(n => names.includes(n)) ?? '${counters.first()}'; " +
+            "const parts = db.getCollection(counters).find({}, {_id: 1}).toArray().map(d => d._id)" +
             ".filter(id => typeof id === 'number').sort((a, b) => a - b); " +
             "const id = (p, s) => Long.fromNumber(p).shiftLeft($SEQUENCE_BITS).or(Long.fromNumber(s)); " +
             "const last = p => Long.fromNumber(p).shiftLeft($SEQUENCE_BITS).or(Long.fromNumber(1).shiftLeft($SEQUENCE_BITS).subtract(1)); " +
