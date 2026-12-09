@@ -262,7 +262,8 @@ host_record() {
 # The benchmark's containers' cumulative CPU, each cgroup's `usage_usec` (the containers have no CPU limit), read from
 # the host's side by one reader beside them, never by an exec into one (#8669): wow-e2e-bench-usage, from the image of
 # a container already there, `--cgroupns=host` so the host's cgroup tree is in view, on the VM's last CPU, writes
-# `name=usec` comma-separated to $1/bench-usage.txt every SAMPLE_SECONDS until usage_stop.
+# `@<epoch ms>,name=usec,...` to $1/bench-usage.txt every SAMPLE_SECONDS until usage_stop: the stamp is its own clock
+# when it read the counters (GNU date, else busybox's adjtimex), which hostload.py divides by, not the row's epoch.
 USAGE_FILE=""
 usage_start() {
   local name id image pairs=()
@@ -277,15 +278,18 @@ usage_start() {
   # shellcheck disable=SC2016 # the reader's own shell expands its variables
   docker run -d --rm --name wow-e2e-bench-usage --cgroupns=host \
     --cpuset-cpus="$(($(docker info --format '{{.NCPU}}') - 1))" -v "$1:/out" --entrypoint sh "$image" -c '
+      now() { t=$(date +%s%3N 2>/dev/null); if [ ${#t} -eq 13 ]; then echo "$t"; else
+        a=$(busybox adjtimex 2>/dev/null); s=$(echo "$a" | sed -n "s/.*tv_sec: *//p")
+        u=000000$(echo "$a" | sed -n "s/.*tv_usec: *//p"); u=${u#"${u%??????}"}; echo "$s${u%???}"; fi; }
       dirs=""
       for pair in "$@"; do
         dirs="$dirs ${pair%%=*}=$(find /sys/fs/cgroup -maxdepth 5 -type d -name "*${pair#*=}*" | head -1)"
       done
       while :; do
-        line=""
+        line="@$(now)"
         for pair in $dirs; do
           usec=$(sed -n "s/^usage_usec //p" "${pair#*=}/cpu.stat" 2>/dev/null)
-          [ -n "$usec" ] && line="$line${line:+,}${pair%%=*}=$usec"
+          [ -n "$usec" ] && line="$line,${pair%%=*}=$usec"
         done
         echo "$line" >/out/.bench-usage.tmp && mv /out/.bench-usage.tmp /out/bench-usage.txt
         sleep "$0"

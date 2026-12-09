@@ -3,8 +3,9 @@
 # m5max-axon's window.py read these through summarize.py's names.
 #
 # The sampler also records each of the benchmark's containers' cumulative CPU (cgroup `usage_usec`, last column,
-# `name=usec,…`); container_cores gives each one's mean cores over a window from the two samples bracketing it,
-# interpolated to the window's edges.
+# `@<epoch ms>,name=usec,…`, the stamp the usage reader's own clock gave its read; a session from before has none);
+# container_cores gives each one's mean cores over a window from the two samples bracketing it, interpolated to the
+# window's edges, at the counters' own times.
 import datetime
 import glob
 import json
@@ -38,7 +39,8 @@ class Samples(list):
 def samples(directory):
     """(epoch, load1, foreign cores, top foreign, foreign containers' cores, containers, host cores, the generator's
     busiest thread's cores, the allowed JVMs' cores, the other JVMs' pids, the benchmark's containers' cumulative CPU
-    {name: usec}) of host-load.tsv."""
+    {name: usec}, and when those counters were read in epoch seconds: the reader's stamp, else the row's epoch) of
+    host-load.tsv."""
     rows = Samples()
     rows.directory = directory
     try:
@@ -61,14 +63,18 @@ def samples(directory):
                 allowed = fields[9] if len(fields) > 9 and fields[9] else None
                 jvms = fields[10] if len(fields) > 10 else ""
                 usage = {}
+                usage_at = int(fields[0])
                 for item in filter(None, (fields[11] if len(fields) > 11 else "").split(",")):
+                    if item.startswith("@") and item[1:].isdigit():
+                        usage_at = int(item[1:]) / 1000
+                        continue
                     name, _, usec = item.partition("=")
                     if usec.isdigit():
                         usage[name] = int(usec)
                 rows.append((int(fields[0]), float(fields[1]), float(fields[4] or 0) / 100,
                              fields[5] if len(fields) > 5 else "", container_cores, containers,
                              float(host) / 100 if host else None, float(thread) / 100 if thread else None,
-                             float(allowed) / 100 if allowed else None, jvms, usage))
+                             float(allowed) / 100 if allowed else None, jvms, usage, usage_at))
     except OSError:
         pass
     return rows
@@ -236,17 +242,22 @@ def reasons(w):
 
 def container_cores(rows, start, end):
     """{container: mean cores} of the benchmark's containers over [start, end], from their cumulative CPU at the
-    window's edges, each interpolated between the samples around it; a container without a sample on each side of an
+    window's edges, each interpolated between the samples around it at the times the counters were read (the usage
+    reader's stamp, row[11]; the row's epoch for a row without one); a container without a sample on each side of an
     edge is left out. Empty without such samples."""
+    def read_at(row):
+        return row[11] if len(row) > 11 else row[0]
+
     def at(name, epoch):
-        before = [row for row in rows if row[0] <= epoch and name in row[10]]
-        after = [row for row in rows if row[0] >= epoch and name in row[10]]
+        timed = sorted((read_at(row), row[10][name]) for row in rows if name in row[10])
+        before = [sample for sample in timed if sample[0] <= epoch]
+        after = [sample for sample in timed if sample[0] >= epoch]
         if not before or not after:
             return None
-        a, b = before[-1], after[0]
-        if b[0] == a[0]:
-            return a[10][name]
-        return a[10][name] + (b[10][name] - a[10][name]) * (epoch - a[0]) / (b[0] - a[0])
+        (a_at, a), (b_at, b) = before[-1], after[0]
+        if b_at == a_at:
+            return a
+        return a + (b - a) * (epoch - a_at) / (b_at - a_at)
 
     if end <= start:
         return {}
