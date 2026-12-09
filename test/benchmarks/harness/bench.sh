@@ -490,7 +490,7 @@ setup() {
     # warm-up starts from the steady state rather than from that backlog.
     local settle_pids="" settle_started=$SECONDS
     for n in $(seq 1 "$NODES"); do settle_pids="${settle_pids}node-$n:${SERVER_PIDS[$((n - 1))]},"; done
-    load settle --targets="$TARGET_LIST" --pids="${settle_pids%,}" --out="$OUT" --containers="$CONTAINERS" \
+    load settle --targets="$TARGET_LIST" --pids="${settle_pids%,}" --out="$OUT" --containers="$CONTAINERS" "$STORE_OPTION" \
       ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} \
       | tee "$OUT/settle.log" >&2
     settle_seconds=$((SECONDS - settle_started))
@@ -555,7 +555,7 @@ resume() {
   PIDS=${PIDS%,}
   # The run before may have left the nodes a backlog, as a prime does: wait until they are quiet.
   local settle_started=$SECONDS
-  load settle --targets="$TARGET_LIST" --pids="$PIDS" --out="$OUT" --containers="$CONTAINERS" \
+  load settle --targets="$TARGET_LIST" --pids="$PIDS" --out="$OUT" --containers="$CONTAINERS" "$STORE_OPTION" \
     ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} | tee "$OUT/settle.log" >&2
   if [ "$S_STORE" = postgres ] && [ "$S_JFR" = true ]; then
     postgres_sql "select pg_stat_statements_reset();" >/dev/null || true

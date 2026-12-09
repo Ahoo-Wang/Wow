@@ -192,12 +192,13 @@ class Resources(
     private val usageSamples = mutableListOf<Pair<Long, Map<String, Long>>>()
 
     /**
-     * Starts the settle's reader of [containers]' CPU (#8666): one container beside them, `<first>-usage` (the
-     * harness's own name), `--cgroupns=host` so it reads each cgroup's `usage_usec` from the host's side, on
-     * [samplerCpus], printing `@<epoch ms>,<name>=<usec>,…` every second ([Samples.usage]). False with no container.
+     * Starts the settle's reader of [containers]' CPU (#8666): one container beside them, `<store>-usage` (the
+     * harness's own name), from the store's image (it has `find`; Kafka's has not), `--cgroupns=host` so it reads
+     * each cgroup's `usage_usec` from the host's side, on [samplerCpus], printing `@<epoch ms>,<name>=<usec>,…` every
+     * second ([Samples.usage]). False with no container.
      */
     fun startUsage(): Boolean {
-        val first = containers.firstOrNull() ?: return false
+        val first = usageReaderBase ?: return false
         val ids = containers.mapNotNull { name ->
             execute("docker", "inspect", "-f", "{{.Id}}", name)?.trim()?.ifEmpty { null }?.let { "$name=$it" }
         }
@@ -232,8 +233,11 @@ class Resources(
     /** Stops the settle's reader and removes its container. */
     fun stopUsage() {
         samplers.forEach { it.destroy() }
-        containers.firstOrNull()?.let { execute("docker", "rm", "-f", "$it-usage") }
+        usageReaderBase?.let { execute("docker", "rm", "-f", "$it-usage") }
     }
+
+    /** The container whose image and name the settle's reader takes: the store's, else the first. */
+    private val usageReaderBase: String? get() = postgresContainer ?: mongoContainer ?: containers.firstOrNull()
 
     /**
      * The clean mode's start edge, before the measured clock starts: the servers' CPU, allocations and collectors, and

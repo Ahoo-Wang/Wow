@@ -269,10 +269,13 @@ private fun settle(options: Options): Int {
         while (quietFor < quietSeconds && series.size < maxSeconds) {
             Thread.sleep(MILLIS_PER_SECOND)
             val now = resources.cpuSeconds()
-            val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) } + resources.containerCores()
+            val containers = resources.containerCores()
+            val cores = now.mapValues { (name, seconds) -> seconds - (before[name] ?: seconds) } + containers
             before = now
             series += cores
-            quietFor = if (cores.values.all { it < quietCores }) quietFor + 1 else 0
+            // A second without the containers' figures yet (their reader's first two samples) is not a quiet one.
+            val read = !watchingContainers || containers.isNotEmpty()
+            quietFor = if (read && cores.values.all { it < quietCores }) quietFor + 1 else 0
             println(
                 "[settle] ${series.size}s: ${cores.entries.joinToString { "${it.key} ${"%.2f".format(it.value)}" }}"
             )
