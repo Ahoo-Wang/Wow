@@ -552,6 +552,25 @@ class PostgresSnapshotStore(
         }
     }
 
+    /** The snapshots of [refs] with one statement a type: its keys joined as two arrays on both key columns. */
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+        dispatcher.jdbcRead {
+            val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
+            LinkedHashSet(refs).groupBy { it.type }.forEach { (type, theirs) ->
+                require(type.context == context) { "$type is not in context $context." }
+                removed.unless(type.name, Unit) { connection, tables ->
+                    connection.prepareStatement(tables.loadAll).use { query ->
+                        query.setArray(1, connection.createArrayOf("text", theirs.map { it.tenantId }.toTypedArray()))
+                        query.setArray(2, connection.createArrayOf("text", theirs.map { it.id }.toTypedArray()))
+                        query.executeQuery().use { rows ->
+                            while (rows.next()) snapshotOf(type, rows).let { found[it.ref] = it }
+                        }
+                    }
+                }
+            }
+            found
+        }
+
     /**
      * The table of [aggregateName]'s snapshots, made sure of on [connection], when this store keeps [context]'s
      * snapshots in [dataSource]: the log of that context in that database reads a snapshot with its tail in one

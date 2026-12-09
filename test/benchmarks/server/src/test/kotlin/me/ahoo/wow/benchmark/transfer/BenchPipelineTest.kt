@@ -27,7 +27,11 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.mongo.MongoPoolGauge
+import me.ahoo.wow.runtime.state.SerializedState
+import me.ahoo.wow.runtime.state.SharedStateOptions
+import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.store.HeldStoreCallMarks
 import me.ahoo.wow.spi.store.StoreCallMarks
@@ -84,6 +88,24 @@ class BenchPipelineTest {
         BenchPipeline { mapOf("window" to emptyMap()) }.snapshot().assert().isNull()
         BenchPipeline.clockOf(emptyList()).assert().isEmpty()
         BenchPipeline.snapshotClockOf(emptyList()).assert().isEmpty()
+    }
+
+    @Test
+    fun `the views section should sum what the shared states hold and what they evicted, by why`() {
+        val type = AggregateType("shop", "counter")
+        val views = SharedStates(EventCodec(), mapOf("wow.snapshot" to setOf(type)), SharedStateOptions(capacity = 1))
+        views.put(type.ref("t", "a"), SerializedState(1, "{}"))
+        views.put(type.ref("t", "b"), SerializedState(1, "{}"))
+        BenchPipeline.viewsOf(listOf(views)).assert().isEqualTo(
+            linkedMapOf<String, Number>(
+                "held" to 1,
+                "bytes" to 4L,
+                "evictedCapacity" to 1L,
+                "evictedBytes" to 0L,
+                "evictedTtl" to 0L,
+                "evictedPassed" to 0L,
+            ),
+        )
     }
 
     @Test

@@ -207,6 +207,11 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
 
     val load = "SELECT * FROM $snapshot WHERE tenant_id = ? AND aggregate_id = ?"
 
+    /** [load] of several keys in one statement: the tenants and the ids as two arrays, joined on both key columns. */
+    val loadAll = "SELECT stored.* FROM $snapshot AS stored " +
+        "JOIN unnest(?::text[], ?::text[]) AS asked (tenant_id, aggregate_id) " +
+        "ON stored.tenant_id = asked.tenant_id AND stored.aggregate_id = asked.aggregate_id"
+
     /**
      * Whether this table is missing under its record on [connection]: then it was removed, which its record says from
      * now on ([me.ahoo.wow.spi.snapshot.SnapshotTable.removed]). The mark lands only on the record read first, while it

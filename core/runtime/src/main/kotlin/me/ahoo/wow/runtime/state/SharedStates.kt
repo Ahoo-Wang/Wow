@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.observation.Observer
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.LongAdder
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.time.Duration
@@ -186,6 +187,9 @@ class SharedStates(
 
     /** The bytes of the states held, two a character. */
     val bytes: Long get() = heldBytes.get()
+
+    /** The views evicted so far, by why ([Evictions]): a diagnostic, one add an eviction. */
+    val evictions: Evictions = Evictions()
 
     /**
      * Holds the state after [stream], which the executor is about to append, as the pending view of its aggregate,
@@ -396,7 +400,7 @@ class SharedStates(
                 // own views alone, under its lock, so the sum may exceed the bound by at most each stripe's last view
                 // until those stripes' next puts.
                 while (order.size > capacity || heldBytes.get() > options.maxBytes && order.size > 1) {
-                    evictEldest()
+                    evictEldest(if (order.size > capacity) evictions.overCapacity else evictions.overBytes)
                 }
             }
         }
@@ -451,6 +455,7 @@ class SharedStates(
                 val evicted = slot.views.headMap(passed, false)
                 evicted.keys.forEach { order.remove(Key(ref, it)) }
                 evicted.values.forEach { heldBytes.addAndGet(-it.bytes) }
+                evictions.passedByAll.add(evicted.size.toLong())
                 evicted.clear()
                 if (slot.views.isEmpty()) {
                     slots.remove(ref)
@@ -461,12 +466,13 @@ class SharedStates(
         /** Called under the lock, from [put] alone: evicts the views older than the maximum age, oldest first. */
         private fun expire() {
             while (order.isNotEmpty() && order.values.first().recorded.elapsedNow() > options.ttl) {
-                evictEldest()
+                evictEldest(evictions.overAge)
             }
         }
 
         /** Called under the lock. */
-        private fun evictEldest() {
+        private fun evictEldest(cause: LongAdder) {
+            cause.increment()
             val (eldest, entry) = order.pollFirstEntry()
             heldBytes.addAndGet(-entry.bytes)
             val slot = slots[eldest.ref] ?: return
@@ -511,5 +517,22 @@ class SharedStates(
     private class Slot {
         val views = TreeMap<Int, Entry>()
         val passed = HashMap<String, Int>()
+    }
+
+    /**
+     * The views evicted, by why (#8687): over the [SharedStateOptions.capacity], over the [SharedStateOptions.maxBytes],
+     * older than the [SharedStateOptions.ttl], and passed by every reader of their type (the usual end of a view). A
+     * diagnostic the benchmark's pipeline line reads; cumulative.
+     */
+    class Evictions internal constructor() {
+        internal val overCapacity = LongAdder()
+        internal val overBytes = LongAdder()
+        internal val overAge = LongAdder()
+        internal val passedByAll = LongAdder()
+
+        val capacity: Long get() = overCapacity.sum()
+        val bytes: Long get() = overBytes.sum()
+        val ttl: Long get() = overAge.sum()
+        val passed: Long get() = passedByAll.sum()
     }
 }
