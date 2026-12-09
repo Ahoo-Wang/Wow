@@ -109,6 +109,9 @@ Three nodes on this one host: the nodes, the stores and the load generator divid
 | PostgreSQL | 3 | E3 | uniform | 8,116.2/s, at 1,024 clients | 7,111.7/s, at 256 clients, p99 61.2 ms | Apple M5 Max, JDK 25.0.5+8, `d64fb61ad0` |
 <!-- performance:end -->
 
+MongoDB's figures above were measured on the `mongo:8.0.38` image as shipped; with its allocator variable set, its uniform E1 ceiling at 1,024 clients rose from about 11,400/s to 29,100–29,400/s (#8681, [MongoDB 8.0's allocator](../operate/mongodb.md#mongodb-8-0-s-allocator)). They stand until the next snapshot replaces them.
+
+
 ## A hot aggregate
 
 One aggregate's commands run one after another on its owner, so one hot account bounds what any single aggregate takes, whatever the cluster's size. On the workstation one hot account peaks at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->10,295.7/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,337.7/s<!-- /perf --> on MongoDB; keys drawn from a Zipf distribution peak at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->18,694.6/s<!-- /perf --> and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,921.7/s<!-- /perf -->. Spread load over aggregates where the model allows.

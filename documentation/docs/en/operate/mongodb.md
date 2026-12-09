@@ -131,6 +131,28 @@ db.getCollection("wow_log__shop__order").insertOne(
 - **Oplog.** Size it for the longest maintenance a secondary may be away (hours to a day): a secondary that falls off the oplog needs a full resync.
 - **One database per service.** It holds that service's log and stores; several services may share a replica set or a cluster.
 
+## MongoDB 8.0's allocator {#mongodb-8-0-s-allocator}
+
+The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches. That allocator expects transparent huge pages set as MongoDB asks (`enabled=always`, `defrag=defer+madvise`). On a host where they are not, `mongod` 8.0 spends about three times the CPU per commit under many connections, and a Wow node's write ceiling halves. `mongo:7.0` sets no such variable.
+
+Measured on an Apple M5 Max under OrbStack (a Linux VM with 16 CPUs; transparent huge pages `enabled=madvise`, `defrag=madvise`, which `mongod`'s startup warning reports as `enabled` `never`), Wow at `d64fb61ad0`, one node, E1 with uniform keys over 100,000 accounts, primed, closed-loop steps of 30 s. Each cell gives two sweeps' throughput, p99, and MongoDB's core-seconds per 1,000 commits:
+
+| Clients | 7.0.45 | 8.0.38 as shipped (`rseq=0`) | 8.0.38 with `rseq=1` |
+| --- | --- | --- | --- |
+| 256 | 16,134.7 / 16,738.8/s; p99 30.2 / 28.3 ms; 0.134 / 0.128 | 15,131.0 / 14,924.1/s; p99 32.3 / 31.9 ms; 0.173 / 0.182 | 17,630.3 / 17,649.1/s; p99 27.9 / 28.2 ms; 0.118 / 0.129 |
+| 1,024 | 26,068.7 / 26,005.8/s; p99 74.8 / 71.2 ms; 0.194 / 0.196 | 11,367.6 / 11,370.1/s; p99 307.2 / 342.0 ms; 0.653 / 0.647 | 29,109.7 / 29,359.9/s; p99 67.6 / 68.6 ms; 0.174 / 0.172 |
+| 4,096 | 27,420.5 / 27,526.6/s; p99 288.8 / 311.3 ms; 0.181 / 0.180 | 12,680.5 / 12,761.9/s; p99 610.3 / 630.8 ms; 0.575 / 0.559 | 30,605.2 / 30,202.8/s; p99 319.5 / 270.3 ms; 0.165 / 0.169 |
+
+With the variable unset, the snapshot subscription's writes also fell behind above 256 clients and reloaded each entry's snapshot from the store, which doubled the store's reads (#8687).
+
+Not measured: native Linux, and the shipped image with transparent huge pages set as MongoDB asks.
+
+What to do:
+
+- Read `mongod`'s startup warnings (`db.adminCommand({getLog: "startupWarnings"})`): on 8.0 they name the transparent huge page files and the values the allocator wants.
+- Set transparent huge pages as MongoDB asks; where you cannot (a shared host, a managed VM), run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`. The deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set the variable.
+- The symptom: MongoDB's CPU per commit rises with the number of connections, and `find` commands appear on the snapshot collections (`wow_snapshot__…`) at about one per command, where a node that keeps up sends almost none.
+
 ## What an idle node reads {#what-an-idle-node-reads}
 
 A node reads its partitions even when nothing is sent to it, for the entries other nodes appended there, which its own commits do not bring its tails (this node's own commits reach them at once):
