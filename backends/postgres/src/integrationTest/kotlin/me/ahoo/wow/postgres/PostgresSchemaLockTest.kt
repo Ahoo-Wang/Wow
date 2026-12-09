@@ -92,7 +92,7 @@ class PostgresSchemaLockTest {
                 listOf(tables.base to PostgresSnapshotTables.FORMAT),
                 tables.ddl()
             )
-            PostgresSchema.exists(connection, "\"${tables.ownerIndex}\"").assert().isTrue()
+            PostgresSchema.exists(connection, "\"${tables.ownerIndex}\"", PostgresSchema.Kind.INDEX).assert().isTrue()
         }
     }
 
@@ -154,7 +154,7 @@ class PostgresSchemaLockTest {
                 tables.ddl()
             )
             started.elapsedNow().inWholeMilliseconds.assert().isGreaterThanOrEqualTo(HELD_MILLIS / 2)
-            PostgresSchema.exists(connection, "\"${tables.ownerIndex}\"").assert().isTrue()
+            PostgresSchema.exists(connection, "\"${tables.ownerIndex}\"", PostgresSchema.Kind.INDEX).assert().isTrue()
         }
         other.join()
     }

@@ -55,11 +55,14 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
     val base: String = PostgresIdentifiers.of(PREFIX, context, aggregate)
     val snapshot = "\"$base\""
 
+    /** The table's primary key constraint name. */
+    val primaryKey: String = PostgresIdentifiers.limited(base, "pkey")
+
     /** The partial index of the owner scope. */
-    val ownerIndex: String = PostgresIdentifiers.limited(base + "_owner_ix")
+    val ownerIndex: String = PostgresIdentifiers.limited(base, "owner_ix")
 
     /** The partial index of the space scope. */
-    val spaceIndex: String = PostgresIdentifiers.limited(base + "_space_ix")
+    val spaceIndex: String = PostgresIdentifiers.limited(base, "space_ix")
 
     fun ddl(): List<String> = listOf(
         """
@@ -80,7 +83,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
             last_event_time bigint NOT NULL,
             operator jsonb,
             state jsonb NOT NULL,
-            PRIMARY KEY (${KEY.joinToString()})
+            CONSTRAINT "$primaryKey" PRIMARY KEY (${KEY.joinToString()})
         )
         """.trimIndent(),
         "CREATE INDEX IF NOT EXISTS \"$ownerIndex\" ON $snapshot (${OWNER_KEYS.joinToString()}) WHERE NOT deleted",
@@ -248,7 +251,8 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
      */
     private val markRemoved = """
         UPDATE $TABLES SET removed = true
-        WHERE structure = ? AND generation = ? AND NOT removed AND to_regclass(?) IS NULL
+        WHERE structure = ? AND generation = ? AND NOT removed
+            AND NOT EXISTS (SELECT 1 FROM pg_class WHERE oid = to_regclass(?) AND relkind IN ('r', 'p'))
         RETURNING structure
     """.trimIndent()
 
@@ -410,7 +414,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         val REGISTRY: List<String> = listOf(
             """
             CREATE TABLE IF NOT EXISTS $TABLES (
-                structure text COLLATE "C" PRIMARY KEY,
+                structure text COLLATE "C" CONSTRAINT "${TABLES}__pkey" PRIMARY KEY,
                 revision integer NOT NULL,
                 rebuilding boolean NOT NULL,
                 backfilled boolean NOT NULL,

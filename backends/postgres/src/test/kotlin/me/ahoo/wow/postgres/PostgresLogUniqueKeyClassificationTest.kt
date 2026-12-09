@@ -160,8 +160,7 @@ class PostgresLogUniqueKeyClassificationTest {
 
         val existsStatement = mockk<PreparedStatement>(relaxed = true)
         val existsRows = mockk<ResultSet>(relaxed = true)
-        every { existsRows.next() } returns true
-        every { existsRows.getBoolean(1) } returns false
+        every { existsRows.next() } returns false
         every { existsStatement.executeQuery() } returns existsRows
         every {
             connection.prepareStatement(match { "to_regclass" in it && "pg_index" !in it })

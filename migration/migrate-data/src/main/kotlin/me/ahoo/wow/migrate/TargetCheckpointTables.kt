@@ -179,7 +179,7 @@ internal class PostgresCheckpointTable(
         private val DDL = listOf(
             """
             CREATE TABLE IF NOT EXISTS $CHECKPOINTS (
-                name text COLLATE "C" PRIMARY KEY,
+                name text COLLATE "C" CONSTRAINT "${CHECKPOINTS}__pkey" PRIMARY KEY,
                 version bigint NOT NULL,
                 checkpoints jsonb NOT NULL,
                 fences jsonb NOT NULL,
@@ -192,10 +192,10 @@ internal class PostgresCheckpointTable(
                 sequence bigserial NOT NULL,
                 prepare_key text COLLATE "C" NOT NULL,
                 imported_key jsonb NOT NULL,
-                PRIMARY KEY (checkpoint, sequence)
+                CONSTRAINT "${KEYS_TABLE}__pkey" PRIMARY KEY (checkpoint, sequence)
             )
             """.trimIndent(),
-            "CREATE INDEX IF NOT EXISTS ${KEYS_TABLE}_by_name ON $KEYS_TABLE (checkpoint, prepare_key, sequence)",
+            "CREATE INDEX IF NOT EXISTS \"${KEYS_TABLE}__by_name\" ON $KEYS_TABLE (checkpoint, prepare_key, sequence)",
         )
         private const val LOAD = "SELECT version, checkpoints, fences FROM $CHECKPOINTS WHERE name = ?"
         private const val INSERT = "INSERT INTO $CHECKPOINTS (version, checkpoints, fences, updated_at, name) " +

@@ -261,7 +261,7 @@ class PostgresCheckpointStoreTest : CheckpointStoreSpec() {
         // The index's node: the key's two leading columns are its condition, and it finds the subscription's rows alone.
         val ofOne = plan(PostgresCheckpointStore.LIST_OF, *columnsOf(group), "s7")
         val scan = ofOne.findParents("Index Name").single()
-        scan.get("Index Name").asString().assert().isEqualTo("wow_checkpoint_pkey")
+        scan.get("Index Name").asString().assert().isEqualTo("wow_checkpoint__pkey")
         scan.get("Index Cond").asString().assert().contains("service").contains("lease_group")
             .contains("incarnation").contains("subscription =")
         scan.get("Actual Rows").asInt().assert().isEqualTo(64)

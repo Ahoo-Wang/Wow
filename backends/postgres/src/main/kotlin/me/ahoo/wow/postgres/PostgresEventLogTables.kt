@@ -32,11 +32,12 @@ import java.util.concurrent.ConcurrentHashMap
 internal class PostgresEventLogTables(val context: String) {
     val partitionsBase = PostgresIdentifiers.of(PARTITIONS_PREFIX, context)
     val partitions = "\"$partitionsBase\""
+    val partitionsPrimaryKey = PostgresIdentifiers.limited(partitionsBase, "pkey")
 
     fun ddl(): List<String> = listOf(
         """
         CREATE TABLE IF NOT EXISTS $partitions (
-            partition integer PRIMARY KEY,
+            partition integer CONSTRAINT "$partitionsPrimaryKey" PRIMARY KEY,
             sequence bigint NOT NULL,
             parent integer,
             epoch integer NOT NULL DEFAULT 0
@@ -46,9 +47,9 @@ internal class PostgresEventLogTables(val context: String) {
         CREATE TABLE IF NOT EXISTS $REGISTRY (
             context text COLLATE "C" NOT NULL,
             aggregate text COLLATE "C" NOT NULL,
-            log_table text COLLATE "C" NOT NULL UNIQUE,
+            log_table text COLLATE "C" NOT NULL CONSTRAINT "${REGISTRY}__log_table_key" UNIQUE,
             access_walk jsonb,
-            PRIMARY KEY (context, aggregate)
+            CONSTRAINT "${REGISTRY}__pkey" PRIMARY KEY (context, aggregate)
         )
         """.trimIndent(),
     )
@@ -319,11 +320,12 @@ internal class PostgresEventLogTables(val context: String) {
  */
 internal class AggregateLogTable(val aggregate: String, val base: String, private val partitions: String) {
     val log = "\"$base\""
-    val versionKey = PostgresIdentifiers.limited("${base}_version_key")
-    val requestKey = PostgresIdentifiers.limited("${base}_request_key")
+    val primaryKey = PostgresIdentifiers.limited(base, "pkey")
+    val versionKey = PostgresIdentifiers.limited(base, "version_key")
+    val requestKey = PostgresIdentifiers.limited(base, "request_key")
 
     /** The check that a row is either a whole stream in a partition of the log, or a void ([VOID_PARTITION]). */
-    val shape = PostgresIdentifiers.limited("${base}_shape")
+    val shape = PostgresIdentifiers.limited(base, "shape")
 
     /**
      * The table. A void ([AggregateLogTable.void]) is a row of the request key alone: its partition [VOID_PARTITION],
@@ -354,7 +356,7 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
             operator_acted_elsewhere boolean,
             access jsonb,
             access_version integer,
-            PRIMARY KEY (partition, sequence),
+            CONSTRAINT "$primaryKey" PRIMARY KEY (partition, sequence),
             CONSTRAINT "$versionKey" UNIQUE (${VERSION_KEY.joinToString()}),
             CONSTRAINT "$requestKey" UNIQUE (${REQUEST_KEY.joinToString()}),
             CONSTRAINT "$shape" CHECK (
