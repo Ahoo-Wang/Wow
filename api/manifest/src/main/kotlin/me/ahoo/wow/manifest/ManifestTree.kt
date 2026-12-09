@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.Misfire
@@ -265,6 +266,7 @@ object ManifestTree {
             // Before any is left out, so a repeated name is refused whatever this reader understands of the two.
             aggregates = node.objects("aggregates")
                 .also { refuseRepeated(it) { aggregate -> "the aggregate $name.$aggregate" } }
+                .also { refuseStorageClashes(name, it) }
                 .mapNotNull { readAggregate(name, it) },
             subscriptions = node.objects("subscriptions").mapNotNull(::readSubscription),
             published = node.objects("published").map {
@@ -279,6 +281,26 @@ object ManifestTree {
             commands = if (node.has("commands")) node.objects("commands").mapNotNull(::readCommand) else emptyList(),
             routes = node.objects("routes").mapNotNull(::readServiceRoute),
         )
+    }
+
+    /**
+     * Refuses an aggregate of [context] whose name ([nodes]) has two separators in a row, or whose storage part
+     * ([NameRules.storagePart]) is another's: the stores name its tables, collections and indices by that part, so
+     * the two would share them. Before any is left out, as a repeated name.
+     */
+    private fun refuseStorageClashes(context: String, nodes: List<Node>) {
+        nodes.forEach { node ->
+            val name = node.string("name")
+            NameRules.aggregateNameProblem(name)?.let {
+                throw IllegalArgumentException("${node.path}.name: the aggregate $context.$name $it.")
+            }
+        }
+        val names = nodes.map { it.string("name") }
+        NameRules.storageClashes(names).firstOrNull()?.let { (name, other) ->
+            val node = nodes[names.indexOf(name)]
+            val problem = NameRules.storageClashProblem(name, "$context.$other")
+            throw IllegalArgumentException("${node.path}.name: the aggregate $context.$name $problem.")
+        }
     }
 
     /** Refuses a `name` that two of [nodes] hold, naming the second, the first and the entry ([what] of the name). */

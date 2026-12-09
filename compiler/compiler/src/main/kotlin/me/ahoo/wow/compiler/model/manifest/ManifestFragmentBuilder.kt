@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
@@ -162,8 +163,9 @@ internal object ManifestFragmentBuilder {
     )
 
     /**
-     * What the fragment of [context] cannot say of [subscriptions]: an `@OnEvent(aggregates)` of [context] that is not
-     * an aggregate of the module whose state the handler takes, and a command of [context] a saga's handler calls.
+     * What the fragment of [context] cannot say: two [aggregates] whose storage parts are one
+     * ([NameRules.storageClashes]); of [subscriptions], an `@OnEvent(aggregates)` of [context] that is not an aggregate
+     * of the module whose state the handler takes, and a command of [context] a saga's handler calls.
      */
     fun problems(
         context: String,
@@ -171,7 +173,10 @@ internal object ManifestFragmentBuilder {
         subscriptions: List<SubscriptionBinding>,
     ): List<String> {
         val commands = CommandNames(context, aggregates)
-        return subscriptions.flatMap { binding ->
+        val clashes = NameRules.storageClashes(aggregates.map { it.aggregateName }).map { (name, other) ->
+            "aggregate $context.$name ${NameRules.storageClashProblem(name, "$context.$other")}"
+        }
+        return clashes + subscriptions.flatMap { binding ->
             binding.handlers.flatMap { handler ->
                 val where = "handler ${handler.subscription} of ${binding.processor}"
                 val local = handler.aggregates.takeIf { handler.sourceContext == context }.orEmpty()

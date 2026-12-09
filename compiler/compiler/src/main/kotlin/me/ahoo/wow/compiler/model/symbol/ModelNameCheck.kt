@@ -47,6 +47,21 @@ internal object ModelNameCheck {
     }
 
     /**
+     * The problem when an aggregate's name — its `@Name` [declared], else [derived] from its class — has two
+     * separators in a row ([NameRules.aggregateNameProblem]); null otherwise, and when it is no name ([problem]'s).
+     */
+    fun aggregateNameProblem(what: String, declared: String?, derived: String): String? {
+        val name = declared ?: derived
+        if (!NameRules.isName(name)) return null
+        val problem = NameRules.aggregateNameProblem(name) ?: return null
+        return if (declared != null) {
+            "@Name(\"$declared\") of $what $problem. Write another name."
+        } else {
+            "$what is named \"$derived\" after its class, which $problem. Give it another name with @Name."
+        }
+    }
+
+    /**
      * The problem when an aggregate's name — its `@Name` [declared], else [derived] from its class — is reserved by
      * the framework ([NameRules.reservedAggregateProblem]); null otherwise.
      */

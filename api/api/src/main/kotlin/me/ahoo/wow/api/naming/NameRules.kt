@@ -30,6 +30,9 @@ import java.util.Locale
  *   digit, then letters, digits, `_` and `-`; a local code is one segment.
  * - A **framework name** ([FRAMEWORK_NAME_PATTERN]) is one of Wow's own, which no domain declares: `wow`, then names
  *   after dots (`wow.lifecycle.DeleteAggregate`, `wow.snapshot`).
+ * - An **aggregate's name** ([AGGREGATE_NAME_PATTERN]) is a name with no two separators (`_`, `-`) in a row: it is a
+ *   part of the names of its storage ([storagePart]), where `__` joins the context and the aggregate
+ *   (`wow_snapshot__<context>__<aggregate>`), so a `__` of its own would make two declarations one table.
  *
  * The rules are ASCII, and narrower than "an identifier can be taken from it": a name is also a segment of a topic
  * (`wow.<context>.<aggregate>.state`), of a URL path and of a `Wow-Wait` hop, which take nothing else, so widening a
@@ -49,6 +52,9 @@ object NameRules {
     /** What a name of the framework's own matches. */
     const val FRAMEWORK_NAME_PATTERN: String = "wow(?:\\.$NAME_PATTERN)+"
 
+    /** What an aggregate's name matches: a name ([NAME_PATTERN]) without two separators in a row. */
+    const val AGGREGATE_NAME_PATTERN: String = "[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?"
+
     private const val SNAPSHOT_AGGREGATE: String = "snapshot"
 
     private val RESERVED_AGGREGATE_REASONS: Map<String, String> = linkedMapOf(
@@ -65,6 +71,9 @@ object NameRules {
     private val NAME = Regex(NAME_PATTERN)
     private val CODE_SEGMENT = Regex(CODE_SEGMENT_PATTERN)
     private val FRAMEWORK_NAME = Regex(FRAMEWORK_NAME_PATTERN)
+    private val AGGREGATE_NAME = Regex(AGGREGATE_NAME_PATTERN)
+    private val OUTSIDE_STORAGE_PART = Regex("[^a-z0-9_]")
+    private val SEPARATORS_IN_A_ROW = Regex("[_-]{2,}")
 
     /** Whether [name] is a name. */
     fun isName(name: String): Boolean = NAME.matches(name)
@@ -74,6 +83,49 @@ object NameRules {
 
     /** Whether [name] is a name of the framework's own. */
     fun isFrameworkName(name: String): Boolean = FRAMEWORK_NAME.matches(name)
+
+    /** Whether [name] is an aggregate's name: a name without two separators in a row. */
+    fun isAggregateName(name: String): Boolean = AGGREGATE_NAME.matches(name)
+
+    /**
+     * [name] as a part of a storage name, the one fold every store applies to a context's and an aggregate's name (a
+     * table, a collection, an index): lower-cased (ASCII), each character outside `[a-z0-9_]` replaced by `_`. Two
+     * aggregates of a context whose names fold to one part would share their storage, which reading a Manifest
+     * refuses. Neither an aggregate's name ([isAggregateName]) nor a context's (`ContextName`) folds to a part holding
+     * `__`, and an aggregate's starts with a letter, so `<context>__<aggregate>` splits one way only.
+     */
+    fun storagePart(name: String): String = name.lowercase(Locale.ROOT).replace(OUTSIDE_STORAGE_PART, "_")
+
+    /**
+     * Why [name], a name, cannot be an aggregate's: two separators in a row, as what follows its subject in a sentence
+     * (`<subject> has …`, without a full stop); null when it has none. A name that is not one is [nameProblem]'s.
+     */
+    fun aggregateNameProblem(name: String): String? {
+        val run = SEPARATORS_IN_A_ROW.find(name)?.value ?: return null
+        return "has two separators in a row (\"$run\"), which fold to the \"__\" that joins the context and the " +
+            "aggregate in the names of its storage (wow_snapshot__<context>__<aggregate>), so two declarations could " +
+            "name one table; an aggregate's name holds no two of '_' and '-' in a row ($AGGREGATE_NAME_PATTERN)"
+    }
+
+    /**
+     * The pairs of [names], aggregates of one context, whose storage parts ([storagePart]) are equal while the names
+     * differ: each later name with the first name of its part, in [names]' order.
+     */
+    fun storageClashes(names: List<String>): List<Pair<String, String>> {
+        val first = mutableMapOf<String, String>()
+        return names.mapNotNull { name ->
+            val held = first.putIfAbsent(storagePart(name), name)
+            if (held != null && held != name) name to held else null
+        }
+    }
+
+    /**
+     * Why the aggregate [name] cannot stand beside the aggregate [other] of its context, whose storage part is the
+     * same: as what follows its subject in a sentence (`<subject> …`), without a full stop.
+     */
+    fun storageClashProblem(name: String, other: String): String =
+        "takes the storage name \"${storagePart(name)}\" of the aggregate $other: the names of storage are " +
+            "lower-cased and read '-' as '_', so the two would share their tables, collections and indices; rename one"
 
     /** Whether [name] is an aggregate name the framework reserves (ignoring ASCII case). */
     fun isReservedAggregateName(name: String): Boolean = name.lowercase(Locale.ROOT) in RESERVED_AGGREGATE_REASONS

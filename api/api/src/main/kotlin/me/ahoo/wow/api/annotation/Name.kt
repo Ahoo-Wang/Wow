@@ -21,7 +21,9 @@ package me.ahoo.wow.api.annotation
  * That form is the one rule of every name of a model, a handler's too, whether this annotation writes it or the
  * class's or the function's own name gives it: a name is a segment of a topic, of a route and of a `Wow-Wait` hop, and
  * the generated contracts take an identifier from it. The compiler refuses any other at its declaration; a class
- * whose own name gives none (`` `1st thing` ``) takes one with this annotation.
+ * whose own name gives none (`` `1st thing` ``) takes one with this annotation. An aggregate's name is also a part of
+ * the names of its storage, lower-cased with `-` read as `_`, so it holds no two of `_` and `-` in a row, and no two
+ * aggregates of a context fold to one (`Order-Item`, `order_item`).
  *
  * On a subscription handler (an [OnEvent], [OnRejected], [OnCommitted] or [OnSchedule] function), it is the handler's
  * name in its subscription, `processor.name`, in place of the function's: the subscription, its checkpoint and its

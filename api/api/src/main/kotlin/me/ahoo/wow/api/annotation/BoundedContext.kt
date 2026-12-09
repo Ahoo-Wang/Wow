@@ -19,8 +19,9 @@ package me.ahoo.wow.api.annotation
  * Manifest.
  *
  * @param name the context's name, unique within the service: lower-case letters, digits and hyphens, starting with a
- *   letter (`[a-z][a-z0-9-]*`), such as `eshop-catalog`. A dot is never part of it, since it separates
- *   the context from the aggregate in type names (`context.aggregate.Command`); the compiler refuses such a name.
+ *   letter, each hyphen between two letters or digits (`[a-z][a-z0-9]*(?:-[a-z0-9]+)*`), such as `eshop-catalog`. A dot is never part of it,
+ *   since it separates the context from the aggregate in type names (`context.aggregate.Command`), nor `--`, which the
+ *   names of its storage read as the `__` joining the context and the aggregate; the compiler refuses such a name.
  *   Write it as a literal: a constant of another module may have no value yet when the compiler reads it, and the
  *   compilation then fails.
  * @param description what the context is for, for documentation.

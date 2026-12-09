@@ -132,7 +132,7 @@ class WowContractSourcesFunctionalTest {
             jar.getEntry("shopapi/CartStateView.class").assert().isNotNull()
             // The jar lists the view it carries, by which a consumer finds it; the contract does not name it.
             jar.getInputStream(jar.getEntry(PeerContracts.STATE_VIEWS_RESOURCE)).reader().readText()
-                .assert().isEqualTo("shopapi.CartStateView\n")
+                .assert().isEqualTo("#format 1\nshopapi.CartStateView\n")
             jar.getInputStream(jar.getEntry(PeerContracts.RESOURCE)).reader().readText()
                 .assert().doesNotContain("CartStateView")
         }

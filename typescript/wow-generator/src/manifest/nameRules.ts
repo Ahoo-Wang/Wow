@@ -30,10 +30,11 @@ import type { ManifestCommand, ManifestDocument } from './document';
 
 /**
  * What a context's name matches: lower-case letters, digits and `-`, starting
- * with a letter. Never a dot, which separates the context from the aggregate
- * and the type (`context.aggregate.Command`).
+ * with a letter, each `-` between two letters or digits. Never a dot, which separates the context
+ * from the aggregate and the type (`context.aggregate.Command`), nor `--`,
+ * which a store's table name reads as the `__` joining context and aggregate.
  */
-export const CONTEXT_NAME_PATTERN = '[a-z][a-z0-9-]*';
+export const CONTEXT_NAME_PATTERN = '[a-z][a-z0-9]*(?:-[a-z0-9]+)*';
 
 /**
  * What a name matches: an aggregate's, a command's, an event's, a processor's
@@ -41,6 +42,13 @@ export const CONTEXT_NAME_PATTERN = '[a-z][a-z0-9-]*';
  * which joins the names (`context.aggregate.Command`, `processor.handler`).
  */
 export const NAME_PATTERN = '[A-Za-z][A-Za-z0-9_-]*';
+
+/**
+ * What an aggregate's name matches: a name without two separators (`_`, `-`)
+ * in a row, which a store's table name would read as the `__` joining context
+ * and aggregate (`wow_snapshot__<context>__<aggregate>`).
+ */
+export const AGGREGATE_NAME_PATTERN = '[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?';
 
 /** What a segment of an error code matches; a code is its segments joined by dots. */
 export const CODE_SEGMENT_PATTERN = '[A-Za-z0-9][A-Za-z0-9_-]*';
@@ -60,6 +68,7 @@ export const RESERVED_AGGREGATE_NAMES: readonly string[] = Object.keys(
 
 const CONTEXT_NAME = new RegExp(`^${CONTEXT_NAME_PATTERN}$`);
 const NAME = new RegExp(`^${NAME_PATTERN}$`);
+const AGGREGATE_NAME = new RegExp(`^${AGGREGATE_NAME_PATTERN}$`);
 const CODE_SEGMENT = new RegExp(`^${CODE_SEGMENT_PATTERN}$`);
 const FRAMEWORK_NAME = new RegExp(`^${FRAMEWORK_NAME_PATTERN}$`);
 
@@ -71,6 +80,11 @@ export function isContextName(name: string): boolean {
 /** Whether `name` is a name. */
 export function isName(name: string): boolean {
   return NAME.test(name);
+}
+
+/** Whether `name` is an aggregate's name: a name without two separators in a row. */
+export function isAggregateName(name: string): boolean {
+  return AGGREGATE_NAME.test(name);
 }
 
 /** Whether `code` is an error code. */
@@ -88,7 +102,7 @@ export function isReservedAggregateName(name: string): boolean {
   return Object.hasOwn(RESERVED_AGGREGATE_REASONS, name.toLowerCase());
 }
 
-const CONTEXT_NAME_RULE = `a context's name is lower-case letters, digits and '-', starting with a letter (${CONTEXT_NAME_PATTERN}), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command`;
+const CONTEXT_NAME_RULE = `a context's name is lower-case letters, digits and '-', starting with a letter, each '-' between two letters or digits (${CONTEXT_NAME_PATTERN}), such as eshop-catalog; a dot separates the context from the aggregate in type names such as context.aggregate.Command, and "__" in the names of its storage, where '-' is read as '_'`;
 
 const NAME_RULE = `a name starts with a letter and holds only letters, digits, '_' and '-' (${NAME_PATTERN}), such as order-item; a dot separates a context, an aggregate and a type, and the generated contracts take an identifier from every name`;
 
@@ -207,6 +221,12 @@ export function checkNames(manifest: ManifestDocument): void {
     for (const aggregate of context.aggregates ?? []) {
       if (!isName(aggregate.name)) {
         refuseName(`The aggregate ${JSON.stringify(aggregate.name)} ${of}`);
+      }
+      if (!isAggregateName(aggregate.name)) {
+        throw new GeneratorError(
+          'specification',
+          `The aggregate ${JSON.stringify(aggregate.name)} ${of} has two separators in a row, which fold to the "__" that joins the context and the aggregate in the names of its storage: an aggregate's name holds no two of '_' and '-' in a row (${AGGREGATE_NAME_PATTERN}). ${NOT_COMPILED}`,
+        );
       }
       const canonical = aggregate.name.toLowerCase();
       if (Object.hasOwn(RESERVED_AGGREGATE_REASONS, canonical)) {

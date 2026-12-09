@@ -2348,8 +2348,8 @@
         "properties" : {
           "name" : {
             "type" : "string",
-            "pattern" : "^[a-z][a-z0-9-]*$",
-            "description" : "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter."
+            "pattern" : "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "description" : "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter, each hyphen between two letters or digits."
           },
           "requires" : {
             "type" : "array",
@@ -2496,7 +2496,7 @@
         "properties" : {
           "name" : {
             "type" : "string",
-            "pattern" : "^[A-Za-z][A-Za-z0-9_-]*$"
+            "pattern" : "^[A-Za-z](?:[_-]?[A-Za-z0-9])*[_-]?$"
           },
           "requires" : {
             "type" : "array",

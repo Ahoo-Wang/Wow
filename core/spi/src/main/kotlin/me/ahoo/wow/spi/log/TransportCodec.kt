@@ -43,6 +43,12 @@ import tools.jackson.databind.module.SimpleModule
  * origin names the node by service and node id alone, never its internal address (#7856).
  *
  * [WowJson]'s mapper writes and reads a [Transport] in this form wherever a message embeds one ([module]).
+ *
+ * It carries no format mark of its own: it is never stored or sent alone, and each container it is in carries one. A
+ * log entry's bytes are a row of a log table or collection whose layout is claimed in `wow_format`
+ * (`PostgresFormat`, `MongoFormat`), and the memory log keeps them in no store; a topic message's are inside an
+ * [me.ahoo.wow.spi.transport.Envelope] of its format, whatever its kind; a forwarded command's
+ * are inside the cluster channel's `ForwardCommand` of its format. A new shape of this JSON is a new format of each.
  */
 @InternalWowApi
 object TransportCodec {

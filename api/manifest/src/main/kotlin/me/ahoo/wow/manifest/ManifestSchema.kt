@@ -76,7 +76,8 @@ object ManifestSchema {
                 listOf("name", "aggregates", "subscriptions", "published", "errors"),
                 "name" to matching(
                     ContextName.PATTERN.pattern,
-                    "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter.",
+                    "The bounded context's name: lower-case letters, digits and hyphens, starting with a letter, each " +
+                        "hyphen between two letters or digits.",
                 ),
                 "requires" to strings("The markers a reader must understand to read the context."),
                 "description" to string(),
@@ -117,7 +118,7 @@ object ManifestSchema {
             AGGREGATE to objectOf(
                 "An aggregate type: its state, snapshots, commands, events and query models.",
                 listOf("name", "state", "snapshot", "commands", "events", "queries"),
-                "name" to matching(NAME),
+                "name" to matching(NameRules.AGGREGATE_NAME_PATTERN),
                 "requires" to strings("The markers a reader must understand to read the aggregate."),
                 "description" to string(),
                 "state" to ref(STATE),
@@ -303,11 +304,11 @@ object ManifestSchema {
 
     /*
      * The grammars of NameRules, the rules the compiler holds a domain to and the contract generators hold a Manifest
-     * to, on the entries they hold: an aggregate's name, a command's or an event's (a name or one of the framework's
-     * own), a subscription's (names joined by dots), and a context's error code. The framework's own error codes, the
+     * to, on the entries they hold: an aggregate's name (a name with no two separators in a row), a command's or an
+     * event's (a name or one of the framework's own), a subscription's (names joined by dots), and a context's error
+     * code. The framework's own error codes, the
      * Manifest's `errors`, are held to none. A context's name is held to [ContextName] where the schema names it.
      */
-    private const val NAME = NameRules.NAME_PATTERN
     private const val TYPE_NAME = "(?:${NameRules.NAME_PATTERN}|${NameRules.FRAMEWORK_NAME_PATTERN})"
     private const val SUBSCRIPTION_NAME = "${NameRules.NAME_PATTERN}(?:\\.${NameRules.NAME_PATTERN})*"
 

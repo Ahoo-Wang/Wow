@@ -77,7 +77,8 @@ fun <S : Any> builtInAggregate(
  * written by hand stores what the Manifest says. A name given that disagrees with the class's `@Name`, or an aggregate
  * named otherwise than its `@AggregateRoot` state class, fails here: the log would hold names the Manifest does not.
  * So does a name the compiler would refuse ([NameRules]): the aggregate's, and the last part of a command's or an
- * event's, are names by the one rule, so a model written by hand takes no name the Manifest's readers cannot use.
+ * event's, are names by the one rule, and the aggregate's holds no two separators in a row
+ * ([NameRules.aggregateNameProblem]), so a model written by hand takes no name the Manifest's readers cannot use.
  */
 class AggregateModelBuilder<S : Any> internal constructor(
     val type: AggregateType,
@@ -92,6 +93,12 @@ class AggregateModelBuilder<S : Any> internal constructor(
             throw IllegalArgumentException(
                 "The aggregate ${type.context}.${type.name} is named \"${type.name}\", which $problem. Give it a " +
                     "name of that form.",
+            )
+        }
+        NameRules.aggregateNameProblem(type.name)?.let { problem ->
+            throw IllegalArgumentException(
+                "The aggregate ${type.context}.${type.name} is named \"${type.name}\", which $problem. Give it " +
+                    "another name.",
             )
         }
         if (!builtIn) {

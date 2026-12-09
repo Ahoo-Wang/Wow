@@ -499,8 +499,8 @@ object ManifestTools {
      * package in [contractPackages] (the files [ContractPackages] the domain modules wrote), and the views of the
      * states, which reference the classes of the [classpath] the code compiles against; with `wow-query-api` on
      * it, the query field constants of the states too. The views' binary names go to
-     * [PeerContracts.STATE_VIEWS_RESOURCE] under [resources], which it clears first too, one a line, sorted; with no
-     * view, no file. What the Gradle plugin's `generateWowContractSources` does. Returns the number of sources written.
+     * [PeerContracts.STATE_VIEWS_RESOURCE] under [resources], which it clears first too, after the format's mark, one a
+     * line, sorted; with no view, no file. What the Gradle plugin's `generateWowContractSources` does. Returns the number of sources written.
      */
     @JvmStatic
     fun generateContractSources(
@@ -525,7 +525,7 @@ object ManifestTools {
         val views = read.flatMap { ContractSources.viewsOf(it, packages) }.sorted()
         if (views.isNotEmpty()) {
             File(resources, PeerContracts.STATE_VIEWS_RESOURCE).apply { parentFile.mkdirs() }
-                .writeText(views.joinToString("\n", postfix = "\n"))
+                .writeText((listOf(PeerContracts.STATE_VIEWS_MARK) + views).joinToString("\n", postfix = "\n"))
         }
         return sources.size
     }
