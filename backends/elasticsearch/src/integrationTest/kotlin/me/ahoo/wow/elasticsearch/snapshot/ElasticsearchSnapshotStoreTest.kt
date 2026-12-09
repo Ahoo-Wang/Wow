@@ -151,7 +151,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         }
 
     @Test
-    fun `an index of the alias's own name, as a pre-release created it, is refused, naming what to do`(): Unit =
+    fun `a concrete index of the alias's own name is refused, naming what to do`(): Unit =
         runBlocking {
             val context = ElasticsearchFixture.newContext()
             val index = ElasticsearchFixture.names.snapshots(context, "aggregate")

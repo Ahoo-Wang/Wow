@@ -280,8 +280,8 @@ class MongoLogSettledTest : MongoLogFixtures() {
 
     @Test
     fun `a tail that waits at a sequence no open block holds says how to repair it`(): Unit = runBlocking {
-        // A log a pre-release left: 2 settled and then emptied, its block no longer listed. Other nodes' blocks are, one
-        // below it and one past it.
+        // A missing sequence no open block holds (e.g. a deleted log entry or an unregistered collection): 2 is
+        // missing while other nodes' blocks lie below and past it.
         val log = logOf()
         for (id in listOf("a", "b", "c")) log.append(stream(id, 1, aggregate = order))
         orders.deleteOne(Filters.and(Filters.eq("partition", 0), Filters.eq("_id", MongoEventLog.positionId(0, 2))))

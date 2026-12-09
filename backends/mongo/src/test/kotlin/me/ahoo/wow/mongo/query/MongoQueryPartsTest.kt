@@ -208,13 +208,12 @@ class MongoQueryPartsTest {
     }
 
     @Test
-    fun `an events record reads an operator and access attributes held as null as null`() {
-        // A document an earlier version wrote may hold either field as an explicit null.
-        val document = Document("tenant_id", "t").append("operator", null).append("access", null)
+    fun `an events record reads absent operator and access attributes as null and restores built-in access nulls`() {
+        // A stream without an operator, access attributes, owner or space leaves them out: the record shows them as null.
+        val document = Document("tenant_id", "t")
         val record = MongoEventDocuments.record(document)
         record.get("operator").isNull.assert().isTrue()
         record.get("access").isNull.assert().isTrue()
-        // A stream without an owner or a space leaves them out: the record shows them as null.
         record.get("ownerId").isNull.assert().isTrue()
         record.get("spaceId").isNull.assert().isTrue()
         val held = Document("tenant_id", "t")

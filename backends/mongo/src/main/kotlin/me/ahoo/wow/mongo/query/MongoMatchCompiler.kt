@@ -116,15 +116,6 @@ internal object MongoMatchCompiler {
     fun compileScoped(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson =
         compile(filter, admitted, ROOT, useNullMarker = false)
 
-    /** Whether [filter] contains any root-level declared-null pair that can read the snapshot `access_null` marker. */
-    fun hasDeclaredNulls(filter: FilterExpression, admitted: AdmittedQuery<*>): Boolean = when (filter) {
-        is AndFilter -> AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
-            .first.isNotEmpty() || filter.operands.any { hasDeclaredNulls(it, admitted) }
-        is OrFilter -> filter.operands.any { hasDeclaredNulls(it, admitted) }
-        is NorFilter -> filter.operands.any { hasDeclaredNulls(it, admitted) }
-        else -> false
-    }
-
     /**
      * MongoDB runs at most one `$text` per query, and none beneath `$or` or `$nor`: the server cannot plan a `$text`
      * inside an `$or` unless every branch is indexed in a way it accepts (`NoQueryExecutionPlans`, #7592), and a query
@@ -158,7 +149,6 @@ internal object MongoMatchCompiler {
         filter: FilterExpression,
         admitted: AdmittedQuery<*>,
         scope: String?,
-        keyed: Boolean = true,
         useNullMarker: Boolean = true,
     ): Bson = when (filter) {
         MatchAllFilter -> Filters.empty()
@@ -170,13 +160,12 @@ internal object MongoMatchCompiler {
         is TenantIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is OwnerIdFilter -> Filters.eq(system(admitted, filter), filter.value)
         is SpaceIdFilter -> Filters.eq(system(admitted, filter), filter.value)
-        is AndFilter -> and(filter, admitted, scope, keyed, useNullMarker)
-        is OrFilter -> Filters.or(filter.operands.map { compile(it, admitted, scope, keyed, useNullMarker) })
-        // Beneath a negation a stream without its tenant-scoped key would match: the attribute itself decides.
+        is AndFilter -> and(filter, admitted, scope, useNullMarker)
+        is OrFilter -> Filters.or(filter.operands.map { compile(it, admitted, scope, useNullMarker) })
         is NorFilter -> Filters.nor(
-            filter.operands.map { compile(it, admitted, scope, keyed = false, useNullMarker = useNullMarker) },
+            filter.operands.map { compile(it, admitted, scope, useNullMarker) },
         )
-        is EqualFilter -> tenantKeyed(filter.field, listOf(filter.value), admitted, scope, keyed)
+        is EqualFilter -> tenantKeyed(filter.field, listOf(filter.value), admitted, scope)
             ?: Filters.eq(filter.field.resolve(admitted, scope), filter.value.operand())
         is NotEqualFilter -> Filters.ne(filter.field.resolve(admitted, scope), filter.value.operand())
         is GreaterThanFilter -> Filters.gt(filter.field.resolve(admitted, scope), filter.value.requiredOperand())
@@ -207,7 +196,7 @@ internal object MongoMatchCompiler {
             filter.stringComparison,
             after = "\\z",
         )
-        is InFilter -> tenantKeyed(filter.field, filter.values, admitted, scope, keyed)
+        is InFilter -> tenantKeyed(filter.field, filter.values, admitted, scope)
             ?: Filters.`in`(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is NotInFilter -> Filters.nin(filter.field.resolve(admitted, scope), filter.values.map { it.operand() })
         is BetweenFilter -> Filters.and(
@@ -289,19 +278,14 @@ internal object MongoMatchCompiler {
      * index the log keeps instead of the attribute's: one key for each tenant the query requires and each value. Null,
      * the attribute's own path, for a query that requires no tenant (`tenant=*`), which then reads the attribute by no
      * index, a scan; and for any other field, model, operand or element scope.
-     *
-     * The key is read only where its absence can lose a row, never add one: a stream an earlier version wrote has
-     * none, so an equality misses it, closed, while beneath a negation (`NOR`, [keyed] false) the missing key would
-     * match and let it through. A negation reads the attribute itself, which it reads by no index anyway.
      */
     private fun tenantKeyed(
         field: QueryField<*>,
         values: List<Any?>,
         admitted: AdmittedQuery<*>,
         scope: String?,
-        keyed: Boolean,
     ): Bson? {
-        if (!keyed || scope != ROOT || admitted.model != QueryModel.EVENTS) return null
+        if (scope != ROOT || admitted.model != QueryModel.EVENTS) return null
         val attribute = field.resolve(admitted, scope).removePrefix(MongoEventLog.ACCESS + ".")
             .takeIf { it == AccessValues.OWNER || it == AccessValues.SPACE } ?: return null
         // An operand that is not a string, an equality to null or to a list, reads the attribute itself: by no index,
@@ -337,17 +321,16 @@ internal object MongoMatchCompiler {
         filter: AndFilter,
         admitted: AdmittedQuery<*>,
         scope: String?,
-        keyed: Boolean,
         useNullMarker: Boolean,
     ): Bson {
         if (!useNullMarker || scope != ROOT || admitted.model != QueryModel.SNAPSHOT) {
-            return Filters.and(filter.operands.map { compile(it, admitted, scope, keyed, useNullMarker) })
+            return Filters.and(filter.operands.map { compile(it, admitted, scope, useNullMarker) })
         }
         val (nulls, rest) = AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
         val markers = nulls.map {
             Filters.eq(MongoSnapshotWrites.ACCESS_NULL, AccessFilters.declaredOf(admitted.field(it).logicalField))
         }
-        return Filters.and(markers + rest.map { compile(it, admitted, scope, keyed, useNullMarker) })
+        return Filters.and(markers + rest.map { compile(it, admitted, scope, useNullMarker) })
     }
 
     /**

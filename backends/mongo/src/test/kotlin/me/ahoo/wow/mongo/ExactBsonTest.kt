@@ -100,4 +100,11 @@ class ExactBsonTest {
         val bareClamped = runCatching { ExactBson.decimal128(java.math.BigDecimal(clampedExp)) }.exceptionOrNull()!!
         bareClamped.message.assert().isEqualTo("A number is beyond what MongoDB stores exactly.")
     }
+
+    @org.junit.jupiter.api.Test
+    fun `node converts a BSON double emitted by MongoDB aggregation stages to JSON`() {
+        val node = ExactBson.node(1.5)
+        node.isDouble.assert().isTrue()
+        node.doubleValue().assert().isEqualTo(1.5)
+    }
 }

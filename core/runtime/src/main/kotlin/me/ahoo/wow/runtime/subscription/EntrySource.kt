@@ -72,8 +72,10 @@ internal interface EntrySource {
     /**
      * Whether [parked] was parked in another incarnation of the topic than the one this source reads: its position
      * names other records, so it is neither held back nor retried here, only skipped ([ParkedAtStart],
-     * [requireIncarnationOf]). One that records none counts as another: a version before it was recorded parked it,
-     * which is a pre-release, whose stores are not carried over, on a state topic a 10.0 release creates again.
+     * [requireIncarnationOf]). One that records none counts as another: a broker without topic IDs (returning
+     * `Uuid.ZERO_UUID`) or a `PartitionedSource` that reported no incarnation (`null`, the SPI default) leaves
+     * `fromIncarnation` null, so once the source reports an incarnation its earlier unverified offset fails closed
+     * instead of re-scanning an unknown topic creation (consistent with `TopicIncarnations.earlier`).
      */
     fun ofAnotherIncarnation(parked: ParkedAggregate): Boolean =
         incarnation != null && parked.fromIncarnation != incarnation

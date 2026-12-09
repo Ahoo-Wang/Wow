@@ -57,8 +57,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      * - under `none`, nothing is checked, and a write to a missing alias is refused by Elasticsearch
      *   ([missingAlias]).
      *
-     * A concrete index of the alias's name, which an earlier pre-release created, is refused under `auto` and
-     * `validate` ([concreteIndex]).
+     * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]).
      *
      * Either way it returns once the index's primary shard serves requests ([awaitActive]): an index just created,
      * here or by another node a moment ago, recovers its primary before it takes a read or a write, and a first write
@@ -216,7 +215,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     private fun ElasticsearchException.isAlreadyExists(): Boolean =
         error().type() == RESOURCE_ALREADY_EXISTS || error().type() == INVALID_ALIAS_NAME
 
-    /** What a name is: missing, an index of its own (an earlier pre-release's), an alias Wow cannot write through, or its pair. */
+    /** What a name is: missing, a concrete index of its own, an alias Wow cannot write through, or its pair. */
     private sealed interface Found {
         data object Missing : Found
 
@@ -257,12 +256,12 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
                 "[${concreteOf(alias)}] with the definition ddl auto gives it and the alias as its write index " +
                 "(`\"aliases\": {\"$alias\": {\"is_write_index\": true}}`)."
 
-        /** Why [alias] is refused when it is a concrete index of its own, as an earlier pre-release created it. */
+        /** Why [alias] is refused when it is a concrete index of its own instead of a write alias. */
         fun concreteIndex(alias: String): String =
-            "The Elasticsearch index [$alias] is an index, not the alias Wow writes through: an earlier pre-release " +
-                "created it. It holds nothing the log does not. Delete it and rebuild it from the log (an events " +
-                "index by its sink's subscription from the beginning, a snapshot index by a snapshot rebuild): ddl " +
-                "auto then creates [${concreteOf(alias)}] behind the alias [$alias]."
+            "The Elasticsearch index [$alias] is a concrete index, not the alias Wow writes through. It holds " +
+                "nothing the log does not. Delete it and rebuild it from the log (an events index by its sink's " +
+                "subscription from the beginning, a snapshot index by a snapshot rebuild): ddl auto then creates " +
+                "[${concreteOf(alias)}] behind the alias [$alias]."
 
         /** How long [awaitActive] waits for the primary shards. */
         val ACTIVE_TIMEOUT: Duration = 30.seconds

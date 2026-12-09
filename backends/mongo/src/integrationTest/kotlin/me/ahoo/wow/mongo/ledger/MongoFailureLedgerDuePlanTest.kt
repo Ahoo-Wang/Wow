@@ -29,8 +29,8 @@ import org.junit.jupiter.api.Test
 import java.util.UUID
 
 /**
- * [MongoFailureLedger.due] reads by the key index whatever the planner would choose, on a collection that still holds
- * the index on the partition and the next attempt an earlier build created (`ledger_due`). At a tenth of the entries
+ * [MongoFailureLedger.due] reads by the key index whatever the planner would choose, even on a collection that also
+ * holds an index on the partition and the next attempt. At a tenth of the entries
  * due, a fresh plan of a page in the middle of a round reads that index and sorts every due entry of the partitions
  * again, page after page; by the key, a round reads each of the subscription's entries once, and each page at most a
  * page of keys more, where the keyset's branches (one for each column of the key) start their ranges. The profiler, on a
@@ -44,10 +44,10 @@ class MongoFailureLedgerDuePlanTest {
         try {
             val ledger = MongoFailureLedger(MongoLogFixture.client, DATABASE).also { it.createSchema() }
             val collection = database.getCollection(COLLECTION)
-            // The index an earlier build created, which a database keeps.
+            // A competing index on partition and next_attempt_at (e.g. added by an operator).
             collection.createIndex(
                 Indexes.ascending("service", "subscription_context", "subscription", "partition", "next_attempt_at"),
-                IndexOptions().name("ledger_due"),
+                IndexOptions().name("custom_due"),
             )
             val first = ParkedAggregate(SUBSCRIPTION, TYPE.ref("tenant", "template"), 0, 1, "failed", 1)
             runBlocking { ledger.park(first) }

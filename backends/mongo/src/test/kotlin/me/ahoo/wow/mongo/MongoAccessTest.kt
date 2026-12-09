@@ -47,8 +47,11 @@ class MongoAccessTest {
         MongoAccess.keys("acme", mapOf("owner" to null, "space" to null)).isEmpty().assert().isTrue()
         MongoAccess.ofLog(stored).assert().isEqualTo(access)
         MongoAccess.ofLog(stored)!!.keys.assert().startsWith("owner", "space")
-        // One written before D420, with the nulls, reads the same.
-        MongoAccess.ofLog(Document(access)).assert().isEqualTo(access)
+        // A stream with both built-ins non-null keeps both keys and takes the fast path without copying.
+        val both = linkedMapOf<String, Any?>("owner" to "alice", "space" to "team-1", "region" to "eu")
+        val storedBoth = MongoAccess.log(both)
+        (MongoAccess.restored(storedBoth) === storedBoth).assert().isTrue()
+        MongoAccess.ofLog(storedBoth).assert().isEqualTo(both)
     }
 
     @Test
