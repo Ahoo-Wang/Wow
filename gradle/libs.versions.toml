@@ -23,7 +23,7 @@ clickhouse-java = "0.11.3"
 snappy-java = "1.1.10.12"
 lz4-java = "1.15.0"
 # Elasticsearch's Java client above the one Spring Boot manages, for the Jackson 2 it brings (build.gradle.kts)
-elasticsearch-java = "9.5.7"
+elasticsearch-java = "9.6.0"
 # testing
 junit = "6.1.3"
 fluent-assert = "1.3.1"
