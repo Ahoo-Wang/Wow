@@ -29,6 +29,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.ClockedMongo
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
@@ -208,9 +209,17 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
     }
 
     @Test
-    fun `the store keeps two writes in flight, and four while its subscription is behind`() {
+    fun `the store keeps two writes in flight, and sixteen while its subscription is behind`() {
         store().writesInFlight.assert().isEqualTo(SnapshotStore.DEFAULT_WRITES_IN_FLIGHT)
-        store().catchUpWritesInFlight.assert().isEqualTo(4)
+        store().catchUpWritesInFlight.assert().isEqualTo(16)
+    }
+
+    @Test
+    fun `behind, the writes should hold at most a quarter of the pool its client was built with`() {
+        val gauge = MongoPoolGauge()
+        MongoClientSettings.builder().applyToConnectionPoolSettings { it.maxSize(20).also(gauge::applyTo) }.build()
+        MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, MongoLogFixture.newContext(), pool = gauge)
+            .catchUpWritesInFlight.assert().isEqualTo(5)
     }
 
     @Test

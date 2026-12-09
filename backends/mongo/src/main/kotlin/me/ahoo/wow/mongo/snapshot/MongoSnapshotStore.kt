@@ -44,6 +44,7 @@ import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoIndexDefinition
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoOperators
+import me.ahoo.wow.mongo.MongoPoolGauge
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
@@ -112,19 +113,26 @@ class MongoSnapshotStore(
     operationTimeout: Duration = MongoTimeouts.OPERATION,
     /** The store's configured name, which its warnings name. */
     store: String = MongoStoreProvider.TYPE,
+    /** The client's pool, whose size bounds the writes while the subscription is behind; none, the size is unknown. */
+    private val pool: MongoPoolGauge? = null,
 ) : SnapshotStore, SnapshotRebuildStore {
     /** This store rewrites its snapshots in place: it is its own rebuild control plane. */
     override val rebuilds: SnapshotRebuildStore get() = this
 
     /**
-     * [CATCH_UP_WRITES_IN_FLIGHT] while the subscription is behind, the default two otherwise. A write here is one
-     * unordered `bulkWrite` of at most the batch, which returns only once a majority journaled it ([MongoDatabases]),
-     * and mongod spends about the same a snapshot whatever the batch (0.08–0.14 ms, measured 2026-11-13): calls at once
-     * scale, a larger batch does not. Two keep up below the peak with their calls large; at the peak, where every batch
-     * is full, two held the subscription at their bound and four kept up. Four is what the subscription had in flight
-     * before the calls were merged across partitions (four lanes, each one call at a time).
+     * The writes while the subscription is behind: [CATCH_UP_WRITES_IN_FLIGHT], or a quarter of the client's pool
+     * when that is fewer ([catchUpOf]), never under the steady two. A write here is one unordered `bulkWrite` of at most
+     * the batch, which returns only once a majority journaled it ([MongoDatabases]), and mongod spends about the same a
+     * snapshot whatever the batch (0.08–0.14 ms, measured 2026-11-13): calls at once scale, a larger batch does not.
+     * Two keep up below the peak with their calls large. Behind, a subscription whose writes cannot keep up leaves the
+     * shared states' handoff and reloads each entry's snapshot from the store, which slows its writes further: on a
+     * mongod spending three times its CPU a commit (the image's `rseq=0`, measured 2026-12-09), four held it there
+     * (about 260,000 loads in 30 s), eight let 27 loads back at 4,096 clients, and sixteen and thirty-two kept it in
+     * the handoff at 1,024 and 4,096 clients with no check-out waiting, the appends 5% slower at most. Each write holds
+     * one of the client's connections, so the bound is a share of the pool: a small pool is not taken over by the
+     * subscription's catch-up. Without a [pool] gauge the pool's size is unknown, and the count is sixteen.
      */
-    override val catchUpWritesInFlight: Int get() = CATCH_UP_WRITES_IN_FLIGHT
+    override val catchUpWritesInFlight: Int get() = catchUpOf(pool?.maxConnections, writesInFlight)
 
     private val database = MongoDatabases.of(client, databaseName, operationTimeout)
 
@@ -495,8 +503,19 @@ class MongoSnapshotStore(
         /** The version of this layout. */
         const val FORMAT = 1
 
-        /** [catchUpWritesInFlight]. */
-        const val CATCH_UP_WRITES_IN_FLIGHT = 4
+        /** [catchUpWritesInFlight] with a pool of 64 connections or more, or an unknown one. */
+        const val CATCH_UP_WRITES_IN_FLIGHT = 16
+
+        /** The share of the client's pool the writes may hold while the subscription is behind: one in four. */
+        const val POOL_SHARE = 4
+
+        /**
+         * The writes while the subscription is behind, for a pool of [maxConnections] (null: unknown): a quarter of it,
+         * at most [CATCH_UP_WRITES_IN_FLIGHT] and never under the [steady] count.
+         */
+        fun catchUpOf(maxConnections: Int?, steady: Int): Int =
+            maxConnections?.let { minOf(CATCH_UP_WRITES_IN_FLIGHT, maxOf(it / POOL_SHARE, steady)) }
+                ?: CATCH_UP_WRITES_IN_FLIGHT
 
         /** The partial index of the owner scope. */
         const val OWNER_INDEX = "owner_ix"
