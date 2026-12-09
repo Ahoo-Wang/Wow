@@ -84,9 +84,9 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
         ProcessBuilder("mkfifo", file.toString()).start().waitFor().assert().isEqualTo(0)
         val writer = thread {
             readerOf(file)?.let { blockedOn += it }
-            Files.writeString(file, "{}")
+            Files.writeString(file, """{"format":1}""")
         }
-        FileCheckpointRepository(file).load().assert().isEqualTo(ImportCheckpoints())
+        FileCheckpointRepository(file).load().assert().isEqualTo(ImportCheckpoints.EMPTY)
         writer.join()
     }
 
@@ -252,7 +252,7 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                 fileCheckpoints().update { checkpoints -> checkpoints.also { record() } }
             },
             "the file checkpoints: a save, its fsyncs (#7887)" to {
-                fileCheckpoints().save(ImportCheckpoints())
+                fileCheckpoints().save(ImportCheckpoints.EMPTY)
             },
             "the file checkpoints: a load, its read (#7887)" to {
                 loadFromPipe()

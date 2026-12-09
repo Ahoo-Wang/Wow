@@ -126,8 +126,9 @@ object EnvelopeHeaders {
     /**
      * On a state event, the partition count of the publishing context's log, as a decimal number: the record is in the
      * partition that log gives its aggregate (`Partitioner.partitionOf(ref, count)`), whatever partitions the topic has,
-     * so a reader routes by it and none of its keys moves when the topic gains partitions. A record without it was
-     * placed by its key's hash (an earlier publisher, another producer). A reader that does not know it ignores it.
+     * so a reader routes by it and none of its keys moves when the topic gains partitions. Every Wow publisher writes
+     * it: a reader parks the aggregate of a state event without it, or with a count it does not read, as undecodable,
+     * holding no placement it reads.
      */
     const val PARTITIONS: String = "wow-partitions"
 }

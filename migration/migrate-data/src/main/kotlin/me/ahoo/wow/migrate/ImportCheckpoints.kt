@@ -188,10 +188,10 @@ internal data class ExportCheckpoint(
  * ([coverage]); and the reservation import's by 9.x `PrepareKey` name ([reservations]); and the compensation import's
  * ([compensation]); and the rollback export's by V10 context ([exports]). It is read strictly ([read]): a property
  * this version does not know, a newer version's, refuses the run rather than being dropped when the file is written
- * again.
+ * again, and so do checkpoints that name no [format]. A migration starts from [EMPTY].
  */
 internal data class ImportCheckpoints(
-    val format: Int = FORMAT,
+    val format: Int,
     val aggregates: Map<String, AggregateCheckpoint> = emptyMap(),
     val compared: Map<String, CompareCheckpoint> = emptyMap(),
     val snapshots: Map<String, SnapshotCheckpoint> = emptyMap(),
@@ -239,6 +239,9 @@ internal data class ImportCheckpoints(
     companion object {
         const val FORMAT: Int = 1
 
+        /** The checkpoints of a migration that has not started, at [FORMAT]. */
+        val EMPTY: ImportCheckpoints = ImportCheckpoints(FORMAT)
+
         /** The checkpoints [text] holds, [what] they are, read strictly ([MigrationJson.stored]). */
         fun read(text: String, what: String): ImportCheckpoints =
             MigrationJson.stored(text, ImportCheckpoints::class.java, what)
@@ -269,7 +272,7 @@ internal interface CheckpointRepository {
 }
 
 /** In memory: a dry run's, and the tests'. */
-internal class InMemoryCheckpointRepository(private var checkpoints: ImportCheckpoints = ImportCheckpoints()) :
+internal class InMemoryCheckpointRepository(private var checkpoints: ImportCheckpoints = ImportCheckpoints.EMPTY) :
     CheckpointRepository {
     private val lock = Any()
 
@@ -316,7 +319,7 @@ internal class FileCheckpointRepository(
     private fun read(): ImportCheckpoints = if (Files.exists(file)) {
         ImportCheckpoints.read(file.toFile().readText(), "The checkpoint file $file")
     } else {
-        ImportCheckpoints()
+        ImportCheckpoints.EMPTY
     }
 
     /** Runs [action] holding this file's lock: the process's threads one at a time, then the file lock. */

@@ -98,7 +98,7 @@ fun queryIndexRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val handler = QueryIndexHandler(
         drops,
-        Authenticator(callerResolver, statuses, platformRoles = options.platformRoles),
+        Authenticator.public(callerResolver, statuses, options),
         authorizer?.takeIf { it.decidesOperational } ?: UNAUTHORIZED,
         statuses,
     )
