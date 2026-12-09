@@ -133,7 +133,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 ## MongoDB 8.0 的内存分配器 {#mongodb-8-0-s-allocator}
 
-官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存；对该分配器，MongoDB 的启动警告要求透明大页设为 `enabled=always` 与 `defrag=defer+madvise`。在此处测量的主机上（未如此设置），原样的 8.0.38 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 约为三倍，Wow 的写入上限减半；同一镜像设 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 后达到或超过不设此变量的 7.0.45（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。
+官方 `mongo:8.0` 镜像以 `GLIBC_TUNABLES=glibc.pthread.rseq=0` 启动 `mongod`，好让其 TCMalloc 使用按 CPU 的缓存；对该分配器，MongoDB 的启动警告要求透明大页设为 `enabled=always` 与 `defrag=defer+madvise`。在此处测量的主机上（未如此设置），原样的 8.0.38 镜像在 1,024 个及以上客户端时每次提交的 MongoDB CPU 为三到四倍（每 1,000 次提交 0.65 核秒，设该变量为 0.17，7.0.45 为 0.19），Wow 的写入上限减半；同一镜像设 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 后达到或超过不设此变量的 7.0.45（[#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)）。
 
 测量环境：Apple M5 Max 上的 OrbStack（16 个 CPU 的 Linux 虚拟机；透明大页 `enabled=madvise`、`defrag=madvise`，`mongod` 的启动警告把 `enabled` 报为 `never`），Wow `d64fb61ad0`，一个节点，E1，100,000 个账户上的均匀键，已预热，闭环每级 30 s。每项两轮：
 
@@ -156,7 +156,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 做法：
 
 - 读 `mongod` 的启动警告（`db.adminCommand({getLog: "startupWarnings"})`）：在 8.0 上它会列出分配器需要的透明大页文件与取值。
-- 按 MongoDB 的要求设置透明大页；无法设置时（共享主机、托管虚拟机），以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`。部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了该变量。
+- 以 `GLIBC_TUNABLES=glibc.pthread.rseq=1` 运行 `mongod`：此处正是它恢复了上限，部署清单（`deploy/mongodb/statefulset.yaml`）与基准的存储都设了它。MongoDB 对该分配器的建议是按其启动警告设置透明大页；此处未测量，在用它代替该变量之前请先测量。
 - 症状：MongoDB 每次提交的 CPU 随连接数上升，快照集合（`wow_snapshot__…`）上出现约每条命令一次的 `find`，而跟得上的节点几乎不发。
 
 ## 空闲节点读取什么 {#what-an-idle-node-reads}

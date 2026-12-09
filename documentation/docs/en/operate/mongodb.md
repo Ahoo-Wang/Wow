@@ -133,7 +133,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 ## MongoDB 8.0's allocator {#mongodb-8-0-s-allocator}
 
-The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches; MongoDB's startup warnings ask, for that allocator, for transparent huge pages set to `enabled=always` and `defrag=defer+madvise`. On the host measured here, where they were not, the shipped 8.0.38 image spent about three times MongoDB's CPU per commit at 1,024 clients and more and halved Wow's write ceiling, and the same image with `GLIBC_TUNABLES=glibc.pthread.rseq=1` ran at or above 7.0.45, which sets no such variable ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)).
+The official `mongo:8.0` image starts `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=0`, so that its TCMalloc can use per-CPU caches; MongoDB's startup warnings ask, for that allocator, for transparent huge pages set to `enabled=always` and `defrag=defer+madvise`. On the host measured here, where they were not, the shipped 8.0.38 image spent three to four times MongoDB's CPU per commit at 1,024 clients and more (0.65 core-seconds per 1,000 commits against 0.17 with the variable and 0.19 on 7.0.45) and halved Wow's write ceiling, and the same image with `GLIBC_TUNABLES=glibc.pthread.rseq=1` ran at or above 7.0.45, which sets no such variable ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)).
 
 Measured on an Apple M5 Max under OrbStack (a Linux VM with 16 CPUs; transparent huge pages `enabled=madvise`, `defrag=madvise`, which `mongod`'s startup warning reports as `enabled` `never`), Wow at `d64fb61ad0`, one node, E1 with uniform keys over 100,000 accounts, primed, closed-loop steps of 30 s. Two sweeps each:
 
@@ -156,7 +156,7 @@ Not reproduced on a 4-vCPU Linux runner (GitHub Actions run [48340244243](https:
 What to do:
 
 - Read `mongod`'s startup warnings (`db.adminCommand({getLog: "startupWarnings"})`): on 8.0 they name the transparent huge page files and the values the allocator wants.
-- Set transparent huge pages as MongoDB asks; where you cannot (a shared host, a managed VM), run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`. The deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set the variable.
+- Run `mongod` with `GLIBC_TUNABLES=glibc.pthread.rseq=1`: that is what restored the ceiling here, and the deployment manifest (`deploy/mongodb/statefulset.yaml`) and the benchmark's store set it. MongoDB's own guidance for this allocator is transparent huge pages set as its startup warnings ask; that was not measured here, so measure before relying on it in place of the variable.
 - The symptom: MongoDB's CPU per commit rises with the number of connections, and `find` commands appear on the snapshot collections (`wow_snapshot__…`) at about one per command, where a node that keeps up sends almost none.
 
 ## What an idle node reads {#what-an-idle-node-reads}
