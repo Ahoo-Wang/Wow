@@ -1094,6 +1094,16 @@ export function anomaliesOf(run, { overload = false, noise } = {}) {
     });
     return found;
   }
+  // A published stream asked for and never read: the run's catch-up and the sink's lag are unknown, and a sampler
+  // that ran but failed may still have cost the store (Resources.kt).
+  if (run.metrics?.published === 'missing') {
+    found.push({
+      kind: 'published stream not sampled',
+      detail:
+        run.metrics.publishedMissing ??
+        'no read of the published stream answered',
+    });
+  }
   if (overload) return found;
   const m = run.metrics;
   if (
@@ -2243,7 +2253,26 @@ export function metrics(result) {
         ? Math.max(...processes.map(process => process.rssMaxMb ?? 0)) ||
           undefined
         : undefined,
+    // Whether the published stream the run asked for was sampled: 'sampled', 'missing' (its session read nothing,
+    // publishedMissing says why), undefined when none was asked for (--no-bus).
+    ...publishedOf(resources.publishedStream),
   };
+}
+
+/** A result's publishedStream as `published` ('sampled' or 'missing') and, when missing, `publishedMissing`. */
+function publishedOf(stream) {
+  if (!stream) return {};
+  return stream.missing
+    ? { published: 'missing', publishedMissing: stream.missing }
+    : {
+        published: 'sampled',
+        ...(stream.everyRounds
+          ? {
+              publishedEvery: stream.everyRounds,
+              publishedHeadsEveryRound: stream.headsEveryRound !== false,
+            }
+          : {}),
+      };
 }
 
 /**
@@ -2451,13 +2480,13 @@ function clusterTable(suite) {
 
 function runTable(runs) {
   const lines = [
-    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Errors |`,
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Published stream | Errors |`,
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const run of runs) {
     if (run.status !== 'ok') {
       lines.push(
-        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | |`,
+        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | | |`,
       );
       continue;
     }
@@ -2473,11 +2502,31 @@ function runTable(runs) {
         `${Number.isFinite(m.loadGeneratorCores) ? `${num(m.loadGeneratorCores, 2)} of ${m.loadGeneratorCpus}` : '-'} | ` +
         `${m.bottleneck && !run.handover ? `${m.bottleneck.side} ${num(m.bottleneck.cores, 2)}` : '-'} | ` +
         `${run.handover ? '-' : num(m.cpuMsPerOp, 2)} | ${bytes(m.allocatedBytesPerOp)} | ${m.busy || '-'} | ` +
-        `${queryLimitsText(run.queryLimits)} | ${errorsText(otherErrors(m.errors))} |`,
+        `${queryLimitsText(run.queryLimits)} | ${PUBLISHED_TEXT[m.published] ?? '-'} | ${errorsText(otherErrors(m.errors))} |`,
     );
   }
   return lines;
 }
+
+/**
+ * Under a run table whose runs sampled a published stream: how often its lag in seconds was read, and that the
+ * store answered the reads in every arm alike (#8659).
+ */
+export function publishedNote(runs) {
+  const m = runs.find(run => run.metrics?.publishedEvery)?.metrics;
+  if (!m) return [];
+  const every = m.publishedEvery;
+  const cadence = m.publishedHeadsEveryRound
+    ? `its heads and checkpoints are read every second, its lag in seconds every ${every} s in the measured phase`
+    : `its checkpoints are read every second, its heads and its lag in seconds every ${every} s in the measured phase (so its lag in entries and its appended and published series are ${every} s steps there)`;
+  return [
+    `Published stream: ${cadence}, and everything every second from the drain; the store answers the reads in every arm alike, and their clients run in containers beside it, outside its CPUs and its figures.`,
+    '',
+  ];
+}
+
+// A run's published stream in the run table: '-' where none was asked for.
+const PUBLISHED_TEXT = { sampled: 'sampled', missing: '**not sampled**' };
 
 /** A sweep's peak, `≥` when it is a lower bound, and why it is one. */
 const peakText = peak =>
@@ -2933,8 +2982,10 @@ export function renderSuite(suite) {
       );
     }
   }
-  if (suite.kind !== 'component' && !suite.saturations)
+  if (suite.kind !== 'component' && !suite.saturations) {
     lines.push(...runTable(suite.runs), '');
+    lines.push(...publishedNote(suite.runs));
+  }
   const mixed = suite.runs.filter(run => run.metrics?.byScenario);
   if (mixed.length > 0) {
     const labels = Object.keys(mixed[0].metrics.byScenario);
@@ -4010,12 +4061,12 @@ export function renderReport(suites, meta = {}) {
   lines.push('## Anomalies', '');
   if (found.length === 0) {
     lines.push(
-      'None: no partition paused, no tail read the store after a gap or an overflow, no error spike, dip or p99 above 10× p50, no head allocating more than its baseline.',
+      'None: no partition paused, no tail read the store after a gap or an overflow, no published stream left unsampled, no error spike, dip or p99 above 10× p50, no head allocating more than its baseline.',
       '',
     );
   } else {
     lines.push(
-      `Checks: a partition paused (D243), a tail read the store after a gap or an overflow (D249), more than ${ANOMALY.errorPercent}% errors, a measured second below half the rate, p99 above ${ANOMALY.tailToMedian}× p50 (when p99 ≥ ${ANOMALY.minTailMs} ms), a head allocating more than ${num(ANOMALY.componentGrowth * 100)}% more bytes per operation than its baseline. Errors, dips and tails are not checked where a run went past what the node keeps up with by design (probes, cliff steps that did not keep up).`,
+      `Checks: a partition paused (D243), a tail read the store after a gap or an overflow (D249), a published stream asked for and never read, more than ${ANOMALY.errorPercent}% errors, a measured second below half the rate, p99 above ${ANOMALY.tailToMedian}× p50 (when p99 ≥ ${ANOMALY.minTailMs} ms), a head allocating more than ${num(ANOMALY.componentGrowth * 100)}% more bytes per operation than its baseline. Errors, dips and tails are not checked where a run went past what the node keeps up with by design (probes, cliff steps that did not keep up).`,
       '',
       ...anomalyTable(found),
       '',

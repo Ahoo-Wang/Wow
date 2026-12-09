@@ -42,6 +42,7 @@ import {
   cpuLayout,
   halves,
   noiseLabel,
+  publishedNote,
   propertiesOf,
   metrics,
   pairs,
@@ -388,9 +389,12 @@ if (command === 'saturate') {
   const slow = head && /r1-(head|b)$/.test(opt('label')) ? 1.1 : 1;
   // The head keeps up with at most 100/s in open loop, so its probe at 120/s fails and the next, at 90/s, holds.
   const failed = head && rate > 100 ? rate * 10 : 0;
+  // FAKE_UNSAMPLED_PUBLISHED, a pattern of the labels whose published stream's session read nothing.
+  const unsampled = process.env.FAKE_UNSAMPLED_PUBLISHED && new RegExp(process.env.FAKE_UNSAMPLED_PUBLISHED).test(opt('label'));
+  const publishedStream = unsampled ? { stream: 'transfer.account', missing: 'no read of the published stream answered' } : { stream: 'transfer.account', partitions: 64, catchUpSeconds: 1, everyRounds: 5, headsEveryRound: false };
   fs.writeFileSync(out + '/result.json', JSON.stringify({
     load: { rate }, results: { perSecond: [{ ok: failed ? 0 : rate }], throughput: failed ? 0 : rate, ok: failed ? 0 : rate * 10, failed, errors: failed ? { 'http-504-wow.wait.timeout': failed } : {}, latencyMs: { p50: 2, p95: 5, p99: 10 * slow, p999: 20 }, worstSecondP99Ms: 15 },
-    resources: { processes: { 'node-1': { averageCores: 1 } }, containers: { 'wow-e2e-bench-mongo': { cpuPercentAverage: 40 }, 'wow-e2e-bench-kafka': { cpuPercentAverage: 20 } } },
+    resources: { processes: { 'node-1': { averageCores: 1 } }, containers: { 'wow-e2e-bench-mongo': { cpuPercentAverage: 40 }, 'wow-e2e-bench-kafka': { cpuPercentAverage: 20 } }, publishedStream },
   }));
 }
 `,
@@ -610,6 +614,113 @@ test('a four-round suite runs no drift round: its median already outvotes one di
   assert.equal(suite.extraRound, undefined);
   assert.equal(suite.runs.filter(run => run.mode !== 'equal').length, 8);
   assert.equal(suite.runs.filter(run => run.mode === 'equal').length, 8);
+});
+
+test('a published stream asked for and never read is an anomaly, and the run table says per run whether it was sampled', () => {
+  // The metric: sampled, missing with why, or nothing where no stream was asked for (--no-bus).
+  assert.equal(
+    metrics({ resources: { publishedStream: { partitions: 64 } } }).published,
+    'sampled',
+  );
+  const missing = metrics({
+    resources: { publishedStream: { missing: 'no read answered' } },
+  });
+  assert.equal(missing.published, 'missing');
+  assert.equal(missing.publishedMissing, 'no read answered');
+  assert.equal(metrics({ resources: {} }).published, undefined);
+  // The lag in seconds' cadence, said under the run table once any run sampled the stream.
+  assert.equal(
+    metrics({
+      resources: {
+        publishedStream: {
+          partitions: 64,
+          everyRounds: 5,
+          headsEveryRound: true,
+        },
+      },
+    }).publishedEvery,
+    5,
+  );
+  assert.deepEqual(publishedNote([{ metrics: { published: 'sampled' } }]), []);
+  // PostgreSQL reads its heads every round; MongoDB's come with the lag in seconds.
+  assert.match(
+    publishedNote([
+      { metrics: { publishedEvery: 5, publishedHeadsEveryRound: true } },
+    ])[0],
+    /^Published stream: its heads and checkpoints are read every second, its lag in seconds every 5 s in the measured phase, and everything every second from the drain;/,
+  );
+  // A run that failed is flagged as failed, not for its stream.
+  assert.deepEqual(
+    anomaliesOf({ status: 'failed', metrics: missing }).map(a => a.kind),
+    ['run failed'],
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  process.env.FAKE_UNSAMPLED_PUBLISHED = 'r2-base$';
+  let suite;
+  try {
+    suite = runSuite('e1-mongo-uniform', {
+      benchPath: fakeBench(dir),
+      out: join(dir, 'results', 'e1-mongo-uniform'),
+      warmUp: 1,
+      measure: 5,
+      repeats: 2,
+      fraction: 0.8,
+      installs: { base: '/builds/base/benchmark-server' },
+      refs: { baseRef: 'base', baseSha: 'b1', headRef: 'v10', headSha: 'h1' },
+    });
+  } finally {
+    delete process.env.FAKE_UNSAMPLED_PUBLISHED;
+  }
+  const r2 = suite.runs.find(run => run.name === 'r2-base');
+  assert.equal(r2.metrics.published, 'missing');
+  assert.deepEqual(
+    anomaliesOf(r2).filter(a => a.kind === 'published stream not sampled'),
+    [
+      {
+        kind: 'published stream not sampled',
+        detail: 'no read of the published stream answered',
+      },
+    ],
+  );
+  // One row, the unsampled run's, whatever else the fake's runs show.
+  const rows = anomalies(suite).filter(
+    row => row.kind === 'published stream not sampled',
+  );
+  assert.deepEqual(
+    rows.map(row => row.run),
+    ['r2-base'],
+  );
+  const rendered = renderSuite(suite);
+  assert.match(rendered, /\| Query bound \| Published stream \| Errors \|/);
+  assert.match(
+    rendered,
+    /Published stream: its checkpoints are read every second, its heads and its lag in seconds every 5 s in the measured phase \(so its lag in entries and its appended and published series are 5 s steps there\), and everything every second from the drain; the store answers the reads in every arm alike/,
+  );
+  assert.match(
+    rendered,
+    /\| r2-base \| base \| [^\n]*\| \*\*not sampled\*\* \| [^|]* \|\n/,
+  );
+  assert.match(
+    rendered,
+    /\| r1-head \| head \| [^\n]*\| sampled \| [^|]* \|\n/,
+  );
+  // Every row of each run table has its header's cells.
+  const lines = rendered.split('\n');
+  const cells = line => line.split(' | ').length;
+  const headers = lines.flatMap((line, at) =>
+    line.startsWith('| Run | Arm | Rate | Throughput | OK') ? [at] : [],
+  );
+  assert.ok(headers.length > 0);
+  for (const at of headers) {
+    const end = lines.indexOf('', at);
+    const rows = lines.slice(at + 2, end === -1 ? undefined : end);
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.equal(cells(row), cells(lines[at]), row);
+  }
+  assert.match(
+    renderReport([suite], {}),
+    /\| r2-base \| steady \| \*\*published stream not sampled\*\* \| no read of the published stream answered \|/,
+  );
 });
 
 test('runSuite pairs the arms, adds a round on drift, and the report combines the suites', () => {

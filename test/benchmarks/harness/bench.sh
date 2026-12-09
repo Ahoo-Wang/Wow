@@ -53,7 +53,8 @@
 #          costs, to measure: no scenario can address such accounts, so the session is checked, primed and run no more),
 #          --load-cpus=<list> and --server-cpus=<list> (Linux, taskset lists: the load generator on its own CPUs, the
 #          servers and the containers on the others), --store-cpus=<list> and --bus-cpus=<list> (the store's and
-#          Kafka's containers on CPUs of their own, else on the --server-cpus), --prime (an untimed pass over every account before the run,
+#          Kafka's containers on CPUs of their own, else on the --server-cpus; the stores' sampling sessions' containers
+#          on the --load-cpus, else on Docker's CPUs none of these name), --prime (an untimed pass over every account before the run,
 #          then a wait until the nodes are quiet again),
 #          --jfr-settings=<.jfc> (with --jfr; on PostgreSQL --jfr also dumps pg_stat_statements and checkpoints),
 #          --dump-every=<s> (saturate, a diagnostic: every <s> seconds of the sweep, each server's threads and the store's
@@ -195,14 +196,43 @@ volume_disk() {
 
 # What the load generator samples of the containers beside the servers (its --containers, --kafka and --published):
 # the store's $1, and unless --no-bus Kafka's and the account's published stream, the transport sink's lag behind the
-# log (Resources.kt, Published.kt).
+# log (Resources.kt, Published.kt). The store's sessions (its counters', the published stream's) run in containers of
+# their own, wow-e2e-bench-<store>-counters and -published, outside CONTAINERS, on the CPUs sampler_cpus gives.
 containers() {
   CONTAINERS="wow-e2e-bench-$1"
-  KAFKA_OPTION=()
+  SAMPLE_OPTIONS=()
   if uses_bus; then
     CONTAINERS="wow-e2e-bench-kafka,$CONTAINERS"
-    KAFKA_OPTION=(--kafka=wow-e2e-bench-kafka --published=transfer.account)
+    SAMPLE_OPTIONS=(--kafka=wow-e2e-bench-kafka --published=transfer.account)
   fi
+  local cpus; cpus=$(sampler_cpus)
+  if [ -n "$cpus" ]; then SAMPLE_OPTIONS+=("--sampler-cpus=$cpus"); fi
+}
+
+# The CPUs of the stores' sessions' containers: the --load-cpus when set (their reads are the load generator's work),
+# else, when any of --store-cpus, --bus-cpus or --server-cpus is set, Docker's CPUs outside all of them, so they take
+# none of the store's; else none, wherever Docker puts them. Empty too when nothing is left over.
+sampler_cpus() {
+  local load; load=$(opt load-cpus "")
+  if [ -n "$load" ]; then echo "$load"; return; fi
+  local server; server=$(opt server-cpus "")
+  local taken; taken="$(opt store-cpus "$server"),$(opt bus-cpus "$server"),$server"
+  if [ "$taken" = ",," ]; then return; fi
+  local total; total=$(docker info --format '{{.NCPU}}' 2>/dev/null) || return 0
+  local used=" " range low high cpu left=""
+  local IFS=,
+  for range in $taken; do
+    [ -n "$range" ] || continue
+    low=${range%-*}; high=${range#*-}
+    cpu=$low
+    while [ "$cpu" -le "$high" ]; do used="$used$cpu "; cpu=$((cpu + 1)); done
+  done
+  cpu=0
+  while [ "$cpu" -lt "$total" ]; do
+    case "$used" in *" $cpu "*) ;; *) left="$left,$cpu" ;; esac
+    cpu=$((cpu + 1))
+  done
+  echo "${left#,}"
 }
 
 build() {
@@ -225,6 +255,11 @@ down() {
   stop_nodes ${SERVER_PIDS[@]+"${SERVER_PIDS[@]}"} $adopted
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f "$CLICKHOUSE" "$ELASTICSEARCH" >/dev/null 2>&1 || true
+  # The stores' sampling sessions' containers, should a load generator that ended unasked have left them (Resources.kt).
+  local reader
+  for reader in mongo-counters mongo-published postgres-counters postgres-published; do
+    docker rm -f "wow-e2e-bench-$reader" >/dev/null 2>&1 || true
+  done
 }
 
 # The --name=value options, one name=value per line in OPTIONS (bash 3.2 has no associative arrays); the ones the
@@ -550,7 +585,7 @@ run() {
   setup
   log "running $(opt scenario ?) at $(opt rate ?)/s"
   load run --targets="$TARGET_LIST" --accounts="$ACCOUNTS" --label="$LABEL" --out="$OUT" \
-    --pids="$PIDS" --containers="$CONTAINERS" ${KAFKA_OPTION[@]+"${KAFKA_OPTION[@]}"} "$STORE_OPTION" --repository="$REPO" \
+    --pids="$PIDS" --containers="$CONTAINERS" ${SAMPLE_OPTIONS[@]+"${SAMPLE_OPTIONS[@]}"} "$STORE_OPTION" --repository="$REPO" \
     --meta="$META" ${PASS[@]+"${PASS[@]}"}
   dump_recordings "$(( $(opt warm-up 30) + $(opt measure 60) + 5 ))"
   if [ -n "${WOW_BENCH_PG_PRELOAD:-}" ] || { [ "${S_STORE:-}" = postgres ] && [ "${S_JFR:-false}" = true ]; }; then
