@@ -2266,8 +2266,11 @@ function publishedOf(stream) {
     ? { published: 'missing', publishedMissing: stream.missing }
     : {
         published: 'sampled',
-        ...(stream.lagSecondsEverySeconds
-          ? { publishedEvery: stream.lagSecondsEverySeconds }
+        ...(stream.everyRounds
+          ? {
+              publishedEvery: stream.everyRounds,
+              publishedHeadsEveryRound: stream.headsEveryRound !== false,
+            }
           : {}),
       };
 }
@@ -2510,11 +2513,14 @@ function runTable(runs) {
  * store answered the reads in every arm alike (#8659).
  */
 export function publishedNote(runs) {
-  const every = runs.find(run => run.metrics?.publishedEvery)?.metrics
-    .publishedEvery;
-  if (!every) return [];
+  const m = runs.find(run => run.metrics?.publishedEvery)?.metrics;
+  if (!m) return [];
+  const every = m.publishedEvery;
+  const cadence = m.publishedHeadsEveryRound
+    ? `its heads and checkpoints are read every second, its lag in seconds every ${every} s in the measured phase`
+    : `its checkpoints are read every second, its heads and its lag in seconds every ${every} s in the measured phase (so its lag in entries and its appended and published series are ${every} s steps there)`;
   return [
-    `Published stream: its heads and checkpoints are read every second, its lag in seconds every ${every} s in the measured phase and every second from the drain; the store answers the reads in every arm alike, and their clients run in containers beside it, outside its CPUs and its figures.`,
+    `Published stream: ${cadence}, and everything every second from the drain; the store answers the reads in every arm alike, and their clients run in containers beside it, outside its CPUs and its figures.`,
     '',
   ];
 }

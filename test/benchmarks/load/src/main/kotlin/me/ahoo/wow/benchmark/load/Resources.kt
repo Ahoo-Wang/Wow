@@ -56,9 +56,9 @@ fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
  * up and reads the Kafka offsets again. The stores' counters at the phase's edges are the samples nearest to them;
  * PostgreSQL's also give a per-second series of commits and WAL writes and flushes (B.O-3), and MongoDB's one of its
  * writes and journal syncs. The samplers are a few percent of a core; the results say what they were. The published
- * stream's reads are the store's to answer: on PostgreSQL one statement a second, on MongoDB a query a partition and
- * one of the checkpoints a second, and the oldest commit's query a partition every [PublishedStream.OLDEST_SECONDS]
- * while the log grows.
+ * stream's reads are the store's to answer: on PostgreSQL one statement a second, on MongoDB the checkpoints' and the
+ * counters' queries a second, and two queries a partition (its head, its oldest commit) every
+ * [PublishedStream.EVERY_ROUNDS]th second while the log grows, every second from the drain.
  */
 class Resources(
     private val processes: Map<String, Long>,

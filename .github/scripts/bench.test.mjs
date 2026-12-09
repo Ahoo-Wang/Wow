@@ -391,7 +391,7 @@ if (command === 'saturate') {
   const failed = head && rate > 100 ? rate * 10 : 0;
   // FAKE_UNSAMPLED_PUBLISHED, a pattern of the labels whose published stream's session read nothing.
   const unsampled = process.env.FAKE_UNSAMPLED_PUBLISHED && new RegExp(process.env.FAKE_UNSAMPLED_PUBLISHED).test(opt('label'));
-  const publishedStream = unsampled ? { stream: 'transfer.account', missing: 'no read of the published stream answered' } : { stream: 'transfer.account', partitions: 64, catchUpSeconds: 1, lagSecondsEverySeconds: 5 };
+  const publishedStream = unsampled ? { stream: 'transfer.account', missing: 'no read of the published stream answered' } : { stream: 'transfer.account', partitions: 64, catchUpSeconds: 1, everyRounds: 5, headsEveryRound: false };
   fs.writeFileSync(out + '/result.json', JSON.stringify({
     load: { rate }, results: { perSecond: [{ ok: failed ? 0 : rate }], throughput: failed ? 0 : rate, ok: failed ? 0 : rate * 10, failed, errors: failed ? { 'http-504-wow.wait.timeout': failed } : {}, latencyMs: { p50: 2, p95: 5, p99: 10 * slow, p999: 20 }, worstSecondP99Ms: 15 },
     resources: { processes: { 'node-1': { averageCores: 1 } }, containers: { 'wow-e2e-bench-mongo': { cpuPercentAverage: 40 }, 'wow-e2e-bench-kafka': { cpuPercentAverage: 20 } }, publishedStream },
@@ -632,12 +632,23 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   assert.equal(
     metrics({
       resources: {
-        publishedStream: { partitions: 64, lagSecondsEverySeconds: 5 },
+        publishedStream: {
+          partitions: 64,
+          everyRounds: 5,
+          headsEveryRound: true,
+        },
       },
     }).publishedEvery,
     5,
   );
   assert.deepEqual(publishedNote([{ metrics: { published: 'sampled' } }]), []);
+  // PostgreSQL reads its heads every round; MongoDB's come with the lag in seconds.
+  assert.match(
+    publishedNote([
+      { metrics: { publishedEvery: 5, publishedHeadsEveryRound: true } },
+    ])[0],
+    /^Published stream: its heads and checkpoints are read every second, its lag in seconds every 5 s in the measured phase, and everything every second from the drain;/,
+  );
   // A run that failed is flagged as failed, not for its stream.
   assert.deepEqual(
     anomaliesOf({ status: 'failed', metrics: missing }).map(a => a.kind),
@@ -683,7 +694,7 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   assert.match(rendered, /\| Query bound \| Published stream \| Errors \|/);
   assert.match(
     rendered,
-    /Published stream: its heads and checkpoints are read every second, its lag in seconds every 5 s in the measured phase and every second from the drain; the store answers the reads in every arm alike/,
+    /Published stream: its checkpoints are read every second, its heads and its lag in seconds every 5 s in the measured phase \(so its lag in entries and its appended and published series are 5 s steps there\), and everything every second from the drain; the store answers the reads in every arm alike/,
   );
   assert.match(
     rendered,
