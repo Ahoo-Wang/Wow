@@ -349,4 +349,180 @@ describe('the type of a schema', () => {
       },
     ]);
   });
+
+  it('falls back to the referenced schema words for bare and nullable $ref properties (#8706)', () => {
+    const defs: Record<string, JsonSchema> = {
+      'crm.BasicInfo': {
+        type: 'object',
+        title: 'Basic info',
+        description: 'Customer basic details',
+        properties: { name: { type: 'string' } },
+      },
+      'crm.Status': {
+        type: 'string',
+        enum: ['ACTIVE', 'ARCHIVED'],
+        title: 'Customer status',
+      },
+      'crm.Alias': { $ref: '#/$defs/crm.BasicInfo' },
+      'crm.CycleA': { $ref: '#/$defs/crm.CycleB' },
+      'crm.CycleB': { $ref: '#/$defs/crm.CycleA' },
+    };
+    const schemaTypes = new SchemaTypes(defs);
+    schemaTypes.name(Object.keys(defs), new Set());
+
+    // Bare $ref inherits title and description from $defs.
+    expect(schemaTypes.wordsOf(ref('crm.BasicInfo'))).toEqual({
+      title: 'Basic info',
+      description: 'Customer basic details',
+    });
+    // Nullable anyOf / oneOf of $ref + null inherits from the referenced schema.
+    expect(
+      schemaTypes.wordsOf({ anyOf: [ref('crm.Status'), { type: 'null' }] }),
+    ).toEqual({ title: 'Customer status' });
+    expect(
+      schemaTypes.wordsOf({ oneOf: [{ type: 'null' }, ref('crm.BasicInfo')] }),
+    ).toEqual({
+      title: 'Basic info',
+      description: 'Customer basic details',
+    });
+    // Property's own title or description wins item by item over the $ref target.
+    expect(
+      schemaTypes.wordsOf({
+        ...ref('crm.BasicInfo'),
+        title: 'Primary info',
+      }),
+    ).toEqual({
+      title: 'Primary info',
+      description: 'Customer basic details',
+    });
+    expect(
+      schemaTypes.wordsOf({
+        anyOf: [ref('crm.BasicInfo'), { type: 'null' }],
+        title: 'Secondary info',
+        description: 'Optional override',
+      }),
+    ).toEqual({
+      title: 'Secondary info',
+      description: 'Optional override',
+    });
+    // Chained $ref resolves transitively; cycles, missing defs, foreign refs and multi-branch unions terminate safely.
+    expect(schemaTypes.wordsOf(ref('crm.Alias'))).toEqual({
+      title: 'Basic info',
+      description: 'Customer basic details',
+    });
+    expect(schemaTypes.wordsOf(ref('crm.CycleA'))).toEqual({});
+    expect(schemaTypes.wordsOf(ref('crm.Missing'))).toEqual({});
+    expect(schemaTypes.wordsOf({ $ref: 'https://example.com/other' })).toEqual(
+      {},
+    );
+    expect(
+      schemaTypes.wordsOf({
+        anyOf: [ref('crm.BasicInfo'), ref('crm.Status'), { type: 'null' }],
+      }),
+    ).toEqual({});
+  });
+
+  it('emits JSDoc on members of inline objects, nested objects, and inline array items (#8706)', () => {
+    const defs: Record<string, JsonSchema> = {
+      'crm.Status': {
+        type: 'string',
+        enum: ['ACTIVE', 'INACTIVE'],
+        title: 'Status',
+      },
+    };
+    const schemaTypes = new SchemaTypes(defs);
+    schemaTypes.name(['crm.Status'], new Set());
+
+    const timeline: JsonSchema = {
+      type: 'object',
+      required: ['lastEnabledAt'],
+      properties: {
+        lastEnabledAt: {
+          type: 'integer',
+          readOnly: true,
+          title: 'Last enabled at',
+        },
+        lastFollowedAt: {
+          type: 'integer',
+          title: 'Last followed up at',
+          description: 'Epoch milliseconds\nUpdated on follow-up */ safely',
+        },
+        status: ref('crm.Status'),
+      },
+      additionalProperties: { type: 'string' },
+    };
+    expect(schemaTypes.type(timeline, 'Customer.timeline')).toBe(
+      [
+        '{',
+        '  /** Last enabled at */',
+        '  readonly lastEnabledAt: number;',
+        '  /**',
+        '   * Last followed up at',
+        '   * Epoch milliseconds',
+        '   * Updated on follow-up *\\/ safely',
+        '   */',
+        '  lastFollowedAt?: number;',
+        '  /** Status */',
+        '  status?: Status;',
+        '  [key: string]: unknown;',
+        '}',
+      ].join('\n'),
+    );
+
+    // Inline object as array items (including nullable element with apostrophe in title).
+    const nullableItemArray: JsonSchema = {
+      type: 'array',
+      items: {
+        anyOf: [
+          {
+            type: 'object',
+            required: ['note'],
+            properties: {
+              note: { type: 'string', title: "Customer's note" },
+            },
+          },
+          { type: 'null' },
+        ],
+      },
+    };
+    expect(schemaTypes.type(nullableItemArray, 'Customer.notes')).toBe(
+      ['({', "  /** Customer's note */", '  note: string;', '} | null)[]'].join(
+        '\n',
+      ),
+    );
+
+    // Outer inline object with no docs of its own still formats multi-line when a nested inline object has docs.
+    const nested: JsonSchema = {
+      type: 'object',
+      properties: {
+        inner: {
+          type: 'object',
+          properties: {
+            code: { type: 'string', title: 'Code' },
+          },
+        },
+      },
+    };
+    expect(schemaTypes.type(nested, 'Customer.nested')).toBe(
+      [
+        '{',
+        '  inner?: {',
+        '    /** Code */',
+        '    code?: string;',
+        '  };',
+        '}',
+      ].join('\n'),
+    );
+
+    // Inline object without any member docs stays single-line.
+    expect(
+      schemaTypes.type(
+        {
+          type: 'object',
+          properties: { a: { type: 'string' }, b: { type: 'number' } },
+        },
+        'Plain',
+      ),
+    ).toBe('{ a?: string; b?: number }');
+  });
 });

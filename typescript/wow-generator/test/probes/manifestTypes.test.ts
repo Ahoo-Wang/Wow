@@ -121,13 +121,17 @@ describe('Manifest clients', () => {
     expect(types).toContain('missing?: unknown;');
     expect(types).toContain('[key: string]: unknown;');
     expect(types).toContain("export type BShape = 'A' | 'B';");
-    // A property's own words, beside the reference to its type (#7262); the
-    // type's own stay on its model, and a bare reference says nothing.
+    // A property's own words win item by item over its referenced schema
+    // (#7262, #8706); a bare or nullable $ref falls back to the target's words.
+    expect(types).toContain(
+      '  /**\n   * A or B\n   * One of two shapes\n   */\n  either?: BShape | null;',
+    );
     expect(types).toContain(
       '  /**\n   * Its shape\n   * Which of the two it is\n   */\n  named?: BShape;',
     );
+    expect(types).toContain('  /** Only a summary */\n  titled?: Titled;');
     expect(types).toContain(
-      '  /** Its other shape */\n  maybeNamed?: null | BShape;',
+      '  /**\n   * Its other shape\n   * One of two shapes\n   */\n  maybeNamed?: null | BShape;',
     );
     expect(types).toContain(
       '/**\n * A or B\n * One of two shapes\n * - key: `b.Shape`\n */\nexport type BShape',
@@ -140,6 +144,144 @@ describe('Manifest clients', () => {
     );
     expect(read('probe/thing/commandClient.ts')).toContain(
       'shape(body: AShape, options?: CommandOptions)',
+    );
+  });
+
+  it('preserves titles and descriptions on inline object members, inline array items, and bare or nullable $ref properties (#8706)', async () => {
+    const { read } = await generateCompiling(
+      manifest(
+        {
+          state: { schema: schema('crm.CustomerState') },
+        },
+        {
+          'crm.CustomerBasicInfo': {
+            type: 'object',
+            title: 'Basic info',
+            description: 'Core customer profile',
+            required: ['name'],
+            properties: {
+              name: { type: 'string', title: 'Customer name' },
+            },
+          },
+          'crm.CustomerStatus': {
+            type: 'string',
+            enum: ['ACTIVE', 'DISABLED'],
+            title: 'Customer status',
+          },
+          'crm.CustomerState': {
+            type: 'object',
+            required: ['basicInfo', 'status', 'timeline', 'contacts'],
+            properties: {
+              basicInfo: { $ref: schema('crm.CustomerBasicInfo') },
+              status: { $ref: schema('crm.CustomerStatus') },
+              previousStatus: {
+                anyOf: [
+                  { $ref: schema('crm.CustomerStatus') },
+                  { type: 'null' },
+                ],
+              },
+              overrideStatus: {
+                anyOf: [
+                  { $ref: schema('crm.CustomerStatus') },
+                  { type: 'null' },
+                ],
+                title: 'Override status',
+              },
+              timeline: {
+                type: 'object',
+                title: 'Customer timeline',
+                properties: {
+                  lastEnabledAt: { type: 'integer', title: 'Last enabled at' },
+                  lastFollowedAt: {
+                    type: 'integer',
+                    title: 'Last followed up at',
+                    description: 'Epoch millis',
+                  },
+                  lastOrderedAt: { type: 'integer', title: 'Last ordered at' },
+                },
+              },
+              contacts: {
+                type: 'array',
+                title: 'Contacts',
+                items: {
+                  type: 'object',
+                  required: ['phone'],
+                  properties: {
+                    phone: { type: 'string', title: 'Phone number' },
+                    note: { type: 'string', title: "Contact's note" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ),
+      `import type { CustomerState } from './out/probe/types.js';
+       const customer: CustomerState = {
+         basicInfo: { name: 'Acme' },
+         status: 'ACTIVE',
+         previousStatus: null,
+         overrideStatus: 'DISABLED',
+         timeline: { lastEnabledAt: 1 },
+         contacts: [{ phone: '123', note: 'primary' }],
+       };
+       void customer;`,
+    );
+    const types = read('probe/types.ts');
+    // Named interface output is unchanged.
+    expect(types).toContain(
+      [
+        '/**',
+        ' * Basic info',
+        ' * Core customer profile',
+        ' * - key: `crm.CustomerBasicInfo`',
+        ' */',
+        'export interface CustomerBasicInfo {',
+        '  /** Customer name */',
+        '  name: string;',
+        '}',
+      ].join('\n'),
+    );
+    // Bare $ref and nullable $ref properties inherit the referenced schema's words; own title wins.
+    expect(types).toContain(
+      '  /**\n   * Basic info\n   * Core customer profile\n   */\n  basicInfo: CustomerBasicInfo;',
+    );
+    expect(types).toContain(
+      '  /** Customer status */\n  status: CustomerStatus;',
+    );
+    expect(types).toContain(
+      '  /** Customer status */\n  previousStatus?: CustomerStatus | null;',
+    );
+    expect(types).toContain(
+      '  /** Override status */\n  overrideStatus?: CustomerStatus | null;',
+    );
+    // Inline object members and inline array item members carry formatted JSDoc.
+    expect(types).toContain(
+      [
+        '  /** Customer timeline */',
+        '  timeline: {',
+        '    /** Last enabled at */',
+        '    lastEnabledAt?: number;',
+        '    /**',
+        '     * Last followed up at',
+        '     * Epoch millis',
+        '     */',
+        '    lastFollowedAt?: number;',
+        '    /** Last ordered at */',
+        '    lastOrderedAt?: number;',
+        '  };',
+      ].join('\n'),
+    );
+    expect(types).toContain(
+      [
+        '  /** Contacts */',
+        '  contacts: {',
+        '    /** Phone number */',
+        '    phone: string;',
+        "    /** Contact's note */",
+        '    note?: string;',
+        '  }[];',
+      ].join('\n'),
     );
   });
   it('warns of a schema $defs does not hold', async () => {

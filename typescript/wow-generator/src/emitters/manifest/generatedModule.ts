@@ -12,9 +12,9 @@
  */
 
 import { join } from 'node:path';
-import { escapeJsDoc } from '../../emit/jsdoc';
 import type { ModuleBuilder } from '../../emit/moduleBuilder';
 import { relativeModuleSpecifier } from '../../emit/imports';
+import { doc } from '../../manifest/typeText';
 
 /** The entry of the client every generated module imports from. */
 export const WOW_CLIENT = '@ahoo-wang/wow-client';
@@ -22,18 +22,7 @@ export const WOW_CLIENT = '@ahoo-wang/wow-client';
 /** The entry of the service routes' client. */
 export const WOW_CLIENT_ROUTES = '@ahoo-wang/wow-client/routes';
 
-/** A doc comment of the lines given, those without text left out. */
-export function doc(
-  lines: readonly (string | undefined)[],
-  indent = '',
-): string {
-  const text = lines
-    .filter((line): line is string => typeof line === 'string' && line !== '')
-    .flatMap(line => escapeJsDoc(line).split('\n'));
-  if (text.length === 0) return '';
-  if (text.length === 1) return `${indent}/** ${text[0]} */\n`;
-  return `${indent}/**\n${text.map(line => `${indent} * ${line}`.trimEnd()).join('\n')}\n${indent} */\n`;
-}
+export { doc };
 
 /**
  * Adds a statement set off from the one before by a blank line, as the

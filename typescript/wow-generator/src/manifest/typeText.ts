@@ -21,15 +21,19 @@ import { quoteStringLiteral } from '../naming/naming';
 /**
  * Whether a type's text is a union or an intersection at its top level, so
  * it needs parentheses to be one member of another: a `|` or `&` inside an
- * object type, a type argument or a string literal does not count, nor the
- * `>` of an arrow (`=>`) as a closing bracket. A literal left open runs to
- * the end of the text, so nothing after its quote counts.
+ * object type, a type argument, a string literal or a block comment does not
+ * count, nor the `>` of an arrow (`=>`) as a closing bracket. A literal or
+ * comment left open runs to the end of the text, so nothing after it counts.
  */
 export function compound(type: string): boolean {
   let depth = 0;
   for (let index = 0; index < type.length; index++) {
     const char = type[index];
-    if (char === "'") {
+    if (char === '/' && type[index + 1] === '*') {
+      // A JSDoc comment inside an inline object type.
+      const end = type.indexOf('*/', index + 2);
+      index = end < 0 ? type.length : end + 1;
+    } else if (char === "'") {
       // A literal's quotes and escapes, as quoteStringLiteral writes them.
       for (index++; index < type.length && type[index] !== "'"; index++) {
         if (type[index] === '\\') index++;
@@ -51,6 +55,19 @@ export function compound(type: string): boolean {
     }
   }
   return false;
+}
+
+/** A doc comment of the lines given, those without text left out. */
+export function doc(
+  lines: readonly (string | undefined)[],
+  indent = '',
+): string {
+  const text = lines
+    .filter((line): line is string => typeof line === 'string' && line !== '')
+    .flatMap(line => line.replace(/\*\//g, '*\\/').split('\n'));
+  if (text.length === 0) return '';
+  if (text.length === 1) return `${indent}/** ${text[0]} */\n`;
+  return `${indent}/**\n${text.map(line => `${indent} * ${line}`.trimEnd()).join('\n')}\n${indent} */\n`;
 }
 
 /** A union or an intersection, its members set apart when they are compound. */
