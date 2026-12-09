@@ -803,7 +803,10 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     ['r2-base'],
   );
   const rendered = renderSuite(suite);
-  assert.match(rendered, /\| Query bound \| Published stream \| Store maintenance \| Errors \|/);
+  assert.match(
+    rendered,
+    /\| Query bound \| Published stream \| Store maintenance \| Errors \|/,
+  );
   // The suite's mode, clean by default (#8669).
   assert.equal(suite.measurement, 'clean');
   assert.match(rendered, /\nMode: clean\.\n/);
