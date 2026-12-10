@@ -13,18 +13,27 @@
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
+  isSystemInstanceId,
   localStorageSnapshot,
   MemoryViewStore,
   ViewEngine,
   type ViewEngineOptions,
+  type ViewPermissions,
   type ViewSource,
   type ViewStore,
 } from "@ahoo-wang/wow-view-engine";
 import { browserRuntimeEnvironment } from "@ahoo-wang/wow-view-engine/react";
+import { WowViewStore } from "@ahoo-wang/wow-view-store";
 import {
   DatasetSnapshotQueryClient,
   SourceSnapshotQueryClient,
 } from "@/generated/index.ts";
+import {
+  isSharedViewWriter,
+  isSystemViewWriter,
+  type CatalogCaller,
+} from "@/services/caller.ts";
+import type { CatalogSettings } from "@/services/settings.ts";
 import { boards } from "./boards.ts";
 import { datasets } from "./datasets.ts";
 import { sources } from "./sources.ts";
@@ -52,6 +61,55 @@ export function catalogSources(fetcher: Fetcher): {
 export function browserViewStore(): ViewStore {
   return new MemoryViewStore({
     snapshot: localStorageSnapshot("wow-analytics-catalog-console:views"),
+  });
+}
+
+/**
+ * View store UI permissions for the analytics catalog console. When the
+ * catalog's roles decide (`settings()?.rolesDecide === true`), derives write
+ * abilities from the caller's view store roles; otherwise leaves UI actions
+ * enabled so CoSec policies and the view store service decide.
+ */
+export function catalogViewStorePermissions(
+  caller: () => CatalogCaller | null,
+  settings: () => CatalogSettings | null,
+): (definitionId: string) => ViewPermissions {
+  return () => {
+    const rolesDecide = settings()?.rolesDecide === true;
+    const current = caller();
+    const sharedWriter = !rolesDecide || isSharedViewWriter(current);
+    const systemWriter = !rolesDecide || isSystemViewWriter(current);
+    return {
+      createPersonal: true,
+      createShared: sharedWriter,
+      reorder: true,
+      setDefault: true,
+      editSystem: systemWriter,
+      editDatasetWording: sharedWriter,
+      instance: (id) => {
+        const editable = !isSystemInstanceId(id);
+        return {
+          save: editable,
+          rename: editable,
+          delete: editable,
+          changeAudience: editable && sharedWriter,
+        };
+      },
+    };
+  };
+}
+
+/** Remote view store backed by the Wow view store service. */
+export function createCatalogViewStore(
+  fetcher: Fetcher,
+  caller: () => CatalogCaller | null,
+  settings: () => CatalogSettings | null,
+  basePath = "",
+): ViewStore {
+  return new WowViewStore({
+    fetcher,
+    ...(basePath ? { basePath } : {}),
+    permissions: catalogViewStorePermissions(caller, settings),
   });
 }
 

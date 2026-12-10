@@ -35,10 +35,9 @@ export default defineConfig({
   },
   server: {
     proxy: Object.fromEntries(
-      ["/analytics-catalog", "/wow"].map((path) => [
-        path,
-        { target: server, changeOrigin: true },
-      ]),
+      ["/analytics-catalog", "/wow", "/console-config.json", "/view-store"].map(
+        (path) => [path, { target: server, changeOrigin: true }],
+      ),
     ),
   },
 });

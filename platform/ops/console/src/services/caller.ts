@@ -42,6 +42,12 @@ export const OPERATOR_ROLE = "ops.operator";
 /** The role that reads the entries and may not act on them (`OpsRoles.VIEWER`). */
 export const VIEWER_ROLE = "ops.viewer";
 
+/** The role that writes shared views and preferences (`ViewStoreRoles.SHARED_WRITER`). */
+export const VIEW_STORE_SHARED_WRITER_ROLE = "view-store.shared-writer";
+
+/** The role that writes stored system views (`ViewStoreRoles.SYSTEM_WRITER`). */
+export const VIEW_STORE_SYSTEM_WRITER_ROLE = "view-store.system-writer";
+
 /**
  * The platform's tenant, a caller of headers' by default: the services'
  * ledgers publish every tenant's entries there, and the ops roles are platform
@@ -75,6 +81,16 @@ export function isOperator(caller: OpsCaller | null): boolean {
  */
 export function isReader(caller: OpsCaller | null): boolean {
   return isOperator(caller) || (caller?.roles.includes(VIEWER_ROLE) ?? false);
+}
+
+/** Whether `caller` holds the role that writes shared views in the view store. */
+export function isSharedViewWriter(caller: OpsCaller | null): boolean {
+  return caller?.roles.includes(VIEW_STORE_SHARED_WRITER_ROLE) ?? false;
+}
+
+/** Whether `caller` holds the role that writes stored system views in the view store. */
+export function isSystemViewWriter(caller: OpsCaller | null): boolean {
+  return caller?.roles.includes(VIEW_STORE_SYSTEM_WRITER_ROLE) ?? false;
 }
 
 /** A caller read back from storage, or `null` for anything else. */

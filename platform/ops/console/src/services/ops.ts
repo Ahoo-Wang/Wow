@@ -15,9 +15,14 @@ import { Fetcher } from "@ahoo-wang/fetcher";
 import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import type { ViewEngine } from "@ahoo-wang/wow-view-engine";
 import { historySource, type HistorySource } from "@/detail/entryHistory.ts";
-import { createOpsEngine, parkedSource } from "@/views/engine.ts";
+import {
+  createOpsEngine,
+  createOpsViewStore,
+  parkedSource,
+} from "@/views/engine.ts";
 import { parkedCommands, type ParkedCommands } from "@/views/parkedCommands.ts";
 import { CallerStore, callerHeaders } from "./caller.ts";
+import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
 import { withCoSec } from "./cosec.ts";
 
 /** What the console talks to the ops service with. */
@@ -48,17 +53,24 @@ export function createOpsServices(
   tokens: TokenStorage = new TokenStorage(),
   callers: CallerStore = new CallerStore(undefined, tokens),
   fetcher: Fetcher = new Fetcher({ baseURL: "", timeout: REQUEST_TIMEOUT }),
+  config: ConsoleConfig = DEFAULT_CONSOLE_CONFIG,
 ): OpsServices {
   // A 401 signs out whoever was calling — a token the gateway or the
   // service refused, or a caller of headers a deployment does not read —
   // and the sign-in page says which.
   withCoSec(fetcher, tokens, () => callers.refused());
   fetcher.interceptors.request.use(callerHeaders(callers.get));
+  const store = config.viewStore.enabled
+    ? createOpsViewStore(fetcher, callers.get, config.viewStore.basePath)
+    : undefined;
   return {
     callers,
     fetcher,
     commands: parkedCommands(fetcher),
-    engine: createOpsEngine({ source: parkedSource(fetcher) }),
+    engine: createOpsEngine({
+      source: parkedSource(fetcher),
+      ...(store ? { store } : {}),
+    }),
     history: historySource(fetcher),
   };
 }
