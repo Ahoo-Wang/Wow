@@ -121,7 +121,7 @@ dependencies {
     fixtureExternalTestClasspath(platform(libs.fluent.assert.bom))
     fixtureExternalTestClasspath("me.ahoo.test:fluent-assert-core")
     // Jackson 3.0.3 and its transitive kotlin-reflect/jspecify coordinates resolved by JacksonCheckFunctionalTest (#7780).
-    fixtureExternalJacksonUnverifiedClasspath(enforcedPlatform("tools.jackson:jackson-bom:3.0.3"))
+    fixtureExternalJacksonUnverifiedClasspath(enforcedPlatform("tools.jackson:jackson-bom:3.3.0"))
     fixtureExternalJacksonUnverifiedClasspath("tools.jackson.core:jackson-databind")
     fixtureExternalJacksonUnverifiedClasspath("tools.jackson.module:jackson-module-kotlin")
 }
