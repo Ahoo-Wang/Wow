@@ -46,11 +46,12 @@ class PostgresEventLogOptionsTest {
         assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(arraysAbove = -1) }
             .hasMessage("The rows above which an append binds as arrays are never negative.")
         assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(stallWarning = Duration.ZERO) }
+            .hasMessage("A stalled tail warns after a positive time.")
         assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(appendTimeout = Duration.ZERO) }
+            .hasMessage("The append timeout is at least a millisecond and fits a network timeout.")
         assertThrownBy<IllegalArgumentException> {
             PostgresEventLogOptions(appendTimeout = (Int.MAX_VALUE.toLong() + 1).milliseconds)
-        }
-            .hasMessage("A stalled tail warns after a positive time.")
+        }.hasMessage("The append timeout is at least a millisecond and fits a network timeout.")
     }
 
     @Test

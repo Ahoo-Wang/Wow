@@ -208,7 +208,11 @@ internal class PostgresLogAppender(
      * [PostgresLogGroupAppender.appendAll] decides whether a later chunk may still throw.
      */
     fun unsentOrOutcome(failure: SQLException, sent: Boolean, deadline: PostgresAppendDeadline): AppendOutcome =
-        if (!sent || deadline.cancelledFirst(failure)) throw failure else outcomeOf(failure)
+        when {
+            !sent -> throw failure
+            deadline.cancelledFirst(failure) -> throw deadline.expired(failure)
+            else -> outcomeOf(failure)
+        }
 
     /**
      * The outcome of an append that failed with [failure]: [AppendOutcome.Rejected] when PostgreSQL refused a value of

@@ -87,6 +87,16 @@ internal class PostgresAppendDeadline(val millis: Long) {
      */
     fun cancelledFirst(failure: SQLException): Boolean = inserts == 1 && isCancelled(failure)
 
+    /**
+     * [cancel], the server's of the append at its bound, as the transient failure it is: nothing was appended, and the
+     * same request may be sent again ([PostgresFailures.translate]'s retryable storage error).
+     */
+    fun expired(cancel: SQLException): SQLTimeoutException = SQLTimeoutException(
+        "The append-timeout of ${millis}ms passed: the server cancelled the append, which committed nothing.",
+        cancel.sqlState,
+        cancel,
+    )
+
     internal companion object {
         /** How many statements [prefixed] puts before the insert: each answers a result of its own first. */
         const val PREFIX_STATEMENTS = 2
