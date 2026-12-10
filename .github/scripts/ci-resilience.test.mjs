@@ -105,11 +105,18 @@ test('every Gradle CI job installs the CI Maven Central mirror init script in in
 
 test('ci.yml shares GRADLE_RO_DEP_CACHE across check and integration shards, and release workflows never use it', () => {
   const ci = workflowJobs('ci.yml');
-  for (const name of ['check', 'integration']) {
+  for (const [name, publisherShard] of [
+    ['check', 'apps'],
+    ['integration', 'platform'],
+  ]) {
     const { body, steps } = ci[name];
     const restore = steps.find(step => /actions\/cache\/restore@/.test(step));
+    const enable = steps.find(step =>
+      /Enable shared Gradle read-only dependency cache/.test(step),
+    );
     const save = steps.find(step => /actions\/cache\/save@/.test(step));
     assert.ok(restore, `ci.yml:${name} does not restore GRADLE_RO_DEP_CACHE`);
+    assert.ok(enable, `ci.yml:${name} does not enable GRADLE_RO_DEP_CACHE`);
     assert.ok(save, `ci.yml:${name} does not save GRADLE_RO_DEP_CACHE`);
     assert.match(
       restore,
@@ -126,12 +133,30 @@ test('ci.yml shares GRADLE_RO_DEP_CACHE across check and integration shards, and
       /hashFiles\('gradle\/libs\.versions\.toml'/,
       `ci.yml:${name} cache key must hash gradle/libs.versions.toml`,
     );
-    // Only main JDK 25 saves the shared read-only cache, on cache miss.
+    // gradle-plugin sets its own GRADLE_RO_DEP_CACHE (~/.gradle/caches) for
+    // TestKit --offline (#8509), so check must not use RUNNER_TEMP RO cache on it.
+    if (name === 'check') {
+      assert.match(
+        restore,
+        /matrix\.shard != 'gradle-plugin'/,
+        'ci.yml:check restore must skip gradle-plugin shard',
+      );
+      assert.match(
+        enable,
+        /matrix\.shard != 'gradle-plugin'/,
+        'ci.yml:check enable must skip gradle-plugin shard',
+      );
+    }
+    const publisherMiss = `github\\.ref == 'refs/heads/main' && matrix\\.java == '25' && matrix\\.shard == '${publisherShard}' && steps\\.gradle-ro-cache\\.outputs\\.cache-hit != 'true'`;
+    // Publisher leg must not export GRADLE_RO_DEP_CACHE on a cache miss, so
+    // ~/.gradle/caches/modules-2 stays self-contained before Stage/Save.
     assert.match(
-      save,
-      /github\.ref == 'refs\/heads\/main' && matrix\.java == '25' && matrix\.shard == '(?:apps|platform)' && steps\.gradle-ro-cache\.outputs\.cache-hit != 'true'/,
-      `ci.yml:${name} save guard`,
+      enable,
+      new RegExp(`!\\(${publisherMiss}\\)`),
+      `ci.yml:${name} enable must skip publisher leg on cache miss`,
     );
+    // Only main JDK 25 publisher leg saves the shared read-only cache, on miss.
+    assert.match(save, new RegExp(publisherMiss), `ci.yml:${name} save guard`);
     assert.match(
       body,
       /echo "GRADLE_RO_DEP_CACHE=\$\{RUNNER_TEMP\}\/gradle-ro-dep-cache" >> "\$GITHUB_ENV"/,

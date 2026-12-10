@@ -150,15 +150,22 @@ jobs:
       # Shared read-only Gradle dependency cache across JDK 25 and JDK 21 shards (and secondary Gradle jobs):
       # keyed on dependency declarations so JDK 21 admission/nightly shards reuse the jars resolved on main
       # without cold-downloading everything from Maven Central simultaneously.
+      # Skipped on gradle-plugin: compiler/gradle-plugin/build.gradle.kts overrides GRADLE_RO_DEP_CACHE to
+      # ~/.gradle/caches for TestKit --offline (#8509), so outer Gradle must populate ~/.gradle/caches itself.
       - name: Restore shared Gradle read-only dependency cache
         id: gradle-ro-cache
+        if: matrix.shard != 'gradle-plugin'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
           key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
           restore-keys: |
             gradle-ro-dep-v1-${{ runner.os }}-check-
+      # Do not export GRADLE_RO_DEP_CACHE on the publisher leg when saving a new primary key (cache-hit != 'true'):
+      # otherwise Gradle reads unchanged jars from RUNNER_TEMP without writing them into ~/.gradle/caches/modules-2,
+      # causing Stage/Save to publish an incomplete delta cache under the new key.
       - name: Enable shared Gradle read-only dependency cache
+        if: matrix.shard != 'gradle-plugin' && !(github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'apps' && steps.gradle-ro-cache.outputs.cache-hit != 'true')
         run: |
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
@@ -351,7 +358,10 @@ jobs:
           restore-keys: |
             gradle-ro-dep-v1-${{ runner.os }}-integration-
             gradle-ro-dep-v1-${{ runner.os }}-check-
+      # Do not export GRADLE_RO_DEP_CACHE on the publisher leg when saving a new primary key (cache-hit != 'true'),
+      # so ~/.gradle/caches/modules-2 is 100% self-contained before Stage/Save.
       - name: Enable shared Gradle read-only dependency cache
+        if: ${{ !(github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'platform' && steps.gradle-ro-cache.outputs.cache-hit != 'true') }}
         run: |
           if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
             echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
