@@ -51,6 +51,16 @@ How the catalog watches the warehouse for changed tables.
 | --- | --- | --- | --- |
 | `wow.analytics.catalog.watch.enabled` | `Boolean` | `true` | Whether the catalog watches the warehouse for changed tables at all. |
 
+### `wow.console.view-store`
+
+How the console connects to the view store service.
+
+| 键 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `wow.console.view-store.base-path` | `String` | `""` | Same-origin browser path prefix before `/view-store/...`; empty by default. |
+| `wow.console.view-store.enabled` | `Boolean` | `false` | Whether the console stores saved views, preferences, and dataset wordings in a view store service instead of browser storage. |
+| `wow.console.view-store.upstream-url` | `String` | `""` | Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. |
+
 ## View store
 
 ### `wow.view-store`
