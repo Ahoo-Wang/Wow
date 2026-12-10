@@ -39,6 +39,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.health.contributor.Status
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.web.reactive.function.client.WebClient
 import java.time.Duration
 
 @OptIn(InternalWowApi::class) // The host's settings, as the configuration reads them.
@@ -178,5 +179,13 @@ class AnalyticsCatalogConfigurationTest {
         watcher.isRunning.assert().isTrue()
         watcher.stop()
         watcher.isRunning.assert().isFalse()
+    }
+
+    @Test
+    fun `console view-store router should work with or without a WebClient builder bean`() {
+        configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), provider<WebClient.Builder>(null))
+            .assert().isNotNull()
+        configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), provider(WebClient.builder()))
+            .assert().isNotNull()
     }
 }

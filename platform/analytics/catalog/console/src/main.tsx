@@ -21,21 +21,32 @@ import { ServicesProvider } from "@/app/services.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
 import { createCatalogServices } from "@/services/catalog.ts";
+import { loadConsoleConfig } from "@/services/config.ts";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("The console's root element #root was not found.");
 
-const services = createCatalogServices();
-const router = createHashRouter(ROUTES);
+async function start(): Promise<void> {
+  const config = await loadConsoleConfig();
+  const services = createCatalogServices(
+    undefined,
+    undefined,
+    undefined,
+    config,
+  );
+  const router = createHashRouter(ROUTES);
 
-createRoot(root).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <I18nProvider>
-        <ServicesProvider services={services}>
-          <RouterProvider router={router} />
-        </ServicesProvider>
-      </I18nProvider>
-    </ErrorBoundary>
-  </StrictMode>,
-);
+  createRoot(root!).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <I18nProvider>
+          <ServicesProvider services={services}>
+            <RouterProvider router={router} />
+          </ServicesProvider>
+        </I18nProvider>
+      </ErrorBoundary>
+    </StrictMode>,
+  );
+}
+
+void start();

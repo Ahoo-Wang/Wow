@@ -27,6 +27,14 @@ wow:
       # The operator's routes over this node (/wow/ops): its own parked entries (/wow/ops/parked), where the ops saga's
       # sends to an owning context that failed park, and its subscriptions (/wow/ops/subscriptions).
       enabled: true
+  console:
+    view-store:
+      # Keep saved views and preferences in a view store service instead of browser localStorage (served via
+      # GET /console-config.json). Set base-path when a gateway mounts /view-store/** under a same-origin prefix, or
+      # set upstream-url to enable the server-side /view-store/** relay.
+      enabled: false
+      base-path: ""
+      upstream-url: ""
 ---
 # CoSec (roadmap P.15) behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
 # forwards the identity it verified in CoSec-Identity, which CoSec's gateway mode here reads, with no secret, no

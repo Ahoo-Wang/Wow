@@ -1,0 +1,343 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.analytics.catalog.server
+
+import com.sun.net.httpserver.HttpServer
+import me.ahoo.test.asserts.assert
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.web.reactive.function.client.WebClient
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Runtime console view-store configuration (`GET /console-config.json`) and optional `/view-store/...` relay on the
+ * analytics catalog server: unauthenticated config with `Cache-Control: no-store` and no upstream URL leak, fail-fast
+ * validation, disabled relay by default, and full method/path/query/body/header forwarding with 502 problem JSON on
+ * failure.
+ */
+class AnalyticsCatalogConsoleViewStoreTest {
+    private data class Captured(
+        val method: String,
+        val path: String,
+        val query: String?,
+        val headers: Map<String, List<String>>,
+        val body: String,
+    )
+
+    @Test
+    fun `console properties should normalize valid values and reject invalid base-path or upstream-url`() {
+        val defaults = ConsoleProperties()
+        defaults.viewStore.enabled.assert().isFalse()
+        defaults.viewStore.normalizedBasePath().assert().isEqualTo("")
+        defaults.viewStore.normalizedUpstreamUrl().assert().isNull()
+
+        ConsoleProperties(ConsoleProperties.ViewStore(basePath = "/")).viewStore.normalizedBasePath()
+            .assert().isEqualTo("")
+        ConsoleProperties(ConsoleProperties.ViewStore(basePath = " /api/v1/ ")).viewStore.normalizedBasePath()
+            .assert().isEqualTo("/api/v1")
+        ConsoleProperties(ConsoleProperties.ViewStore(upstreamUrl = " http://view-store:8086/ "))
+            .viewStore.normalizedUpstreamUrl().assert().isEqualTo("http://view-store:8086")
+        ConsoleProperties(ConsoleProperties.ViewStore(upstreamUrl = "https://vs.internal/sub/"))
+            .viewStore.normalizedUpstreamUrl().assert().isEqualTo("https://vs.internal/sub")
+
+        listOf(
+            "api",
+            "http://evil.example",
+            "https://evil.example/vs",
+            "//evil.example/vs",
+            "/foo://bar",
+            "/\\evil.example",
+            "/api?x=1",
+            "/api#frag",
+            "/api path",
+            "/api\u0007",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                ConsoleProperties(ConsoleProperties.ViewStore(basePath = bad)).viewStore.validate()
+            }
+        }
+
+        listOf(
+            "ftp://view-store:8086",
+            "/view-store",
+            "http://",
+            "http:///no-host",
+            "http://bad host:8086",
+            "http://view-store:8086?x=1",
+            "http://view-store:8086#frag",
+        ).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                ConsoleProperties(ConsoleProperties.ViewStore(upstreamUrl = bad)).viewStore.validate()
+            }
+        }
+    }
+
+    @Test
+    fun `console-config should be unauthenticated with no-store and relay disabled by default in dev and cosec`() {
+        startCatalog().use { catalog ->
+            val config = catalog.server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
+            config.header(HttpHeaders.CONTENT_TYPE).assert().contains(MediaType.APPLICATION_JSON_VALUE)
+            config.header(HttpHeaders.CACHE_CONTROL).assert().contains("no-store")
+            config.json["viewStore"]["enabled"].asBoolean().assert().isFalse()
+            config.json["viewStore"]["basePath"].asString().assert().isEqualTo("")
+            config.text.assert().doesNotContain("upstreamUrl")
+            config.text.assert().doesNotContain("upstream-url")
+            catalog.get("/view-store/views/v-1", Who.VIEWER).status.assert().isEqualTo(NOT_FOUND)
+        }
+
+        startCatalog(profiles = listOf("cosec")).use { catalog ->
+            val config = catalog.server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
+            config.header(HttpHeaders.CACHE_CONTROL).assert().contains("no-store")
+            config.json["viewStore"]["enabled"].asBoolean().assert().isFalse()
+            config.json["viewStore"]["basePath"].asString().assert().isEqualTo("")
+        }
+    }
+
+    @Test
+    fun `console-config should expose normalized basePath without leaking upstream-url and skip relay when disabled`() {
+        startCatalog(
+            "wow.console.view-store.enabled" to false,
+            "wow.console.view-store.base-path" to "/proxy/",
+            "wow.console.view-store.upstream-url" to "http://internal-vs.local:8086/",
+        ).use { catalog ->
+            val config = catalog.server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
+            config.json["viewStore"]["enabled"].asBoolean().assert().isFalse()
+            config.json["viewStore"]["basePath"].asString().assert().isEqualTo("/proxy")
+            config.text.assert().doesNotContain("internal-vs.local")
+            catalog.get("/view-store/views/v-1", Who.VIEWER).status.assert().isEqualTo(NOT_FOUND)
+        }
+
+        startCatalog(
+            "wow.console.view-store.enabled" to true,
+            "wow.console.view-store.base-path" to "/gw/",
+        ).use { catalog ->
+            val config = catalog.server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
+            config.json["viewStore"]["enabled"].asBoolean().assert().isTrue()
+            config.json["viewStore"]["basePath"].asString().assert().isEqualTo("/gw")
+            catalog.get("/view-store/views/v-1", Who.VIEWER).status.assert().isEqualTo(NOT_FOUND)
+        }
+    }
+
+    @Test
+    fun `relay should forward method, path, query, body, and allowed headers while stripping hop-by-hop headers`() {
+        val captured = AtomicReference<Captured>()
+        withUpstream(captured) { upstreamPort ->
+            startCatalog(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:$upstreamPort/",
+            ).use { catalog ->
+                val config = catalog.server.http.get(ConsoleViewStoreRoutes.CONFIG_PATH).assertOk()
+                config.json["viewStore"]["enabled"].asBoolean().assert().isTrue()
+                config.json["viewStore"]["basePath"].asString().assert().isEqualTo("")
+                config.text.assert().doesNotContain(upstreamPort.toString())
+
+                val client = HttpClient.newHttpClient()
+                val postRes =
+                    client.send(postWordingRequest(catalog.server.http.base), HttpResponse.BodyHandlers.ofString())
+                postRes.statusCode().assert().isEqualTo(OK)
+                postRes.body().assert().isEqualTo("""{"ok":true}""")
+                postRes.headers().firstValue("wow-request-id").orElse(null).assert().isEqualTo("req-42")
+                postRes.headers().firstValue("x-hop-only").isPresent.assert().isFalse()
+                assertCapturedPost(captured.get())
+
+                val deleteUri = URI.create("${catalog.server.http.base}/view-store/dataset-wording/dw-1")
+                val delRes = client.send(
+                    HttpRequest.newBuilder(deleteUri).DELETE().build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                delRes.statusCode().assert().isEqualTo(NO_CONTENT)
+                delRes.headers().firstValue("etag").orElse(null).assert().isEqualTo("\"dw-1\"")
+                captured.get().method.assert().isEqualTo("DELETE")
+
+                catalog.get("/view-store/forbidden", Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+                val optionsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("${catalog.server.http.base}/view-store"))
+                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                        .header("Wow-Custom-Hop", "strip-via-connection")
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                optionsRes.statusCode().assert().isEqualTo(OK)
+                captured.get().method.assert().isEqualTo("OPTIONS")
+                captured.get().path.assert().isEqualTo("/view-store")
+
+                listOf(
+                    "/view-store/%2e%2e/secret",
+                    "/view-store/..;x/secret",
+                    "/view-store/%2e%2e;x/secret",
+                ).forEach { badPath ->
+                    val badRes = client.send(
+                        HttpRequest.newBuilder(URI.create("${catalog.server.http.base}$badPath")).GET().build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
+                    badRes.statusCode().assert().describedAs(badPath).isEqualTo(BAD_REQUEST)
+                    badRes.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
+                        .assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `relay path validation should reject traversal, matrix params, backslashes, control chars, and bad encoding`() {
+        val relay = ViewStoreRelay("http://view-store.internal:8086/sub", WebClient.create())
+        relay.resolveTargetUri("/view-store", null).assert()
+            .isEqualTo(URI.create("http://view-store.internal:8086/sub/view-store"))
+        relay.resolveTargetUri("/view-store/views/v-1", "limit=10").assert()
+            .isEqualTo(URI.create("http://view-store.internal:8086/sub/view-store/views/v-1?limit=10"))
+        relay.resolveTargetUri("/view-store/views/v-1", "bad query").assert().isNull()
+        listOf(
+            "/other/path",
+            "/view-store/../secret",
+            "/view-store/%2e%2e/secret",
+            "/view-store/..;x/secret",
+            "/view-store/%2e%2e;x/secret",
+            "/view-store/./secret",
+            "/view-store/%ZZ/secret",
+            "/view-store/a\\b",
+            "/view-store/a%5cb",
+            "/view-store/a\u0000b",
+            "/view-store/a%00b",
+            "/view-store/a%2fb",
+        ).forEach { badPath ->
+            relay.resolveTargetUri(badPath, null).assert().describedAs(badPath).isNull()
+        }
+    }
+
+    @Test
+    fun `relay should return 502 problem JSON without leaking upstream-url when upstream is unreachable`() {
+        val closedPort = ServerSocket(0).use { it.localPort }
+        startCatalog(
+            "wow.console.view-store.enabled" to true,
+            "wow.console.view-store.upstream-url" to "http://127.0.0.1:$closedPort",
+        ).use { catalog ->
+            val failed = catalog.get("/view-store/views/v-1", Who.VIEWER)
+            failed.status.assert().isEqualTo(BAD_GATEWAY)
+            failed.header(HttpHeaders.CONTENT_TYPE).assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+            failed.json["status"].asInt().assert().isEqualTo(BAD_GATEWAY)
+            failed.text.assert().doesNotContain(closedPort.toString())
+        }
+    }
+
+    private fun withUpstream(captured: AtomicReference<Captured>, block: (Int) -> Unit) {
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        upstream.createContext("/") { exchange ->
+            val reqBody = exchange.requestBody.readAllBytes().decodeToString()
+            captured.set(
+                Captured(
+                    method = exchange.requestMethod,
+                    path = exchange.requestURI.rawPath,
+                    query = exchange.requestURI.rawQuery,
+                    headers = exchange.requestHeaders.entries.associate { (k, v) -> k.lowercase() to v.toList() },
+                    body = reqBody,
+                ),
+            )
+            when (exchange.requestURI.rawPath) {
+                "/view-store/dataset-wording/dw-1" -> {
+                    exchange.responseHeaders.add("ETag", "\"dw-1\"")
+                    exchange.sendResponseHeaders(NO_CONTENT, -1)
+                }
+
+                "/view-store/forbidden" -> {
+                    val problem =
+                        """{"type":"urn:wow:error:wow.auth.forbidden","title":"Forbidden","status":403,"code":"wow.auth.forbidden"}"""
+                            .toByteArray()
+                    exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                    exchange.sendResponseHeaders(FORBIDDEN, problem.size.toLong())
+                    exchange.responseBody.use { it.write(problem) }
+                }
+
+                else -> {
+                    val reply = """{"ok":true}""".toByteArray()
+                    exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    exchange.responseHeaders.add("Wow-Request-Id", "req-42")
+                    exchange.responseHeaders.add(HttpHeaders.CONNECTION, "x-hop-only, , keep-alive")
+                    exchange.responseHeaders.add("X-Hop-Only", "drop-me")
+                    exchange.sendResponseHeaders(OK, reply.size.toLong())
+                    exchange.responseBody.use { it.write(reply) }
+                }
+            }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            block(upstream.address.port)
+        } finally {
+            upstream.stop(0)
+        }
+    }
+
+    private fun postWordingRequest(base: URI): HttpRequest {
+        val uri = URI.create("$base/view-store/dataset_wording/snapshot/query?limit=50")
+        return HttpRequest.newBuilder(uri)
+            .POST(HttpRequest.BodyPublishers.ofString("""{"kind":"cursor"}"""))
+            .header("Authorization", "Bearer tok-2")
+            .header("CoSec-Identity", "id-2")
+            .header("CoSec-Device-Id", "dev-2")
+            .header("CoSec-Space-Id", "space-2")
+            .header("Wow-User", "ada")
+            .header("Wow-Scope", "owner=\"(shared)\"")
+            .header("Wow-Request-Id", "req-42")
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("If-Match", "\"1\"")
+            .header("If-None-Match", "\"0\"")
+            .header("Last-Event-ID", "evt-1")
+            .header("Traceparent", TRACEPARENT)
+            .header("Tracestate", "congo=t61rcWkgMzE")
+            .header("Proxy-Authorization", "Basic secret")
+            .header("X-Not-Forwarded", "drop-me")
+            .build()
+    }
+
+    private fun assertCapturedPost(seen: Captured) {
+        seen.method.assert().isEqualTo("POST")
+        seen.path.assert().isEqualTo("/view-store/dataset_wording/snapshot/query")
+        seen.query.assert().isEqualTo("limit=50")
+        seen.body.assert().isEqualTo("""{"kind":"cursor"}""")
+        seen.headers["authorization"]?.single().assert().isEqualTo("Bearer tok-2")
+        seen.headers["cosec-identity"]?.single().assert().isEqualTo("id-2")
+        seen.headers["cosec-device-id"]?.single().assert().isEqualTo("dev-2")
+        seen.headers["cosec-space-id"]?.single().assert().isEqualTo("space-2")
+        seen.headers["wow-user"]?.single().assert().isEqualTo("ada")
+        seen.headers["wow-scope"]?.single().assert().isEqualTo("owner=\"(shared)\"")
+        seen.headers["wow-request-id"]?.single().assert().isEqualTo("req-42")
+        seen.headers["if-match"]?.single().assert().isEqualTo("\"1\"")
+        seen.headers["if-none-match"]?.single().assert().isEqualTo("\"0\"")
+        seen.headers["last-event-id"]?.single().assert().isEqualTo("evt-1")
+        seen.headers["traceparent"]?.single().assert().isEqualTo(TRACEPARENT)
+        seen.headers["tracestate"]?.single().assert().isEqualTo("congo=t61rcWkgMzE")
+        seen.headers.containsKey("proxy-authorization").assert().isFalse()
+        seen.headers.containsKey("x-not-forwarded").assert().isFalse()
+    }
+
+    private companion object {
+        const val TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        const val OK = 200
+        const val NO_CONTENT = 204
+        const val BAD_REQUEST = 400
+        const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
+        const val BAD_GATEWAY = 502
+    }
+}

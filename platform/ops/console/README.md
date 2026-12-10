@@ -23,6 +23,8 @@ The client is generated from the ops service's Manifest (`src/generated/`, by wo
 
 The ops server serves the console's build as static files (`spring.web.resources.static-locations`, `platform/ops/ops-server/src/main/resources/application.yaml`): the distribution (`./gradlew :ops-server:installDist`) copies `dist/` into its `ui/` folder, and `./gradlew :ops-server:run` serves `../console/dist/` from the project directory. Build the console first. The console uses a hash router (`/#/overview`, `/#/parked`), so the server needs no fallback for its pages.
 
+By default saved views stay in browser storage (`wow.console.view-store.enabled: false`). To store views and preferences in `view-store-service` instead, enable `wow.console.view-store.enabled: true` on the ops server (read by the browser from `GET /console-config.json`): either route `/view-store/**` (optionally under a same-origin `wow.console.view-store.base-path`) through your gateway, or set `wow.console.view-store.upstream-url` to enable the server-side `/view-store/**` relay.
+
 ## Develop
 
 From the repository root, once:

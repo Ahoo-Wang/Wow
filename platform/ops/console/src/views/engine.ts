@@ -13,15 +13,23 @@
 
 import type { Fetcher } from "@ahoo-wang/fetcher";
 import {
+  isSystemInstanceId,
   localStorageSnapshot,
   MemoryViewStore,
   ViewEngine,
   type ViewEngineOptions,
+  type ViewPermissions,
   type ViewSource,
   type ViewStore,
 } from "@ahoo-wang/wow-view-engine";
 import { browserRuntimeEnvironment } from "@ahoo-wang/wow-view-engine/react";
+import { WowViewStore } from "@ahoo-wang/wow-view-store";
 import { ParkedSnapshotQueryClient } from "@/generated/index.ts";
+import {
+  isSharedViewWriter,
+  isSystemViewWriter,
+  type OpsCaller,
+} from "@/services/caller.ts";
 import { OVERVIEW, overview } from "./overview.ts";
 import { parked } from "./parked.ts";
 
@@ -60,6 +68,51 @@ export function browserViewStore(): ViewStore {
         changeAudience: false,
       }),
     }),
+  });
+}
+
+/**
+ * View store UI permissions for the ops console, derived from the signed-in
+ * caller's view store roles. The view store service authorizes every write;
+ * this keeps buttons aligned with what the caller is allowed to do.
+ */
+export function opsViewStorePermissions(
+  caller: () => OpsCaller | null,
+): (definitionId: string) => ViewPermissions {
+  return (definitionId) => {
+    const current = caller();
+    const sharedWriter = isSharedViewWriter(current);
+    const systemWriter = isSystemViewWriter(current);
+    const createPersonal = definitionId !== OVERVIEW;
+    return {
+      createPersonal,
+      createShared: createPersonal && sharedWriter,
+      reorder: true,
+      setDefault: true,
+      editSystem: createPersonal && systemWriter,
+      instance: (id) => {
+        const editable = !isSystemInstanceId(id);
+        return {
+          save: editable,
+          rename: editable,
+          delete: editable,
+          changeAudience: editable && createPersonal && sharedWriter,
+        };
+      },
+    };
+  };
+}
+
+/** Remote view store backed by the Wow view store service. */
+export function createOpsViewStore(
+  fetcher: Fetcher,
+  caller: () => OpsCaller | null,
+  basePath = "",
+): ViewStore {
+  return new WowViewStore({
+    fetcher,
+    ...(basePath ? { basePath } : {}),
+    permissions: opsViewStorePermissions(caller),
   });
 }
 

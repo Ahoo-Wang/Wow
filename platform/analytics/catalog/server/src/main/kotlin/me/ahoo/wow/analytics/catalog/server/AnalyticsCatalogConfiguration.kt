@@ -54,6 +54,9 @@ import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.ServerResponse
 import java.time.Instant
 import kotlin.time.toKotlinDuration
 
@@ -83,7 +86,7 @@ import kotlin.time.toKotlinDuration
  *   and `wow.analytics.catalog.datasets.refused`).
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(AnalyticsCatalogProperties::class)
+@EnableConfigurationProperties(AnalyticsCatalogProperties::class, ConsoleProperties::class)
 class AnalyticsCatalogConfiguration {
     /**
      * Who sends what: steps aside when CoSec decides ([CoSecCommandAuthorizer], its policies alone, this one then having
@@ -100,6 +103,19 @@ class AnalyticsCatalogConfiguration {
     /** The catalog's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
     fun analyticsCatalogPlatformRoles(): PlatformRoles = AnalyticsCatalogRoles.PLATFORM
+
+    /**
+     * Runtime console configuration (`GET /console-config.json`) and, when enabled with an upstream URL, the
+     * server-side `/view-store/...` relay.
+     */
+    @Bean
+    fun analyticsCatalogConsoleViewStoreRouter(
+        consoleProperties: ConsoleProperties,
+        webClientBuilder: ObjectProvider<WebClient.Builder>,
+    ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
+        consoleProperties,
+        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+    )
 
     /**
      * The service's one ClickHouse client, of `wow.clickhouse.*` as the Sink and the dataset backend read it: they use

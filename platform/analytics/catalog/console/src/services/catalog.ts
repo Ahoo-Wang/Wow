@@ -19,12 +19,19 @@ import {
   type ViewEngine,
   type ViewSource,
 } from "@ahoo-wang/wow-view-engine";
-import { datasetCatalogOf } from "@ahoo-wang/wow-view-store";
+import {
+  datasetCatalogOf,
+  WowDatasetWordings,
+} from "@ahoo-wang/wow-view-store";
 import {
   catalogCommands,
   type CatalogCommands,
 } from "@/views/catalogCommands.ts";
-import { catalogSources, createCatalogEngine } from "@/views/engine.ts";
+import {
+  catalogSources,
+  createCatalogEngine,
+  createCatalogViewStore,
+} from "@/views/engine.ts";
 import { sourcesOf } from "@/views/sources.ts";
 import {
   referenceRoutes,
@@ -32,6 +39,7 @@ import {
   type ReferenceSend,
 } from "@/views/referenceActions.ts";
 import { CallerStore, callerHeaders } from "./caller.ts";
+import { DEFAULT_CONSOLE_CONFIG, type ConsoleConfig } from "./config.ts";
 import { withCoSec } from "./cosec.ts";
 import { settingsStore, type SettingsStore } from "./settings.ts";
 
@@ -114,6 +122,7 @@ export function createCatalogServices(
   tokens: TokenStorage = new TokenStorage(),
   callers: CallerStore = new CallerStore(undefined, tokens),
   fetcher: Fetcher = new Fetcher({ baseURL: "" }),
+  config: ConsoleConfig = DEFAULT_CONSOLE_CONFIG,
 ): CatalogServices {
   // A 401 signs out whoever was calling — a token the gateway or the
   // service refused, or a caller of headers a deployment does not read —
@@ -121,10 +130,29 @@ export function createCatalogServices(
   withCoSec(fetcher, tokens, () => callers.refused());
   fetcher.interceptors.request.use(callerHeaders(callers.get));
   const sources = catalogSources(fetcher);
-  const engine = createCatalogEngine(sources);
   const settings = settingsStore(fetcher);
+  const viewStoreEnabled = config.viewStore.enabled;
+  const viewStoreBasePath = config.viewStore.basePath;
+  const store = viewStoreEnabled
+    ? createCatalogViewStore(
+        fetcher,
+        callers.get,
+        settings.settings,
+        viewStoreBasePath,
+      )
+    : undefined;
+  const engine = createCatalogEngine({
+    ...sources,
+    ...(store ? { store } : {}),
+  });
   followSettings(settings, engine, sources.sources);
   const directory = datasetCatalogOf(new DatasetClient({ fetcher }));
+  const wordings = viewStoreEnabled
+    ? new WowDatasetWordings({
+        fetcher,
+        ...(viewStoreBasePath ? { basePath: viewStoreBasePath } : {}),
+      })
+    : undefined;
   const serving = new ServingStore();
   return {
     callers,
@@ -136,6 +164,7 @@ export function createCatalogServices(
     datasets: new DatasetResources(engine, {
       catalogs: {
         ...directory,
+        ...(wordings ? { wordings } : {}),
         // A node without a dataset query backend lists none, and the rows
         // page says so, rather than the web server's 404.
         list: (options) =>
@@ -156,6 +185,15 @@ export function createCatalogServices(
           `[datasets] ${entry.context}.${entry.dataset} is not served`,
           error,
         ),
+      ...(wordings
+        ? {
+            onWordingError: (error: unknown) =>
+              console.warn(
+                "[datasets] dataset wordings could not be read",
+                error,
+              ),
+          }
+        : {}),
     }),
     references: referenceRoutes(fetcher),
   };

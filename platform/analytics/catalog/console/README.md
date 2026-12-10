@@ -22,6 +22,8 @@ The package's version is the framework's (`gradle.properties`), set by hand: it 
 
 The catalog server serves the console's build as static files (`spring.web.resources.static-locations`, `platform/analytics/catalog/server/src/main/resources/application.yaml`): the distribution (`./gradlew :analytics-catalog-server:installDist`) copies `dist/` into its `ui/` folder, and `./gradlew :analytics-catalog-server:run` serves `../console/dist/` from the project directory. Build the console first. The console uses a hash router (`/#/sources`, `/#/datasets`), so the server needs no fallback for its pages.
 
+By default saved views stay in browser storage (`wow.console.view-store.enabled: false`). To store views, preferences, and dataset wordings in `view-store-service` instead, enable `wow.console.view-store.enabled: true` on the catalog server (read by the browser from `GET /console-config.json`): either route `/view-store/**` (optionally under a same-origin `wow.console.view-store.base-path`) through your gateway, or set `wow.console.view-store.upstream-url` to enable the server-side `/view-store/**` relay.
+
 A dataset's rows act on aggregates of other services only where the catalog has a client of the owning context described by its Manifest: `wow.peers.<context>.public-url` (or `url`) with `contract: manifest`, and `mode: user` to send the commands with the data owner's own credential. A context without one offers no actions.
 
 ## Development

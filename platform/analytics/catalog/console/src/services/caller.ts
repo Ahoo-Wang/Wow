@@ -41,6 +41,12 @@ export const APPROVER_ROLE = "analytics.catalog.approver";
 export const EDITOR_ROLE = "analytics.catalog.editor";
 export const VIEWER_ROLE = "analytics.catalog.viewer";
 
+/** The role that writes shared views, shared preferences, and dataset wordings (`ViewStoreRoles.SHARED_WRITER`). */
+export const VIEW_STORE_SHARED_WRITER_ROLE = "view-store.shared-writer";
+
+/** The role that writes stored system views (`ViewStoreRoles.SYSTEM_WRITER`). */
+export const VIEW_STORE_SYSTEM_WRITER_ROLE = "view-store.system-writer";
+
 /** The catalog's tenant: every source and dataset is the platform's. */
 export const DEFAULT_TENANT = "(platform)";
 
@@ -72,6 +78,16 @@ export function isReader(caller: CatalogCaller | null): boolean {
 /** Whether `caller` has `role`. */
 export function hasRole(caller: CatalogCaller | null, role: string): boolean {
   return caller?.roles.includes(role) ?? false;
+}
+
+/** Whether `caller` holds the role that writes shared views and dataset wordings. */
+export function isSharedViewWriter(caller: CatalogCaller | null): boolean {
+  return hasRole(caller, VIEW_STORE_SHARED_WRITER_ROLE);
+}
+
+/** Whether `caller` holds the role that writes stored system views. */
+export function isSystemViewWriter(caller: CatalogCaller | null): boolean {
+  return hasRole(caller, VIEW_STORE_SYSTEM_WRITER_ROLE);
 }
 
 /** A caller read back from storage, or `null` for anything else. */

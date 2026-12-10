@@ -22,8 +22,12 @@ import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.BeanPostProcessor
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.web.reactive.function.server.RouterFunction
+import org.springframework.web.reactive.function.server.ServerResponse
 
 /**
  * The ops service's beans: who calls it, and what each caller may send.
@@ -54,6 +58,7 @@ import org.springframework.context.annotation.Configuration
  * edge refuses a caller of another tenant that does (#7510).
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(ConsoleProperties::class)
 class OpsConfiguration {
     /** The records no caller may forge ([OpsAuthorizer]), refused whoever the operators are. */
     @Bean
@@ -78,6 +83,19 @@ class OpsConfiguration {
     /** The service's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
     fun opsPlatformRoles(): PlatformRoles = OpsRoles.PLATFORM
+
+    /**
+     * Runtime console configuration (`GET /console-config.json`) and, when enabled with an upstream URL, the
+     * server-side `/view-store/...` relay.
+     */
+    @Bean
+    fun opsConsoleViewStoreRouter(
+        consoleProperties: ConsoleProperties,
+        webClientBuilder: ObjectProvider<WebClient.Builder>,
+    ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
+        consoleProperties,
+        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+    )
 
     companion object {
         /**

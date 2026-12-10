@@ -1,0 +1,31 @@
+{
+  "groups" : [ {
+    "name" : "wow.console",
+    "type" : "me.ahoo.wow.ops.server.ConsoleProperties",
+    "description" : "Runtime console settings, `wow.console.*`: how the console served by this server connects to the view store service."
+  }, {
+    "name" : "wow.console.view-store",
+    "type" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
+    "description" : "How the console connects to the view store service.",
+    "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties"
+  } ],
+  "properties" : [ {
+    "name" : "wow.console.view-store.base-path",
+    "type" : "java.lang.String",
+    "description" : "Same-origin browser path prefix before `/view-store/...`; empty by default.",
+    "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
+    "defaultValue" : ""
+  }, {
+    "name" : "wow.console.view-store.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the console stores saved views and preferences in a view store service instead of browser storage.",
+    "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
+    "defaultValue" : false
+  }, {
+    "name" : "wow.console.view-store.upstream-url",
+    "type" : "java.lang.String",
+    "description" : "Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay.",
+    "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
+    "defaultValue" : ""
+  } ]
+}

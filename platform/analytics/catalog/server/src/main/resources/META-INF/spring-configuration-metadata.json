@@ -18,6 +18,15 @@
     "type" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Watch",
     "description" : "How the catalog watches the warehouse for changed tables.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties"
+  }, {
+    "name" : "wow.console",
+    "type" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties",
+    "description" : "Runtime console settings, `wow.console.*`: how the console served by this server connects to the view store service."
+  }, {
+    "name" : "wow.console.view-store",
+    "type" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
+    "description" : "How the console connects to the view store service.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties"
   } ],
   "properties" : [ {
     "name" : "wow.analytics.catalog.connection",
@@ -89,5 +98,23 @@
     "description" : "Whether the catalog watches the warehouse for changed tables at all.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Watch",
     "defaultValue" : true
+  }, {
+    "name" : "wow.console.view-store.base-path",
+    "type" : "java.lang.String",
+    "description" : "Same-origin browser path prefix before `/view-store/...`; empty by default.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
+    "defaultValue" : ""
+  }, {
+    "name" : "wow.console.view-store.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the console stores saved views, preferences, and dataset wordings in a view store service instead of browser storage.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
+    "defaultValue" : false
+  }, {
+    "name" : "wow.console.view-store.upstream-url",
+    "type" : "java.lang.String",
+    "description" : "Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
+    "defaultValue" : ""
   } ]
 }

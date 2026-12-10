@@ -24,7 +24,10 @@ import org.junit.jupiter.api.Test
  */
 class AnalyticsCatalogMetadataTest {
     private val metadata = ConfigurationMetadata(
-        listOf(AnalyticsCatalogProperties::class.java to AnalyticsCatalogProperties.PREFIX)
+        listOf(
+            AnalyticsCatalogProperties::class.java to AnalyticsCatalogProperties.PREFIX,
+            ConsoleProperties::class.java to ConsoleProperties.PREFIX,
+        ),
     )
 
     @Test
