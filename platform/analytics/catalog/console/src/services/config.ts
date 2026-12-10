@@ -41,6 +41,7 @@ function normalizeBasePath(value: unknown): string | null {
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
     trimmed.includes("://") ||
+    trimmed.includes("\\") ||
     trimmed.includes("?") ||
     trimmed.includes("#") ||
     /\s/.test(trimmed)

@@ -45,9 +45,10 @@ class ConsoleProperties(
                 trimmed.startsWith("/") &&
                     !trimmed.startsWith("//") &&
                     !trimmed.contains("://") &&
+                    !trimmed.contains('\\') &&
                     !trimmed.contains('?') &&
                     !trimmed.contains('#') &&
-                    trimmed.none { it.isWhitespace() },
+                    trimmed.none { it.isWhitespace() || it.isISOControl() },
             ) {
                 "Invalid $PREFIX.view-store.base-path '$basePath': " +
                     "must be empty or a same-origin path starting with '/'."

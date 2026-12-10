@@ -46,6 +46,7 @@ const METADATA =
 const MAP_KEYS = 'host/spring-boot/src/test/resources/configuration-maps.json';
 /** The metadata of the modules that ship their own keys, each with its page section's title. */
 const MODULE_METADATA = [
+  ['Ops', 'platform/ops/ops-server'],
   ['Analytics catalog', 'platform/analytics/catalog/server'],
   ['View store', 'platform/view-store/view-store-server'],
   ['CosId', 'extensions/cosid'],

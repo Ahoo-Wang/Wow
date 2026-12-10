@@ -91,15 +91,14 @@ internal class ViewStoreRelay(
     private val upstreamUrl: String,
     private val webClient: WebClient,
 ) {
+    private val upstreamBaseUri: URI = URI.create(upstreamUrl)
+    private val expectedPathPrefix: String =
+        "${upstreamBaseUri.rawPath.orEmpty().trimEnd('/')}${ConsoleViewStoreRoutes.VIEW_STORE_PATH}"
+
     fun forward(request: ServerRequest): Mono<ServerResponse> {
         val rawPath = request.uri().rawPath
-        if (!isSafeViewStorePath(rawPath)) {
-            return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
-        }
-        val rawQuery = request.uri().rawQuery
-        val targetUri = URI.create(
-            if (rawQuery != null) "$upstreamUrl$rawPath?$rawQuery" else "$upstreamUrl$rawPath",
-        )
+        val targetUri = resolveTargetUri(rawPath, request.uri().rawQuery)
+            ?: return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
         val method = request.method()
         val spec = webClient
             .method(method)
@@ -119,6 +118,19 @@ internal class ViewStoreRelay(
             logger.warn(failure) { "View store relay failed for ${request.method()} $rawPath" }
             problemResponse(HttpStatus.BAD_GATEWAY, "The view store service is unreachable.")
         }
+    }
+
+    internal fun resolveTargetUri(rawPath: String, rawQuery: String?): URI? {
+        if (!isSafeViewStorePath(rawPath)) return null
+        val candidate = if (rawQuery != null) "$upstreamUrl$rawPath?$rawQuery" else "$upstreamUrl$rawPath"
+        val targetUri = runCatching { URI.create(candidate) }.getOrNull() ?: return null
+        val normalized = targetUri.normalize()
+        val normalizedPath = normalized.rawPath ?: return null
+        val contained = normalized.scheme == upstreamBaseUri.scheme &&
+            normalized.host == upstreamBaseUri.host &&
+            normalized.port == upstreamBaseUri.port &&
+            (normalizedPath == expectedPathPrefix || normalizedPath.startsWith("$expectedPathPrefix/"))
+        return targetUri.takeIf { contained }
     }
 
     private fun toServerResponse(upstream: ClientResponse): Mono<ServerResponse> {
@@ -209,11 +221,19 @@ internal class ViewStoreRelay(
             ) {
                 return false
             }
-            return rawPath.split('/').none { segment ->
+            if (rawPath.contains('\\') || rawPath.any { it.isISOControl() }) {
+                return false
+            }
+            return rawPath.split('/').all { segment ->
                 val decoded = runCatching {
-                    URLDecoder.decode(segment, StandardCharsets.UTF_8)
-                }.getOrDefault(segment)
-                decoded == ".." || decoded.contains('/') || decoded.contains('\\')
+                    URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8)
+                }.getOrNull() ?: return false
+                val base = decoded.substringBefore(';')
+                base != ".." &&
+                    base != "." &&
+                    !decoded.contains('/') &&
+                    !decoded.contains('\\') &&
+                    decoded.none { it.isISOControl() }
             }
         }
     }

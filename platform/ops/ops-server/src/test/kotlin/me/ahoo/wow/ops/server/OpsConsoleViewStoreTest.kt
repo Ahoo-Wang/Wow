@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.web.reactive.function.client.WebClient
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URI
@@ -62,6 +63,7 @@ class OpsConsoleViewStoreTest {
             "http://evil.example",
             "https://evil.example/vs",
             "//evil.example/vs",
+            "/\\evil.example",
             "/api?x=1",
             "/api#frag",
             "/api path",
@@ -162,15 +164,41 @@ class OpsConsoleViewStoreTest {
 
                 ops.get("/view-store/forbidden", Who.OPERATOR).assertProblem(FORBIDDEN, "wow.auth.forbidden")
 
-                val traversalUri = URI.create("${ops.server.http.base}/view-store/%2e%2e/secret")
-                val traversal = client.send(
-                    HttpRequest.newBuilder(traversalUri).GET().build(),
-                    HttpResponse.BodyHandlers.ofString(),
-                )
-                traversal.statusCode().assert().isEqualTo(BAD_REQUEST)
-                traversal.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
-                    .assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                listOf(
+                    "/view-store/%2e%2e/secret",
+                    "/view-store/..;x/secret",
+                    "/view-store/%2e%2e;x/secret",
+                ).forEach { badPath ->
+                    val badRes = client.send(
+                        HttpRequest.newBuilder(URI.create("${ops.server.http.base}$badPath")).GET().build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
+                    badRes.statusCode().assert().describedAs(badPath).isEqualTo(BAD_REQUEST)
+                    badRes.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("")
+                        .assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                }
             }
+        }
+    }
+
+    @Test
+    fun `relay path validation should reject traversal, matrix params, backslashes, control chars, and bad encoding`() {
+        val relay = ViewStoreRelay("http://view-store.internal:8086/sub", WebClient.create())
+        relay.resolveTargetUri("/view-store/views/v-1", "limit=10").assert()
+            .isEqualTo(URI.create("http://view-store.internal:8086/sub/view-store/views/v-1?limit=10"))
+        listOf(
+            "/other/path",
+            "/view-store/../secret",
+            "/view-store/%2e%2e/secret",
+            "/view-store/..;x/secret",
+            "/view-store/%2e%2e;x/secret",
+            "/view-store/./secret",
+            "/view-store/%ZZ/secret",
+            "/view-store/a\\b",
+            "/view-store/a%00b",
+            "/view-store/a%2fb",
+        ).forEach { badPath ->
+            relay.resolveTargetUri(badPath, null).assert().describedAs(badPath).isNull()
         }
     }
 

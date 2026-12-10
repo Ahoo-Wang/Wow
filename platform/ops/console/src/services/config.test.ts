@@ -113,6 +113,19 @@ describe("loadConsoleConfig", () => {
         ),
       ),
     ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
+
+    await expect(
+      loadConsoleConfig(
+        vi.fn(async () =>
+          jsonResponse(
+            200,
+            JSON.stringify({
+              viewStore: { enabled: true, basePath: "/\\evil.example" },
+            }),
+          ),
+        ),
+      ),
+    ).resolves.toEqual(DEFAULT_CONSOLE_CONFIG);
   });
 });
 
