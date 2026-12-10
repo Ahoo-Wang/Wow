@@ -49,6 +49,12 @@ class PostgresEventLogOptions(
      * the registry, or the entry was deleted.
      */
     val stallWarning: Duration = DEFAULT_STALL_WARNING,
+    /**
+     * How long an append may take, all of it ([PostgresAppendDeadline]): its wait for a connection, its statement and
+     * the locks it waits for. The server is told what is left with the statement, so a statement still running at the
+     * bound is cancelled and commits nothing. Below the default wait timeout.
+     */
+    val appendTimeout: Duration = DEFAULT_APPEND_TIMEOUT,
 ) {
     init {
         require(pollInterval.isPositive()) { "The poll interval is positive." }
@@ -56,6 +62,9 @@ class PostgresEventLogOptions(
         require(tailBatch >= 1) { "A tail reads at least one entry at a time." }
         require(arraysAbove >= 0) { "The rows above which an append binds as arrays are never negative." }
         require(stallWarning.isPositive()) { "A stalled tail warns after a positive time." }
+        require(appendTimeout.inWholeMilliseconds in 1..Int.MAX_VALUE) {
+            "The append timeout is at least a millisecond and fits a network timeout."
+        }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -65,15 +74,19 @@ class PostgresEventLogOptions(
 
     override fun toString(): String =
         "PostgresEventLogOptions(pollInterval=$pollInterval, maxPollInterval=$maxPollInterval, " +
-            "tailBatch=$tailBatch, ddl=$ddl, arraysAbove=$arraysAbove, stallWarning=$stallWarning)"
+            "tailBatch=$tailBatch, ddl=$ddl, arraysAbove=$arraysAbove, stallWarning=$stallWarning, " +
+            "appendTimeout=$appendTimeout)"
 
     private fun valueFields(): List<Any?> =
-        listOf(pollInterval, maxPollInterval, tailBatch, ddl, arraysAbove, stallWarning)
+        listOf(pollInterval, maxPollInterval, tailBatch, ddl, arraysAbove, stallWarning, appendTimeout)
 
     internal companion object {
         val DEFAULT_POLL_INTERVAL: Duration = 50.milliseconds
         val DEFAULT_MAX_POLL_INTERVAL: Duration = 1.seconds
         const val DEFAULT_TAIL_BATCH: Int = 500
         val DEFAULT_STALL_WARNING: Duration = 30.seconds
+
+        /** How long an append may take by default, all of it: below the default wait timeout of 10 seconds. */
+        val DEFAULT_APPEND_TIMEOUT: Duration = 5.seconds
     }
 }

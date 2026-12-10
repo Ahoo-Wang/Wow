@@ -60,7 +60,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             )
             failures.forEach { failure ->
                 val context = PostgresFixture.newContext()
-                val log = log(context) { sql -> failure.takeIf { sql.startsWith(SINGLE_STATEMENT) } }
+                val log = log(context) { sql -> failure.takeIf { SINGLE_STATEMENT in sql } }
                 val outcome = log.append(stream(AggregateType(context, "order").ref("tenant", "a"), 1), null)
                 (outcome as AppendOutcome.Unknown).cause.assert().isSameAs(failure)
                 log.head(0).assert().isNull()
@@ -137,7 +137,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         val context = PostgresFixture.newContext()
         val defect = RuntimeException("The driver's bind failed.")
         val log = log(context, at = { it.startsWith("set") }) { sql ->
-            defect.takeIf { sql.startsWith(GROUP_STATEMENT) }
+            defect.takeIf { GROUP_STATEMENT in sql }
         }
         val order = AggregateType(context, "order")
         val streams = (1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
@@ -150,7 +150,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             // Not an SQLException, in the call's first chunk: once its statement was sent it may have committed.
             val context = PostgresFixture.newContext()
             val defect = RuntimeException("The driver's hook failed.")
-            val log = log(context) { sql -> defect.takeIf { sql.startsWith(GROUP_STATEMENT) } }
+            val log = log(context) { sql -> defect.takeIf { GROUP_STATEMENT in sql } }
             val order = AggregateType(context, "order")
             val outcomes = log.appendAll((1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) })
             outcomes.forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(defect) }
@@ -159,7 +159,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     @Test
     fun `a group PostgreSQL ends a deadlock with is appended one by one, and commits`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
-        val log = log(context) { sql -> deadlock().takeIf { sql.startsWith(GROUP_STATEMENT) } }
+        val log = log(context) { sql -> deadlock().takeIf { GROUP_STATEMENT in sql } }
         val order = AggregateType(context, "order")
         val streams = listOf(stream(order.ref("tenant", "a"), 1), stream(order.ref("tenant", "b"), 1))
         val outcomes = log.appendAll(streams.map { Append.of(it) })
@@ -172,7 +172,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val context = PostgresFixture.newContext()
             val lost =
                 PSQLException("An I/O error occurred while sending to the backend.", PSQLState.CONNECTION_FAILURE)
-            val log = log(context) { sql -> lost.takeIf { sql.startsWith(GROUP_STATEMENT) } }
+            val log = log(context) { sql -> lost.takeIf { GROUP_STATEMENT in sql } }
             val order = AggregateType(context, "order")
             val outcomes = log.appendAll((1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) })
             outcomes.forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(lost) }
@@ -186,8 +186,8 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val closed = SQLException("This connection has been closed.", "08003")
             val log = log(context) { sql ->
                 when {
-                    sql.startsWith(GROUP_STATEMENT) -> deadlock()
-                    sql.startsWith(SINGLE_STATEMENT) -> closed
+                    GROUP_STATEMENT in sql -> deadlock()
+                    SINGLE_STATEMENT in sql -> closed
                     else -> null
                 }
             }
@@ -217,7 +217,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val outcomes = log.appendAll((firsts + second + next).map { Append.of(it) })
             outcomes.assert().isEqualTo((1L..STATEMENT_STREAMS + 2L).map { committed(it) })
             // Each stream of a group statement binds one `?::boolean`: the statements hold 1,001 streams, then 1.
-            val groups = prepared.filter { it.startsWith(GROUP_STATEMENT) }
+            val groups = prepared.filter { GROUP_STATEMENT in it }
                 .map { sql -> sql.split("?::boolean").size - 1 }
             groups.assert().isEqualTo(listOf(STATEMENT_STREAMS + 1, 1))
             log.read(second.ref).toList().map { it.version }.assert().isEqualTo(listOf(1, 2))
@@ -526,7 +526,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
      */
     private fun log(
         context: String,
-        at: (String) -> Boolean = { it == "executeQuery" },
+        at: (String) -> Boolean = ::executes,
         failureOf: (String) -> Exception?,
     ): PostgresEventLog {
         PostgresFixture.log(1, context, listOf("order"))
@@ -535,7 +535,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
 
     private fun failing(
         target: DataSource,
-        at: (String) -> Boolean = { it == "executeQuery" },
+        at: (String) -> Boolean = ::executes,
         failureOf: (String) -> Exception?,
     ): DataSource =
         proxy(DataSource::class.java, target) { name, _ ->
@@ -588,7 +588,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     private fun groupWaitsOnLock(): Boolean = PostgresFixture.dataSource.connection.use { connection ->
         connection.createStatement().use { statement ->
             statement.executeQuery(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH input%'",
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%WITH input%'",
             ).use { rows -> rows.next() && rows.getInt(1) > 0 }
         }
     }
@@ -610,9 +610,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
             val connection = target.connection
             proxy(Connection::class.java, connection) { method, arguments ->
                 val sql = arguments.firstOrNull() as? String
-                if (method != "prepareStatement" || sql?.startsWith("WITH input") != true) return@proxy null
+                if (method != "prepareStatement" || sql?.contains("WITH input") != true) return@proxy null
                 proxy(PreparedStatement::class.java, connection.prepareStatement(sql)) { call, _ ->
-                    if (call == "executeQuery") throw failure else null
+                    if (executes(call)) throw failure else null
                 }
             }
         }
@@ -620,6 +620,9 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
 
     private companion object {
         /** The single append's statement, and a group's ([PostgresEventLogTables.appendGroup]). */
+        /** Whether [call] runs a statement: an append's runs after its bound's (`PostgresAppendDeadline.query`). */
+        fun executes(call: String): Boolean = call == "executeQuery" || call == "execute"
+
         const val SINGLE_STATEMENT = "WITH current"
         const val GROUP_STATEMENT = "WITH input"
 

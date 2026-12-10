@@ -131,6 +131,7 @@ class ConfigurationMetadataTest {
             "wow.executor.max-in-flight",
             "wow.mongo.append-timeout",
             "wow.mongo.query-read-preference",
+            "wow.postgres.append-timeout",
             "wow.postgres.operation-timeout",
             "wow.elasticsearch.refresh",
             "wow.kafka.bootstrap-servers",

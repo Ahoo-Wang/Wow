@@ -77,10 +77,10 @@ class PostgresLogAppenderGroupLimitTest {
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
                 statements += sql
-                if (sql.startsWith("WITH input")) {
+                if ("WITH input" in sql) {
                     val rows = ROW.findAll(sql).count()
                     mockk<PreparedStatement>(relaxed = true) {
-                        every { executeQuery() } returns committedResultSet(rows)
+                        answering { committedResultSet(rows) }
                     }
                 } else {
                     probeStatement
@@ -96,13 +96,13 @@ class PostgresLogAppenderGroupLimitTest {
         val groupAppender = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
 
         val streams = (1..CHAIN).map { Append.of(stream("agg", it)) }
-        val outcomes = groupAppender.appendAll(parts = List(CHAIN) { 0 }, streams = streams, marks = null)
+        val outcomes = groupAppender.appendAll(List(CHAIN) { 0 }, streams, marks = null, deadline = unreachedDeadline())
 
         outcomes.assert().hasSize(CHAIN)
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
 
-        val groups = statements.filter { it.startsWith("WITH input") }
-        val alone = statements.filter { it.startsWith("WITH current") }
+        val groups = statements.filter { "WITH input" in it }
+        val alone = statements.filter { "WITH current" in it }
         groups.assert().hasSize(2)
         alone.assert().isEmpty()
         groups.forEach { sql ->
@@ -149,10 +149,10 @@ class PostgresLogAppenderGroupLimitTest {
             every { autoCommit } returns true
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
-                if (sql.startsWith("WITH input")) {
+                if ("WITH input" in sql) {
                     val rows = ROW.findAll(sql).count()
                     mockk<PreparedStatement>(relaxed = true) {
-                        every { executeQuery() } returns committedResultSet(rows)
+                        answering { committedResultSet(rows) }
                     }
                 } else {
                     probeStatement
@@ -185,7 +185,7 @@ class PostgresLogAppenderGroupLimitTest {
         val chunk2 = listOf(Append.of(d1), Append.of(d2))
         val all = chunk0 + chunk1 + chunk2
 
-        val outcomes = groupAppender.appendAll(parts = List(all.size) { 0 }, streams = all, marks = null)
+        val outcomes = groupAppender.appendAll(List(all.size) { 0 }, all, marks = null, deadline = unreachedDeadline())
         outcomes.take(maxGroup).forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
         val c1At = maxGroup + maxGroup - 2
         val c2At = c1At + 1

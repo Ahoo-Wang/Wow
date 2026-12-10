@@ -52,23 +52,28 @@ internal class PostgresLogAppender(
         stream: EventStreamRecord,
         transport: ByteArray?,
         marks: StoreCallMarks?,
+        deadline: PostgresAppendDeadline,
         grouped: Boolean = false,
     ): AppendOutcome {
         var sent = false
         return try {
             dataSource.autoCommitted { connection ->
                 marks?.acquired()
-                val type = stream.ref.type
-                typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
-                sent = true
-                val table = catalog.tableOf(connection, type)
-                try {
-                    appendIn(connection, table, partition, stream, transport, marks)
-                } catch (failure: PSQLException) {
-                    appendAgain(connection, table, AppendOne(partition, stream, transport, marks, grouped), failure)
+                deadline.within(connection) {
+                    val type = stream.ref.type
+                    typeRefusals.refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
+                    sent = true
+                    val table = catalog.tableOf(connection, type)
+                    val one = AppendOne(partition, stream, transport, marks, grouped, deadline)
+                    try {
+                        appendIn(connection, table, partition, stream, transport, marks, deadline)
+                    } catch (failure: PSQLException) {
+                        appendAgain(connection, table, one, failure)
+                    }
                 }
             }
         } catch (failure: SQLException) {
+            if (deadline.cancelledFirst(failure)) throw deadline.expired(failure)
             unsentOrOutcome(failure, sent)
         }
     }
@@ -80,6 +85,7 @@ internal class PostgresLogAppender(
         val transport: ByteArray?,
         val marks: StoreCallMarks?,
         val grouped: Boolean,
+        val deadline: PostgresAppendDeadline,
     )
 
     /**
@@ -105,7 +111,7 @@ internal class PostgresLogAppender(
                     ?.let { refused(it, one.grouped) }
                     ?: try {
                         val again = catalog.tableOf(connection, type)
-                        appendIn(connection, again, one.partition, one.stream, one.transport, one.marks)
+                        appendIn(connection, again, one.partition, one.stream, one.transport, one.marks, one.deadline)
                     } catch (denied: PSQLException) {
                         if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
                         ungrantedOrUnknown(connection, type, denied, one.grouped)
@@ -133,9 +139,10 @@ internal class PostgresLogAppender(
         stream: EventStreamRecord,
         transport: ByteArray?,
         marks: StoreCallMarks?,
+        deadline: PostgresAppendDeadline,
     ): AppendOutcome {
         val sequence = try {
-            connection.prepareStatement(table.append).use { append ->
+            connection.prepareStatement(deadline.prefixed(table.append)).use { append ->
                 append.setString(1, stream.ref.id)
                 append.setString(2, stream.ref.tenantId)
                 append.setInt(3, partition)
@@ -143,12 +150,14 @@ internal class PostgresLogAppender(
                 append.setInt(5, partition)
                 logRows.bindStream(append, 6, stream, transport)
                 marks?.sent()
-                append.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
+                PostgresAppendDeadline.query(append).use { rows -> if (rows.next()) rows.getLong(1) else null }
                     .also { marks?.read() }
             }
         } catch (failure: PSQLException) {
-            // The table is gone, or a privilege is missing: the statement ran nothing, and the caller tells which.
+            // The table is gone, or a privilege is missing: the statement ran nothing, and the caller tells which. The
+            // server cancelled it at the append's bound: it rolled back, and the caller tells whether that is definite.
             if (failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE) throw failure
+            if (PostgresAppendDeadline.isCancelled(failure)) throw failure
             return lookedUp {
                 when (uniqueKeyOf(connection, table, failure)) {
                     LogUniqueKey.VERSION -> conflictOf(connection, table, stream)
@@ -195,7 +204,9 @@ internal class PostgresLogAppender(
      * The outcome of an append that failed with [failure]; [sent] says whether its statement may have reached the
      * server. One that surely did not, failing to get a connection or the table, wrote nothing, whatever the failure:
      * it is thrown, translated as every failure of the log is (a transient one is the retryable storage error), never
-     * an unknown outcome, which is kept for what may have reached the store. In a group,
+     * an unknown outcome, which is kept for what may have reached the store. Its callers throw the server's cancel of
+     * the append's first insert at its bound so too ([PostgresAppendDeadline.cancelledFirst]): it rolled back, and
+     * nothing ran before it. In a group,
      * [PostgresLogGroupAppender.appendAll] decides whether a later chunk may still throw.
      */
     fun unsentOrOutcome(failure: SQLException, sent: Boolean): AppendOutcome =

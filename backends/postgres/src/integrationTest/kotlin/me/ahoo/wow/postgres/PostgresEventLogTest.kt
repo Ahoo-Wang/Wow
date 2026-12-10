@@ -86,8 +86,9 @@ class PostgresEventLogTest : EventLogSpec() {
                 val statement = connection.prepareStatement(sql)
                 proxy(PreparedStatement::class.java, statement) { call, _ ->
                     when {
-                        call != "executeQuery" -> null
-                        sql.startsWith(GROUP_STATEMENT) -> statement.executeQuery().also { wrote.set(true) }
+                        call != "executeQuery" && call != "execute" -> null
+                        // The group's statement, after its bound's: run as the append runs it.
+                        GROUP_STATEMENT in sql -> statement.execute().also { wrote.set(true) }
                         wrote.get() && failed.compareAndSet(false, true) ->
                             throw SQLException("failed once after a write", CONNECTION_FAILURE)
                         else -> null

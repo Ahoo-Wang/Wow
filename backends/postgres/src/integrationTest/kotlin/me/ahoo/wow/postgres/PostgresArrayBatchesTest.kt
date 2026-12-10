@@ -138,7 +138,7 @@ class PostgresArrayBatchesTest : PostgresLogFixtures() {
                 PreparedStatement::class.java.classLoader,
                 arrayOf(PreparedStatement::class.java),
             ) { _, method, args ->
-                if (method.name == "executeQuery") {
+                if (method.name == "executeQuery" || method.name == "execute") {
                     throw PSQLException("No value specified for a parameter.", PSQLState.INVALID_PARAMETER_VALUE)
                 }
                 try {
