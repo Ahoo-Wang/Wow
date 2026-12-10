@@ -6,25 +6,25 @@ Open loop at 4020.0/s, uniform over 100000 accounts, 30 s warm-up, 40 s measured
 
 | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Max | Worst-second p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 4020.0/s | 160800 | 0 | 4.9 ms | 57.6 ms | 102.4 ms | 116.7 ms | 128.1 ms | 116.7 ms |
+| 4020.0/s | 160800 | 0 | 1.8 ms | 4.9 ms | 12.0 ms | 112.1 ms | 141.2 ms | 132.1 ms |
 
 Mode: clean.
 
-Load generator: 0.74 cores of 18 available to it.
+Load generator: 0.78 cores of 18 available to it.
 
 | Process | CPU (cores) | RSS max | Heap used max | GC count | GC time |
 | --- | --- | --- | --- | --- | --- |
-| node-1 | 1.60 | not read in clean mode (1395 MB at the end) | not read in clean mode (273 MB at the end) | 26 | 0.090 s |
+| node-1 | 2.02 | not read in clean mode (1340 MB at the end) | not read in clean mode (655 MB at the end) | 29 | 0.094 s |
 
 | Container | CPU avg | CPU max | Memory |
 | --- | --- | --- | --- |
-| wow-e2e-bench-kafka | 31.8% | not read in clean mode | 1675 MiB at the end, peak 1861 MiB |
-| wow-e2e-bench-postgres | 49.9% | not read in clean mode | 1016 MiB at the end, peak 1190 MiB |
+| wow-e2e-bench-kafka | 34.2% | not read in clean mode | 1104 MiB at the end, peak 1748 MiB |
+| wow-e2e-bench-postgres | 74.4% | not read in clean mode | 828 MiB at the end, peak 1111 MiB |
 
-Store operations, postgres (seconds -3.318 to 40.205): {epoch=43.52235412597656, xact_commit=107257, xact_rollback=0, tup_inserted=175506, tup_updated=357897, tup_deleted=6, tup_fetched=635460, tup_returned=747481, blks_read=19, blks_hit=4479149, wal_records=1625419, wal_fpi=3, wal_bytes=199716175, wal_buffers_full=0, wal_write=30408, wal_sync=30408, wal_write_time=149.333, wal_sync_time=41867.96000000001, checkpoint_buffers=0, bgwriter_buffers=0, checkpoints_timed=0, checkpoints_requested=0, autovacuums=5, autoanalyzes=6}
-Store operations, kafkaEndOffsets (seconds -29.855 to 41.922): {wow.transfer.account.state=277622, wow.transfer.commands=0}
+Store operations, postgres (seconds -3.909 to 40.224): {epoch=44.13341212272644, xact_commit=196358, xact_rollback=0, tup_inserted=177124, tup_updated=378528, tup_deleted=6, tup_fetched=682513, tup_returned=783759, blks_read=19, blks_hit=4673563, wal_records=1754717, wal_fpi=2, wal_bytes=205945366, wal_buffers_full=0, wal_write=66928, wal_sync=66928, wal_write_time=287.887, wal_sync_time=40466.543000000005, checkpoint_buffers=0, bgwriter_buffers=0, checkpoints_timed=0, checkpoints_requested=0, autovacuums=5, autoanalyzes=6}
+Store operations, kafkaEndOffsets (seconds -29.854 to 41.933): {wow.transfer.account.state=277487, wow.transfer.commands=0}
 
-Published stream transfer.account (read from the drain on, clean mode): 615 entries behind at the drain's first read, the oldest waiting 0.5 s; caught up 1.6 s after the load
+Published stream transfer.account (read from the drain on, clean mode): 1647 entries behind at the drain's first read, the oldest waiting 0.8 s; caught up 1.6 s after the load
 
 Not read in clean mode: the containers' CPU and memory each second, and their peaks.
 

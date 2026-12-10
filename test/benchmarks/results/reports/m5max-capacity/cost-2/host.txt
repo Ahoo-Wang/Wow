@@ -1,31 +1,30 @@
-## begin 2026-12-10T06:06:30-0800
-uptime:  6:06  up 11:14, 2 users, load averages: 1.34 3.91 6.57
+## begin 2026-12-10T06:53:25-0800
+uptime:  6:53  up 12:01, 2 users, load averages: 1.47 3.92 6.34
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: 
 busiest other processes (% of one core):
-  1.7 86371 bash
-  1.6 620 sysmond
+  4.7 620 sysmond
+  2.3 708 Activity Monitor
+  2.3 1314 Stats
+  1.6 18702 bash
+  0.8 409 WindowServer
   0.7 633 AppleCentauriAlpha
-  0.6 761 wifip2pd
-  0.4 1314 Stats
-  0.3 636 cfprefsd
-  0.3 403 notifyd
-  0.2 85495 desktop app
-allowed JVMs (% of one core): 86355 21695  0.0
+  0.5 761 wifip2pd
+  0.5 496 syspolicyd
+allowed JVMs (% of one core): 88551 18683 21695  0.0
 other JVMs:
-## end 2026-12-10T06:47:32-0800
-uptime:  6:47  up 11:55, 2 users, load averages: 11.19 9.66 8.92
+## end 2026-12-10T07:33:39-0800
+uptime:  7:33  up 12:41, 2 users, load averages: 10.67 9.52 8.77
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: 
 busiest other processes (% of one core):
-  9.2 473 airportd
-  4.6 350 configd
-  3.5 413 runningboardd
+  10.0 473 airportd
+  4.5 350 configd
   3.4 479 mDNSResponder
-  3.3 17885 pfd
-  2.5 638 UserEventAgent
-  1.5 2533 InternetSharing
-  0.8 633 AppleCentauriAlpha
-allowed JVMs (% of one core): 86355 21695  0.0
+  3.1 49085 pfd
+  2.4 638 UserEventAgent
+  1.6 2533 InternetSharing
+  0.9 633 AppleCentauriAlpha
+  0.7 409 WindowServer
+allowed JVMs (% of one core): 88551 18683 21695  0.0
 other JVMs:
-  88551 /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke

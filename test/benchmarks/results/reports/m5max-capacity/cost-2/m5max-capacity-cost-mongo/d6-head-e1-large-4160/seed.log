@@ -1,1 +1,1 @@
-[seed] 100000 accounts in 12.8s, 0 retried, 0 failed; p50 22.5 ms, p99 245.8 ms
+[seed] 100000 accounts in 12.0s, 0 retried, 0 failed; p50 22.3 ms, p99 229.4 ms

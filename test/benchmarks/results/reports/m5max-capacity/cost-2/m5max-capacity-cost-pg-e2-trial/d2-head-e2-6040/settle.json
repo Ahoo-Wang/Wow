@@ -1,27 +1,27 @@
 {
-  "seconds": 4.332613334,
+  "seconds": 4.305696083,
   "quiet": true,
   "quietCores": 0.25,
   "containersWatched": true,
   "containersNotWatched": null,
   "cores": [
     {
-      "node-1": 0.030000000000001137
-    },
-    {
-      "node-1": 0.01999999999999602,
-      "wow-e2e-bench-kafka": 0.013302579365079366,
-      "wow-e2e-bench-postgres": 0.0043125
+      "node-1": 0.03999999999999204
     },
     {
       "node-1": 0.020000000000010232,
-      "wow-e2e-bench-kafka": 0.5014126984126984,
-      "wow-e2e-bench-postgres": 0.00991468253968254
+      "wow-e2e-bench-kafka": 0.0273727634194831,
+      "wow-e2e-bench-postgres": 0.032157057654075547
+    },
+    {
+      "node-1": 0.020000000000010232,
+      "wow-e2e-bench-kafka": 0.0133560157790927,
+      "wow-e2e-bench-postgres": 0.0020877712031558185
     },
     {
       "node-1": 0.009999999999990905,
-      "wow-e2e-bench-kafka": 0.3214261645193261,
-      "wow-e2e-bench-postgres": 0.0034449950445986127
+      "wow-e2e-bench-kafka": 0.49988159203980104,
+      "wow-e2e-bench-postgres": 0.026715422885572142
     }
   ]
 }
