@@ -1,0 +1,31 @@
+## begin 2026-12-10T06:06:30-0800
+uptime:  6:06  up 11:14, 2 users, load averages: 1.34 3.91 6.57
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
+busiest other processes (% of one core):
+  1.7 86371 bash
+  1.6 620 sysmond
+  0.7 633 AppleCentauriAlpha
+  0.6 761 wifip2pd
+  0.4 1314 Stats
+  0.3 636 cfprefsd
+  0.3 403 notifyd
+  0.2 85495 desktop app
+allowed JVMs (% of one core): 86355 21695  0.0
+other JVMs:
+## end 2026-12-10T06:47:32-0800
+uptime:  6:47  up 11:55, 2 users, load averages: 11.19 9.66 8.92
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
+busiest other processes (% of one core):
+  9.2 473 airportd
+  4.6 350 configd
+  3.5 413 runningboardd
+  3.4 479 mDNSResponder
+  3.3 17885 pfd
+  2.5 638 UserEventAgent
+  1.5 2533 InternetSharing
+  0.8 633 AppleCentauriAlpha
+allowed JVMs (% of one core): 86355 21695  0.0
+other JVMs:
+  88551 /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke

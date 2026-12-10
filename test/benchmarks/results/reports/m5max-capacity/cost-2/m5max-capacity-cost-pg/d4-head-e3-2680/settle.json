@@ -1,0 +1,27 @@
+{
+  "seconds": 4.27505775,
+  "quiet": true,
+  "quietCores": 0.25,
+  "containersWatched": true,
+  "containersNotWatched": null,
+  "cores": [
+    {
+      "node-1": 0.03999999999999204
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-kafka": 0.012598019801980198,
+      "wow-e2e-bench-postgres": 0.005106930693069307
+    },
+    {
+      "node-1": 0.01999999999999602,
+      "wow-e2e-bench-kafka": 0.7795054187192119,
+      "wow-e2e-bench-postgres": 0.025485714285714285
+    },
+    {
+      "node-1": 0.020000000000010232,
+      "wow-e2e-bench-kafka": 0.02684623015873016,
+      "wow-e2e-bench-postgres": 0.003034722222222222
+    }
+  ]
+}
