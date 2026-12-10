@@ -12,7 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { compound, join, literal } from '../../src/manifest/typeText';
+import { compound, doc, join, literal } from '../../src/manifest/typeText';
 
 describe('the text of composed types', () => {
   it('counts a union or an intersection only at the top level', () => {
@@ -25,10 +25,30 @@ describe('the text of composed types', () => {
     expect(compound(literal("it's | b"))).toBe(false);
   });
 
-  it('ends at the end of the text, a literal left open included', () => {
+  it('ends at the end of the text, a literal or block comment left open included', () => {
     expect(compound("'a | b")).toBe(false);
     expect(compound("A | 'b")).toBe(true);
     expect(compound("'a\\")).toBe(false);
+    expect(compound('/* a | b')).toBe(false);
+    expect(compound('A | /* b')).toBe(true);
+  });
+
+  it('ignores quotes, brackets and operators inside block comments', () => {
+    expect(
+      compound("{\n  /** Customer's note (a | b) < 10 */\n  note?: string;\n}"),
+    ).toBe(false);
+    expect(
+      compound("{\n  /** Customer's note */\n  note?: string;\n} | null"),
+    ).toBe(true);
+    expect(compound('{\n  /** a > b */\n  x: number;\n} & Base')).toBe(true);
+  });
+
+  it('formats JSDoc comments for single, multi-line and empty lines, escaping */', () => {
+    expect(doc([undefined, ''])).toBe('');
+    expect(doc(['Only title'])).toBe('/** Only title */\n');
+    expect(doc(['Title', 'Line 1\nLine 2 */ end'], '  ')).toBe(
+      '  /**\n   * Title\n   * Line 1\n   * Line 2 *\\/ end\n   */\n',
+    );
   });
 
   it('takes no arrow for a closing bracket', () => {

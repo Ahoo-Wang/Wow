@@ -20,7 +20,7 @@ import { type JsonSchema, isObject, schemaKey, typesOf } from './document';
 import type { PropertyModel } from './model';
 import { errorConstantName } from './names';
 import { TEXT_NUMBER_FORMATS } from './textNumbers';
-import { compound, join, literal } from './typeText';
+import { compound, doc, join, literal } from './typeText';
 
 /** A property name a query path takes as a segment, as Kotlin's `QueryFieldNames.isSegment`. */
 const SEGMENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -399,13 +399,40 @@ export class SchemaTypes {
     if (properties.length === 0) {
       return `Record<string, ${extra ?? 'unknown'}>`;
     }
-    const members = properties.map(
-      property =>
-        `${property.readonly ? 'readonly ' : ''}${property.name}${property.optional ? '?' : ''}: ${property.type}`,
+    const comments = properties.map(property =>
+      doc([property.title, property.description]),
     );
+    const multiline = properties.some(
+      (property, index) =>
+        comments[index] !== '' || property.type.includes('\n'),
+    );
+    if (!multiline) {
+      const members = properties.map(
+        property =>
+          `${property.readonly ? 'readonly ' : ''}${property.name}${property.optional ? '?' : ''}: ${property.type}`,
+      );
+      // A typed index signature would have to admit every property's type.
+      if (extra !== undefined) members.push('[key: string]: unknown');
+      return `{ ${members.join('; ')} }`;
+    }
+    const members = properties.map((property, index) => {
+      const declaration = `${property.readonly ? 'readonly ' : ''}${property.name}${property.optional ? '?' : ''}: ${property.type};`;
+      return indentLines(`${comments[index]}${declaration}`, '  ');
+    });
     // A typed index signature would have to admit every property's type.
-    if (extra !== undefined) members.push('[key: string]: unknown');
-    return `{ ${members.join('; ')} }`;
+    if (extra !== undefined) members.push('  [key: string]: unknown;');
+    return `{\n${members.join('\n')}\n}`;
+  }
+
+  /**
+   * The words of `schema`: its `title` and `description`, falling back through
+   * `$ref`s in `$defs` and the single non-null branch of a nullable union.
+   */
+  wordsOf(schema: unknown): {
+    title?: string;
+    description?: string;
+  } {
+    return wordsOf(schema, key => this.schemaOf(key));
   }
 
   /** The properties of an object schema at `position`, in their order. */
@@ -422,8 +449,8 @@ export class SchemaTypes {
         type: this.type(property, `${where}.${name}`, position),
         optional: !required.has(name),
         ...(readOnly(property) ? { readonly: true } : {}),
-        // The property's own words, beside its `$ref` when its type is named.
-        ...wordsOf(property),
+        // The property's own words, falling back to its referenced schema when absent (#8706).
+        ...this.wordsOf(property),
       };
     });
   }
@@ -574,38 +601,71 @@ function nullableAlternative(schema: JsonSchema): unknown {
 /** Whether a property's schema is read-only: computed, written by the service and never read back. */
 /**
  * The words of a schema: its `title` and its `description`, each when it is
- * a string. For a nullable alternative (`anyOf` or `oneOf` of `{ type: 'null' }`
- * and one non-null branch, such as an inline nullable enum), any `title` or
- * `description` the outer schema lacks is taken from the non-null branch (#8185).
+ * a string. Any `title` or `description` the schema lacks is taken from the
+ * target of its `$ref` (when `resolve` is given, through chained references
+ * without looping) and, for a nullable alternative (`anyOf` or `oneOf` of
+ * `{ type: 'null' }` and one non-null branch, such as an inline nullable enum
+ * or a nullable `$ref`), from the non-null branch (#8185, #8706).
  */
-export function wordsOf(schema: unknown): {
+export function wordsOf(
+  schema: unknown,
+  resolve?: (key: string) => JsonSchema | undefined,
+): {
+  title?: string;
+  description?: string;
+} {
+  return collectWords(schema, resolve, new Set());
+}
+
+function collectWords(
+  schema: unknown,
+  resolve: ((key: string) => JsonSchema | undefined) | undefined,
+  seen: ReadonlySet<string>,
+): {
   title?: string;
   description?: string;
 } {
   if (!isObject(schema)) return {};
-  const alternatives = schema.anyOf ?? schema.oneOf;
-  const branch =
-    Array.isArray(alternatives) &&
-    alternatives.some(alt => isObject(alt) && alt.type === 'null')
-      ? nullableAlternative(schema)
-      : undefined;
-  const inner = isObject(branch) ? branch : undefined;
-  const title =
-    typeof schema.title === 'string'
-      ? schema.title
-      : typeof inner?.title === 'string'
-        ? inner.title
-        : undefined;
-  const description =
-    typeof schema.description === 'string'
-      ? schema.description
-      : typeof inner?.description === 'string'
-        ? inner.description
-        : undefined;
+  let title = typeof schema.title === 'string' ? schema.title : undefined;
+  let description =
+    typeof schema.description === 'string' ? schema.description : undefined;
+  if (title !== undefined && description !== undefined) {
+    return { title, description };
+  }
+  if (resolve !== undefined && typeof schema.$ref === 'string') {
+    const key = schemaKey(schema.$ref);
+    if (key !== undefined && !seen.has(key)) {
+      const inner = collectWords(
+        resolve(key),
+        resolve,
+        new Set([...seen, key]),
+      );
+      title ??= inner.title;
+      description ??= inner.description;
+    }
+  }
+  if (title === undefined || description === undefined) {
+    const alternatives = schema.anyOf ?? schema.oneOf;
+    if (
+      Array.isArray(alternatives) &&
+      alternatives.some(alt => isObject(alt) && alt.type === 'null')
+    ) {
+      const inner = collectWords(nullableAlternative(schema), resolve, seen);
+      title ??= inner.title;
+      description ??= inner.description;
+    }
+  }
   return {
     ...(title !== undefined ? { title } : {}),
     ...(description !== undefined ? { description } : {}),
   };
+}
+
+function indentLines(text: string, prefix: string): string {
+  return text
+    .split('\n')
+    .map(line => `${prefix}${line}`)
+    .join('\n');
 }
 
 function readOnly(property: unknown): boolean {
