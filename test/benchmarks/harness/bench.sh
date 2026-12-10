@@ -159,34 +159,6 @@ stores_up() {
   store_preflight "$1"
 }
 
-# Before any node starts: each address the nodes are given answers as this session's container, as a node resolves
-# it (StorePreflight.java, on the server install's own drivers). Docker reports a container healthy while another
-# tool holds its port on the host (kubefwd forwarding a cluster's MongoDB on 127.0.0.1:27017), and a node would meet
-# that other server and fail only at its 30 s selection timeout. MongoDB: the replica set the healthcheck created
-# (rs0) on the container's host name; PostgreSQL: the container's system identifier; Kafka: the cluster id its broker
-# stored (meta.properties: compose.yml's CLUSTER_ID as Kafka normalises it, wow-e2e-bench-kafka-0w).
-# Refuses (exit 2) naming what answered; an install without the store's client is named and not checked.
-store_preflight() {
-  local lib; lib="$(opt install "$REPO/test/benchmarks/server/build/install/benchmark-server")/lib"
-  local checks=() line rc
-  case "$1" in
-    mongo) checks+=("mongo mongodb://localhost:$MONGO_PORT/?replicaSet=rs0 rs0 $(docker inspect -f '{{.Config.Hostname}}' wow-e2e-bench-mongo)") ;;
-    postgres) checks+=("postgres jdbc:postgresql://localhost:5432/transfer $(docker exec wow-e2e-bench-postgres psql -U postgres -d transfer -At -c 'select system_identifier from pg_control_system()')") ;;
-  esac
-  if uses_bus; then
-    checks+=("kafka localhost:9092 $(docker exec wow-e2e-bench-kafka sed -n 's/^cluster.id=//p' /var/lib/kafka/data/meta.properties)")
-  fi
-  for line in "${checks[@]}"; do
-    # shellcheck disable=SC2086 # each check's words are its arguments
-    rc=0; line=$("$JAVA_HOME/bin/java" -cp "$lib/*" "$HARNESS/StorePreflight.java" $line 2>&1) || rc=$?
-    case $rc in
-      0) ;;
-      5) log "store preflight: $line" ;;
-      *) log "store preflight refused: $line"; exit 2 ;;
-    esac
-  done
-}
-
 # The whole disk under Docker's volumes, as /dev/<disk>: cgroup v2 caps a disk, not a partition (--store-write-iops).
 volume_disk() {
   local source disk
@@ -681,6 +653,10 @@ component() {
 # The nodes' processes: stopped before their stores, and no session over a node an earlier one left.
 # shellcheck source=nodes.sh
 . "$HARNESS/nodes.sh"
+
+# The store preflight: each address the nodes are given answers as this session's container.
+# shellcheck source=preflight.sh
+. "$HARNESS/preflight.sh"
 
 # The batch lock: one batch at a time on this machine's harness.
 # shellcheck source=lock.sh
