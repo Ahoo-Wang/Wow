@@ -4,7 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // What bench.mjs and its kinds' modules share: running bench.sh, reading its JSON, and the summaries' formats. It
@@ -222,17 +222,31 @@ export function buildStampOf(install) {
 }
 
 /**
- * [arm] with its pool (`pool`), its tuning (`tuning`) and the stamp of the build it runs, the one at [install]
- * (`build`, [buildStampOf]), recorded, each when it has one.
+ * The Spring Boot version of the build at [install], from its `lib/spring-boot-<version>.jar`; undefined without one.
+ * The measuring job records it, so the report names the version that ran and needs no file of the repository (#8740).
+ */
+export function springBootOf(install) {
+  const lib = install && join(install, 'lib');
+  if (!lib || !existsSync(lib)) return undefined;
+  return readdirSync(lib)
+    .map(name => /^spring-boot-(\d.*)\.jar$/.exec(name)?.[1])
+    .find(Boolean);
+}
+
+/**
+ * [arm] with its pool (`pool`), its tuning (`tuning`), and the stamp and the Spring Boot version of the build it runs,
+ * the one at [install] (`build`, [buildStampOf]; `springBoot`, [springBootOf]), recorded, each when it has one.
  */
 export const withRecorded = (arm, install) => {
   const pooled = withPool(arm);
   const tuning = tuningOf(arm);
   const build = buildStampOf(install);
+  const springBoot = springBootOf(install);
   return {
     ...pooled,
     ...(tuning ? { tuning } : {}),
     ...(build ? { build } : {}),
+    ...(springBoot ? { springBoot } : {}),
   };
 };
 

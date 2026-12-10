@@ -7,13 +7,15 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   anomalies,
@@ -29,7 +31,7 @@ import {
   mergeSaturations,
   OWN,
   parseJob,
-  springBootVersion,
+  recordedSpringBoot,
   peakRatio,
   correctnessOf,
   cpuSplit,
@@ -777,6 +779,56 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     ['per sync: r1-base 0.66 ms, r1-head 1.65 ms'],
   );
   assert.deepEqual(storeLatencyPairs(latencyPair({ syncMs: 0.66 }, {})), []);
+  // Two scenarios an arm in one round (#8743): each arm's run of a scenario is paired with the other's of the same, so an
+  // E3 run is never set against an E1 run, in either check.
+  const twoScenarios = {
+    name: 'axon-pg-same-rate',
+    dataset: '100k',
+    arms: [{ id: 'wow' }, { id: 'axon' }],
+    runs: [
+      ['1-wow-e1', 'wow', 'E1', 3600, { syncMs: 0.6 }, {}],
+      ['1-wow-e3', 'wow', 'E3', 1100, { syncMs: 1.9 }, { checkpoints: 1 }],
+      ['1-axon-e1', 'axon', 'E1', 3600, { syncMs: 0.6 }, {}],
+      ['1-axon-e3', 'axon', 'E3', 1100, { syncMs: 1.2 }, { checkpoints: 1 }],
+    ].map(([name, arm, scenario, rate, storeLatency, storeMaintenance]) => ({
+      name,
+      arm,
+      round: 0,
+      scenario,
+      rate,
+      status: 'ok',
+      metrics: { storeLatency, storeMaintenance },
+    })),
+  };
+  assert.deepEqual(checkpointPairs(twoScenarios), []);
+  assert.deepEqual(
+    storeLatencyPairs(twoScenarios).map(a => [a.run, a.detail]),
+    [['1-wow-e3/1-axon-e3', 'per sync: 1-wow-e3 1.90 ms, 1-axon-e3 1.20 ms']],
+  );
+  // A pair at unequal offered rates (an own-share run, a calibrated round) differs in store latency by design: it is left
+  // out of the latency check, and its checkpoints are still compared.
+  const unequal = {
+    name: 'axon-pg',
+    dataset: '100k',
+    arms: [{ id: 'wow' }, { id: 'axon' }],
+    runs: [
+      ['1-wow-e1-own', 'wow', 22932.9, { syncMs: 1.05 }, { checkpoints: 1 }],
+      ['1-axon-e1-own', 'axon', 3610.7, { syncMs: 0.58 }, {}],
+    ].map(([name, arm, rate, storeLatency, storeMaintenance]) => ({
+      name,
+      arm,
+      round: 0,
+      scenario: 'E1',
+      rate,
+      status: 'ok',
+      metrics: { storeLatency, storeMaintenance },
+    })),
+  };
+  assert.deepEqual(storeLatencyPairs(unequal), []);
+  assert.deepEqual(
+    checkpointPairs(unequal).map(a => a.run),
+    ['1-wow-e1-own/1-axon-e1-own'],
+  );
   // Maintenance alone is never an anomaly of a run.
   assert.deepEqual(
     anomaliesOf({ name: 'r', status: 'failed', metrics: maintained }).map(
@@ -2623,10 +2675,10 @@ test('the Axon comparison runs one session per arm ABBA: one rate for both, the 
     /\| Idempotency \| Each command stored with its request id/,
   );
   assert.equal(report.match(/\| Metrics and tracing \|/g).length, 1);
-  // The Wow side is the build's Spring Boot, read from the catalog, not a version written here.
+  // The Wow side is the Spring Boot its measuring job recorded, none here (the fake harness has no build).
   assert.ok(
     report.includes(
-      `| HTTP | Spring Boot ${springBootVersion()}, WebFlux on Reactor Netty | Spring Boot 3.5.16`,
+      '| HTTP | Spring Boot (its version not recorded with these results), WebFlux on Reactor Netty | Spring Boot 3.5.16',
     ),
   );
   // Each same rate beside the slower arm's sustainable rate: the fake Axon holds 800/s, under E1's 1,000/s.
@@ -3833,29 +3885,101 @@ test('a diagnostic suite dumps its sweeps, its second arm set by properties when
   );
 });
 
-test('the Wow side of the Axon comparison names the Spring Boot the build resolves, never a literal', () => {
+test('the Wow side of the Axon comparison names the Spring Boot its measuring job recorded, never a literal', () => {
+  const arms = (...versions) => ({
+    arms: [
+      ...versions.map(springBoot => ({
+        id: 'wow',
+        install: 'head',
+        springBoot,
+      })),
+      { id: 'axon', install: 'axon', springBoot: '3.5.16' },
+    ],
+  });
+  assert.equal(recordedSpringBoot([arms('9.8.7'), arms('9.8.7')]), '9.8.7');
   assert.equal(
-    springBootVersion(
-      '[versions]\nspring-boot = "9.8.7"\nspring-cloud = "1"\n',
-    ),
-    '9.8.7',
+    recordedSpringBoot([arms('9.8.7'), arms('9.9.0')]),
+    '9.8.7, 9.9.0',
   );
-  assert.throws(
-    () => springBootVersion('[versions]\nspring-cloud = "1"\n'),
-    /no spring-boot version/,
-  );
+  assert.equal(recordedSpringBoot([arms(undefined), { name: 'x' }]), undefined);
   const http = axonParity('9.8.7').find(([what]) => what === 'HTTP');
   assert.equal(http[1], 'Spring Boot 9.8.7, WebFlux on Reactor Netty');
-  // The repository's own catalog: what the report prints is what libs.versions.toml says, so a Boot bump moves it.
-  const catalog = readFileSync(
-    join(import.meta.dirname, '../../gradle/libs.versions.toml'),
-    'utf8',
+  assert.equal(
+    axonParity(undefined).find(([what]) => what === 'HTTP')[1],
+    'Spring Boot (its version not recorded with these results), WebFlux on Reactor Netty',
   );
-  const boot = /^spring-boot = "([^"]+)"/m.exec(catalog)[1];
-  assert.equal(springBootVersion(), boot);
+});
+
+test("the report step renders the Axon comparison with only the Report job's checkout (#8740)", () => {
+  // The real path: bench.mjs runs its command only when started as itself, and macOS's temporary folder is a link.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bench-')));
+  // The measuring job: both arms' builds, each with its Spring Boot jar.
+  const build = (name, version) => {
+    const install = join(dir, 'builds', name);
+    mkdirSync(join(install, 'lib'), { recursive: true });
+    writeFileSync(join(install, 'lib', `spring-boot-${version}.jar`), '');
+    writeFileSync(
+      join(install, 'lib', 'spring-boot-autoconfigure-0.0.1.jar'),
+      '',
+    );
+    return install;
+  };
+  const suite = runSuite('axon-pg', {
+    benchPath: fakeSessionBench(dir),
+    out: join(dir, 'results', 'bench-result-axon-pg', 'axon-pg'),
+    warmUp: 30,
+    measure: 40,
+    repeats: 1,
+    fraction: 0.8,
+    cpus: { total: 4 },
+    installs: {
+      head: build('head', '9.8.7'),
+      axon: build('axon', '3.5.16'),
+    },
+  });
+  assert.equal(suite.failures, 0);
+  assert.deepEqual(
+    suite.arms.map(arm => [arm.id, arm.springBoot]),
+    [
+      ['wow', '9.8.7'],
+      ['axon', '3.5.16'],
+    ],
+  );
+  // The Report job's sparse checkout: .github/scripts and the noise file, nothing else of the repository.
+  const checkout = join(dir, 'checkout');
+  cpSync(import.meta.dirname, join(checkout, '.github', 'scripts'), {
+    recursive: true,
+    filter: source => !source.includes('node_modules'),
+  });
+  mkdirSync(join(checkout, 'test', 'benchmarks'), { recursive: true });
+  writeFileSync(join(checkout, 'test', 'benchmarks', 'noise.json'), '{}\n');
+  const out = join(dir, 'report', 'report.md');
+  mkdirSync(dirname(out), { recursive: true });
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(checkout, '.github', 'scripts', 'bench.mjs'),
+      'report',
+      join(dir, 'results'),
+      out,
+    ],
+    {
+      cwd: checkout,
+      env: {
+        PATH: process.env.PATH,
+        NOISE: 'test/benchmarks/noise.json',
+        SKIPPED: '[]',
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /::error::/);
+  const report = readFileSync(out, 'utf8');
   assert.ok(
-    axonParity(springBootVersion())
-      .flat()
-      .some(cell => cell.includes(`Spring Boot ${boot},`)),
+    report.includes(
+      '| HTTP | Spring Boot 9.8.7, WebFlux on Reactor Netty | Spring Boot 3.5.16',
+    ),
   );
+  assert.match(report, /### axon-pg@100k/);
 });

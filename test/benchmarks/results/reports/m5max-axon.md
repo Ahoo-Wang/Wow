@@ -49,7 +49,7 @@ What each server does for a command, as the run's report states it (`AXON_PARITY
 | Answer | The wait of the request (`Wow-Wait`): E1 `committed`, E3 the target's entry committed; 504 after 10 s | The command's result: E1 once its unit of work committed, E3 once the target's entry committed with the processor's unit of work; 504 after 10 s |
 | Serialization | Jackson, events and snapshots as JSON (jsonb) | Jackson for every message and snapshot (JSON in bytea) |
 | Metrics and tracing | None on the server's classpath | None: its monitors and spans are no-ops |
-| HTTP | Spring Boot 4.1.2, WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty: other Spring, Reactor and Netty versions, the one difference that stays (Axon Framework 4 runs on Spring Boot 3) |
+| HTTP | Spring Boot 4.2.0, WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty: other Spring, Reactor and Netty versions, the one difference that stays (Axon Framework 4 runs on Spring Boot 3) |
 
 The machine is shared with other projects' sessions; the coordinating session paused them for the window. Two idle JVMs were allowed by their pids (`ALLOW_JVM_PIDS`, `environment.txt`): a Gradle 9.8.2 daemon (1529) and a Kotlin compile daemon (67782), which exited before the run began. Neither used 5% of a core in any sample, and the daemon's log records no command ([`allowed-jvms.txt`](m5max-axon/allowed-jvms.txt)). No other JVM ran. None of the 81 measurements was void or disturbed: the other processes averaged at most 0.24 of a core over one, and the busiest other container (`unrelated-container`, idle) used at most 0.01 of a core.
 
@@ -192,7 +192,8 @@ Every table below is the run's [`report.md`](m5max-axon/report.md)'s, as `bench.
 
 The run's report lists every anomaly ([`report.md`](m5max-axon/report.md#anomalies)). Among them:
 
-- **Store latency differs between the arms** on the own-share pairs (Wow 0.97–1.88 ms per WAL sync, Axon 0.58–0.68 ms). The own-share arms run at different rates by design, each at half its own sustainable rate, so the flag reads the rate. The pairing that rule and the checkpoint rule use matches runs by round and mode only, so in a suite with two scenarios an E3 run of one arm is set against an E1 run of the other; that is a defect of the pairing, to be fixed apart.
+- **Store checkpoint in one arm's window** in round 1 of the own-share runs: a PostgreSQL checkpoint fell inside Wow's window and not Axon's, for E1 and for E3 (`1-wow-e1-own`, `1-wow-e3-own`).
+- **Store latency differs between the arms** in both E1 pairs of the same-rate runs (Wow 0.84 and 1.08 ms per WAL sync, Axon 0.61 ms). Pairs at rates of their own, the own-share runs, are left out of that check, since the store's latency moves with its load.
 - **1-wow-e1-own** is marked unstable and generator-bound (30,358 operations not sent at the generator's in-flight cap), and its round is left out of that comparison.
 - The host during each measurement: every one of the 83 measurements is judged ok by its window ([`window.md`](m5max-axon/window.md)).
 

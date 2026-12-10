@@ -1254,7 +1254,10 @@ export function checkpointPairs(suite) {
   });
 }
 
-/** The ok runs of a suite's two arms paired by round and mode, the first arm's first. */
+/**
+ * The ok runs of a suite's two arms paired by round, mode and scenario, the first arm's first (#8743): a suite that runs
+ * two scenarios an arm in a round pairs each arm's run of one scenario with the other's of the same.
+ */
 function armPairs(suite) {
   const [a, b] = (suite.arms ?? []).map(arm => arm.id);
   if (!a || !b) return [];
@@ -1266,7 +1269,8 @@ function armPairs(suite) {
         run =>
           run.arm === b &&
           run.round === first.round &&
-          (run.mode ?? '') === (first.mode ?? ''),
+          (run.mode ?? '') === (first.mode ?? '') &&
+          (run.scenario ?? '') === (first.scenario ?? ''),
       );
       return second ? [[first, second]] : [];
     });
@@ -1282,10 +1286,13 @@ export const STORE_LATENCY_BOUND = 1.25;
 
 /**
  * The pairs of a suite whose arms ran at store latencies more than [STORE_LATENCY_BOUND] apart (#8714): the store's
- * time per sync or per write command over the measured window, wherever both arms have it.
+ * time per sync or per write command over the measured window, wherever both arms have it. Only pairs at one offered
+ * rate are read (#8743): the store's latency moves with its load, so arms at rates of their own (an own-share run, each
+ * arm at half its own sustainable rate; a calibrated round, each at its own calibration) differ in it by design.
  */
 export function storeLatencyPairs(suite) {
   return armPairs(suite).flatMap(([first, second]) => {
+    if (first.rate !== second.rate) return [];
     const x = first.metrics?.storeLatency ?? {};
     const y = second.metrics?.storeLatency ?? {};
     const apart = ['syncMs', 'writeMs'].filter(
@@ -1868,19 +1875,21 @@ export function correctnessOf({
 }
 
 /**
- * The Spring Boot version the build resolves (`spring-boot` in `gradle/libs.versions.toml`, the one the Wow side of the
- * Axon comparison runs on), read from [catalog] (the catalog's text; the repository's by default) so the report never
- * names a version the build has left.
+ * The Spring Boot version the Wow side of [suites] ran, as each measuring job recorded it with its arms (`springBoot`,
+ * withRecorded): the versions of every arm but Axon's, once each, joined; undefined when none recorded one. The report
+ * reads no file of the repository for it, so the Report job needs only its own checkout (#8740).
  */
-export function springBootVersion(
-  catalog = readFileSync(
-    join(import.meta.dirname, '../../gradle/libs.versions.toml'),
-    'utf8',
-  ),
-) {
-  const found = /^spring-boot\s*=\s*"([^"]+)"/m.exec(catalog);
-  if (!found) throw new Error('no spring-boot version in the version catalog');
-  return found[1];
+export function recordedSpringBoot(suites) {
+  const versions = [
+    ...new Set(
+      suites.flatMap(suite =>
+        (suite.arms ?? [])
+          .filter(arm => arm.install !== 'axon' && arm.springBoot)
+          .map(arm => arm.springBoot),
+      ),
+    ),
+  ];
+  return versions.length > 0 ? versions.join(', ') : undefined;
 }
 
 /**
@@ -1948,7 +1957,9 @@ export const axonParity = springBoot => [
   ['Bus', 'None (wow.transport=none)', 'None (no Axon Server)'],
   [
     'HTTP',
-    `Spring Boot ${springBoot}, WebFlux on Reactor Netty`,
+    springBoot
+      ? `Spring Boot ${springBoot}, WebFlux on Reactor Netty`
+      : 'Spring Boot (its version not recorded with these results), WebFlux on Reactor Netty',
     'Spring Boot 3.5.16, WebFlux on Reactor Netty (Axon Framework 4 runs on Spring Boot 3): other Spring, Reactor and Netty versions',
   ],
 ];
@@ -4425,7 +4436,7 @@ export function renderReport(suites, meta = {}) {
       '',
       '| | Wow | Axon |',
       '| --- | --- | --- |',
-      ...axonParity(springBootVersion()).map(
+      ...axonParity(recordedSpringBoot(comparisons)).map(
         ([what, wow, axon]) => `| ${what} | ${wow} | ${axon} |`,
       ),
       '',
