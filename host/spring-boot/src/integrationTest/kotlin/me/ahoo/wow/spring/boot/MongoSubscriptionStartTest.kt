@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot
 
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -85,15 +86,26 @@ class MongoSubscriptionStartTest {
                 val a = MongoEventLog(client, HOST_DATABASE, BANK, 1).also { it.createSchema() }
                 val first = a.committed(stream(probe, "a", 1))
                 val b = MongoEventLog(client, HOST_DATABASE, BANK, 1)
-                withContext(ExecutionLease.NOT_HELD) { b.committed(stream(probe, "b", 1)) }
+                val head = withContext(ExecutionLease.NOT_HELD) { b.committed(stream(probe, "b", 1)) }
 
-                // A's block stays open below B's stream: the node's start is before its next sequence, whatever the
-                // node's own tails do with that block later.
-                val checkpoint = SubscriptionStart.End.checkpointIn(wired, 0)
-                checkpoint.assert().isEqualTo(first)
+                // A's block is open below B's stream until the node's own tail, waiting at A's next sequence with B's
+                // stream past it, seals the block after the stall grace (#8598): the start is before A's next sequence
+                // until then, the head once the seal took the block off the counter's list. A block taken off never
+                // returns, so a frontier still before A's next sequence when read after the start pins the start there.
+                val early = SubscriptionStart.End.checkpointIn(wired, 0)
+                if (b.frontier(0) == first) {
+                    early.assert().isEqualTo(first)
+                } else {
+                    early.assert().isIn(first, head)
+                }
+                b.awaitFrontier(head)
+                val start = SubscriptionStart.End.checkpointIn(wired, 0)
+                start.assert().isEqualTo(head)
+                // Nothing lands below the start any more: A's next stream meets a sealed sequence and takes a new block.
                 val later = a.committed(stream(probe, "a", 2))
-                (later > checkpoint).assert().describedAs("$later lies after the start $checkpoint").isTrue()
-                wired.handled(checkpoint, "a", 2)
+                (later > start).assert().describedAs("$later lies after the start $start").isTrue()
+                wired.handled(early, "a", 2)
+                wired.handled(start, "a", 2)
             } finally {
                 host.close()
             }
@@ -125,6 +137,13 @@ class MongoSubscriptionStartTest {
     private suspend fun EventLog.committed(stream: EventStreamRecord): Long =
         (append(stream) as AppendOutcome.Committed).position.sequence
 
+    /** Waits until the frontier of partition 0 is [head]: a tail sealed the open block below it. */
+    private suspend fun EventLog.awaitFrontier(head: Long) = withTimeout(TAIL_TIMEOUT_MS) {
+        while (frontier(0) < head) {
+            delay(SEAL_POLL_MS)
+        }
+    }
+
     /** A subscription's tail after [checkpoint] gives [id]'s stream at [version], within the bound. */
     private suspend fun EventLog.handled(checkpoint: Long, id: String, version: Int) {
         withTimeout(TAIL_TIMEOUT_MS) {
@@ -140,5 +159,8 @@ class MongoSubscriptionStartTest {
 
         /** A tail's poll backs off to 1 s, and a seal waits 1 s more: 20 s leaves a loaded machine ten times that. */
         const val TAIL_TIMEOUT_MS = 20_000L
+
+        /** How often a wait for the node's seal reads the frontier. */
+        const val SEAL_POLL_MS = 100L
     }
 }

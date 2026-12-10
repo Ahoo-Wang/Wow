@@ -156,6 +156,43 @@ class MongoFrontierTest : MongoLogFixtures() {
         }
 
     @Test
+    fun `once a tail seals a node's open block below another node's stream, the frontier is the head`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("frontier")
+            val order = AggregateType(context, ORDER)
+            val a = MongoLogFixture.log(1, context)
+            val first = a.sequenceOf(stream("a-1", 1, aggregate = order))
+            val b = MongoLogFixture.log(1, context)
+            val head = withContext(ExecutionLease.NOT_HELD) { b.sequenceOf(stream("y", 1, aggregate = order)) }
+            val reader = SealNode(MongoLogFixture.client, context, "reader")
+            val block = reader.blocks().single { first in it.from..it.to }
+            b.frontier(0).assert().isEqualTo(first)
+
+            // A third node's tail (a service's own subscription, #8598) waits at A's next sequence, B's stream past it,
+            // and seals A's block after the stall grace: it delivers B's stream once the block is off the list.
+            MongoLogFixture.log(1, context).tailed(first, "y").position.sequence.assert().isEqualTo(head)
+            reader.blocks().none { it.node == block.node && it.from == block.from }.assert().isTrue()
+
+            val start = b.frontier(0)
+            start.assert().isEqualTo(head)
+            // Every sequence of A's block holds a stream or a seal's placeholder in each collection the block names:
+            // no stream can land at or below the start any more, A's next one included.
+            val database = MongoDatabases.of(MongoLogFixture.client, MongoLogFixture.DATABASE)
+            val inBlock = Filters.and(
+                Filters.eq(MongoEventLog.PARTITION, 0),
+                Filters.gte(MongoEventLog.SEQUENCE, block.from),
+                Filters.lte(MongoEventLog.SEQUENCE, block.to),
+            )
+            block.collections.forEach { name ->
+                database.getCollection(name).countDocuments(inBlock).assert().describedAs(name)
+                    .isEqualTo(block.to - block.from + 1)
+            }
+            val later = a.sequenceOf(stream("a-1", 2, aggregate = order))
+            (later > start).assert().describedAs("$later lies after the frontier $start").isTrue()
+            b.tailed(start, "a-1").position.sequence.assert().isEqualTo(later)
+        }
+
+    @Test
     fun `the frontier is 0 for an empty partition, and the head when no block below it can take a stream`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext("frontier")
