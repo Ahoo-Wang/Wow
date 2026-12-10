@@ -84,16 +84,6 @@ export const FIGURES = {
       ['sweep.postgres.1.e3-sweep', 'sweep.mongo.1.e3-sweep'],
     ],
   },
-  'actions-axon': {
-    kind: 'ratio',
-    report: 'actions-axon',
-    rows: [
-      'axon.axon-pg.100k.e1.peak',
-      'axon.axon-pg.100k.e1.sustainable',
-      'axon.axon-pg.100k.e3.peak',
-      'axon.axon-pg.100k.e3.sustainable',
-    ],
-  },
   'm5max-axon': {
     kind: 'ratio',
     report: 'm5max-axon',

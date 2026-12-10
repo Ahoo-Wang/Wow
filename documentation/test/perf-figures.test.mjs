@@ -42,7 +42,6 @@ test("a figure's caption names its build, CPU and JDK, in the page's language", 
     const html = figureHtml('m5max-sweep', 'en', synthetic(sweeps))
     assert.match(html, /<figcaption>Build abc1234567, Apple M5 Max, 18 cores, 64 GB, JDK 25\.0\.5\+8\.<\/figcaption>/)
     assert.match(figureHtml('m5max-sweep', 'zh', synthetic(sweeps)), /<figcaption>构建 abc1234567，/)
-    assert.match(figureHtml('actions-axon', 'en', committed), /<figcaption>Build \w+, EPYC 9V74, JDK /)
 })
 
 test('a CPU model is named as a reader names it', () => {
@@ -151,7 +150,7 @@ test('a figure the report does not hold, or one that mixes builds, CPUs or JDKs,
 })
 
 test("no grid line crosses a committed ratio figure's case name or value, in either layout", () => {
-    for (const name of ['actions-axon', 'm5max-axon'])
+    for (const name of ['m5max-axon'])
         for (const layout of figureHtml(name, 'en', committed).match(/<svg class="perf-chart perf-(?:wide|narrow)"[\s\S]*?<\/svg>/g)) {
             const narrow = layout.includes('perf-narrow')
             const texts = [
