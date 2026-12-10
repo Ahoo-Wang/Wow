@@ -229,7 +229,7 @@ test('a named block replaces what is between its markers and nothing else', () =
 test('a block of no known name, or a marker without its pair, is refused, naming the page', () => {
   assert.throws(
     () => withFigures(`${begin('curves')}\n${END}\n`, 'en', [], 'p.md'),
-    /p\.md: no block is named curves \(snapshots, actions, m5max, unit-costs, example, recovery-leases, recovery-handover, recovery-bound\)/,
+    /p\.md: no block is named curves \(snapshots, m5max, recovery-leases, recovery-handover, recovery-bound\)/,
   );
   for (const text of [
     `${BEGIN}\nno end\n`,
@@ -342,7 +342,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
     mkdirSync(join(root, dirname(path)), { recursive: true });
     writeFileSync(join(root, path), `# Page\n\n${BEGIN}\n${END}\n`);
   }
-  const report = join(root, dirname(HEADLINES[1]));
+  const report = join(root, dirname(HEADLINES[0]));
   mkdirSync(report, { recursive: true });
   writeFileSync(
     join(report, 'environment.txt'),
@@ -375,7 +375,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
   writeFileSync(join(root, dirname(guide), 'plain.md'), '# Plain\n');
   const pages = performancePages(root);
   assert.deepEqual(Object.keys(pages), [
-    HEADLINES[1],
+    HEADLINES[0],
     PAGES.en,
     guide,
     PAGES.zh,
@@ -384,7 +384,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
     pages[guide],
     'One node: <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:value -->≥ 37,713.6/s<!-- /perf -->.\n',
   );
-  assert.match(pages[HEADLINES[1]], /"schema": "wow-headline\/1"/);
+  assert.match(pages[HEADLINES[0]], /"schema": "wow-headline\/1"/);
   assert.ok(pages[PAGES.en].includes('[m5max-snapshot]'));
   assert.ok(pages[PAGES.en].includes('≥ 37,713.6/s, at 4,096 clients'));
   assert.ok(!pages[PAGES.en].includes('actions-snapshot'));
@@ -398,11 +398,11 @@ test('a report with no row the table quotes is left out of the block', () => {
   );
 });
 
-test('the block says once that each figure is from the build, JDK and runner its row names, in each locale', () => {
+test('the block says once that each figure is from the build, JDK and machine its row names, in each locale', () => {
   const en = performanceBlock('en', [HEADLINE]);
   assert.equal(
     en.match(
-      /Each figure is from the build, the JDK and the runner its row names\./g,
+      /Each figure is from the build, the JDK and the machine its row names\./g,
     ).length,
     1,
   );
@@ -484,19 +484,11 @@ test("an environment's block holds its report's tables alone", () => {
   const block = name =>
     withFigures(`${begin(name)}\n${END}\n`, 'en', [ACTIONS, HEADLINE], 'p.md');
   assert.match(
-    block('actions'),
-    /\*\*GitHub Actions, one 4-core runner a suite\*\*/,
-  );
-  assert.doesNotMatch(
-    block('actions'),
-    /Apple M5 Max, 18 cores, 64 GB, one host/,
-  );
-  assert.match(
     block('m5max'),
     /\*\*Apple M5 Max, 18 cores, 64 GB, one host\*\*/,
   );
-  assert.doesNotMatch(block('m5max'), /GitHub Actions/);
-  assert.match(block('snapshots'), /GitHub Actions[\s\S]*Apple M5 Max/);
+  assert.doesNotMatch(block('m5max'), /actions-snapshot/);
+  assert.throws(() => block('actions'), /no block is named actions/);
 });
 
 test('a row measured on a JDK other than 25 says so, and one whose run recorded none says that', () => {

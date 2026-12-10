@@ -1,16 +1,24 @@
 {
-  "seconds": 3.057239584,
+  "seconds": 4.2634335,
   "quiet": true,
   "quietCores": 0.25,
+  "containersWatched": true,
+  "containersNotWatched": null,
   "cores": [
     {
       "node-1": 0.0
     },
     {
-      "node-1": 0.01999999999999602
+      "node-1": 0.01999999999999602,
+      "wow-e2e-bench-postgres": 0.018375745526838964
     },
     {
-      "node-1": 0.010000000000005116
+      "node-1": 0.0,
+      "wow-e2e-bench-postgres": 0.010243538767395626
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-postgres": 0.028885262116716125
     }
   ]
 }

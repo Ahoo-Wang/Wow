@@ -1,15 +1,15 @@
-1796840693 [settle] 1s: node-1 0.01
-1796840694 [settle] 2s: node-1 0.02, wow-e2e-bench-kafka 0.46, wow-e2e-bench-mongo 0.01
-1796840695 [settle] 3s: node-1 0.02, wow-e2e-bench-kafka 0.36, wow-e2e-bench-mongo 0.21
-1796840696 [settle] 4s: node-1 0.03, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.02
-1796840696 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
-1796840697 [bench] server build d64fb61ad0, load generator 505f3948f3
-1796840737 [saturate] E1: concurrency=1 throughput=508.4/s p50=1ms errors={}
-1796840777 [saturate] E1: concurrency=4 throughput=1555.3/s p50=1ms errors={}
-1796840817 [saturate] E1: concurrency=16 throughput=4000.1/s p50=3ms errors={}
-1796840857 [saturate] E1: concurrency=64 throughput=8744.3/s p50=6ms errors={}
-1796840897 [saturate] E1: concurrency=256 throughput=16368.3/s p50=15ms errors={}
-1796840937 [saturate] E1: concurrency=1024 throughput=27929.6/s p50=35ms errors={}
-1796840977 [saturate] E1: concurrency=4096 throughput=28406.1/s p50=136ms errors={}
-1796840977 [saturate] saturation: 28406.1/s at concurrency 4096
-1796840977 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/1-S-mongo/e1-sweep
+1796879370 [settle] 1s: node-1 0.01
+1796879371 [settle] 2s: node-1 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.02
+1796879372 [settle] 3s: node-1 0.04, wow-e2e-bench-kafka 0.68, wow-e2e-bench-mongo 0.22
+1796879373 [settle] 4s: node-1 0.06, wow-e2e-bench-kafka 0.14, wow-e2e-bench-mongo 0.02
+1796879373 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796879373 [bench] server build 1e79800e1f, load generator 1e79800e1f
+1796879414 [saturate] E1: concurrency=1 throughput=490.8/s p50=1ms errors={}
+1796879454 [saturate] E1: concurrency=4 throughput=1480.1/s p50=2ms errors={}
+1796879494 [saturate] E1: concurrency=16 throughput=3881.8/s p50=3ms errors={}
+1796879534 [saturate] E1: concurrency=64 throughput=7915.4/s p50=6ms errors={}
+1796879574 [saturate] E1: concurrency=256 throughput=16498.3/s p50=14ms errors={}
+1796879614 [saturate] E1: concurrency=1024 throughput=27726.5/s p50=35ms errors={}
+1796879654 [saturate] E1: concurrency=4096 throughput=28764.4/s p50=136ms errors={}
+1796879654 [saturate] saturation: 28764.4/s at concurrency 4096
+1796879654 [bench] results in <checkout>/test/benchmarks/results/e2e/rc5-snapshot-20261210-0444/1-S-mongo/e1-sweep

@@ -1,0 +1,10 @@
+[settle] 1s: node-1 0.53
+[settle] 2s: node-1 0.76, wow-e2e-bench-postgres 0.22
+[settle] 3s: node-1 1.01, wow-e2e-bench-postgres 0.45
+[settle] 4s: node-1 0.98, wow-e2e-bench-postgres 0.57
+[settle] 5s: node-1 0.83, wow-e2e-bench-postgres 0.50
+[settle] 6s: node-1 0.02, wow-e2e-bench-postgres 0.37
+[settle] 7s: node-1 0.02, wow-e2e-bench-postgres 0.01
+[settle] 8s: node-1 0.01, wow-e2e-bench-postgres 0.02
+[settle] 9s: node-1 0.00, wow-e2e-bench-postgres 0.00
+[settle] quiet after 9s (below 0.25 cores for 3 s in a row)

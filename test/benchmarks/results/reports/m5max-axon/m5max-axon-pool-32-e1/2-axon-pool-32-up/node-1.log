@@ -1,0 +1,1199 @@
+2026-12-10T00:58:14.681-08:00  INFO 32985 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : Starting AxonServerKt using Java 25.0.5 with PID 32985 (<checkout>/test/benchmarks/axon-server/build/install/axon-server/lib/axon-server.jar started by <user> in <checkout>)
+2026-12-10T00:58:14.682-08:00  INFO 32985 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : The following 1 profile is active: "postgres"
+2026-12-10T00:58:14.718-08:00  WARN 32985 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.spring.stereotype.Aggregate with appropriate @AliasFor declarations: [type]
+2026-12-10T00:58:14.720-08:00  WARN 32985 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.commandhandling.CommandHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T00:58:14.721-08:00  WARN 32985 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventsourcing.EventSourcingHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T00:58:14.721-08:00  WARN 32985 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventsourcing.EventSourcingHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T00:58:14.725-08:00  WARN 32985 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventhandling.EventHandler with appropriate @AliasFor declarations: [payloadType]
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::allocateMemory has been called by io.netty.util.internal.PlatformDependent0$2 (file:<checkout>/test/benchmarks/axon-server/build/install/axon-server/lib/netty-common-4.1.135.Final.jar)
+WARNING: Please consider reporting this to the maintainers of class io.netty.util.internal.PlatformDependent0$2
+WARNING: sun.misc.Unsafe::allocateMemory will be removed in a future release
+2026-12-10T00:58:15.436-08:00  INFO 32985 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : Started AxonServerKt in 0.936 seconds (process running for 1.02)
+2026-12-10T00:58:25.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=95666 hits=0 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=97; commands in flight=128 queued=0
+2026-12-10T00:58:35.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=100004 misses=0; snapshots=0 on []; pool active=0 idle=32 waiting=0; commands in flight=0 queued=0
+2026-12-10T00:58:45.166-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=100680 misses=0; snapshots=0 on []; pool active=2 idle=30 waiting=0; commands in flight=1 queued=0
+2026-12-10T00:58:55.166-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=112987 misses=0; snapshots=0 on []; pool active=3 idle=29 waiting=0; commands in flight=2 queued=0
+2026-12-10T00:59:05.161-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=134435 misses=0; snapshots=0 on []; pool active=3 idle=29 waiting=0; commands in flight=2 queued=0
+2026-12-10T00:59:15.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=167017 misses=0; snapshots=0 on []; pool active=4 idle=28 waiting=0; commands in flight=3 queued=0
+2026-12-10T00:59:25.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=217026 misses=0; snapshots=0 on []; pool active=9 idle=23 waiting=0; commands in flight=8 queued=0
+2026-12-10T00:59:35.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=295791 misses=0; snapshots=0 on []; pool active=17 idle=15 waiting=0; commands in flight=16 queued=0
+2026-12-10T00:59:45.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=411200 misses=0; snapshots=0 on []; pool active=15 idle=17 waiting=0; commands in flight=14 queued=1
+2026-12-10T00:59:55.164-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=494241 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=28; commands in flight=59 queued=0
+2026-12-10T01:00:05.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=612446 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=84; commands in flight=114 queued=3
+2026-12-10T01:00:15.164-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=755182 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=169; commands in flight=200 queued=49
+2026-12-10T01:00:25.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=890907 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=169; commands in flight=200 queued=297
+2026-12-10T01:00:33.955-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [e2934598, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xe2934598, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.963-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [e2934598-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.963-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [fc6443f0, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xfc6443f0, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.965-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [fc6443f0-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.965-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [afe1d16c, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23595] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xafe1d16c, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23595]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.966-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [afe1d16c-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23595] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.966-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [454e537f, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x454e537f, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.966-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [454e537f-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.967-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [f1ef810e, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23339] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xf1ef810e, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23339]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.968-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [f1ef810e-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:23339] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.967-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [0f0f27e9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:17195] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x0f0f27e9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:17195]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.968-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [0f0f27e9-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:17195] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.968-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [617ab520, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x617ab520, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.969-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [617ab520-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.969-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [e998c336, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xe998c336, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [e998c336-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [77094b9a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x77094b9a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [7be3daa9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x7be3daa9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [77094b9a-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [c69beecc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xc69beecc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [7be3daa9-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.970-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [68593c1f, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x68593c1f, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.971-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [c69beecc-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.971-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [68593c1f-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.971-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [1cc9f27b, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x1cc9f27b, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.971-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [1cc9f27b-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.972-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [462d1941, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:11051] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x462d1941, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:11051]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.973-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [462d1941-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:11051] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.973-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [ed11ea33, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xed11ea33, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [ed11ea33-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [6477cda9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x6477cda9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [cffc8398, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xcffc8398, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [6477cda9-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [83f261bc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x83f261bc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.974-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [cffc8398-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.975-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [83f261bc-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.975-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [9c80e5d9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:0] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x9c80e5d9, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:0]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.975-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] r.netty.transport.TransportConnector     : [0ccd48a1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x0ccd48a1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:497) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:210) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:386) ~[reactor-netty-core-1.2.18.jar:1.2.18]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:444) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:412) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1357) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:440) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.AbstractChannelHandlerContext.invokeChannelRead(AbstractChannelHandlerContext.java:420) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:868) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:97) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:796) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:732) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:658) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:998) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.135.Final.jar:4.1.135.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.1.135.Final.jar:4.1.135.Final]
+	... 20 common frames omitted
+
+2026-12-10T01:00:33.975-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [9c80e5d9-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:0] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:33.975-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [0ccd48a1-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:15734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:35.162-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1038980 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=170; commands in flight=200 queued=806
+2026-12-10T01:00:45.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1186001 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=171; commands in flight=200 queued=1848
+2026-12-10T01:00:55.166-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1301031 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=169; commands in flight=200 queued=1848
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [9bb15fc6-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54696] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [f05b593b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54816] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [fe8ff5ba-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54758] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [5d2b477b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54708] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [5275cf4f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54871] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [82f3b219-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54874] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [a0233fdb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54854] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [11212a6c-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54779] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [fba7e365-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54695] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [595dc110-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54825] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [0598e62a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54703] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [7ecb8611-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54734] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [cc52ec30-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54796] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [56eef710-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54680] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [e6b94781-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54876] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [48dd43c9-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54676] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [0b0c0757-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54698] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [6fc35c10-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54705] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [8c337a37-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54697] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [16b67189-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54751] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [45a8849d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54749] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [fabf33c8-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54713] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [ac3d8cf4-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54729] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [2922e80f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54867] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [78289810-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54824] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [0ab51ab8-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54736] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [88c908c8-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54834] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.296-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [a6290534-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54821] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [1c410177-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54689] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [f866c37b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54822] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [cb85056e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54684] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [ac838a30-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54735] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [8d4584e3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54754] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [efc5c65a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54755] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [adba6767-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54739] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [33c76d84-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54800] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [e0bcb335-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54742] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [436e789d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54730] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [d0a443fb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54741] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [52f9b783-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54728] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [5c3656be-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54688] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [099c9909-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54702] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [f843f28e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54798] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [4a3ebedd-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54866] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [d8678a16-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54781] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [5f8e94dc-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54863] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [350f7a7e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54771] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [6ec82ad3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54826] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [e33ea5d3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54762] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [520af554-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54853] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [d5b79bf4-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54805] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [c506b5ee-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54682] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [ba90b580-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54677] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [1f73a285-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54709] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [ff2a9c24-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54797] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [a7878f49-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54808] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.297-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [23a28d84-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54869] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [ec9be518-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54733] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [21fca8b2-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54823] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [c9af47ea-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54835] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [b0ac88fa-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54685] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [a7ad55fb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54806] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [235a1308-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54747] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [15b71c06-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54870] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [29d6b07b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54855] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [3af7bbbb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54769] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [116e1436-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54752] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [2002a7df-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54750] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [48fc5608-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54681] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [00a29a6a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54861] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [deee44f2-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54706] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [509ce1e2-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54868] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [74460a1a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54817] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [a887b489-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54820] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.298-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [8941a226-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54740] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [d9b4d3fb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54815] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [4147b8aa-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54761] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [88f74e54-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54710] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [d2411ab6-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54679] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [a874b8ec-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54780] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [14a333c4-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54833] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [bee1ce26-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54794] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [1ed7f4de-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54818] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [672552d2-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54814] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [9a12b74a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54857] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [ff82b73c-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54704] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [92748baf-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54865] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [29e3333c-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54764] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [0dd7c3e4-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54732] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [ee462831-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54662] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [8734ad6a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54753] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [a7ae44b9-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55357] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [b13f6b0b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [77e2596e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55341] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [6a2ebb68-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54645] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [bf64a4d5-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54630] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [b6e5213d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55334] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [e4e9d4e7-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54737] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [38672a15-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54691] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [87b8f420-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54829] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [ceb73195-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54778] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [50e51f01-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54856] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [bf725eb0-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54760] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [23ac3132-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54828] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [9c289287-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54767] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [4f2c9d5b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54864] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [f8b8aa7b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54812] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [4107ee13-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54852] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.299-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [e08e6e3a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54795] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [327a9a75-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54693] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [93bbb22b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54819] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [24aaed2f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54731] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [1c08494d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54656] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [27895278-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54707] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [56bed3e0-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54657] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [90282f84-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54757] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [17410fe9-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55337] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [7be18d4e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54746] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [5330b0bc-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54830] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [9a8adce7-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54768] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [e0a696ca-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54811] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [f3ca5b14-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54651] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [5f8bd655-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54803] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [10904900-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54654] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [38b606aa-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54776] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [fce94a57-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54858] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.300-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [d2b152b6-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54743] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [2bde96b1-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54831] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [667645d2-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54772] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [801ff0c8-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54875] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [713fca8b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54678] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [99597b7f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54675] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [b48f4896-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54646] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [cee4c5fa-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55352] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [2fe2ac2e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54642] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [4f457af7-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54807] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [7c0768ca-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54663] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [f29752c3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54668] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [b6a5d3ed-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54683] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [0de81969-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54802] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [a62f8f49-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54671] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [93c855eb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54692] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [bca41e96-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54804] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [f4c014d6-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54623] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [6b92e491-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54661] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [2f75f790-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55347] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [f1c03cfa-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55343] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.301-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [d40dd7cc-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54738] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [10a3530e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54745] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [640ef354-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54860] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [342e5f52-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54626] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [f6284182-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54664] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [cfda56a8-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55361] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [b86509f7-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54850] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [85049112-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54801] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [2a88852e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54650] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.302-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [49c6e359-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54694] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [a8faa1cf-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55356] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [861a9af0-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54686] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [eacfc50f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54859] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [f1ac8092-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54631] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [e63a0f05-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54793] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [bb7c3861-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55333] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [c32e13ca-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55335] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [87812824-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55360] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [978b3182-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54862] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [80f3658a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54799] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [883b191b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54625] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [ec52f120-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55330] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [c17b5fc3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55329] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [4e14bdf0-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54636] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.303-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [c2d893f1-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54748] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [325a5a00-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54632] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [ec4fa4f6-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55336] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [053cf127-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54640] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.304-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [9e570543-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54690] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [5606dd8a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55350] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [21aabdf4-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54851] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [f8cd7f20-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54744] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [18abac67-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54639] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [46b0e758-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54809] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [78f0b85a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54775] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [7a137a40-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54627] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [5759ca83-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55355] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [488bf29d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55342] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [7a70af8b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54813] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [ab1b2fe3-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54687] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.306-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [5614e098-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55349] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.306-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [69c4c280-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54660] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.306-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [d6c1d10e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54659] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.306-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [3652310a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55338] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [cfa5a008-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55332] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.305-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [86643b9b-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54638] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:00:56.306-08:00  WARN 32985 --- [transfer-axon] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [8b9ef33a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:55331] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T01:01:05.171-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1397647 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=166; commands in flight=198 queued=3883
+2026-12-10T01:01:15.190-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1431020 misses=0; snapshots=0 on []; pool active=13 idle=19 waiting=0; commands in flight=0 queued=0
+2026-12-10T01:01:25.219-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1431020 misses=0; snapshots=0 on []; pool active=12 idle=20 waiting=0; commands in flight=0 queued=0
+2026-12-10T01:01:35.202-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1431020 misses=0; snapshots=0 on []; pool active=14 idle=18 waiting=0; commands in flight=0 queued=0
+2026-12-10T01:01:38.818-08:00 ERROR 32985 --- [transfer-axon] [dedEventStore-0] o.a.e.eventstore.EmbeddedEventStore      : Failed to read events from the underlying event storage
+
+org.axonframework.eventsourcing.eventstore.EventStoreException: Failed to read events from token [GapAwareTrackingToken{index=1418166, gaps=[]}]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$executeEventDataQuery$35(JdbcEventStorageEngine.java:556) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:82) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.Spliterator.forEachRemaining(Spliterator.java:332) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[na:na]
+	at java.base/java.util.stream.ForEachOps$ForEachOp.evaluateSequential(ForEachOps.java:153) ~[na:na]
+	at java.base/java.util.stream.ForEachOps$ForEachOp$OfRef.evaluateSequential(ForEachOps.java:176) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[na:na]
+	at java.base/java.util.stream.ReferencePipeline.forEach(ReferencePipeline.java:632) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventProducer.fetchData(EmbeddedEventStore.java:262) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventProducer.run(EmbeddedEventStore.java:228) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore.lambda$ensureProducerStarted$0(EmbeddedEventStore.java:149) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: org.postgresql.util.PSQLException: Ran out of memory retrieving query results.
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2560) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	... 18 common frames omitted
+Caused by: java.lang.OutOfMemoryError: Java heap space
+	at org.postgresql.core.PGStream.receiveTupleV3(PGStream.java:630) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2556) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine$$Lambda/0x000004000166d448.get(Unknown Source) ~[na:na]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$$Lambda/0x000004000166a740.apply(Unknown Source) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.Spliterator.forEachRemaining(Spliterator.java:332) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.copyInto(AbstractPipeline.java:570) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.wrapAndCopyInto(AbstractPipeline.java:560) ~[na:na]
+	at java.base/java.util.stream.ForEachOps$ForEachOp.evaluateSequential(ForEachOps.java:153) ~[na:na]
+	at java.base/java.util.stream.ForEachOps$ForEachOp$OfRef.evaluateSequential(ForEachOps.java:176) ~[na:na]
+	at java.base/java.util.stream.AbstractPipeline.evaluate(AbstractPipeline.java:265) ~[na:na]
+	at java.base/java.util.stream.ReferencePipeline.forEach(ReferencePipeline.java:632) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventProducer.fetchData(EmbeddedEventStore.java:262) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventProducer.run(EmbeddedEventStore.java:228) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore.lambda$ensureProducerStarted$0(EmbeddedEventStore.java:149) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$$Lambda/0x0000040001677ba0.run(Unknown Source) ~[na:na]
+	at java.base/java.lang.Thread.runWith(Thread.java:1487) ~[na:na]
+	... 1 common frames omitted
+
+2026-12-10T01:01:38.818-08:00  WARN 32985 --- [transfer-axon] [or[transfer]-15] o.a.e.TrackingEventProcessor             : Error occurred. Starting retry mode.
+
+org.axonframework.eventsourcing.eventstore.EventStoreException: Failed to read events from token [GapAwareTrackingToken{index=1347666, gaps=[]}]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$executeEventDataQuery$35(JdbcEventStorageEngine.java:556) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:82) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303) ~[na:na]
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor$TrackingSegmentWorker.run(TrackingEventProcessor.java:1199) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: org.postgresql.util.PSQLException: Ran out of memory retrieving query results.
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2560) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	... 21 common frames omitted
+Caused by: java.lang.OutOfMemoryError: Java heap space
+	at org.postgresql.core.PGStream.receiveTupleV3(PGStream.java:630) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2556) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine$$Lambda/0x000004000166d448.get(Unknown Source) ~[na:na]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$$Lambda/0x000004000166a740.apply(Unknown Source) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator$$Lambda/0x00000400010e62f0.getAsBoolean(Unknown Source) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303) ~[na:na]
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316) ~[axon-messaging-4.13.2.jar:4.13.2]
+
+2026-12-10T01:01:39.547-08:00  WARN 32985 --- [transfer-axon] [or[transfer]-15] o.a.e.TrackingEventProcessor             : Releasing claim on token and preparing for retry in 1s, error message: Failed to read events from token [GapAwareTrackingToken{index=1347666, gaps=[]}]
+2026-12-10T01:01:39.558-08:00 ERROR 32985 --- [transfer-axon] [sor[transfer]-4] o.a.e.TrackingEventProcessor             : Processing loop ended due to uncaught exception. Pausing processor in Error State.
+
+java.lang.OutOfMemoryError: Java heap space
+	at org.axonframework.eventhandling.EventUtils.lambda$upcastAndDeserializeTrackedEvents$1(EventUtils.java:110) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.EventUtils$$Lambda/0x000004000166c778.apply(Unknown Source) ~[na:na]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[na:na]
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:297) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator$$Lambda/0x00000400010e62f0.getAsBoolean(Unknown Source) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303) ~[na:na]
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor$TrackingSegmentWorker.run(TrackingEventProcessor.java:1199) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at java.base/java.lang.Thread.runWith(Thread.java:1487) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+
+Exception in thread "EventProcessor[transfer]-4" java.lang.OutOfMemoryError: Java heap space
+	at org.axonframework.eventhandling.EventUtils.lambda$upcastAndDeserializeTrackedEvents$1(EventUtils.java:110)
+	at org.axonframework.eventhandling.EventUtils$$Lambda/0x000004000166c778.apply(Unknown Source)
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214)
+	at java.base/java.util.stream.ReferencePipeline$3$1.accept(ReferencePipeline.java:214)
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:297)
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297)
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator$$Lambda/0x00000400010e62f0.getAsBoolean(Unknown Source)
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206)
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169)
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303)
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669)
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409)
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367)
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344)
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45)
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339)
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434)
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316)
+	at org.axonframework.eventhandling.TrackingEventProcessor$TrackingSegmentWorker.run(TrackingEventProcessor.java:1199)
+	at java.base/java.lang.Thread.runWith(Thread.java:1487)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+2026-12-10T01:01:39.599-08:00  WARN 32985 --- [transfer-axon] [or[transfer]-11] o.a.e.TrackingEventProcessor             : Error occurred. Starting retry mode.
+
+org.axonframework.eventsourcing.eventstore.EventStoreException: Failed to read events from token [GapAwareTrackingToken{index=1348466, gaps=[]}]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$executeEventDataQuery$35(JdbcEventStorageEngine.java:556) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:82) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303) ~[na:na]
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor$TrackingSegmentWorker.run(TrackingEventProcessor.java:1199) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: org.postgresql.util.PSQLException: Ran out of memory retrieving query results.
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2560) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	... 21 common frames omitted
+Caused by: java.lang.OutOfMemoryError: Java heap space
+	at org.postgresql.core.PGStream.receiveTupleV3(PGStream.java:630) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2556) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:431) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:534) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:437) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeWithFlags(PgPreparedStatement.java:196) ~[postgresql-42.7.11.jar:42.7.11]
+	at org.postgresql.jdbc.PgPreparedStatement.executeQuery(PgPreparedStatement.java:139) ~[postgresql-42.7.11.jar:42.7.11]
+	at com.zaxxer.hikari.pool.ProxyPreparedStatement.executeQuery(ProxyPreparedStatement.java:52) ~[HikariCP-6.3.3.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyPreparedStatement.executeQuery(HikariProxyPreparedStatement.java) ~[HikariCP-6.3.3.jar:na]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:80) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.common.jdbc.JdbcUtils.executeQuery(JdbcUtils.java:55) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.executeEventDataQuery(JdbcEventStorageEngine.java:543) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.lambda$fetchTrackedEvents$32(JdbcEventStorageEngine.java:523) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine$$Lambda/0x000004000166d448.get(Unknown Source) ~[na:na]
+	at org.axonframework.common.transaction.TransactionManager.fetchInTransaction(TransactionManager.java:70) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.jdbc.JdbcEventStorageEngine.fetchTrackedEvents(JdbcEventStorageEngine.java:514) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine.lambda$readEventData$1(BatchingEventStorageEngine.java:148) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$$Lambda/0x000004000166a740.apply(Unknown Source) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.BatchingEventStorageEngine$EventStreamSpliterator.tryAdvance(BatchingEventStorageEngine.java:289) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.lambda$initPartialTraversalState$0(StreamSpliterators.java:297) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator$$Lambda/0x00000400010e62f0.getAsBoolean(Unknown Source) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.fillBuffer(StreamSpliterators.java:206) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$AbstractWrappingSpliterator.doAdvance(StreamSpliterators.java:169) ~[na:na]
+	at java.base/java.util.stream.StreamSpliterators$WrappingSpliterator.tryAdvance(StreamSpliterators.java:303) ~[na:na]
+	at java.base/java.util.Spliterators$1Adapter.hasNext(Spliterators.java:669) ~[na:na]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peekPrivateStream(EmbeddedEventStore.java:409) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:367) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.hasNextAvailable(EmbeddedEventStore.java:344) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.common.stream.BlockingStream.hasNextAvailable(BlockingStream.java:45) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventsourcing.eventstore.EmbeddedEventStore$EventConsumer.peek(EmbeddedEventStore.java:339) ~[axon-eventsourcing-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processBatch(TrackingEventProcessor.java:434) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.eventhandling.TrackingEventProcessor.processingLoop(TrackingEventProcessor.java:316) ~[axon-messaging-4.13.2.jar:4.13.2]
+
+2026-12-10T01:01:39.599-08:00  WARN 32985 --- [transfer-axon] [or[transfer]-11] o.a.e.TrackingEventProcessor             : Releasing claim on token and preparing for retry in 1s, error message: Failed to read events from token [GapAwareTrackingToken{index=1348466, gaps=[]}]
+2026-12-10T01:01:39.602-08:00 ERROR 32985 --- [transfer-axon] [sor[transfer]-8] o.a.e.TrackingEventProcessor             : Processing loop ended due to uncaught exception. Pausing processor in Error State.
+
+java.lang.OutOfMemoryError: Java heap space
+
+Exception in thread "EventProcessor[transfer]-8" java.lang.OutOfMemoryError: Java heap space
+2026-12-10T01:01:45.164-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1431020 misses=0; snapshots=0 on []; pool active=9 idle=23 waiting=0; commands in flight=11 queued=6
+2026-12-10T01:01:55.165-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1574129 misses=0; snapshots=0 on []; pool active=32 idle=1 waiting=168; commands in flight=200 queued=312
+2026-12-10T01:02:05.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1725787 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=300
+2026-12-10T01:02:15.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1876545 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=309
+2026-12-10T01:02:25.164-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1967731 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=173
+2026-12-10T01:02:35.171-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=2056092 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=806
+2026-12-10T01:02:45.163-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=2143830 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=817
+2026-12-10T01:02:55.167-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=2233766 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=812
+2026-12-10T01:03:05.167-08:00  INFO 32985 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=2320850 misses=0; snapshots=0 on []; pool active=32 idle=0 waiting=168; commands in flight=200 queued=824

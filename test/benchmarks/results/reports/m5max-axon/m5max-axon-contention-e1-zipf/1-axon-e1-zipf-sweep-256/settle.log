@@ -1,0 +1,6 @@
+[settle] 1s: node-1 4.85
+[settle] 2s: node-1 3.91, wow-e2e-bench-postgres 0.16
+[settle] 3s: node-1 0.01, wow-e2e-bench-postgres 0.09
+[settle] 4s: node-1 0.07, wow-e2e-bench-postgres 0.04
+[settle] 5s: node-1 0.04, wow-e2e-bench-postgres 0.03
+[settle] quiet after 5s (below 0.25 cores for 3 s in a row)

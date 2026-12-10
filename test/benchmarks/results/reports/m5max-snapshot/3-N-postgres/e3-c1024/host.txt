@@ -1,30 +1,30 @@
-## begin 2026-12-09T11:00:46-0800
-uptime: 11:00  up 3 days,  9:09, 2 users, load averages: 48.25 35.28 23.30
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+## begin 2026-12-09T21:45:18-0800
+uptime: 21:45  up  2:52, 2 users, load averages: 39.00 33.01 22.85
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  29.2 419 WindowServer
-  6.9 721 WallpaperAerialsExtension
-  4.4 864 Stats
-  2.7 611 sysmond
-  1.7 66318 VTDecoderXPCService
-  1.5 58097 bash
-  1.1 594 AppleCentauriAlpha
-  0.9 65261 desktop app
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  21.1 409 WindowServer
+  4.6 620 sysmond
+  3.8 716 WallpaperAerialsExtension
+  3.1 473 airportd
+  2.6 708 Activity Monitor
+  2.5 633 AppleCentauriAlpha
+  1.6 767 VTDecoderXPCService
+  1.5 350 configd
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:
-## end 2026-12-09T11:02:08-0800
-uptime: 11:02  up 3 days,  9:11, 2 users, load averages: 34.13 34.27 24.01
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+## end 2026-12-09T21:46:39-0800
+uptime: 21:46  up  2:54, 2 users, load averages: 47.95 37.22 25.36
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  23.9 419 WindowServer
-  5.8 721 WallpaperAerialsExtension
-  2.4 65261 desktop app
-  1.8 66318 VTDecoderXPCService
-  1.5 864 Stats
-  1.2 594 AppleCentauriAlpha
-  0.7 727 deleted
-  0.7 351 fseventsd
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  20.9 409 WindowServer
+  4.5 716 WallpaperAerialsExtension
+  2.6 473 airportd
+  1.9 708 Activity Monitor
+  1.5 767 VTDecoderXPCService
+  1.1 350 configd
+  1.0 633 AppleCentauriAlpha
+  1.0 413 runningboardd
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:

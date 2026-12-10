@@ -1,15 +1,15 @@
-1796839220 [settle] 1s: node-1 0.02
-1796839221 [settle] 2s: node-1 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.00
-1796839222 [settle] 3s: node-1 0.03, wow-e2e-bench-kafka 0.20, wow-e2e-bench-postgres 0.06
-1796839223 [settle] 4s: node-1 0.02, wow-e2e-bench-kafka 0.65, wow-e2e-bench-postgres 0.00
-1796839223 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
-1796839223 [bench] server build d64fb61ad0, load generator 505f3948f3
-1796839264 [saturate] E1: concurrency=1 throughput=1019.2/s p50=0ms errors={}
-1796839304 [saturate] E1: concurrency=4 throughput=2148.5/s p50=1ms errors={}
-1796839344 [saturate] E1: concurrency=16 throughput=5891.9/s p50=2ms errors={}
-1796839384 [saturate] E1: concurrency=64 throughput=9328.7/s p50=5ms errors={}
-1796839424 [saturate] E1: concurrency=256 throughput=24152.9/s p50=10ms errors={}
-1796839464 [saturate] E1: concurrency=1024 throughput=39220.2/s p50=25ms errors={}
-1796839504 [saturate] E1: concurrency=4096 throughput=37432.3/s p50=106ms errors={}
-1796839504 [saturate] saturation: 39220.2/s at concurrency 1024
-1796839504 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/1-S-postgres/e1-sweep
+1796877904 [settle] 1s: node-1 0.02
+1796877905 [settle] 2s: node-1 0.02, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.02
+1796877906 [settle] 3s: node-1 0.03, wow-e2e-bench-kafka 0.03, wow-e2e-bench-postgres 0.05
+1796877907 [settle] 4s: node-1 0.02, wow-e2e-bench-kafka 0.84, wow-e2e-bench-postgres 0.02
+1796877907 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796877907 [bench] server build 1e79800e1f, load generator 1e79800e1f
+1796877948 [saturate] E1: concurrency=1 throughput=989.7/s p50=0ms errors={}
+1796877988 [saturate] E1: concurrency=4 throughput=2333.9/s p50=1ms errors={}
+1796878028 [saturate] E1: concurrency=16 throughput=6208.7/s p50=2ms errors={}
+1796878068 [saturate] E1: concurrency=64 throughput=9172.9/s p50=5ms errors={}
+1796878108 [saturate] E1: concurrency=256 throughput=24554.3/s p50=10ms errors={}
+1796878148 [saturate] E1: concurrency=1024 throughput=40240.4/s p50=24ms errors={}
+1796878188 [saturate] E1: concurrency=4096 throughput=38691.8/s p50=103ms errors={}
+1796878188 [saturate] saturation: 40240.4/s at concurrency 1024
+1796878188 [bench] results in <checkout>/test/benchmarks/results/e2e/rc5-snapshot-20261210-0444/1-S-postgres/e1-sweep

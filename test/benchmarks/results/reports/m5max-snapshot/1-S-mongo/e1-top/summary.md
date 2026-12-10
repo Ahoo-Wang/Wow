@@ -1,6 +1,6 @@
 # 1-S-mongo/e1-top: E1 (uniform), 1 node(s) on mongo
 
-Peak 27,652.5/s at 4,096 clients.
+Peak 27,597.1/s at 4,096 clients.
 Sustainable (the highest step with a p99 of 200 ms or less and no error): none.
 Failed more than 1% (not a peak): none.
 
@@ -8,7 +8,7 @@ Generator cores are the load generator's, of the 18 processors it had; Generator
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 4,096 | 27,652.5 | 138.24 | 346.11 | 829,574 | 0 | 1.97 | 0.29 | 0.36 / 0.41 | 13.1 | mongo 4.28, kafka 0.37 | 28.0 |  |
-| 8,192 | 18,385.3 | 446.46 | 520.19 | 551,559 | 1,052 × http-429-wow.command.busy | 1.87 | 0.17 | 0.32 / 0.33 | 10.8 | – | 29.7 |  |
+| 4,096 | 27,597.1 | 139.26 | 356.35 | 827,913 | 0 | 1.96 | 0.25 | 0.33 / 0.38 | 12.3 | mongo 4.34, kafka 0.37 | 21.8 |  |
+| 8,192 | 18,442.9 | 442.37 | 518.14 | 553,288 | 0 | 1.89 | 0.16 | 0.29 / 0.36 | 10.5 | – | 17.7 |  |
 
-Load averages before: 26.64 16.17 11.29; after: 23.41 18.05 12.51.
+Load averages before: 22.22 13.40 10.30; after: 15.47 13.60 10.69.

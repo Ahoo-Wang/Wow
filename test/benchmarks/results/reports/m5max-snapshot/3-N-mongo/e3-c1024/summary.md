@@ -1,6 +1,6 @@
 # 3-N-mongo/e3-c1024: E3 (uniform), 3 node(s) on mongo
 
-Result 5,880.7/s at 1,024 clients.
+Result 6,488.6/s at 1,024 clients.
 Sustainable (the highest step with a p99 of 200 ms or less and no error): none.
 Failed more than 1% (not a peak): none.
 
@@ -8,6 +8,6 @@ Generator cores are the load generator's, of the 18 processors it had; Generator
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1,024 | 5,880.7 | 133.12 | 557.05 | 352,843 | 0 | 0.69 | 0.11 | 0.44 / 0.77 | 14.1 | – | 52.1 |  |
+| 1,024 | 6,488.6 | 125.95 | 466.94 | 389,315 | 0 | 0.71 | 0.12 | 0.10 / 0.20 | 14.9 | – | 45.8 |  |
 
-Load averages before: 40.11 31.05 26.00; after: 44.99 35.27 28.10.
+Load averages before: 39.91 33.95 28.01; after: 44.33 36.14 29.34.

@@ -1,30 +1,30 @@
-## begin 2026-12-09T11:08:17-0800
-uptime: 11:08  up 3 days,  9:17, 2 users, load averages: 48.70 32.14 25.30
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
+## begin 2026-12-09T21:52:45-0800
+uptime: 21:52  up 3 hrs, 2 users, load averages: 50.18 32.77 25.86
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  29.9 419 WindowServer
-  7.3 864 Stats
-  5.5 721 WallpaperAerialsExtension
-  3.2 2551 Activity Monitor
-  1.9 66318 VTDecoderXPCService
-  1.3 360 configd
-  1.1 594 AppleCentauriAlpha
-  0.7 58097 bash
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  19.0 409 WindowServer
+  7.4 473 airportd
+  5.9 716 WallpaperAerialsExtension
+  5.9 620 sysmond
+  5.7 36055 pfd
+  4.5 413 runningboardd
+  3.5 350 configd
+  3.3 2533 InternetSharing
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:
-## end 2026-12-09T11:13:10-0800
-uptime: 11:13  up 3 days,  9:22, 2 users, load averages: 39.21 28.06 24.53
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
+## end 2026-12-09T21:57:41-0800
+uptime: 21:57  up  3:05, 2 users, load averages: 40.94 32.50 26.96
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  26.0 419 WindowServer
-  3.8 721 WallpaperAerialsExtension
-  3.8 488 symptomsd
-  3.5 2551 Activity Monitor
-  1.8 864 Stats
-  1.6 65261 desktop app
-  1.5 66318 VTDecoderXPCService
-  1.5 33370 desktop app
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  15.5 473 airportd
+  7.3 413 runningboardd
+  7.2 350 configd
+  5.9 479 mDNSResponder
+  5.5 37710 pfd
+  4.3 638 UserEventAgent
+  3.1 504 symptomsd
+  2.8 2533 InternetSharing
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:

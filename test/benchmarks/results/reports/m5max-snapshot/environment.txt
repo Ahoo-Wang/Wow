@@ -1,7 +1,7 @@
-## 01-single-node.sh 2026-12-09T09:59:26-0800
-commit: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
-server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server)
-load generator build: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
+## 01-single-node.sh 2026-12-09T20:44:11-0800
+commit: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761
+server build: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761 (<checkout>/test/benchmarks/server/build/install/benchmark-server)
+load generator build: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)
@@ -10,16 +10,13 @@ docker: 29.8.2, 16 CPUs, 50498138112 bytes
 jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
 mode: clean
 step JFR: off
-allowed JVMs (pid, %cpu, rss KB, started, command): 37488 8705 62036 87988 91415
-   8705   0.0 926864 Wed Dec  9 08:46:56 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotl
-  37488   0.1 2137104 Wed Dec  9 00:10:26 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  62036   0.0 5170448 Wed Dec  9 01:50:00 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  87988   0.0 440272 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <another checkout>/examples/
-  91415   0.0 1348096 Wed Dec  9 08:33:57 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
-## 02-three-nodes.sh 2026-12-09T10:48:39-0800
-commit: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
-server build: d64fb61ad0aed5bdc21811d9956df5b8b9ebd131 (<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server)
-load generator build: 505f3948f32dcf39a8498957a61ff3ed6282a8c9
+allowed JVMs (pid, %cpu, rss KB, started, command): 11109 11158 12447 
+  11109   0.1 5068960 Wed Dec  9 20:20:01 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  11158   0.0 914768 Wed Dec  9 20:20:38 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotl
+## 02-three-nodes.sh 2026-12-09T21:33:16-0800
+commit: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761
+server build: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761 (<checkout>/test/benchmarks/server/build/install/benchmark-server)
+load generator build: 1e79800e1fbe164e2cb2c5ee35fbcb8684ced761
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)
@@ -28,8 +25,6 @@ docker: 29.8.2, 16 CPUs, 50498138112 bytes
 jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
 mode: clean
 step JFR: off
-allowed JVMs (pid, %cpu, rss KB, started, command): 37488 8705 62036 87988 91415
-  37488   0.0 1701664 Wed Dec  9 00:10:26 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  62036   0.0 3055552 Wed Dec  9 01:50:00 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
-  87988   0.0 438608 Tue Dec  8 04:50:14 2026     /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home/bin/java -cp <another checkout>/examples/
-  91415   0.0 1221504 Wed Dec  9 08:33:57 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kot
+allowed JVMs (pid, %cpu, rss KB, started, command): 11109 11158 12447 
+  11109   0.0 1637968 Wed Dec  9 20:20:01 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
+  11158   0.0 894736 Wed Dec  9 20:20:38 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java -cp ~/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotl

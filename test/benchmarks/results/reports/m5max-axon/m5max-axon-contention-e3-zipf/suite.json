@@ -44,13 +44,13 @@
       "startup": [
         {
           "node": 1,
-          "readyMs": 1816,
-          "rssKb": 473600
+          "readyMs": 1999,
+          "rssKb": 511344
         }
       ],
       "inspected": "ok",
       "rssKb": [
-        1563792
+        1562208
       ],
       "store": {
         "tables": [
@@ -58,7 +58,7 @@
             "name": "wow_checkpoint",
             "kind": "other",
             "rows": 512,
-            "totalBytes": 491520,
+            "totalBytes": 393216,
             "indexBytes": 81920
           },
           {
@@ -71,7 +71,7 @@
           {
             "name": "wow_format",
             "kind": "other",
-            "rows": 9,
+            "rows": 12,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
@@ -79,29 +79,22 @@
             "name": "wow_lease",
             "kind": "other",
             "rows": 64,
-            "totalBytes": 90112,
+            "totalBytes": 98304,
             "indexBytes": 16384
           },
           {
             "name": "wow_lease_member",
             "kind": "other",
-            "rows": 3,
+            "rows": 4,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
           {
             "name": "wow_log__transfer__account",
             "kind": "events",
-            "rows": 1856447,
-            "totalBytes": 1484455936,
-            "indexBytes": 364404736
-          },
-          {
-            "name": "wow_log__transfer__partition",
-            "kind": "other",
-            "rows": 64,
-            "totalBytes": 851968,
-            "indexBytes": 16384
+            "rows": 2035033,
+            "totalBytes": 1550336000,
+            "indexBytes": 397484032
           },
           {
             "name": "wow_log_aggregate",
@@ -111,16 +104,30 @@
             "indexBytes": 32768
           },
           {
+            "name": "wow_log_partition__transfer",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 532480,
+            "indexBytes": 16384
+          },
+          {
             "name": "wow_snapshot__transfer__account",
             "kind": "snapshots",
             "rows": 100000,
-            "totalBytes": 43761664,
-            "indexBytes": 9134080
+            "totalBytes": 34242560,
+            "indexBytes": 7839744
+          },
+          {
+            "name": "wow_snapshot__transfer__schedule",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
           },
           {
             "name": "wow_snapshot_table",
             "kind": "other",
-            "rows": 1,
+            "rows": 2,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
@@ -130,17 +137,24 @@
             "rows": 0,
             "totalBytes": 24576,
             "indexBytes": 16384
+          },
+          {
+            "name": "wow_topic_incarnation",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 16384,
+            "indexBytes": 8192
           }
         ],
-        "records": 1856515,
+        "records": 2033637,
         "snapshots": 100000,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 552570,
-          "AmountLocked": 555013,
-          "Confirmed": 548931,
+          "AmountEntered": 611212,
+          "AmountLocked": 611212,
+          "Confirmed": 611212,
           "Deposited": 100001,
-          "Prepared": 555013
+          "Prepared": 611212
         }
       },
       "correctness": {
@@ -159,27 +173,27 @@
           },
           {
             "name": "transfers stored",
-            "expected": "547513–616749",
-            "stored": 555013,
+            "expected": "597310–628115",
+            "stored": 611212,
             "ok": true
           },
           {
             "name": "transfer amounts locked",
-            "expected": "555013",
-            "stored": 555013,
+            "expected": "611212",
+            "stored": 611212,
             "ok": true
           },
           {
             "name": "transfers entered or refused",
-            "expected": "555013",
-            "stored": 552570,
-            "ok": false
+            "expected": "611212",
+            "stored": 611212,
+            "ok": true
           },
           {
             "name": "entries confirmed",
-            "expected": "552570",
-            "stored": 548931,
-            "ok": false
+            "expected": "611212",
+            "stored": 611212,
+            "ok": true
           },
           {
             "name": "refusals unlocked",
@@ -188,7 +202,7 @@
             "ok": true
           }
         ],
-        "comparable": false
+        "comparable": true
       }
     },
     {
@@ -200,47 +214,47 @@
       "startup": [
         {
           "node": 1,
-          "readyMs": 1143,
-          "rssKb": 412864
+          "readyMs": 1129,
+          "rssKb": 373376
         }
       ],
       "inspected": "ok",
       "rssKb": [
-        1631472
+        1640592
       ],
       "store": {
         "tables": [
           {
             "name": "domainevententry",
             "kind": "events",
-            "rows": 2475580,
-            "totalBytes": 1271193600,
-            "indexBytes": 404905984
+            "rows": 1569709,
+            "totalBytes": 804642816,
+            "indexBytes": 256876544
           },
           {
             "name": "snapshotevententry",
             "kind": "snapshots",
-            "rows": 1607,
-            "totalBytes": 1261568,
-            "indexBytes": 491520
+            "rows": 991,
+            "totalBytes": 925696,
+            "indexBytes": 376832
           },
           {
             "name": "tokenentry",
             "kind": "other",
             "rows": 16,
-            "totalBytes": 638976,
+            "totalBytes": 565248,
             "indexBytes": 16384
           }
         ],
-        "records": 2475593,
-        "snapshots": 1607,
+        "records": 1569825,
+        "snapshots": 991,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 568898,
-          "AmountLocked": 568898,
-          "Confirmed": 568898,
+          "AmountEntered": 342456,
+          "AmountLocked": 342456,
+          "Confirmed": 342456,
           "Deposited": 100001,
-          "Prepared": 568898
+          "Prepared": 342456
         }
       },
       "correctness": {
@@ -259,26 +273,26 @@
           },
           {
             "name": "transfers stored",
-            "expected": "567186–569365",
-            "stored": 568898,
+            "expected": "339854–343063",
+            "stored": 342456,
             "ok": true
           },
           {
             "name": "transfer amounts locked",
-            "expected": "568898",
-            "stored": 568898,
+            "expected": "342456",
+            "stored": 342456,
             "ok": true
           },
           {
             "name": "transfers entered or refused",
-            "expected": "568898",
-            "stored": 568898,
+            "expected": "342456",
+            "stored": 342456,
             "ok": true
           },
           {
             "name": "entries confirmed",
-            "expected": "568898",
-            "stored": 568898,
+            "expected": "342456",
+            "stored": 342456,
             "ok": true
           },
           {
@@ -300,47 +314,47 @@
       "startup": [
         {
           "node": 1,
-          "readyMs": 1139,
-          "rssKb": 391120
+          "readyMs": 1126,
+          "rssKb": 378752
         }
       ],
       "inspected": "ok",
       "rssKb": [
-        1643952
+        1683200
       ],
       "store": {
         "tables": [
           {
             "name": "domainevententry",
             "kind": "events",
-            "rows": 2169387,
-            "totalBytes": 1113505792,
-            "indexBytes": 354795520
+            "rows": 1743007,
+            "totalBytes": 894967808,
+            "indexBytes": 286154752
           },
           {
             "name": "snapshotevententry",
             "kind": "snapshots",
-            "rows": 1404,
-            "totalBytes": 1220608,
-            "indexBytes": 450560
+            "rows": 1098,
+            "totalBytes": 1073152,
+            "indexBytes": 434176
           },
           {
             "name": "tokenentry",
             "kind": "other",
             "rows": 16,
-            "totalBytes": 671744,
+            "totalBytes": 360448,
             "indexBytes": 16384
           }
         ],
-        "records": 2169589,
-        "snapshots": 1404,
+        "records": 1743409,
+        "snapshots": 1098,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 492397,
-          "AmountLocked": 492397,
-          "Confirmed": 492397,
+          "AmountEntered": 385852,
+          "AmountLocked": 385852,
+          "Confirmed": 385852,
           "Deposited": 100001,
-          "Prepared": 492397
+          "Prepared": 385852
         }
       },
       "correctness": {
@@ -359,26 +373,26 @@
           },
           {
             "name": "transfers stored",
-            "expected": "491299–494074",
-            "stored": 492397,
+            "expected": "383632–385900",
+            "stored": 385852,
             "ok": true
           },
           {
             "name": "transfer amounts locked",
-            "expected": "492397",
-            "stored": 492397,
+            "expected": "385852",
+            "stored": 385852,
             "ok": true
           },
           {
             "name": "transfers entered or refused",
-            "expected": "492397",
-            "stored": 492397,
+            "expected": "385852",
+            "stored": 385852,
             "ok": true
           },
           {
             "name": "entries confirmed",
-            "expected": "492397",
-            "stored": 492397,
+            "expected": "385852",
+            "stored": 385852,
             "ok": true
           },
           {
@@ -400,13 +414,13 @@
       "startup": [
         {
           "node": 1,
-          "readyMs": 1809,
-          "rssKb": 487136
+          "readyMs": 1995,
+          "rssKb": 512304
         }
       ],
       "inspected": "ok",
       "rssKb": [
-        1546032
+        1577344
       ],
       "store": {
         "tables": [
@@ -414,7 +428,7 @@
             "name": "wow_checkpoint",
             "kind": "other",
             "rows": 512,
-            "totalBytes": 434176,
+            "totalBytes": 581632,
             "indexBytes": 81920
           },
           {
@@ -427,7 +441,7 @@
           {
             "name": "wow_format",
             "kind": "other",
-            "rows": 9,
+            "rows": 12,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
@@ -441,23 +455,16 @@
           {
             "name": "wow_lease_member",
             "kind": "other",
-            "rows": 3,
+            "rows": 4,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
           {
             "name": "wow_log__transfer__account",
             "kind": "events",
-            "rows": 2424378,
-            "totalBytes": 1943027712,
-            "indexBytes": 480632832
-          },
-          {
-            "name": "wow_log__transfer__partition",
-            "kind": "other",
-            "rows": 64,
-            "totalBytes": 925696,
-            "indexBytes": 16384
+            "rows": 1670472,
+            "totalBytes": 1270243328,
+            "indexBytes": 325255168
           },
           {
             "name": "wow_log_aggregate",
@@ -467,16 +474,30 @@
             "indexBytes": 32768
           },
           {
+            "name": "wow_log_partition__transfer",
+            "kind": "other",
+            "rows": 64,
+            "totalBytes": 368640,
+            "indexBytes": 16384
+          },
+          {
             "name": "wow_snapshot__transfer__account",
             "kind": "snapshots",
             "rows": 100000,
-            "totalBytes": 43909120,
-            "indexBytes": 9183232
+            "totalBytes": 34504704,
+            "indexBytes": 7938048
+          },
+          {
+            "name": "wow_snapshot__transfer__schedule",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 32768,
+            "indexBytes": 24576
           },
           {
             "name": "wow_snapshot_table",
             "kind": "other",
-            "rows": 1,
+            "rows": 2,
             "totalBytes": 32768,
             "indexBytes": 16384
           },
@@ -486,17 +507,24 @@
             "rows": 0,
             "totalBytes": 24576,
             "indexBytes": 16384
+          },
+          {
+            "name": "wow_topic_incarnation",
+            "kind": "other",
+            "rows": 0,
+            "totalBytes": 16384,
+            "indexBytes": 8192
           }
         ],
-        "records": 2422938,
+        "records": 1670277,
         "snapshots": 100000,
         "events": {
           "AccountOpened": 100000,
-          "AmountEntered": 740979,
-          "AmountLocked": 740979,
-          "Confirmed": 740979,
+          "AmountEntered": 490092,
+          "AmountLocked": 490092,
+          "Confirmed": 490092,
           "Deposited": 100001,
-          "Prepared": 740979
+          "Prepared": 490092
         }
       },
       "correctness": {
@@ -515,26 +543,26 @@
           },
           {
             "name": "transfers stored",
-            "expected": "728367–796440",
-            "stored": 740979,
+            "expected": "475475–500438",
+            "stored": 490092,
             "ok": true
           },
           {
             "name": "transfer amounts locked",
-            "expected": "740979",
-            "stored": 740979,
+            "expected": "490092",
+            "stored": 490092,
             "ok": true
           },
           {
             "name": "transfers entered or refused",
-            "expected": "740979",
-            "stored": 740979,
+            "expected": "490092",
+            "stored": 490092,
             "ok": true
           },
           {
             "name": "entries confirmed",
-            "expected": "740979",
-            "stored": 740979,
+            "expected": "490092",
+            "stored": 490092,
             "ok": true
           },
           {
@@ -561,18 +589,21 @@
       "backend": "postgres",
       "install": "head",
       "serverArgs": "--wow.transport=none",
-      "sql": "test/benchmarks/server/inspect.sql"
+      "sql": "test/benchmarks/server/inspect.sql",
+      "pool": 10,
+      "build": "1e79800e1f"
     },
     {
       "id": "axon",
       "backend": "postgres",
       "install": "axon",
-      "sql": "test/benchmarks/axon-server/inspect.sql"
+      "sql": "test/benchmarks/axon-server/inspect.sql",
+      "pool": 10
     }
   ],
   "refs": {
     "headRef": "main",
-    "headSha": "cc11b16aa893b58f3a450c9ba62eadde16741e45",
+    "headSha": "dff7918e2e50eeed16e6a945773893e4fd673c4d",
     "harness": "local Apple M5 Max"
   },
   "runner": {
@@ -583,7 +614,8 @@
   "rates": {},
   "runs": [],
   "failures": 0,
-  "startedAt": "2026-11-05T07:20:04.984Z",
+  "startedAt": "2026-12-10T09:53:36.881Z",
+  "measurement": "clean",
   "sweeps": [
     {
       "name": "1-wow-e3-zipf-sweep",
@@ -596,244 +628,229 @@
       "locatedPast": [
         "1-wow-e3-zipf-sweep-locate-8192"
       ],
-      "extended": [
-        "1-wow-e3-zipf-sweep-128"
-      ],
       "status": "ok",
-      "end": "errors",
+      "end": "limit",
       "steps": [
+        {
+          "concurrency": 16,
+          "seconds": 30,
+          "throughput": 2423.766666666667,
+          "ok": 72713,
+          "errors": 0,
+          "sentOk": 84337,
+          "sentFailed": 0,
+          "p50": 5.343,
+          "p99": 20.607,
+          "generatorCores": 0.30943465532175396
+        },
         {
           "concurrency": 32,
           "seconds": 30,
-          "throughput": 1984.2,
-          "ok": 59526,
+          "throughput": 1433.3333333333333,
+          "ok": 43000,
           "errors": 0,
-          "sentOk": 84037,
+          "sentOk": 56408,
           "sentFailed": 0,
-          "p50": 7.103,
-          "p99": 129.535,
-          "generatorCores": 0.2896808695366728
-        },
-        {
-          "concurrency": 64,
-          "seconds": 30,
-          "throughput": 2447.4666666666667,
-          "ok": 73424,
-          "errors": 0,
-          "sentOk": 88203,
-          "sentFailed": 0,
-          "p50": 6.079,
-          "p99": 168.959,
-          "generatorCores": 0.3435755361074471
+          "p50": 5.567,
+          "p99": 745.471,
+          "generatorCores": 0.1801640334281429
         },
         {
           "concurrency": 4096,
-          "seconds": 10,
-          "throughput": 870.9,
-          "ok": 8709,
-          "errors": 3822,
-          "sentOk": 13605,
-          "sentFailed": 6023,
-          "p50": 266.239,
-          "p99": 9633.791,
-          "generatorCores": 0.14929427644254303
-        },
-        {
-          "concurrency": 128,
           "seconds": 30,
-          "throughput": 102.43333333333334,
-          "ok": 3073,
-          "errors": 384,
-          "sentOk": 4233,
-          "sentFailed": 512,
-          "p50": 4.927,
-          "p99": 21.503,
-          "generatorCores": 0.050841017875467034
+          "throughput": 2554.0666666666666,
+          "ok": 76622,
+          "errors": 9809,
+          "sentOk": 111419,
+          "sentFailed": 13886,
+          "p50": 6.303,
+          "p99": 9109.503,
+          "generatorCores": 0.3711802756002531
         }
       ],
       "located": [
         {
           "concurrency": 1,
           "seconds": 8,
-          "throughput": 600.75,
-          "ok": 4806,
+          "throughput": 546.875,
+          "ok": 4375,
           "errors": 0,
-          "sentOk": 6490,
+          "sentOk": 5493,
           "sentFailed": 0,
-          "p50": 1.631,
-          "p99": 2.207,
-          "generatorCores": 0.1970149245179301
+          "p50": 1.807,
+          "p99": 2.319,
+          "generatorCores": 0.18004919428529606
         },
         {
           "concurrency": 2,
           "seconds": 8,
-          "throughput": 205.5,
-          "ok": 1644,
+          "throughput": 740.75,
+          "ok": 5926,
           "errors": 0,
-          "sentOk": 2284,
+          "sentOk": 8046,
           "sentFailed": 0,
-          "p50": 8.255,
-          "p99": 23.423,
-          "generatorCores": 0.15842640669217492
+          "p50": 2.591,
+          "p99": 4.255,
+          "generatorCores": 0.19602595675884313
         },
         {
           "concurrency": 4,
           "seconds": 8,
-          "throughput": 1133.625,
-          "ok": 9069,
+          "throughput": 848.125,
+          "ok": 6785,
           "errors": 0,
-          "sentOk": 10230,
+          "sentOk": 10003,
           "sentFailed": 0,
-          "p50": 3.359,
-          "p99": 5.855,
-          "generatorCores": 0.16317794079525993
+          "p50": 3.551,
+          "p99": 19.199,
+          "generatorCores": 0.12680289721259735
         },
         {
           "concurrency": 8,
           "seconds": 8,
-          "throughput": 1655.375,
-          "ok": 13243,
+          "throughput": 1749.875,
+          "ok": 13999,
           "errors": 0,
-          "sentOk": 18421,
+          "sentOk": 19224,
           "sentFailed": 0,
-          "p50": 4.351,
-          "p99": 9.919,
-          "generatorCores": 0.2377117239327976
+          "p50": 4.191,
+          "p99": 9.151,
+          "generatorCores": 0.2229575578923741
         },
         {
           "concurrency": 16,
           "seconds": 8,
-          "throughput": 2468.125,
-          "ok": 19745,
+          "throughput": 2592.25,
+          "ok": 20738,
           "errors": 0,
-          "sentOk": 27115,
+          "sentOk": 28101,
           "sentFailed": 0,
-          "p50": 5.407,
-          "p99": 18.303,
-          "generatorCores": 0.3558811268759986
+          "p50": 5.119,
+          "p99": 18.431,
+          "generatorCores": 0.3212540152648918
         },
         {
           "concurrency": 32,
           "seconds": 8,
-          "throughput": 2660,
-          "ok": 21280,
+          "throughput": 1890.625,
+          "ok": 15125,
           "errors": 0,
-          "sentOk": 29313,
+          "sentOk": 22320,
           "sentFailed": 0,
-          "p50": 5.759,
-          "p99": 61.183,
-          "generatorCores": 0.35950078021870074
+          "p50": 5.919,
+          "p99": 174.079,
+          "generatorCores": 0.24280058515715844
         },
         {
           "concurrency": 64,
           "seconds": 8,
-          "throughput": 2632,
-          "ok": 21056,
+          "throughput": 1740.875,
+          "ok": 13927,
           "errors": 0,
-          "sentOk": 29309,
+          "sentOk": 17370,
           "sentFailed": 0,
-          "p50": 5.695,
-          "p99": 153.599,
-          "generatorCores": 0.35465203614864865
+          "p50": 6.623,
+          "p99": 436.223,
+          "generatorCores": 0.2321636901355492
         },
         {
           "concurrency": 128,
           "seconds": 8,
-          "throughput": 2602.625,
-          "ok": 20821,
+          "throughput": 2610.25,
+          "ok": 20882,
           "errors": 0,
-          "sentOk": 28686,
+          "sentOk": 28915,
           "sentFailed": 0,
-          "p50": 5.631,
+          "p50": 5.215,
           "p99": 348.159,
-          "generatorCores": 0.36095976431700805
+          "generatorCores": 0.32026041980465675
         },
         {
           "concurrency": 256,
           "seconds": 8,
-          "throughput": 2484.375,
-          "ok": 19875,
+          "throughput": 1846.75,
+          "ok": 14774,
           "errors": 0,
-          "sentOk": 28261,
+          "sentOk": 23607,
           "sentFailed": 0,
-          "p50": 5.759,
-          "p99": 905.215,
-          "generatorCores": 0.3450976604817079
+          "p50": 6.175,
+          "p99": 1851.391,
+          "generatorCores": 0.2624803805917217
         },
         {
           "concurrency": 512,
           "seconds": 8,
-          "throughput": 2570.25,
-          "ok": 20562,
+          "throughput": 2605.625,
+          "ok": 20845,
           "errors": 0,
-          "sentOk": 29000,
+          "sentOk": 26477,
           "sentFailed": 0,
-          "p50": 5.887,
-          "p99": 1564.671,
-          "generatorCores": 0.36029265287299916
+          "p50": 5.407,
+          "p99": 1875.967,
+          "generatorCores": 0.32061153834734496
         },
         {
           "concurrency": 1024,
           "seconds": 8,
-          "throughput": 2566.75,
-          "ok": 20534,
+          "throughput": 2592.125,
+          "ok": 20737,
           "errors": 0,
-          "sentOk": 30935,
-          "sentFailed": 856,
-          "p50": 6.015,
-          "p99": 2883.583,
-          "generatorCores": 0.36455364888398945
+          "sentOk": 32820,
+          "sentFailed": 0,
+          "p50": 5.343,
+          "p99": 2850.815,
+          "generatorCores": 0.32557524917223796
         },
         {
           "concurrency": 2048,
           "seconds": 8,
-          "throughput": 2879,
-          "ok": 23032,
+          "throughput": 1326.125,
+          "ok": 10609,
           "errors": 0,
-          "sentOk": 35540,
-          "sentFailed": 1386,
-          "p50": 6.687,
-          "p99": 5177.343,
-          "generatorCores": 0.3996889582450653
+          "sentOk": 25707,
+          "sentFailed": 16,
+          "p50": 13.119,
+          "p99": 8323.071,
+          "generatorCores": 0.1881110102660127
         },
         {
           "concurrency": 4096,
           "seconds": 8,
-          "throughput": 3397.625,
-          "ok": 27181,
+          "throughput": 3325.125,
+          "ok": 26601,
           "errors": 0,
-          "sentOk": 40568,
-          "sentFailed": 511,
-          "p50": 9.151,
-          "p99": 7143.423,
-          "generatorCores": 0.4448109183256295
+          "sentOk": 45851,
+          "sentFailed": 35,
+          "p50": 7.263,
+          "p99": 7471.103,
+          "generatorCores": 0.427677447949074
         },
         {
           "concurrency": 8192,
           "seconds": 8,
-          "throughput": 3665.75,
-          "ok": 29326,
-          "errors": 695,
-          "sentOk": 41282,
-          "sentFailed": 59948,
-          "p50": 49.151,
-          "p99": 8650.751,
-          "generatorCores": 0.4998219630326655
+          "throughput": 4108.5,
+          "ok": 32868,
+          "errors": 0,
+          "sentOk": 51211,
+          "sentFailed": 16868,
+          "p50": 15.103,
+          "p99": 8257.535,
+          "generatorCores": 0.5817223707003604
         }
       ],
       "top": 8192,
       "peak": {
-        "throughput": 2447.4666666666667,
-        "concurrency": 64,
+        "throughput": 2554.0666666666666,
+        "concurrency": 4096,
         "top": false,
-        "generatorCores": 0.3435755361074471,
+        "generatorCores": 0.3711802756002531,
         "generatorCpus": 18,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 2447.4666666666667,
-        "concurrency": 64,
-        "p99": 168.959,
+        "throughput": 2423.766666666667,
+        "concurrency": 16,
+        "p99": 20.607,
         "lowerBound": false
       }
     },
@@ -845,244 +862,205 @@
       "distribution": "zipf",
       "label": "E3 zipf",
       "dir": "1-axon-e3-zipf-sweep",
-      "extended": [
-        "1-axon-e3-zipf-sweep-32"
-      ],
       "status": "ok",
-      "end": "levelled",
+      "end": "peaked",
       "steps": [
         {
           "concurrency": 64,
           "seconds": 30,
-          "throughput": 1758.8333333333333,
-          "ok": 52765,
+          "throughput": 1695.8,
+          "ok": 50874,
           "errors": 0,
-          "sentOk": 69753,
+          "sentOk": 63469,
           "sentFailed": 0,
-          "p50": 4.799,
-          "p99": 202.751,
-          "generatorCores": 0.24421420621988948
+          "p50": 4.767,
+          "p99": 193.535,
+          "generatorCores": 0.2390485772170918
         },
         {
           "concurrency": 128,
           "seconds": 30,
-          "throughput": 1750,
-          "ok": 52500,
+          "throughput": 1677.5333333333333,
+          "ok": 50326,
           "errors": 0,
-          "sentOk": 70686,
+          "sentOk": 68620,
           "sentFailed": 0,
-          "p50": 4.831,
+          "p50": 4.703,
           "p99": 405.503,
-          "generatorCores": 0.23016118161072285
-        },
-        {
-          "concurrency": 2048,
-          "seconds": 30,
-          "throughput": 1713.2666666666667,
-          "ok": 51398,
-          "errors": 0,
-          "sentOk": 72430,
-          "sentFailed": 274,
-          "p50": 4.863,
-          "p99": 6553.599,
-          "generatorCores": 0.22349786518752962
-        },
-        {
-          "concurrency": 4096,
-          "seconds": 15,
-          "throughput": 1747.6666666666667,
-          "ok": 26215,
-          "errors": 1083,
-          "sentOk": 47682,
-          "sentFailed": 1712,
-          "p50": 7.327,
-          "p99": 9830.399,
-          "generatorCores": 0.24490679213727076
-        },
-        {
-          "concurrency": 32,
-          "seconds": 30,
-          "throughput": 1784.8666666666666,
-          "ok": 53546,
-          "errors": 0,
-          "sentOk": 70539,
-          "sentFailed": 0,
-          "p50": 4.767,
-          "p99": 90.111,
-          "generatorCores": 0.2375963819593408
+          "generatorCores": 0.22707643741484063
         }
       ],
       "located": [
         {
           "concurrency": 1,
           "seconds": 8,
-          "throughput": 513.625,
-          "ok": 4109,
+          "throughput": 503.25,
+          "ok": 4026,
           "errors": 0,
-          "sentOk": 5379,
+          "sentOk": 5122,
           "sentFailed": 0,
-          "p50": 1.879,
-          "p99": 2.671,
-          "generatorCores": 0.15919819497793886
+          "p50": 1.927,
+          "p99": 2.783,
+          "generatorCores": 0.1553341299437026
         },
         {
           "concurrency": 2,
           "seconds": 8,
-          "throughput": 798.625,
-          "ok": 6389,
+          "throughput": 777.625,
+          "ok": 6221,
           "errors": 0,
-          "sentOk": 8690,
+          "sentOk": 8502,
           "sentFailed": 0,
-          "p50": 2.399,
-          "p99": 4.287,
-          "generatorCores": 0.13771052809773923
+          "p50": 2.479,
+          "p99": 4.159,
+          "generatorCores": 0.16990183402052292
         },
         {
           "concurrency": 4,
           "seconds": 8,
-          "throughput": 1285,
-          "ok": 10280,
+          "throughput": 1064.75,
+          "ok": 8518,
           "errors": 0,
-          "sentOk": 14123,
+          "sentOk": 12343,
           "sentFailed": 0,
-          "p50": 2.927,
-          "p99": 5.599,
-          "generatorCores": 0.16344201371557618
+          "p50": 2.959,
+          "p99": 13.311,
+          "generatorCores": 0.14013376817905324
         },
         {
           "concurrency": 8,
           "seconds": 8,
-          "throughput": 1766.375,
-          "ok": 14131,
+          "throughput": 1743.75,
+          "ok": 13950,
           "errors": 0,
-          "sentOk": 19400,
+          "sentOk": 19269,
           "sentFailed": 0,
-          "p50": 3.839,
-          "p99": 11.967,
-          "generatorCores": 0.24236851792273637
+          "p50": 3.807,
+          "p99": 13.375,
+          "generatorCores": 0.22534568439802402
         },
         {
           "concurrency": 16,
           "seconds": 8,
-          "throughput": 1743.75,
-          "ok": 13950,
+          "throughput": 1803.625,
+          "ok": 14429,
           "errors": 0,
-          "sentOk": 19458,
+          "sentOk": 19846,
           "sentFailed": 0,
-          "p50": 4.575,
-          "p99": 39.935,
-          "generatorCores": 0.2242753487845414
+          "p50": 4.383,
+          "p99": 35.839,
+          "generatorCores": 0.23331120084654614
         },
         {
           "concurrency": 32,
           "seconds": 8,
-          "throughput": 1805.875,
-          "ok": 14447,
+          "throughput": 1348.875,
+          "ok": 10791,
           "errors": 0,
-          "sentOk": 19994,
+          "sentOk": 16219,
           "sentFailed": 0,
-          "p50": 4.639,
-          "p99": 93.183,
-          "generatorCores": 0.23639205142313724
+          "p50": 4.991,
+          "p99": 254.975,
+          "generatorCores": 0.1895053779202062
         },
         {
           "concurrency": 64,
           "seconds": 8,
-          "throughput": 1824.875,
-          "ok": 14599,
+          "throughput": 1824.5,
+          "ok": 14596,
           "errors": 0,
-          "sentOk": 20197,
+          "sentOk": 20103,
           "sentFailed": 0,
-          "p50": 4.863,
-          "p99": 197.631,
-          "generatorCores": 0.23584823868404653
+          "p50": 4.703,
+          "p99": 189.439,
+          "generatorCores": 0.24348802840433673
         },
         {
           "concurrency": 128,
           "seconds": 8,
-          "throughput": 1785.375,
-          "ok": 14283,
+          "throughput": 1798.25,
+          "ok": 14386,
           "errors": 0,
-          "sentOk": 19827,
+          "sentOk": 19857,
           "sentFailed": 0,
-          "p50": 4.831,
-          "p99": 405.503,
-          "generatorCores": 0.2270773757807873
+          "p50": 4.703,
+          "p99": 399.359,
+          "generatorCores": 0.23430285882099655
         },
         {
           "concurrency": 256,
           "seconds": 8,
-          "throughput": 1774.625,
-          "ok": 14197,
+          "throughput": 1376.125,
+          "ok": 11009,
           "errors": 0,
-          "sentOk": 20286,
+          "sentOk": 16972,
           "sentFailed": 0,
-          "p50": 4.639,
-          "p99": 794.623,
-          "generatorCores": 0.22385499523522462
+          "p50": 5.023,
+          "p99": 2056.191,
+          "generatorCores": 0.185663538146415
         },
         {
           "concurrency": 512,
           "seconds": 8,
-          "throughput": 1746,
-          "ok": 13968,
+          "throughput": 1720,
+          "ok": 13760,
           "errors": 0,
-          "sentOk": 20297,
+          "sentOk": 20236,
           "sentFailed": 0,
-          "p50": 4.639,
+          "p50": 4.575,
           "p99": 1630.207,
-          "generatorCores": 0.22324175357308423
+          "generatorCores": 0.22248953425278575
         },
         {
           "concurrency": 1024,
           "seconds": 8,
-          "throughput": 1802.625,
-          "ok": 14421,
+          "throughput": 1785.375,
+          "ok": 14283,
           "errors": 0,
-          "sentOk": 21398,
+          "sentOk": 21364,
           "sentFailed": 0,
-          "p50": 5.151,
-          "p99": 3211.263,
-          "generatorCores": 0.23523009296285097
+          "p50": 4.959,
+          "p99": 3260.415,
+          "generatorCores": 0.23136851709946102
         },
         {
           "concurrency": 2048,
           "seconds": 8,
-          "throughput": 1851.25,
-          "ok": 14810,
+          "throughput": 847.75,
+          "ok": 6782,
           "errors": 0,
-          "sentOk": 22715,
-          "sentFailed": 0,
-          "p50": 7.775,
-          "p99": 5079.039,
-          "generatorCores": 0.24556420562877038
+          "sentOk": 14087,
+          "sentFailed": 857,
+          "p50": 40.447,
+          "p99": 8060.927,
+          "generatorCores": 0.1356417904030672
         },
         {
           "concurrency": 4096,
           "seconds": 8,
-          "throughput": 1862.625,
-          "ok": 14901,
+          "throughput": 1070.25,
+          "ok": 8562,
           "errors": 0,
-          "sentOk": 24331,
-          "sentFailed": 193,
-          "p50": 1417.215,
-          "p99": 7045.119,
-          "generatorCores": 0.2686268888294405
+          "sentOk": 13844,
+          "sentFailed": 2352,
+          "p50": 1769.471,
+          "p99": 7798.783,
+          "generatorCores": 0.1906970446140143
         }
       ],
       "top": 4096,
       "peak": {
-        "throughput": 1784.8666666666666,
-        "concurrency": 32,
+        "throughput": 1695.8,
+        "concurrency": 64,
         "top": false,
-        "generatorCores": 0.2375963819593408,
+        "generatorCores": 0.2390485772170918,
         "generatorCpus": 18,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 1784.8666666666666,
-        "concurrency": 32,
-        "p99": 90.111,
+        "throughput": 1695.8,
+        "concurrency": 64,
+        "p99": 193.535,
         "lowerBound": false
       }
     },
@@ -1100,223 +1078,211 @@
         {
           "concurrency": 64,
           "seconds": 30,
-          "throughput": 1768.6666666666667,
-          "ok": 53060,
+          "throughput": 1678,
+          "ok": 50340,
           "errors": 0,
-          "sentOk": 69984,
+          "sentOk": 64131,
           "sentFailed": 0,
           "p50": 4.735,
-          "p99": 189.439,
-          "generatorCores": 0.24731149755199539
+          "p99": 198.655,
+          "generatorCores": 0.24972076270602864
         },
         {
           "concurrency": 128,
           "seconds": 30,
-          "throughput": 1622.9666666666667,
-          "ok": 48689,
+          "throughput": 1672.8,
+          "ok": 50184,
           "errors": 0,
-          "sentOk": 67131,
+          "sentOk": 68504,
           "sentFailed": 0,
-          "p50": 5.023,
-          "p99": 643.071,
-          "generatorCores": 0.2143455123455181
+          "p50": 4.767,
+          "p99": 403.455,
+          "generatorCores": 0.22591292515167566
         },
         {
           "concurrency": 2048,
-          "seconds": 30,
-          "throughput": 1719.1666666666667,
-          "ok": 51575,
-          "errors": 0,
-          "sentOk": 72846,
-          "sentFailed": 0,
-          "p50": 4.831,
-          "p99": 6717.439,
-          "generatorCores": 0.21987765159992353
-        },
-        {
-          "concurrency": 4096,
           "seconds": 13,
-          "throughput": 1764.7692307692307,
-          "ok": 22942,
-          "errors": 652,
-          "sentOk": 44687,
-          "sentFailed": 1417,
-          "p50": 7.775,
-          "p99": 9895.935,
-          "generatorCores": 0.24459081756285458
+          "throughput": 1146.4615384615386,
+          "ok": 14904,
+          "errors": 391,
+          "sentOk": 34580,
+          "sentFailed": 2220,
+          "p50": 8.191,
+          "p99": 9109.503,
+          "generatorCores": 0.16753906703411622
         }
       ],
       "located": [
         {
           "concurrency": 1,
           "seconds": 8,
-          "throughput": 511.375,
-          "ok": 4091,
+          "throughput": 166.375,
+          "ok": 1331,
           "errors": 0,
-          "sentOk": 5395,
+          "sentOk": 1876,
           "sentFailed": 0,
-          "p50": 1.887,
-          "p99": 2.783,
-          "generatorCores": 0.16476674726028626
+          "p50": 4.735,
+          "p99": 16.895,
+          "generatorCores": 0.1103884477092589
         },
         {
           "concurrency": 2,
           "seconds": 8,
-          "throughput": 788.75,
-          "ok": 6310,
+          "throughput": 735.5,
+          "ok": 5884,
           "errors": 0,
-          "sentOk": 8607,
+          "sentOk": 6655,
           "sentFailed": 0,
-          "p50": 2.399,
-          "p99": 5.023,
-          "generatorCores": 0.16516552173627588
+          "p50": 2.511,
+          "p99": 4.863,
+          "generatorCores": 0.2771597847087794
         },
         {
           "concurrency": 4,
           "seconds": 8,
-          "throughput": 1288.875,
-          "ok": 10311,
+          "throughput": 1076.5,
+          "ok": 8612,
           "errors": 0,
-          "sentOk": 14182,
+          "sentOk": 12410,
           "sentFailed": 0,
-          "p50": 2.927,
-          "p99": 5.631,
-          "generatorCores": 0.15799370635596025
+          "p50": 2.959,
+          "p99": 13.311,
+          "generatorCores": 0.13596612751702966
         },
         {
           "concurrency": 8,
           "seconds": 8,
-          "throughput": 1784.5,
-          "ok": 14276,
+          "throughput": 1748.5,
+          "ok": 13988,
           "errors": 0,
-          "sentOk": 19506,
+          "sentOk": 19312,
           "sentFailed": 0,
           "p50": 3.807,
-          "p99": 12.415,
-          "generatorCores": 0.23347202774516193
+          "p99": 12.159,
+          "generatorCores": 0.23788388831005863
         },
         {
           "concurrency": 16,
           "seconds": 8,
-          "throughput": 1774.5,
-          "ok": 14196,
+          "throughput": 1784,
+          "ok": 14272,
           "errors": 0,
-          "sentOk": 19713,
+          "sentOk": 19651,
           "sentFailed": 0,
-          "p50": 4.479,
-          "p99": 38.399,
-          "generatorCores": 0.24796229020548616
+          "p50": 4.319,
+          "p99": 36.351,
+          "generatorCores": 0.23619563584649714
         },
         {
           "concurrency": 32,
           "seconds": 8,
-          "throughput": 1817.75,
-          "ok": 14542,
+          "throughput": 1356.875,
+          "ok": 10855,
           "errors": 0,
-          "sentOk": 19989,
+          "sentOk": 16190,
           "sentFailed": 0,
-          "p50": 4.639,
-          "p99": 89.599,
-          "generatorCores": 0.23431554208722716
+          "p50": 4.991,
+          "p99": 253.951,
+          "generatorCores": 0.18040348217672997
         },
         {
           "concurrency": 64,
           "seconds": 8,
-          "throughput": 1824.25,
-          "ok": 14594,
+          "throughput": 1825.75,
+          "ok": 14606,
           "errors": 0,
-          "sentOk": 20051,
+          "sentOk": 20004,
           "sentFailed": 0,
-          "p50": 4.831,
-          "p99": 196.607,
-          "generatorCores": 0.23595805969998002
+          "p50": 4.607,
+          "p99": 189.439,
+          "generatorCores": 0.235460628398069
         },
         {
           "concurrency": 128,
           "seconds": 8,
-          "throughput": 1743.25,
-          "ok": 13946,
+          "throughput": 1816.25,
+          "ok": 14530,
           "errors": 0,
-          "sentOk": 19586,
+          "sentOk": 20120,
           "sentFailed": 0,
-          "p50": 4.959,
-          "p99": 434.175,
-          "generatorCores": 0.22636349705022618
+          "p50": 4.639,
+          "p99": 397.311,
+          "generatorCores": 0.23884433621383167
         },
         {
           "concurrency": 256,
           "seconds": 8,
-          "throughput": 1792.75,
-          "ok": 14342,
+          "throughput": 979.75,
+          "ok": 7838,
           "errors": 0,
-          "sentOk": 20472,
+          "sentOk": 13801,
           "sentFailed": 0,
-          "p50": 4.607,
-          "p99": 774.143,
-          "generatorCores": 0.2263821848810897
+          "p50": 6.943,
+          "p99": 2605.055,
+          "generatorCores": 0.13865259277787673
         },
         {
           "concurrency": 512,
           "seconds": 8,
-          "throughput": 1739.125,
-          "ok": 13913,
+          "throughput": 1719.25,
+          "ok": 13754,
           "errors": 0,
-          "sentOk": 20314,
+          "sentOk": 19607,
           "sentFailed": 0,
-          "p50": 4.735,
-          "p99": 1622.015,
-          "generatorCores": 0.23665678301059517
+          "p50": 4.671,
+          "p99": 1662.975,
+          "generatorCores": 0.22322532163668926
         },
         {
           "concurrency": 1024,
           "seconds": 8,
-          "throughput": 1776.5,
-          "ok": 14212,
+          "throughput": 1788.875,
+          "ok": 14311,
           "errors": 0,
-          "sentOk": 21246,
+          "sentOk": 21345,
           "sentFailed": 0,
-          "p50": 5.119,
-          "p99": 3227.647,
-          "generatorCores": 0.23049804535414925
+          "p50": 4.991,
+          "p99": 3244.031,
+          "generatorCores": 0.237563555049068
         },
         {
           "concurrency": 2048,
           "seconds": 8,
-          "throughput": 1865.5,
-          "ok": 14924,
+          "throughput": 1835.125,
+          "ok": 14681,
           "errors": 0,
-          "sentOk": 23084,
+          "sentOk": 20831,
           "sentFailed": 0,
-          "p50": 7.327,
-          "p99": 5079.039,
-          "generatorCores": 0.24997596108819162
+          "p50": 10.111,
+          "p99": 4784.127,
+          "generatorCores": 0.2500758459192737
         },
         {
           "concurrency": 4096,
           "seconds": 8,
-          "throughput": 1878.25,
-          "ok": 15026,
+          "throughput": 1901.375,
+          "ok": 15211,
           "errors": 0,
-          "sentOk": 24505,
-          "sentFailed": 1358,
-          "p50": 1368.063,
-          "p99": 6946.815,
-          "generatorCores": 0.2663099400548437
+          "sentOk": 24614,
+          "sentFailed": 48,
+          "p50": 1343.487,
+          "p99": 6979.583,
+          "generatorCores": 0.2714338433715922
         }
       ],
       "top": 4096,
       "peak": {
-        "throughput": 1768.6666666666667,
+        "throughput": 1678,
         "concurrency": 64,
         "top": false,
-        "generatorCores": 0.24731149755199539,
+        "generatorCores": 0.24972076270602864,
         "generatorCpus": 18,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 1768.6666666666667,
+        "throughput": 1678,
         "concurrency": 64,
-        "p99": 189.439,
+        "p99": 198.655,
         "lowerBound": false
       }
     },
@@ -1331,247 +1297,232 @@
       "locatedPast": [
         "2-wow-e3-zipf-sweep-locate-8192"
       ],
-      "extended": [
-        "2-wow-e3-zipf-sweep-32"
-      ],
       "status": "ok",
-      "end": "errors",
+      "end": "limit",
       "steps": [
         {
-          "concurrency": 64,
+          "concurrency": 16,
           "seconds": 30,
-          "throughput": 1995.0666666666666,
-          "ok": 59852,
+          "throughput": 1663.6,
+          "ok": 49908,
           "errors": 0,
-          "sentOk": 83932,
+          "sentOk": 59537,
           "sentFailed": 0,
-          "p50": 6.879,
-          "p99": 335.871,
-          "generatorCores": 0.29526639964241197
-        },
-        {
-          "concurrency": 128,
-          "seconds": 30,
-          "throughput": 2302.4666666666667,
-          "ok": 69074,
-          "errors": 0,
-          "sentOk": 79977,
-          "sentFailed": 0,
-          "p50": 6.143,
-          "p99": 630.783,
-          "generatorCores": 0.3261386536074844
-        },
-        {
-          "concurrency": 4096,
-          "seconds": 30,
-          "throughput": 2543.2,
-          "ok": 76296,
-          "errors": 8313,
-          "sentOk": 104281,
-          "sentFailed": 11748,
-          "p50": 7.743,
-          "p99": 9371.647,
-          "generatorCores": 0.39377410051101486
+          "p50": 6.687,
+          "p99": 41.727,
+          "generatorCores": 0.2413517539132261
         },
         {
           "concurrency": 32,
           "seconds": 30,
-          "throughput": 2562.2,
-          "ok": 76866,
+          "throughput": 813.2333333333333,
+          "ok": 24397,
           "errors": 0,
-          "sentOk": 101554,
+          "sentOk": 34186,
           "sentFailed": 0,
-          "p50": 6.047,
-          "p99": 65.023,
-          "generatorCores": 0.37128190038336656
+          "p50": 11.327,
+          "p99": 647.167,
+          "generatorCores": 0.11783103618575305
+        },
+        {
+          "concurrency": 4096,
+          "seconds": 30,
+          "throughput": 2169.9,
+          "ok": 65097,
+          "errors": 9085,
+          "sentOk": 89055,
+          "sentFailed": 13238,
+          "p50": 9.215,
+          "p99": 6881.279,
+          "generatorCores": 0.3271894159544069
         }
       ],
       "located": [
         {
           "concurrency": 1,
           "seconds": 8,
-          "throughput": 604.25,
-          "ok": 4834,
+          "throughput": 502.375,
+          "ok": 4019,
           "errors": 0,
-          "sentOk": 6491,
+          "sentOk": 4521,
           "sentFailed": 0,
-          "p50": 1.623,
-          "p99": 2.207,
-          "generatorCores": 0.2062394759589681
+          "p50": 1.807,
+          "p99": 5.279,
+          "generatorCores": 0.20486211824850248
         },
         {
           "concurrency": 2,
           "seconds": 8,
-          "throughput": 807,
-          "ok": 6456,
+          "throughput": 736.875,
+          "ok": 5895,
           "errors": 0,
-          "sentOk": 8761,
+          "sentOk": 8048,
           "sentFailed": 0,
-          "p50": 2.383,
-          "p99": 3.759,
-          "generatorCores": 0.12540338092318773
+          "p50": 2.607,
+          "p99": 4.223,
+          "generatorCores": 0.2161664563367611
         },
         {
           "concurrency": 4,
           "seconds": 8,
-          "throughput": 1125.5,
-          "ok": 9004,
+          "throughput": 849,
+          "ok": 6792,
           "errors": 0,
-          "sentOk": 12347,
+          "sentOk": 10023,
           "sentFailed": 0,
-          "p50": 3.359,
-          "p99": 5.983,
-          "generatorCores": 0.15190571640863954
+          "p50": 3.567,
+          "p99": 17.791,
+          "generatorCores": 0.12053608367658497
         },
         {
           "concurrency": 8,
           "seconds": 8,
-          "throughput": 1632.875,
-          "ok": 13063,
+          "throughput": 1767.375,
+          "ok": 14139,
           "errors": 0,
-          "sentOk": 18178,
+          "sentOk": 19402,
           "sentFailed": 0,
-          "p50": 4.383,
-          "p99": 10.815,
-          "generatorCores": 0.2289003278463402
+          "p50": 4.095,
+          "p99": 9.343,
+          "generatorCores": 0.22994671861267987
         },
         {
           "concurrency": 16,
           "seconds": 8,
-          "throughput": 2269.375,
-          "ok": 18155,
+          "throughput": 2572.375,
+          "ok": 20579,
           "errors": 0,
-          "sentOk": 25374,
+          "sentOk": 28251,
           "sentFailed": 0,
-          "p50": 5.631,
-          "p99": 21.375,
-          "generatorCores": 0.3116989554739231
+          "p50": 5.151,
+          "p99": 17.919,
+          "generatorCores": 0.3220430621691981
         },
         {
           "concurrency": 32,
           "seconds": 8,
-          "throughput": 2454.75,
-          "ok": 19638,
+          "throughput": 1809.375,
+          "ok": 14475,
           "errors": 0,
-          "sentOk": 23281,
+          "sentOk": 21950,
           "sentFailed": 0,
-          "p50": 5.983,
-          "p99": 69.631,
-          "generatorCores": 0.32820112259003004
+          "p50": 5.823,
+          "p99": 174.079,
+          "generatorCores": 0.24090788008220843
         },
         {
           "concurrency": 64,
           "seconds": 8,
-          "throughput": 2597.5,
-          "ok": 20780,
+          "throughput": 1037.25,
+          "ok": 8298,
           "errors": 0,
-          "sentOk": 28996,
+          "sentOk": 11847,
           "sentFailed": 0,
-          "p50": 5.727,
-          "p99": 156.671,
-          "generatorCores": 0.3512466452400359
+          "p50": 11.519,
+          "p99": 487.423,
+          "generatorCores": 0.15985095693896456
         },
         {
           "concurrency": 128,
           "seconds": 8,
-          "throughput": 2530.75,
-          "ok": 20246,
+          "throughput": 1029.75,
+          "ok": 8238,
           "errors": 0,
-          "sentOk": 28077,
+          "sentOk": 11984,
           "sentFailed": 0,
-          "p50": 5.791,
-          "p99": 354.303,
-          "generatorCores": 0.35106277928994867
+          "p50": 11.583,
+          "p99": 917.503,
+          "generatorCores": 0.1582715925585932
         },
         {
           "concurrency": 256,
           "seconds": 8,
-          "throughput": 2470.875,
-          "ok": 19767,
+          "throughput": 1718.5,
+          "ok": 13748,
           "errors": 0,
-          "sentOk": 28372,
+          "sentOk": 22599,
           "sentFailed": 0,
-          "p50": 5.823,
-          "p99": 901.119,
-          "generatorCores": 0.3472985980441239
+          "p50": 6.623,
+          "p99": 1802.239,
+          "generatorCores": 0.22361891527282915
         },
         {
           "concurrency": 512,
           "seconds": 8,
-          "throughput": 2570.875,
-          "ok": 20567,
+          "throughput": 1121.875,
+          "ok": 8975,
           "errors": 0,
-          "sentOk": 29192,
+          "sentOk": 15012,
           "sentFailed": 0,
-          "p50": 5.919,
-          "p99": 1458.175,
-          "generatorCores": 0.3575116680063634
+          "p50": 11.839,
+          "p99": 3522.559,
+          "generatorCores": 0.1698275493813003
         },
         {
           "concurrency": 1024,
           "seconds": 8,
-          "throughput": 2552,
-          "ok": 20416,
+          "throughput": 1208.25,
+          "ok": 9666,
           "errors": 0,
-          "sentOk": 30498,
-          "sentFailed": 789,
-          "p50": 6.143,
-          "p99": 2932.735,
-          "generatorCores": 0.3684070788505917
+          "sentOk": 17779,
+          "sentFailed": 0,
+          "p50": 11.711,
+          "p99": 6029.311,
+          "generatorCores": 0.172060070456164
         },
         {
           "concurrency": 2048,
           "seconds": 8,
-          "throughput": 2857.875,
-          "ok": 22863,
+          "throughput": 1422.875,
+          "ok": 11383,
           "errors": 0,
-          "sentOk": 36030,
-          "sentFailed": 321,
-          "p50": 6.591,
-          "p99": 5341.183,
-          "generatorCores": 0.39892618113054307
+          "sentOk": 22929,
+          "sentFailed": 47,
+          "p50": 13.183,
+          "p99": 8454.143,
+          "generatorCores": 0.1945652681144745
         },
         {
           "concurrency": 4096,
           "seconds": 8,
-          "throughput": 3457.875,
-          "ok": 27663,
+          "throughput": 3295.75,
+          "ok": 26366,
           "errors": 0,
-          "sentOk": 39692,
-          "sentFailed": 1590,
-          "p50": 9.407,
-          "p99": 6979.583,
-          "generatorCores": 0.4657973715739478
+          "sentOk": 44843,
+          "sentFailed": 1449,
+          "p50": 7.039,
+          "p99": 7536.639,
+          "generatorCores": 0.4225925539368039
         },
         {
           "concurrency": 8192,
           "seconds": 8,
-          "throughput": 3850.375,
-          "ok": 30803,
-          "errors": 454,
-          "sentOk": 43333,
-          "sentFailed": 53625,
-          "p50": 37.375,
-          "p99": 9043.967,
-          "generatorCores": 0.544113671923333
+          "throughput": 4107.125,
+          "ok": 32857,
+          "errors": 0,
+          "sentOk": 53508,
+          "sentFailed": 10229,
+          "p50": 11.775,
+          "p99": 8093.695,
+          "generatorCores": 0.5983373715601233
         }
       ],
       "top": 8192,
       "peak": {
-        "throughput": 2562.2,
-        "concurrency": 32,
+        "throughput": 2169.9,
+        "concurrency": 4096,
         "top": false,
-        "generatorCores": 0.37128190038336656,
+        "generatorCores": 0.3271894159544069,
         "generatorCpus": 18,
         "lowerBound": false
       },
       "sustainable": {
-        "throughput": 2562.2,
-        "concurrency": 32,
-        "p99": 65.023,
+        "throughput": 1663.6,
+        "concurrency": 16,
+        "p99": 41.727,
         "lowerBound": false
       }
     }
   ],
-  "finishedAt": "2026-11-05T07:46:58.881Z"
+  "finishedAt": "2026-12-10T10:17:26.848Z"
 }

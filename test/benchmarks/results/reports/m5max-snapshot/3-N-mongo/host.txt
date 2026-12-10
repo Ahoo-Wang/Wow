@@ -1,30 +1,30 @@
-## up, attempt 1 2026-12-09T11:02:18-0800
-uptime: 11:02  up 3 days,  9:11, 2 users, load averages: 29.36 33.24 23.77
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: unrelated-container 
+## up, attempt 1 2026-12-09T21:46:47-0800
+uptime: 21:46  up  2:54, 2 users, load averages: 40.97 36.08 25.09
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
 busiest other processes (% of one core):
-  21.4 419 WindowServer
-  4.0 721 WallpaperAerialsExtension
-  1.9 7880 desktop app
-  1.8 66318 VTDecoderXPCService
-  1.0 594 AppleCentauriAlpha
-  0.9 548 mds_stores
-  0.8 864 Stats
-  0.8 651 ContinuityCaptureAgent
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  22.9 409 WindowServer
+  6.0 716 WallpaperAerialsExtension
+  1.4 767 VTDecoderXPCService
+  1.0 29407 bash
+  0.8 633 AppleCentauriAlpha
+  0.7 761 wifip2pd
+  0.3 708 Activity Monitor
+  0.2 496 syspolicyd
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:
-## down 2026-12-09T11:15:57-0800
-uptime: 11:15  up 3 days,  9:25, 2 users, load averages: 44.99 35.27 28.10
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
+## down 2026-12-09T22:00:25-0800
+uptime: 22:00  up  3:08, 2 users, load averages: 44.33 36.14 29.34
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  25.2 419 WindowServer
-  6.6 721 WallpaperAerialsExtension
-  2.2 864 Stats
-  1.4 66318 VTDecoderXPCService
-  1.1 594 AppleCentauriAlpha
-  0.8 664 wifip2pd
-  0.6 65261 desktop app
-  0.5 360 configd
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  8.8 473 airportd
+  6.1 620 sysmond
+  6.0 1314 Stats
+  4.6 350 configd
+  3.6 413 runningboardd
+  3.2 38833 pfd
+  2.7 479 mDNSResponder
+  2.2 638 UserEventAgent
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:

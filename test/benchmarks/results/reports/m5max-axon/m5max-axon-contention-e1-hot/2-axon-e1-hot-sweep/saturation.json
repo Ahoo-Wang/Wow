@@ -8,34 +8,46 @@
     "hotKeys": 1
   },
   "targets": ["http://127.0.0.1:18080"],
-  "saturationThroughput": 2633.3,
-  "saturationConcurrency": 256,
-  "generatorCores": 0.29133157353799094,
+  "saturationThroughput": 2358.6,
+  "saturationConcurrency": 128,
+  "generatorCores": 0.3142133085430468,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
-      "concurrency": 256,
+      "concurrency": 64,
       "seconds": 30,
-      "throughput": 2633.3,
-      "ok": 78999,
+      "throughput": 2200.366666666667,
+      "ok": 66011,
       "errors": {},
-      "p50Ms": 95.743,
-      "p99Ms": 178.175,
-      "generatorCores": 0.29133157353799094,
-      "sentOk": 105012,
+      "p50Ms": 24.063,
+      "p99Ms": 119.807,
+      "generatorCores": 0.2941543594234714,
+      "sentOk": 87811,
       "sentFailed": 0
     },
     {
-      "concurrency": 512,
+      "concurrency": 128,
       "seconds": 30,
-      "throughput": 2597.9,
-      "ok": 77937,
+      "throughput": 2358.6,
+      "ok": 70758,
       "errors": {},
-      "p50Ms": 194.559,
-      "p99Ms": 296.959,
-      "generatorCores": 0.2712198228179193,
-      "sentOk": 104678,
+      "p50Ms": 50.175,
+      "p99Ms": 171.007,
+      "generatorCores": 0.3142133085430468,
+      "sentOk": 95795,
+      "sentFailed": 0
+    },
+    {
+      "concurrency": 256,
+      "seconds": 30,
+      "throughput": 2347.9,
+      "ok": 70437,
+      "errors": {},
+      "p50Ms": 101.887,
+      "p99Ms": 417.791,
+      "generatorCores": 0.318784028191262,
+      "sentOk": 95217,
       "sentFailed": 0
     }
   ],
@@ -49,9 +61,9 @@
     "stores": "postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "14",
+    "primeSeconds": "16",
     "settleSeconds": "4",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-contention-e1-hot/2-axon-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/rc5-axon2-20261210-0738/m5max-axon-contention-e1-hot/2-axon-up"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "seconds": 4.252590458,
+  "seconds": 4.26849925,
   "quiet": true,
   "quietCores": 0.25,
   "containersWatched": true,
@@ -9,19 +9,19 @@
       "node-1": 0.010000000000005116
     },
     {
-      "node-1": 0.01999999999999602,
-      "wow-e2e-bench-kafka": 0.46228712871287125,
-      "wow-e2e-bench-mongo": 0.013167326732673268
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-kafka": 0.020185770750988145,
+      "wow-e2e-bench-mongo": 0.015491106719367589
     },
     {
-      "node-1": 0.020000000000010232,
-      "wow-e2e-bench-kafka": 0.3606653504442251,
-      "wow-e2e-bench-mongo": 0.20956071076011848
+      "node-1": 0.03999999999999204,
+      "wow-e2e-bench-kafka": 0.6769751243781095,
+      "wow-e2e-bench-mongo": 0.21769253731343285
     },
     {
-      "node-1": 0.030000000000001137,
-      "wow-e2e-bench-kafka": 0.01924577114427861,
-      "wow-e2e-bench-mongo": 0.023533333333333333
+      "node-1": 0.060000000000002274,
+      "wow-e2e-bench-kafka": 0.13715004935834157,
+      "wow-e2e-bench-mongo": 0.021029615004935834
     }
   ]
 }

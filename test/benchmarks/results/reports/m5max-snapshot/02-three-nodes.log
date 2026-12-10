@@ -1,11 +1,11 @@
-[2026-12-09 10:48:39] up 3-N-postgres (attempt 1): --backend=postgres --nodes=3 --accounts=100000 --heap=1g --install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
-[2026-12-09 10:49:43] sweep 3-N-postgres/e1-sweep
-[2026-12-09 10:54:30] sweep 3-N-postgres/e3-sweep
-[2026-12-09 10:59:24] sweep 3-N-postgres/e1-c1024
-[2026-12-09 11:00:46] sweep 3-N-postgres/e3-c1024
-[2026-12-09 11:02:18] up 3-N-mongo (attempt 1): --backend=mongo --nodes=3 --accounts=100000 --heap=1g --install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server
-[2026-12-09 11:03:30] sweep 3-N-mongo/e1-sweep
-[2026-12-09 11:08:17] sweep 3-N-mongo/e3-sweep
-[2026-12-09 11:13:11] sweep 3-N-mongo/e1-c1024
-[2026-12-09 11:14:34] sweep 3-N-mongo/e3-c1024
-[2026-12-09 11:16:02] three nodes done
+[2026-12-09 21:33:16] up 3-N-postgres (attempt 1): --backend=postgres --nodes=3 --accounts=100000 --heap=1g
+[2026-12-09 21:34:20] sweep 3-N-postgres/e1-sweep
+[2026-12-09 21:39:07] sweep 3-N-postgres/e3-sweep
+[2026-12-09 21:43:56] sweep 3-N-postgres/e1-c1024
+[2026-12-09 21:45:18] sweep 3-N-postgres/e3-c1024
+[2026-12-09 21:46:47] up 3-N-mongo (attempt 1): --backend=mongo --nodes=3 --accounts=100000 --heap=1g
+[2026-12-09 21:47:59] sweep 3-N-mongo/e1-sweep
+[2026-12-09 21:52:45] sweep 3-N-mongo/e3-sweep
+[2026-12-09 21:57:42] sweep 3-N-mongo/e1-c1024
+[2026-12-09 21:59:03] sweep 3-N-mongo/e3-c1024
+[2026-12-09 22:00:31] three nodes done

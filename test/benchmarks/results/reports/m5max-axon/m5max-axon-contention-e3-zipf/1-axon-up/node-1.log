@@ -1,0 +1,107 @@
+2026-12-10T02:00:05.083-08:00  INFO 58576 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : Starting AxonServerKt using Java 25.0.5 with PID 58576 (<checkout>/test/benchmarks/axon-server/build/install/axon-server/lib/axon-server.jar started by <user> in <checkout>)
+2026-12-10T02:00:05.084-08:00  INFO 58576 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : The following 1 profile is active: "postgres"
+2026-12-10T02:00:05.123-08:00  WARN 58576 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.spring.stereotype.Aggregate with appropriate @AliasFor declarations: [type]
+2026-12-10T02:00:05.124-08:00  WARN 58576 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.commandhandling.CommandHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T02:00:05.126-08:00  WARN 58576 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventsourcing.EventSourcingHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T02:00:05.126-08:00  WARN 58576 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventsourcing.EventSourcingHandler with appropriate @AliasFor declarations: [payloadType]
+2026-12-10T02:00:05.130-08:00  WARN 58576 --- [transfer-axon] [           main] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.eventhandling.EventHandler with appropriate @AliasFor declarations: [payloadType]
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::allocateMemory has been called by io.netty.util.internal.PlatformDependent0$2 (file:<checkout>/test/benchmarks/axon-server/build/install/axon-server/lib/netty-common-4.1.135.Final.jar)
+WARNING: Please consider reporting this to the maintainers of class io.netty.util.internal.PlatformDependent0$2
+WARNING: sun.misc.Unsafe::allocateMemory will be removed in a future release
+2026-12-10T02:00:05.816-08:00  INFO 58576 --- [transfer-axon] [           main] m.ahoo.wow.benchmark.axon.AxonServerKt   : Started AxonServerKt in 0.87 seconds (process running for 0.955)
+2026-12-10T02:00:15.541-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=49807 hits=0 misses=0; snapshots=0 on []; pool active=10 idle=0 waiting=116; commands in flight=125 queued=0
+2026-12-10T02:00:17.045-08:00  WARN 58576 --- [transfer-axon] [pool-4-thread-1] o.a.updates.UpdateCheckerHttpClient      : Failed to report anonymous usage data.
+
+java.net.SocketTimeoutException: Read timed out
+	at java.base/sun.nio.ch.NioSocketImpl.timedRead(NioSocketImpl.java:277) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl.implRead(NioSocketImpl.java:302) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl.read(NioSocketImpl.java:354) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl$1.read(NioSocketImpl.java:798) ~[na:na]
+	at java.base/java.net.Socket$SocketInputStream.implRead(Socket.java:974) ~[na:na]
+	at java.base/java.net.Socket$SocketInputStream.read(Socket.java:964) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.read(SSLSocketInputRecord.java:489) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.readHeader(SSLSocketInputRecord.java:483) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.decode(SSLSocketInputRecord.java:160) ~[na:na]
+	at java.base/sun.security.ssl.SSLTransport.decode(SSLTransport.java:111) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.decode(SSLSocketImpl.java:1506) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.readHandshakeRecord(SSLSocketImpl.java:1421) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.startHandshake(SSLSocketImpl.java:455) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.startHandshake(SSLSocketImpl.java:426) ~[na:na]
+	at java.base/sun.net.www.protocol.https.HttpsClient.afterConnect(HttpsClient.java:490) ~[na:na]
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:190) ~[na:na]
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1380) ~[na:na]
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1306) ~[na:na]
+	at java.base/java.net.HttpURLConnection.getResponseCode(HttpURLConnection.java:493) ~[na:na]
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getResponseCode(HttpsURLConnectionImpl.java:307) ~[na:na]
+	at org.axonframework.updates.UpdateCheckerHttpClient.sendRequest(UpdateCheckerHttpClient.java:100) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.updates.UpdateChecker.run(UpdateChecker.java:140) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) ~[na:na]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) ~[na:na]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+
+2026-12-10T02:00:25.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=16087 misses=0; snapshots=0 on []; pool active=10 idle=0 waiting=119; commands in flight=127 queued=0
+2026-12-10T02:00:31.056-08:00  WARN 58576 --- [transfer-axon] [pool-4-thread-1] o.a.updates.UpdateCheckerHttpClient      : Failed to report anonymous usage data.
+
+java.net.SocketTimeoutException: Read timed out
+	at java.base/sun.nio.ch.NioSocketImpl.timedRead(NioSocketImpl.java:277) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl.implRead(NioSocketImpl.java:302) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl.read(NioSocketImpl.java:354) ~[na:na]
+	at java.base/sun.nio.ch.NioSocketImpl$1.read(NioSocketImpl.java:798) ~[na:na]
+	at java.base/java.net.Socket$SocketInputStream.implRead(Socket.java:974) ~[na:na]
+	at java.base/java.net.Socket$SocketInputStream.read(Socket.java:964) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.read(SSLSocketInputRecord.java:489) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.readHeader(SSLSocketInputRecord.java:483) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketInputRecord.decode(SSLSocketInputRecord.java:160) ~[na:na]
+	at java.base/sun.security.ssl.SSLTransport.decode(SSLTransport.java:111) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.decode(SSLSocketImpl.java:1506) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.readHandshakeRecord(SSLSocketImpl.java:1421) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.startHandshake(SSLSocketImpl.java:455) ~[na:na]
+	at java.base/sun.security.ssl.SSLSocketImpl.startHandshake(SSLSocketImpl.java:426) ~[na:na]
+	at java.base/sun.net.www.protocol.https.HttpsClient.afterConnect(HttpsClient.java:490) ~[na:na]
+	at java.base/sun.net.www.protocol.https.AbstractDelegateHttpsURLConnection.connect(AbstractDelegateHttpsURLConnection.java:190) ~[na:na]
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream0(HttpURLConnection.java:1380) ~[na:na]
+	at java.base/sun.net.www.protocol.http.HttpURLConnection.getInputStream(HttpURLConnection.java:1306) ~[na:na]
+	at java.base/java.net.HttpURLConnection.getResponseCode(HttpURLConnection.java:493) ~[na:na]
+	at java.base/sun.net.www.protocol.https.HttpsURLConnectionImpl.getResponseCode(HttpsURLConnectionImpl.java:307) ~[na:na]
+	at org.axonframework.updates.UpdateCheckerHttpClient.sendRequest(UpdateCheckerHttpClient.java:100) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at org.axonframework.updates.UpdateChecker.run(UpdateChecker.java:140) ~[axon-messaging-4.13.2.jar:4.13.2]
+	at java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545) ~[na:na]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328) ~[na:na]
+	at java.base/java.util.concurrent.ScheduledThreadPoolExecutor$ScheduledFutureTask.run(ScheduledThreadPoolExecutor.java:309) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+
+2026-12-10T02:00:35.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=82313 misses=0; snapshots=0 on []; pool active=10 idle=0 waiting=126; commands in flight=128 queued=0
+2026-12-10T02:00:45.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=100004 misses=0; snapshots=0 on []; pool active=0 idle=10 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:00:51.493-08:00  WARN 58576 --- [transfer-axon] [  snapshotter-1] o.s.c.annotation.AnnotationTypeMapping   : Support for convention-based annotation attribute overrides is deprecated and will be removed in Spring Framework 7.0. Please annotate the following attributes in @org.axonframework.modelling.command.AggregateIdentifier with appropriate @AliasFor declarations: [routingKey]
+2026-12-10T02:00:55.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=106219 misses=0; snapshots=23 on [snapshotter-1, snapshotter-2]; pool active=1 idle=9 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:01:05.541-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=124379 misses=0; snapshots=137 on [snapshotter-1, snapshotter-2]; pool active=3 idle=7 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:01:15.541-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=152232 misses=0; snapshots=345 on [snapshotter-1, snapshotter-2]; pool active=7 idle=3 waiting=0; commands in flight=2 queued=0
+2026-12-10T02:01:25.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=188366 misses=0; snapshots=642 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=4; commands in flight=5 queued=0
+2026-12-10T02:01:35.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=240757 misses=0; snapshots=1085 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=0; commands in flight=2 queued=0
+2026-12-10T02:01:45.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=294928 misses=0; snapshots=1588 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=3 queued=0
+2026-12-10T02:01:55.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=341231 misses=0; snapshots=1993 on [snapshotter-1, snapshotter-2]; pool active=8 idle=2 waiting=0; commands in flight=2 queued=0
+2026-12-10T02:02:05.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=392917 misses=0; snapshots=2487 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=3; commands in flight=5 queued=0
+2026-12-10T02:02:15.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=446181 misses=0; snapshots=2990 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=3 queued=0
+2026-12-10T02:02:25.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=499574 misses=0; snapshots=3508 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=3; commands in flight=3 queued=0
+2026-12-10T02:02:35.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=544125 misses=0; snapshots=3947 on [snapshotter-1, snapshotter-2]; pool active=6 idle=4 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:02:45.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=595403 misses=0; snapshots=4473 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=3 queued=0
+2026-12-10T02:02:55.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=642462 misses=0; snapshots=4939 on [snapshotter-1, snapshotter-2]; pool active=9 idle=1 waiting=23; commands in flight=16 queued=1
+2026-12-10T02:03:05.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=677160 misses=0; snapshots=5277 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=7; commands in flight=4 queued=0
+2026-12-10T02:03:15.547-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=684522 misses=0; snapshots=5336 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=204; commands in flight=200 queued=3476
+2026-12-10T02:03:25.547-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=717607 misses=0; snapshots=5682 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=7; commands in flight=5 queued=0
+2026-12-10T02:03:35.542-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=728584 misses=0; snapshots=5773 on [snapshotter-1, snapshotter-2]; pool active=2 idle=8 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:03:45.545-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=737285 misses=0; snapshots=5862 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=3; commands in flight=3 queued=0
+2026-12-10T02:03:55.545-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=785204 misses=0; snapshots=6331 on [snapshotter-1, snapshotter-2]; pool active=6 idle=4 waiting=0; commands in flight=1 queued=0
+2026-12-10T02:04:05.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=838213 misses=0; snapshots=6876 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=5 queued=0
+2026-12-10T02:04:15.544-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=884126 misses=0; snapshots=7358 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=3 queued=0
+2026-12-10T02:04:25.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=937437 misses=0; snapshots=7893 on [snapshotter-1, snapshotter-2]; pool active=8 idle=2 waiting=0; commands in flight=2 queued=0
+2026-12-10T02:04:35.543-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=991397 misses=0; snapshots=8451 on [snapshotter-1, snapshotter-2]; pool active=8 idle=2 waiting=0; commands in flight=0 queued=0
+2026-12-10T02:04:45.546-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1044854 misses=0; snapshots=9010 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=1; commands in flight=4 queued=0
+2026-12-10T02:04:55.545-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1089010 misses=0; snapshots=9473 on [snapshotter-1, snapshotter-2]; pool active=10 idle=0 waiting=2; commands in flight=6 queued=0
+2026-12-10T02:05:05.548-08:00  INFO 58576 --- [transfer-axon] [     axon-stats] m.a.w.benchmark.axon.AxonConfiguration   : axon-stats cache entries=100000 hits=1127369 misses=0; snapshots=9890 on [snapshotter-1, snapshotter-2]; pool active=0 idle=10 waiting=0; commands in flight=0 queued=0
