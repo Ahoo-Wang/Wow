@@ -6,12 +6,11 @@ outline: deep
 
 # 性能
 
-一个 Wow 节点怎样处理一条命令，在注明的硬件上有多快，在同一套规则下与 Axon Framework 4 相比如何，以及它在哪里到头。本页的每个数字都在构建文档时由已提交的基准报告写出，并注明测量它的构建、CPU 与 JDK。
+一个 Wow 节点怎样处理一条命令，在注明的硬件上有多快，在同一套规则下与 Axon Framework 4 相比如何，以及它在哪里到头。本页的每个数字都在构建文档时由已提交的基准报告写出，并注明测量它的构建、CPU 与 JDK。所有数字都来自一台工作站（Apple M5 Max），存储与负载生成器在同一台主机上。
 
 ::: tip 一屏看完
-- **在一台 4 核云端 runner 上**，一个节点与数据库、Kafka 共用 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> 个核，负载生成器占另外 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> 个，这个节点在 PostgreSQL 上以 <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,838.5/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->89.1 ms<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 7763<!-- /perf -->）；在 MongoDB 上为 <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->2,448.8/s<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V45<!-- /perf -->）。两种存储各在自己的 runner 上运行，所以两者不作比较（[在一台 4 核云端 runner 上](#on-a-4-core-cloud-runner)）。
 - **在一台 18 核工作站上**，一个节点在 PostgreSQL 上以 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->39,220.2/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->47.9 ms<!-- /perf -->，此时有 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> 个客户端（[一个节点在工作站上能走多远](#how-far-one-node-goes-on-a-workstation)）。
-- **与 Axon Framework 4 相比**，同一个 PostgreSQL、同一套规则下，在节点与 PostgreSQL 共用 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> 个核时，Wow 在 Saga 链上的峰值是 Axon 的 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:lo -->1.9<!-- /perf -->～<!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:hi -->2.3<!-- /perf --> 倍，在 18 核上是 <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo -->5.2<!-- /perf -->～<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi -->5.4<!-- /perf --> 倍（[与 Axon Framework 4 对比](#against-axon-framework-4)）。
+- **与 Axon Framework 4 相比**，同一个 PostgreSQL、同一套规则下，在工作站上，Wow 的峰值在写入上是 Axon 的 <!-- perf:m5max-axon/axon.m5max-axon-peak-e1.e1.peak:lo --><!-- /perf -->～<!-- perf:m5max-axon/axon.m5max-axon-peak-e1.e1.peak:hi --><!-- /perf --> 倍，在 Saga 链上是 <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo --><!-- /perf -->～<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi --><!-- /perf --> 倍（[与 Axon Framework 4 对比](#against-axon-framework-4)）。
 
 要为部署定规模？见[容量规划](../operate/performance)。
 :::
@@ -38,42 +37,10 @@ outline: deep
 | E4 读取 | 按 id 读一个账户，或读一页十个 | 应答本身 |
 
 - **峰值：** 失败命令不超过 1% 的最好一级闭环负载。**≥** 表示测量本身无法再往上走的峰值。
-- **可持续：** p99 保持在 200 ms 以内的最高速率：在工作站上要求没有错误，在云端 runner 上要求错误不超过 1%，并以开环二分查找得出。规划时用这个数字。
+- **可持续：** p99 保持在 200 ms 以内的最高速率：要求没有错误。规划时用这个数字。
 - **延迟只算已应答的命令。** 越过峰值后，被拒绝的命令立刻返回，所以要看的是应答速率。
 - **每个数字都注明其构建、CPU 与 JDK，没有跨构建计算的数字。** 比较只在同一台机器上的同一批测量中进行，两侧交替运行（与 Axon 比较时为 W A A W），让两侧在同一时间面对同一台机器。两次运行的两个数字从不并列成一个差值。
 - 完整方法与原始数据见[基准报告](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports)。
-
-## 在一台 4 核云端 runner 上 {#on-a-4-core-cloud-runner}
-
-一个节点运行在 4 核、15～16 GB 的 GitHub Actions runner 上，100,000 个账户。测试工具把节点、数据库与 Kafka 绑定在其中 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> 个核上，负载生成器绑定在另外 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> 个上；下文的阶梯、冷缓存与三节点运行也这样绑定。每个套件在各自的 runner 上运行，其 CPU 型号写在所在行。
-
-<!-- performance:begin actions -->
-<!-- 由 .github/scripts/docs-performance.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
-
-每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
-
-**GitHub Actions，每个套件一台 4 核 runner**：[actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md)，构建 `d64fb61ad0`。
-
-这些行来自 2 种 CPU 型号，每行注明了自己的型号：型号不同的两行既不能用来比较存储，也不能用来比较场景。
-
-| 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
-| --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 均匀 | 4,897.5/s，闭环 | 2,448.8/s，开环，p99 142.3 ms | EPYC 9V45，JDK 25.0.5.1+2，`d64fb61ad0` |
-| MongoDB | 一个 | E2 | 均匀 | 2,762.5/s，闭环 | 1,381.3/s，开环，p99 177.2 ms | EPYC 9V45，JDK 25.0.5.1+2，`d64fb61ad0` |
-| MongoDB | 一个 | E3 | 均匀 | 1,830/s，闭环 | 571.9/s，开环，p99 147.5 ms | EPYC 9V45，JDK 25.0.5.1+2，`d64fb61ad0` |
-| PostgreSQL | 一个 | E1 | 均匀 | 3,677/s，闭环 | 1,838.5/s，开环，p99 89.1 ms | EPYC 7763，JDK 25.0.5.1+2，`d64fb61ad0` |
-| PostgreSQL | 一个 | E3 | 均匀 | ≥ 1,584.9/s，闭环 | 792.4/s，开环，p99 153.6 ms | EPYC 7763，JDK 25.0.5.1+2，`d64fb61ad0` |
-<!-- performance:end -->
-
-在 runner 上没有测量的：PostgreSQL 上 E2 与 E4 的可持续速率。每项可持续速率都是在共享 runner 上做一次 5 探针二分查找的结果，因此短暂超过 200 ms 的 p99 抖动会把二分结果压低；各探针与固定速率阶梯的对照见 [actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-sustainable-rates)。
-
-## 轻负载时 {#at-light-load}
-
-大部分时间里，服务运行在远低于峰值的速率上。这时一次写入的延迟主要是数据库向磁盘同步的时间，而不是节点的代码。
-
-- **云端 runner 上的 Saga 链，PostgreSQL**：转账速率 <!-- perf:actions-snapshot/cliff.postgres.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p50Ms -->3.2 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p99Ms -->10.9 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.postgres.E3.500:value -->500/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p50Ms -->10.4 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p99Ms -->105.5 ms<!-- /perf -->（<!-- perf:actions-snapshot/cliff.postgres.E3.500:cpu -->EPYC 7763<!-- /perf -->，构建 <!-- perf:actions-snapshot/cliff.postgres.E3.500:commit -->`d64fb61ad0`<!-- /perf -->）。
-- **同样的测量在 MongoDB 上**：<!-- perf:actions-snapshot/cliff.mongo.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p50Ms -->6.5 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p99Ms -->26.5 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.mongo.E3.300:value -->300/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p50Ms -->15.7 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p99Ms -->87.6 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.mongo.E3.500:value -->500/s<!-- /perf -->（接近该 runner 上 MongoDB 的 CPU 上限）时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p50Ms -->54.8 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p99Ms -->2,228.2 ms<!-- /perf -->，失败 <!-- perf:actions-snapshot/cliff.mongo.E3.500:failed -->0<!-- /perf --> 条（<!-- perf:actions-snapshot/cliff.mongo.E3.500:cpu -->EPYC 7763<!-- /perf -->）。
-- **这对读者意味着什么：** 降低轻负载延迟的，是同步又快又稳的存储。
 
 ## 一个节点在工作站上能走多远 {#how-far-one-node-goes-on-a-workstation}
 
@@ -121,19 +88,10 @@ outline: deep
 
 仍然存在的限制：Saga 的命令要等一个订阅，而准入看不到订阅的队列。下游订阅滞后时，过载仍可能在 10 s 后表现为 `504`，而不是 `429`。
 
-## 冷缓存 {#a-cold-cache}
-
-一百万个账户、没有任何缓存，在云端 runner 上（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`d64fb61ad0`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->）：
-
-- 以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->10.8 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->45.3 ms<!-- /perf -->；
-- 以 <!-- perf:actions-snapshot/cold.postgres.E4-state:value -->500/s<!-- /perf --> 按 id 读取时，为 <!-- perf:actions-snapshot/cold.postgres.E4-state:p99Ms -->3.5 ms<!-- /perf --> 与 <!-- perf:actions-snapshot/cold.mongo.E4-state:p99Ms -->5.2 ms<!-- /perf -->。
-
 ## 三个节点，以及失去一个节点 {#three-nodes-and-a-node-lost}
 
-同一台云端 runner 上的三个节点，与数据库、Kafka 共用 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpus.server -->3<!-- /perf --> 个核（构建 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:commit -->`d64fb61ad0`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpu -->EPYC 7763<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:cpu -->EPYC 9V74<!-- /perf -->）：
+工作站上的三个节点见[上表](#how-far-one-node-goes-on-a-workstation)中的三节点行：节点、存储与负载生成器共用它的 CPU 核。集群怎样收回失去的节点的分区，以及一次计划内的移交，也在同一台机器上测量（[见下文](#recovery)）。
 
-- **稳态下**，以 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:value -->150/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:p99Ms -->13.9 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:p99Ms -->74.2 ms<!-- /perf -->。
-- **运行中停掉一个节点：** 它的分区在几秒内移到其他节点。写入最差一秒的 p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:worstSecondP99Ms -->2,965.5 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:worstSecondP99Ms -->3,194.9 ms<!-- /perf -->；失败的写入分别为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:failed -->0<!-- /perf --> 与 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:failed -->0<!-- /perf --> 条。在同一次交接中，saga 链在 MongoDB 上失败 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:failed -->0<!-- /perf --> 条（p99 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:p99Ms -->1,433.6 ms<!-- /perf -->），在 PostgreSQL 上失败 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:failed -->0<!-- /perf --> 条（p99 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:p99Ms -->1,003.5 ms<!-- /perf -->），各为一次运行，构建为 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:commit -->`d64fb61ad0`<!-- /perf -->（每次运行见[报告](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-cluster-and-hand-over-e5)，恢复修复的对照测量见[集群怎样恢复](#recovery)）。
 - **没有测量：跨多台机器的扩展。** 这些节点与数据库共用一台机器，所以它们显示的是集群的开销，而不是它带来的收益。[容量规划](../operate/performance)给出上限，以及在你自己的机器上要做的测量。
 
 ### 集群怎样恢复 {#recovery}
@@ -213,11 +171,7 @@ GitHub Actions ubuntu-26.04，未记录 CPU 型号，JDK 25.0.5，V10 主机追�
 - **噪声：** 两侧在同一批测量中交替运行，W A A W；落在一侧自身 A/A 波动之内的差别称为持平。
 - **正确性：** 每次会话之后都检查其数据库；数据有误的一侧不参与比较。
 
-在一台 4 核的 GitHub Actions runner 上，节点（Wow 或 Axon 的）与 PostgreSQL 绑定在其中 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> 个核上，负载生成器绑定在另外 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.load -->2<!-- /perf --> 个上；每个区间是 Wow 的速率除以 Axon 的，画在两侧自身波动的范围之内；空心区间为持平：
-
-<PerfFigure name="actions-axon" />
-
-在 18 核上（工作站），在它自己的一批测量中、按它自己的构建：
+在工作站上，在它自己的一批测量中，每个区间是 Wow 的速率除以 Axon 的，画在两侧自身波动的范围之内；空心区间为持平：
 
 <PerfFigure name="m5max-axon" />
 
@@ -247,4 +201,4 @@ test/benchmarks/harness/bench.sh down
 | 每个事件的字节数比 Axon 多 | 让发了两次的命令只处理一次的代价 |
 | 准入看不到订阅的队列 | 按可持续速率规划，而不是峰值 |
 
-以及测量本身的限制：数据库、负载生成器与节点共用一台机器；工作站的数字都是单次运行；没有在多台机器上测量集群；云端 runner 的数字随其 CPU 型号变化，每行都注明了型号。
+以及测量本身的限制：数据库、负载生成器与节点共用一台机器；工作站的数字都是单次运行；以及没有在多台机器上测量集群。
