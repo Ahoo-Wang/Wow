@@ -3,7 +3,7 @@
 This is the latest comparison of Wow 10 with Axon Framework 4 on the local Apple M5 Max; decision D391 keeps one.
 
 - **Arms**: Wow with no bus against Axon Framework 4, one node each, on one PostgreSQL.
-- **Rules**: D392's fairness rules, through the sessions suites of [`bench.mjs`](../../../../.github/scripts/bench.mjs) that the [Actions report](actions-axon.md) runs, with this machine's settings. Each part answers one or more of three questions:
+- **Rules**: D392's fairness rules, through the sessions suites of [`bench.mjs`](../../../../.github/scripts/bench.mjs), with this machine's settings. The comparison is measured on this workstation only; GitHub Actions is the guard run (a head's paired ratios against a baseline), not a place this comparison runs. Each part answers one or more of three questions:
   - same rate: for the same work, whose latency and cost are lower;
   - peak: how much each handles at most;
   - own share: with the same headroom, each one's latency and cost per command.
@@ -12,25 +12,25 @@ This is the latest comparison of Wow 10 with Axon Framework 4 on the local Apple
   - `m5max-axon-same-rate`: E1 and E3 at one rate for both;
   - `m5max-axon-pool-32`: both connection pools at 32 instead of Spring Boot's 10;
   - `m5max-axon-contention`: Zipf keys and hot keys.
-- **When and what**: measured on 2026-11-04 and 05, from 21:18 to 00:09 (PST), at `cc11b16aa8` (`main`).
+- **When and what**: measured on 2026-12-09 and 10, from 23:38 to 02:40 (PST), in the **clean** measurement mode: both servers built at `1e79800e1f` (`main`), the harness and the load generator at `dff7918e2e` (the store preflight per store, without which no Axon session started), the load generator's code the same as at `1e79800e1f`.
 - **Runtime**: both servers and the load generator ran on JDK 25 (D393).
-- **History**: this is the first report of its kind on this machine. The first comparison round on the M5 Max ran on JDK 21 and left the tree (D391).
+- **History**: it replaces the comparison of 2026-11-04 at `cc11b16aa8`, measured before the clean mode existed. The first comparison round on the M5 Max ran on JDK 21 and left the tree (D391).
 - **Raw results**: in [`m5max-axon/`](m5max-axon/): each part's `suite.json` and `summary.md`, every run's results, the run's combined [`report.md`](m5max-axon/report.md), and the host around each measurement ([`window.md`](m5max-axon/window.md)).
 
 ## Setup
 
 | | |
 | --- | --- |
-| Commit measured | `cc11b16aa893b58f3a450c9ba62eadde16741e45` (`main`; the run records it with no changed paths, `environment.txt`) |
-| Machine | Apple M5 Max (`Mac17,14`), 18 cores (6 Super + 12 Performance), 64 GB, macOS 27.2 (26B123); OrbStack 2.2.5, Docker engine 29.8.2 with 16 CPUs and 32,110 MiB |
+| Commits measured | Servers `1e79800e1fbe164e2cb2c5ee35fbcb8684ced761` (`main`); harness and load generator `dff7918e2e50eeed16e6a945773893e4fd673c4d`, which `environment.txt` records with no changed paths |
+| Machine | Apple M5 Max (`Mac17,14`), 18 cores (6 Super + 12 Performance), 64 GB, macOS 27.2.1 (26B131); OrbStack 2.2.5, Docker engine 29.8.2 with 16 CPUs and 48,159 MiB |
 | CPU layout | None: macOS has no `taskset`. The load generator, the node and OrbStack's VM, which runs PostgreSQL, see every core. No Kafka ran, as neither arm uses one (`--no-bus`) |
 | JVM | Temurin 25.0.5+8 for both servers and the load generator; `-Xms1g -Xmx1g -XX:+UseG1GC` |
 | Store | PostgreSQL 17-alpine on the engine's disk ([`compose.yml`](../../harness/compose.yml)), a fresh one each session; HikariCP at Spring Boot's default, 10 connections, for both, except in `m5max-axon-pool-32` |
-| Wow | The head's benchmark server (Spring Boot 4.1.2, WebFlux), `--wow.transport=none`, its defaults otherwise |
+| Wow | The benchmark server at `1e79800e1f` (Spring Boot 4.2.0, WebFlux), `--wow.transport=none`, its defaults otherwise |
 | Axon | Axon Framework 4.13.2 (`axon-bom` 4.13.3) on Spring Boot 3.5.16, WebFlux, as its reference guide configures production without Axon Server: JDBC event storage engine and token store, Jackson; every account cached with strong references (131,072 entries); a snapshot every 100 events, on two threads of its own; commands sent from 200 platform threads; the transfer's reactions in a tracking processor of 16 segments and threads, retried when they fail (`PropagatingErrorHandler`). Why Axon Framework 4 and not 5: [the benchmark README](../../README.md#the-industry-comparison) |
 | Data | 100,000 accounts, seeded at concurrency 128 and primed at each session's start |
-| Parts | As on Actions, each sweep runs in sessions of its own, W A A W (one session per arm and round, two rounds, the arms in turn), so that no sweep runs behind the backlog an earlier one left. A part's same-rate and own-share runs share its sessions |
-| Same rate | E1 at 3,850/s and E3 at 1,150/s, in open loop, 20 s of warm-up and 40 s measured: half of the lower arm's peak measured here (D392 ①), Axon's 7,721/s and 2,320/s, the means of its two sessions in `m5max-axon-peak` ([`rates.json`](m5max-axon/rates.json)) |
+| Parts | Each sweep runs in sessions of its own, W A A W (one session per arm and round, two rounds, the arms in turn), so that no sweep runs behind the backlog an earlier one left. A part's same-rate and own-share runs share its sessions |
+| Same rate | E1 at 3,600/s and E3 at 1,100/s, in open loop, 20 s of warm-up and 40 s measured: half of the lower arm's peak measured here (D392 ①), Axon's 7,174/s and 2,203/s, the means of its two sessions in `m5max-axon-peak` ([`rates.json`](m5max-axon/rates.json)) |
 | Peak | Closed-loop sweeps from 1 client, doubling a step (D392 ②: a step between the last clean one and the first failed one) to 4,096, then on while the top step still gains more than 5%, up to 12,288: the most the client's 16,384 ephemeral ports to the node's one port allow, with 4,096 kept for the connections still closing. Located with 8 s steps after 3 s of warm-up, then the steps around the peak and the sustainable rate measured at full length, 30 s after 10 s. A sweep ends after a step that failed more than 1% |
 | Own share | Each arm in open loop at 50% of the sustainable rate its own sweep found in the session, after the sweeps |
 | Checks | Each session's store inspected once its node is quiet (correctness, storage); every run's anomalies; the host sampled every 10 s for the whole run (`host-load.tsv`), and each measurement judged by the samples of its window (`window.py`, D392 ⑧) |
@@ -195,17 +195,6 @@ The numbers, without a verdict:
 
   Inferred: both servers' reactions read their stream in order, and a deep backlog of earlier events delays every later reaction. The parts above run each sweep in fresh sessions, as on Actions.
 - **The load generator's cap of 2,000 in flight** produced every open-loop failure: in Wow's E1 and E3 own-share runs, in Axon's E3 own-share run, and in Axon's second E1 same-rate run. Each time, a server's latency kept commands in flight longer, past what the load generator holds.
-
-## Against the Actions report
-
-Different machines, so only the ratios are side by side; single runs on each, no conclusion drawn ([`actions-axon.md`](actions-axon.md), 4-core runners, `3fd5349050`):
-
-| Ratio, Wow/Axon | Actions (2 server CPUs) | M5 Max (18 cores) |
-| --- | ---: | ---: |
-| E1 peak | 1.02–1.13 (level) | 4.83–4.84 |
-| E3 peak | 1.89–2.33 | 5.18–5.36 |
-| E1 sustainable | 0.92–1.07 (level) | 4.83–4.84 |
-| E3 sustainable | 0.94–1.80 (level) | 5.02–5.04 |
 
 ## Limits
 

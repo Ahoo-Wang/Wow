@@ -27,7 +27,7 @@ import { boundBlock, handoverBlock, leasesBlock } from './docs-recovery.mjs';
 // - a named block, a table between `<!-- performance:begin <name> -->` and
 //   `<!-- performance:end -->`, written by BLOCKS[name];
 // - an inline span, one figure's number in the prose:
-//   `<!-- perf:actions-snapshot/sustainable.postgres.E1:value -->2,609.8/s<!-- /perf -->`,
+//   `<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:value -->40,240.4/s<!-- /perf -->`,
 //   the report, the figure's id and the field, a dotted path for a nested one
 //   (`sustainable.value`).
 // Every page of the documentation that holds either is written, and the
