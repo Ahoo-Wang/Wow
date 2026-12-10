@@ -58,7 +58,8 @@ internal class PostgresStoreProvider : StoreProvider {
 
     override fun available(config: StoreConfig): Boolean = config.resources.has(DataSource::class.java)
 
-    override val options: List<ProviderOption<*>> = listOf(DATA_SOURCE, QUERY_DATA_SOURCE, APPEND_TIMEOUT, OPERATION_TIMEOUT)
+    override val options: List<ProviderOption<*>> =
+        listOf(DATA_SOURCE, QUERY_DATA_SOURCE, APPEND_TIMEOUT, OPERATION_TIMEOUT)
 
     override fun open(config: StoreConfig): Store {
         val dataSource = config.resources.resource(

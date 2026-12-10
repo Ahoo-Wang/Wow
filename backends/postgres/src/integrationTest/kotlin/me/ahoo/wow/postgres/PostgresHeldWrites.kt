@@ -34,7 +34,8 @@ internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource =
             if (method != "prepareStatement" || sql == null || !sql.contains(APPENDS)) return@proxied null
             val statement = connection.prepareStatement(sql)
             proxied(PreparedStatement::class.java, statement) { call, _ ->
-                if (call == "executeQuery") hold()
+                // An append's statement runs after its bound's (PostgresAppendDeadline.query): `execute`.
+                if (call == "executeQuery" || call == "execute") hold()
                 null
             }
         }

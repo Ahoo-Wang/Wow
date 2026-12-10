@@ -191,7 +191,9 @@ internal class PostgresLogGroupAppender(
                 }
             }
         } catch (failure: SQLException) {
-            val outcome = single.unsentOrOutcome(failure, sent, deadline)
+            // Cancelled at the bound, nothing appended: thrown, unless a refused type's answer is to be kept (unknown).
+            if (refusals.isEmpty() && deadline.cancelledFirst(failure)) throw deadline.expired(failure)
+            val outcome = single.unsentOrOutcome(failure, sent)
             group.map { unwritableOf(it, refusals) ?: outcome }
         } catch (
             @Suppress("TooGenericExceptionCaught") // Once sent, whatever failed, the statement may have committed.
@@ -261,7 +263,15 @@ internal class PostgresLogGroupAppender(
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
         if (taken.isNotEmpty()) {
-            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks, deadline, grants, sending)
+            appendGroupsIn(
+                connection,
+                taken.map { parts[it] },
+                taken.map { group[it] },
+                marks,
+                deadline,
+                grants,
+                sending,
+            )
                 .forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
         }
         return outcomes.asList()

@@ -133,7 +133,10 @@ class PostgresAppendTimeoutTest : PostgresLogFixtures() {
     private fun settingsOf(connection: Connection): List<Any> =
         listOf("statement_timeout", "lock_timeout").map { name ->
             connection.createStatement().use { statement ->
-                statement.executeQuery("SHOW $name").use { rows -> rows.next(); rows.getString(1) }
+                statement.executeQuery("SHOW $name").use { rows ->
+                    rows.next()
+                    rows.getString(1)
+                }
             }
         } + connection.networkTimeout
 

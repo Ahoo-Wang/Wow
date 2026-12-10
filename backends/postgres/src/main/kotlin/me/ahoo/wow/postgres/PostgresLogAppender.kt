@@ -73,7 +73,8 @@ internal class PostgresLogAppender(
                 }
             }
         } catch (failure: SQLException) {
-            unsentOrOutcome(failure, sent, deadline)
+            if (deadline.cancelledFirst(failure)) throw deadline.expired(failure)
+            unsentOrOutcome(failure, sent)
         }
     }
 
@@ -203,16 +204,13 @@ internal class PostgresLogAppender(
      * The outcome of an append that failed with [failure]; [sent] says whether its statement may have reached the
      * server. One that surely did not, failing to get a connection or the table, wrote nothing, whatever the failure:
      * it is thrown, translated as every failure of the log is (a transient one is the retryable storage error), never
-     * an unknown outcome, which is kept for what may have reached the store. So is the server's cancel of the append's
-     * first insert at its bound ([PostgresAppendDeadline.cancelledFirst]): it rolled back, and nothing ran before it. In a group,
+     * an unknown outcome, which is kept for what may have reached the store. Its callers throw the server's cancel of
+     * the append's first insert at its bound so too ([PostgresAppendDeadline.cancelledFirst]): it rolled back, and
+     * nothing ran before it. In a group,
      * [PostgresLogGroupAppender.appendAll] decides whether a later chunk may still throw.
      */
-    fun unsentOrOutcome(failure: SQLException, sent: Boolean, deadline: PostgresAppendDeadline): AppendOutcome =
-        when {
-            !sent -> throw failure
-            deadline.cancelledFirst(failure) -> throw deadline.expired(failure)
-            else -> outcomeOf(failure)
-        }
+    fun unsentOrOutcome(failure: SQLException, sent: Boolean): AppendOutcome =
+        if (!sent) throw failure else outcomeOf(failure)
 
     /**
      * The outcome of an append that failed with [failure]: [AppendOutcome.Rejected] when PostgreSQL refused a value of

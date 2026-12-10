@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
  *
  * - **Nothing left once a connection is lent:** the append is not sent ([within] throws), so it is surely not appended.
  * - **The client** waits what is left for each reply (the connection's network timeout), at least the server's bound and
- *   [PostgresTimeouts]' margin, so that the server gives up first.
+ *   [PostgresTimeouts]' margin, so that the server gives up first. It never loosens the timeout the connection was lent
+ *   with: an `operation-timeout`, or a pool's `socketTimeout`, below that ends the wait first, the append unknown.
  * - **The server** is told what is left with each insert, in the same message ([prefixed]): `SET LOCAL
  *   statement_timeout` and `lock_timeout`, in the implicit transaction of the autocommitted statement, so they end with
  *   it. A statement the server cancels at the bound (`57014`, `55P03`) rolled back and committed nothing
@@ -50,7 +51,7 @@ internal class PostgresAppendDeadline(val millis: Long) {
 
     /**
      * Runs [block] on [connection], just lent, with its network timeout what is left, at least the server's bound and
-     * the margin, then gives it back the timeout it had. Throws a [SQLTimeoutException] and sends nothing when nothing
+     * the margin, and never above the one it was lent with, then gives it back the timeout it had. Throws a [SQLTimeoutException] and sends nothing when nothing
      * is left.
      */
     inline fun <T> within(connection: Connection, block: () -> T): T {
@@ -59,7 +60,8 @@ internal class PostgresAppendDeadline(val millis: Long) {
             throw SQLTimeoutException("The append-timeout of ${millis}ms passed before the append was sent.")
         }
         val original = connection.networkTimeout
-        val network = maxOf(left, serverMillis(left) + MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong())
+        val wanted = maxOf(left, serverMillis(left) + MARGIN_MILLIS).coerceAtMost(Int.MAX_VALUE.toLong())
+        val network = if (original > 0) minOf(original.toLong(), wanted) else wanted
         connection.setNetworkTimeout(PostgresTimeouts.DIRECT, network.toInt())
         var primary: Throwable? = null
         try {
