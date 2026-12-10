@@ -12,7 +12,7 @@ This is the latest comparison of Wow 10 with Axon Framework 4 on the local Apple
   - `m5max-axon-same-rate`: E1 and E3 at one rate for both;
   - `m5max-axon-pool-32`: both connection pools at 32 instead of Spring Boot's 10;
   - `m5max-axon-contention`: Zipf keys and hot keys.
-- **When and what**: measured on 2026-12-09 and 10, from 23:38 to 02:40 (PST), in the **clean** measurement mode: both servers built at `1e79800e1f` (`main`), the harness and the load generator at `dff7918e2e` (the store preflight per store, without which no Axon session started), the load generator's code the same as at `1e79800e1f`.
+- **When and what**: measured on 2026-12-09 and 10, from 23:39 to 02:40 (PST), in the **clean** measurement mode: the Wow server built at `1e79800e1f` (`main`), the Axon server, the harness and the load generator from the checkout at `dff7918e2e`.
 - **Runtime**: both servers and the load generator ran on JDK 25 (D393).
 - **History**: it replaces the comparison of 2026-11-04 at `cc11b16aa8`, measured before the clean mode existed. The first comparison round on the M5 Max ran on JDK 21 and left the tree (D391).
 - **Raw results**: in [`m5max-axon/`](m5max-axon/): each part's `suite.json` and `summary.md`, every run's results, the run's combined [`report.md`](m5max-axon/report.md), and the host around each measurement ([`window.md`](m5max-axon/window.md)).
@@ -21,7 +21,7 @@ This is the latest comparison of Wow 10 with Axon Framework 4 on the local Apple
 
 | | |
 | --- | --- |
-| Commits measured | Servers `1e79800e1fbe164e2cb2c5ee35fbcb8684ced761` (`main`); harness and load generator `dff7918e2e50eeed16e6a945773893e4fd673c4d`, which `environment.txt` records with no changed paths |
+| Commits measured | Wow server `1e79800e1fbe164e2cb2c5ee35fbcb8684ced761` (`main`), as its build stamp in `environment.txt` records; harness and load generator `dff7918e2e50eeed16e6a945773893e4fd673c4d`, which `environment.txt` records with no changed paths; the Axon server built in that checkout (its install path in `run.log`), with no stamp of its own |
 | Machine | Apple M5 Max (`Mac17,14`), 18 cores (6 Super + 12 Performance), 64 GB, macOS 27.2.1 (26B131); OrbStack 2.2.5, Docker engine 29.8.2 with 16 CPUs and 48,159 MiB |
 | CPU layout | None: macOS has no `taskset`. The load generator, the node and OrbStack's VM, which runs PostgreSQL, see every core. No Kafka ran, as neither arm uses one (`--no-bus`) |
 | JVM | Temurin 25.0.5+8 for both servers and the load generator; `-Xms1g -Xmx1g -XX:+UseG1GC` |
@@ -35,7 +35,7 @@ This is the latest comparison of Wow 10 with Axon Framework 4 on the local Apple
 | Own share | Each arm in open loop at 50% of the sustainable rate its own sweep found in the session, after the sweeps |
 | Checks | Each session's store inspected once its node is quiet (correctness, storage); every run's anomalies; the host sampled every 10 s for the whole run (`host-load.tsv`), and each measurement judged by the samples of its window (`window.py`, D392 ⑧) |
 
-What each server does for a command, as the run's report states it (`AXON_PARITY` in `bench.mjs`):
+What each server does for a command, shortened from the run's report (`axonParity` in `bench.mjs`). The HTTP row's Spring Boot 4.2.0 is the version catalog's at `1e79800e1f` (`gradle/libs.versions.toml`); the raw results do not record it:
 
 | | Wow | Axon |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ What each server does for a command, as the run's report states it (`AXON_PARITY
 | Metrics and tracing | None on the server's classpath | None: its monitors and spans are no-ops |
 | HTTP | Spring Boot 4.2.0, WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty: other Spring, Reactor and Netty versions, the one difference that stays (Axon Framework 4 runs on Spring Boot 3) |
 
-The machine is shared with other projects' sessions; the coordinating session paused them for the window. Two idle JVMs were allowed by their pids (`ALLOW_JVM_PIDS`, `environment.txt`): a Gradle 9.8.2 daemon (1529) and a Kotlin compile daemon (67782), which exited before the run began. Neither used 5% of a core in any sample, and the daemon's log records no command ([`allowed-jvms.txt`](m5max-axon/allowed-jvms.txt)). No other JVM ran. None of the 81 measurements was void or disturbed: the other processes averaged at most 0.24 of a core over one, and the busiest other container (`unrelated-container`, idle) used at most 0.01 of a core.
+Three JVMs were allowed by their pids (`ALLOW_JVM_PIDS`, [`environment.txt`](m5max-axon/environment.txt)): 39568 and 11109, Gradle 9.9.3 daemons (their logs under `~/.gradle/daemon/9.9.3/`), and 95950, for which `environment.txt` lists no process at the start and [`allowed-jvms.txt`](m5max-axon/allowed-jvms.txt) finds no log. Together they reached 5% of a core in four samples, at most 0.27 of a core; every line their logs wrote beside those samples is routine (health checks, registry locks), and they received no command. No other JVM ran in any measurement. None of the 83 measurements was void or disturbed ([`window.md`](m5max-axon/window.md)): the other processes averaged at most 0.38 of a core over a measurement, and the busiest other container used less than 0.01 of a core.
 
 ## How to read the numbers
 
