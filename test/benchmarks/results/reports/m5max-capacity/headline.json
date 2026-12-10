@@ -1164,6 +1164,326 @@
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-capacity/cost/m5max-capacity-cost-pg"
+    },
+    {
+      "id": "cluster.mongo.e1.steady",
+      "kind": "cluster",
+      "store": "mongo",
+      "scenario": "E1",
+      "rate": 150,
+      "handover": false,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 5.66,
+          "p99Ms": 12.48,
+          "worstSecondP99Ms": 44.03,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5/e5-mongo/e1-steady"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 5.6,
+          "p99Ms": 11.33,
+          "worstSecondP99Ms": 29.95,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5-2/e5-mongo/e1-steady"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-mongo"
+    },
+    {
+      "id": "cluster.mongo.e1.handover",
+      "kind": "cluster",
+      "store": "mongo",
+      "scenario": "E1",
+      "rate": 150,
+      "handover": true,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 5.73,
+          "p99Ms": 12.73,
+          "worstSecondP99Ms": 144.38,
+          "weakSeconds": 0,
+          "tailReadStarts": 24,
+          "source": "m5max-capacity/e5/e5-mongo/e1-handover"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 4.86,
+          "p99Ms": 12.35,
+          "worstSecondP99Ms": 93.69,
+          "weakSeconds": 0,
+          "tailReadStarts": 33,
+          "source": "m5max-capacity/e5-2/e5-mongo/e1-handover"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-mongo"
+    },
+    {
+      "id": "cluster.mongo.e3.steady",
+      "kind": "cluster",
+      "store": "mongo",
+      "scenario": "E3",
+      "rate": 50,
+      "handover": false,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 14.14,
+          "p99Ms": 24.83,
+          "worstSecondP99Ms": 44.96,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5/e5-mongo/e3-steady"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 11.84,
+          "p99Ms": 20.48,
+          "worstSecondP99Ms": 44.53,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5-2/e5-mongo/e3-steady"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-mongo"
+    },
+    {
+      "id": "cluster.mongo.e3.handover",
+      "kind": "cluster",
+      "store": "mongo",
+      "scenario": "E3",
+      "rate": 50,
+      "handover": true,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 14.21,
+          "p99Ms": 28.03,
+          "worstSecondP99Ms": 719.09,
+          "weakSeconds": 0,
+          "tailReadStarts": 20,
+          "source": "m5max-capacity/e5/e5-mongo/e3-handover"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 12.03,
+          "p99Ms": 24.7,
+          "worstSecondP99Ms": 781.98,
+          "weakSeconds": 0,
+          "tailReadStarts": 19,
+          "source": "m5max-capacity/e5-2/e5-mongo/e3-handover"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-mongo"
+    },
+    {
+      "id": "cluster.postgres.e1.steady",
+      "kind": "cluster",
+      "store": "postgres",
+      "scenario": "E1",
+      "rate": 150,
+      "handover": false,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 4.45,
+          "p99Ms": 7.52,
+          "worstSecondP99Ms": 40.96,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5/e5-pg/e1-steady"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 4.42,
+          "p99Ms": 7.42,
+          "worstSecondP99Ms": 40.7,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5-2/e5-pg/e1-steady"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-pg"
+    },
+    {
+      "id": "cluster.postgres.e1.handover",
+      "kind": "cluster",
+      "store": "postgres",
+      "scenario": "E1",
+      "rate": 150,
+      "handover": true,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 5.05,
+          "p99Ms": 9.34,
+          "worstSecondP99Ms": 147.46,
+          "weakSeconds": 0,
+          "tailReadStarts": 23,
+          "source": "m5max-capacity/e5/e5-pg/e1-handover"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 150,
+          "ok": 13500,
+          "failed": 0,
+          "p50Ms": 5.09,
+          "p99Ms": 9.28,
+          "worstSecondP99Ms": 148.48,
+          "weakSeconds": 0,
+          "tailReadStarts": 9,
+          "source": "m5max-capacity/e5-2/e5-pg/e1-handover"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-pg"
+    },
+    {
+      "id": "cluster.postgres.e3.steady",
+      "kind": "cluster",
+      "store": "postgres",
+      "scenario": "E3",
+      "rate": 50,
+      "handover": false,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 11.65,
+          "p99Ms": 20.35,
+          "worstSecondP99Ms": 53.63,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5/e5-pg/e3-steady"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 11.9,
+          "p99Ms": 20.61,
+          "worstSecondP99Ms": 56.36,
+          "weakSeconds": 0,
+          "tailReadStarts": 0,
+          "source": "m5max-capacity/e5-2/e5-pg/e3-steady"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-pg"
+    },
+    {
+      "id": "cluster.postgres.e3.handover",
+      "kind": "cluster",
+      "store": "postgres",
+      "scenario": "E3",
+      "rate": 50,
+      "handover": true,
+      "readings": [
+        {
+          "reading": "e5",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 12.1,
+          "p99Ms": 21.5,
+          "worstSecondP99Ms": 819.06,
+          "weakSeconds": 0,
+          "tailReadStarts": 17,
+          "source": "m5max-capacity/e5/e5-pg/e3-handover"
+        },
+        {
+          "reading": "e5-2",
+          "verdict": "ok",
+          "value": 50,
+          "ok": 4500,
+          "failed": 0,
+          "p50Ms": 11.97,
+          "p99Ms": 21.25,
+          "worstSecondP99Ms": 909.16,
+          "weakSeconds": 0,
+          "tailReadStarts": 21,
+          "source": "m5max-capacity/e5-2/e5-pg/e3-handover"
+        }
+      ],
+      "commit": "87533e27d1",
+      "cpu": "Apple M5 Max, 18 cores, 64 GB",
+      "jdk": "25.0.5+8",
+      "source": "m5max-capacity/e5/e5-pg"
     }
   ]
 }

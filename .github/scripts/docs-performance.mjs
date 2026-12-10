@@ -15,6 +15,7 @@ import {
 import { cpuModel } from '../../documentation/docs/.vitepress/theme/perf-figures.mjs';
 import { boundBlock, handoverBlock, leasesBlock } from './docs-recovery.mjs';
 import {
+  clusterBlock,
   coldBlock,
   costsBlock,
   lightBlock,
@@ -317,6 +318,7 @@ export const BLOCKS = {
   'capacity-sustainable': sustainableBlock,
   'capacity-cold': coldBlock,
   'capacity-light': lightBlock,
+  'capacity-cluster': clusterBlock,
 };
 
 const BLOCK = /<!-- performance:begin ([^\s]*) -->|<!-- performance:end -->/g;

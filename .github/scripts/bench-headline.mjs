@@ -327,10 +327,15 @@ export const CAPACITY_ITEMS = [
   'sustainable',
   'cost',
   'cost-2',
+  'e5',
+  'e5-2',
 ];
 
 /** The readings of the cost runs, in their order: the first batch's, then the second's. */
 export const COST_READINGS = ['cost', 'cost-2'];
+
+/** The readings of the three-node runs, steady and with a node stopped, in their order. */
+export const CLUSTER_READINGS = ['e5', 'e5-2'];
 
 /**
  * The window's verdict of each measurement of an item (its window.md: `| <suite>/<run> | … | <verdict> |`), by
@@ -459,6 +464,40 @@ export function m5maxCapacity(root, report) {
             verdict: verdict(run.dir ?? run.name),
             ...from(run.dir ?? run.name),
           });
+      } else if (suite.kind === 'cluster' && CLUSTER_READINGS.includes(item)) {
+        for (const run of ok) {
+          const mode = run.handover ? 'handover' : 'steady';
+          const id = `cluster.${store}.${run.scenario.toLowerCase()}.${mode}`;
+          if (!costs.has(id))
+            costs.set(id, {
+              id,
+              kind: 'cluster',
+              store,
+              scenario: run.scenario,
+              rate: run.rate,
+              handover: run.handover === true,
+              readings: [],
+              commit,
+              cpu: M5MAX,
+              jdk,
+              source: `${report}/${item}/${name}`,
+            });
+          costs.get(id).readings.push({
+            reading: item,
+            verdict: verdict(run.dir ?? run.name),
+            value: round(run.metrics.throughput),
+            ok: run.metrics.ok,
+            failed: run.metrics.failed,
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            worstSecondP99Ms: round(run.metrics.worstSecondP99, 2),
+            weakSeconds: run.metrics.weakSeconds,
+            // The partitions whose tail reads the nodes started in the measured phase: the stopped node's taken over,
+            // and taken back by the node once restarted.
+            tailReadStarts: run.signals?.tailRead?.start ?? 0,
+            source: from(run.dir ?? run.name).source,
+          });
+        }
       } else if (COST_READINGS.includes(item)) {
         for (const run of ok) {
           const id = `cost.${store}.${run.scenario.toLowerCase()}.${run.rate}`;

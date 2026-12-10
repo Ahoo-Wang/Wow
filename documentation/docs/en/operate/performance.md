@@ -76,7 +76,7 @@ Commands the load generator did not send (its in-flight cap full), in a quoted r
 Readings left out (a row without a quoted reading is not in the table): PostgreSQL E1, large payload 2,010/s, first: its window was void; PostgreSQL E1, large payload 6,040/s, first: the load generator did not send 2,393 of 241,600, more than 0.1%, second: the load generator did not send 1,357 of 241,600, more than 0.1%; PostgreSQL Mixed 4,020/s, second: the node refused 6 commands (its admission); PostgreSQL Mixed 12,070/s, first: its window was void, second: the node refused 68 commands (its admission).
 <!-- performance:end -->
 
-**Not measured:** the bytes per event and per snapshot on MongoDB; the heap a cached state takes; a node stopped under steady load (the latency of the hand-over); and what a subscription costs. This page gives no worked example and no formula for CPU, commits or WAL: the table above gives each scenario's cost at the rates it was measured at, not a model of it.
+**Not measured:** the bytes per event and per snapshot on MongoDB; the heap a cached state takes; and what a subscription costs. This page gives no worked example and no formula for CPU, commits or WAL: the table above gives each scenario's cost at the rates it was measured at, not a model of it.
 
 ## 3. One node's sustainable rate {#sustainable}
 

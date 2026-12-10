@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CAPACITY,
+  clusterBlock,
   coldBlock,
   costsBlock,
   lightBlock,
@@ -205,4 +206,47 @@ test('the bisection, cold and light tables quote their ok figures alone, and say
   );
   // Without the report, each block is its generated line alone.
   assert.equal(lightBlock('en', []).split('\n').length, 1);
+});
+
+test('the three-node table gives each run, steady first, with the range of its ok readings', () => {
+  const run = (verdict, p99, worst) => ({
+    verdict,
+    failed: 0,
+    p50Ms: 5,
+    p99Ms: p99,
+    worstSecondP99Ms: worst,
+    weakSeconds: 0,
+  });
+  const cluster = (scenario, handover, readings) => ({
+    id: `cluster.postgres.${scenario.toLowerCase()}.${handover ? 'handover' : 'steady'}`,
+    kind: 'cluster',
+    store: 'postgres',
+    scenario,
+    rate: 150,
+    handover,
+    readings,
+    ...where,
+  });
+  const block = clusterBlock(
+    'en',
+    headlines([
+      cluster('E1', true, [run('ok', 9.3, 137.2), run('ok', 9.28, 148.48)]),
+      cluster('E1', false, [run('ok', 7.52, 40.96), run('disturbed', 1, 1)]),
+    ]),
+  );
+  const lines = block
+    .split('\n')
+    .filter(line => line.startsWith('| PostgreSQL'));
+  assert.deepEqual(lines, [
+    '| PostgreSQL | E1 write | 150/s | steady | 1 | 5 ms | 7.52 ms | 40.96 ms | 0 | 0 |',
+    '| PostgreSQL | E1 write | 150/s | node 2 stopped and restarted | 2 | 5 ms | 9.28–9.3 ms | 137.2–148.48 ms | 0 | 0 |',
+  ]);
+  assert.match(block, /not what a cluster on separate machines gains/);
+  assert.match(
+    clusterBlock(
+      'zh',
+      headlines([cluster('E1', true, [run('ok', 9.3, 137.2)])]),
+    ),
+    /停止并重启节点 2/,
+  );
 });
