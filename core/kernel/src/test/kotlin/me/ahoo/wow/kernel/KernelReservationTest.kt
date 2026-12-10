@@ -34,6 +34,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.ReservationTenancy
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.StorageBusyException
@@ -42,6 +43,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -435,12 +437,35 @@ class KernelReservationTest {
     }
 
     @Test
-    fun `an unknown append with an empty slot keeps its key pending, uncompensated, for a retry of its request`() =
+    fun `an unknown append with an empty slot voids its request, its key given up at once and its retry voided`() =
         runTest {
-            // #8079: a refusal a retry may have hidden an applied attempt behind (a grant missing, code 13) is unknown.
+            // #8523: voided, the request never commits, so its keys are another owner's at once, not at their ttl.
             val refusing = object : EventLog by log {
                 override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
                     AppendOutcome.Unknown(IllegalStateException("not authorized to insert"))
+            }
+            val user = model.type.ref("t", "u-1")
+            // A request of its own: the other users' commands take `r-<n>`.
+            val command = Command("c-unknown", "r-unknown", user, Register("ahoo"))
+            (Kernel(refusing, reservations = reservations).execute(model, command) as CommandOutcome.Rejected)
+                .rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            find("ahoo").assert().isNull()
+            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            (kernel.execute(model, command) as CommandOutcome.Rejected)
+                .rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        }
+
+    @Test
+    fun `an unknown append whose void fails keeps its key pending, uncompensated, for a retry of its request`() =
+        runTest {
+            // #8079: a refusal a retry may have hidden an applied attempt behind (a grant missing, code 13) is unknown;
+            // #8523: never voided, the append may still commit, so nothing of its attempt is given up.
+            val refusing = object : EventLog by log {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                    AppendOutcome.Unknown(IllegalStateException("not authorized to insert"))
+
+                override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+                    throw IllegalStateException("not authorized to insert")
             }
             val user = model.type.ref("t", "u-1")
             Kernel(refusing, reservations = reservations).execute(model, Command("c-1", "r-1", user, Register("ahoo")))
@@ -480,6 +505,10 @@ class KernelReservationTest {
 
                 override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
                     if (hidden) null else log.findByRequestId(ref, requestId)
+
+                // A majority read, as the slot's: the void finds the stream on the primary, its position not yet.
+                override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
+                    if (hidden) null else log.positionOf(ref, version)
             }
             val command = Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo"))
             val onPrimary = Kernel(primaryOnly, reservations = reservations)

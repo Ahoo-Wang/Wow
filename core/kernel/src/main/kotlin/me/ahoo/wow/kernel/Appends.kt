@@ -205,25 +205,64 @@ internal class Appends(
         }
     }
 
-    /** Reads the version slot an [unknown] append of [stream] targeted; a failing read leaves it unknown. */
+    /**
+     * Reads the version slot an [unknown] append of [stream] targeted: its own stream there is committed, another of
+     * its request a duplicate, another request's a conflict. An empty slot says only that nothing has landed yet: the
+     * append may still be in flight. Its request is then voided ([EventLog.voidRequest], #8523), so that it never
+     * commits: voided, nothing of the attempt is or ever will be appended, and its keys are given up at once instead of
+     * at their ttl; a stream of the request found by the void is this append committed, or a duplicate. A key is never
+     * given up while the append may still commit: a read or a void that fails leaves the outcome unknown, and the
+     * attempt's holds kept until they expire.
+     */
     private suspend fun settleUnknown(stream: EventStreamRecord, unknown: AppendOutcome.Unknown): AppendOutcome {
-        val slot = try {
-            log.readEntries(stream.ref, stream.version, stream.version).firstOrNull()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever stops the read, the outcome stays unknown.
-            failure: Exception,
-        ) {
-            unknown.cause.addSuppressed(failure)
-            return unknown
+        val slot = settling(unknown) { log.readEntries(stream.ref, stream.version, stream.version).firstOrNull() }
+            ?: return unknown
+        return when (val entry = slot.getOrNull()) {
+            null -> voided(stream, unknown)
+            else -> when {
+                entry.stream.isAppendOf(stream) -> AppendOutcome.Committed(entry.position)
+                entry.stream.requestId == stream.requestId -> AppendOutcome.AlreadyCommitted(entry.stream)
+                else -> AppendOutcome.Conflict(stream.version)
+            }
         }
-        return when {
-            slot == null -> unknown
-            slot.stream.isAppendOf(stream) -> AppendOutcome.Committed(slot.position)
-            slot.stream.requestId == stream.requestId -> AppendOutcome.AlreadyCommitted(slot.stream)
-            else -> AppendOutcome.Conflict(stream.version)
+    }
+
+    /**
+     * [stream]'s request voided after its [unknown] append's slot was found empty: [AppendOutcome.Voided] when the void
+     * holds its key; when a stream of the request does, this append committed or a duplicate, once a read of its
+     * position finds it; else unknown. The void reads the key where an append meets it, on MongoDB its primary, which
+     * may hold a stream a majority does not yet: one a failover may still roll back is never taken as committed.
+     */
+    private suspend fun voided(stream: EventStreamRecord, unknown: AppendOutcome.Unknown): AppendOutcome {
+        val held = settling(unknown) { log.voidRequest(stream.ref, stream.requestId) } ?: return unknown
+        return when (val lookup = held.getOrThrow()) {
+            RequestLookup.Voided -> AppendOutcome.Voided
+            is EventStreamRecord -> {
+                val position = settling(unknown) { log.positionOf(lookup.ref, lookup.version) }?.getOrNull()
+                    ?: return unknown
+                if (lookup.isAppendOf(stream)) {
+                    AppendOutcome.Committed(position)
+                } else {
+                    AppendOutcome.AlreadyCommitted(lookup)
+                }
+            }
         }
+    }
+
+    /**
+     * [read]'s result, or null when it failed short of fatal, its failure suppressed in [unknown]'s cause: whatever
+     * stops a read or a void of an unknown append, the outcome stays unknown.
+     */
+    private suspend fun <T> settling(unknown: AppendOutcome.Unknown, read: suspend () -> T): Result<T>? = try {
+        Result.success(read())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever stops the read, the outcome stays unknown.
+        failure: Exception,
+    ) {
+        unknown.cause.addSuppressed(failure)
+        null
     }
 
     /**

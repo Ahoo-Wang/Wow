@@ -211,8 +211,9 @@ class KernelScheduleTest {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
                 AppendOutcome.Unknown(IllegalStateException("down"))
         }
-        Kernel(failing, clock = { NOW }).execute(model, Command("c-1", "r-1", ref, Place()))
-            .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        // Its slot empty, the request is voided (#8523): nothing of it, its schedules included, ever commits.
+        val outcome = Kernel(failing, clock = { NOW }).execute(model, Command("c-1", "r-1", ref, Place()))
+        (outcome as CommandOutcome.Rejected).rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
         streams().assert().isEmpty()
     }
 

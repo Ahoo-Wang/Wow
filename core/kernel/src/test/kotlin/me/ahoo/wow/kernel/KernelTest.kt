@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 
 class KernelTest {
@@ -536,10 +538,34 @@ class KernelTest {
     }
 
     @Test
-    fun `an unknown append with an empty slot stays unknown`() = runTest {
+    fun `an unknown append with an empty slot voids its request, which never commits, its retries answered voided`() =
+        runTest {
+            // #8523: the empty slot says only that nothing landed yet; the void makes sure nothing ever does.
+            val log = InMemoryEventLog()
+            Kernel(log).execute(cartModel, command(CreateCart("ahoo")))
+            val add = command(AddItem("apple", 1))
+            (Kernel(UnknownLog(log, commit = false)).execute(cartModel, add) as CommandOutcome.Rejected)
+                .rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            (Kernel(log).execute(cartModel, add) as CommandOutcome.Rejected)
+                .rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            log.read(ref).toList().map { it.version }.assert().containsExactly(1)
+        }
+
+    @Test
+    fun `an unknown append whose slot reads empty, its stream found by the void, is committed`() = runTest {
+        // The stream landed after the slot's read: the void meets its request key and answers it.
         val log = InMemoryEventLog()
         Kernel(log).execute(cartModel, command(CreateCart("ahoo")))
-        Kernel(UnknownLog(log, commit = false)).execute(cartModel, command(AddItem("apple", 1)))
+        Kernel(UnknownLog(log, commit = true, slotRead = false)).execute(cartModel, command(AddItem("apple", 1)))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    @Test
+    fun `an unknown append whose void fails stays unknown`() = runTest {
+        // Never voided, the append may still commit: nothing is given up, nothing is answered for sure.
+        val log = InMemoryEventLog()
+        Kernel(log).execute(cartModel, command(CreateCart("ahoo")))
+        Kernel(UnknownLog(log, commit = false, voids = false)).execute(cartModel, command(AddItem("apple", 1)))
             .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
     }
 
@@ -561,16 +587,28 @@ class KernelTest {
     }
 
     /** Reports every append as unknown, after committing it when [commit]. */
-    private class UnknownLog(private val log: EventLog, private val commit: Boolean) : EventLog by log {
+    /**
+     * Answers every append unknown, having written it when [commit]; its slot read empty unless [slotRead], and its
+     * void failing unless [voids].
+     */
+    private class UnknownLog(
+        private val log: EventLog,
+        private val commit: Boolean,
+        private val slotRead: Boolean = true,
+        private val voids: Boolean = true,
+    ) : EventLog by log {
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             if (commit) log.append(stream, transport)
             return AppendOutcome.Unknown(IllegalStateException("timeout"))
         }
 
+        override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+            if (voids) log.voidRequest(ref, requestId) else throw IllegalStateException("the store is unreachable")
+
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
             log.read(ref, fromVersion, toVersion)
 
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
-            log.readEntries(ref, fromVersion, toVersion)
+            if (slotRead) log.readEntries(ref, fromVersion, toVersion) else emptyFlow()
     }
 }

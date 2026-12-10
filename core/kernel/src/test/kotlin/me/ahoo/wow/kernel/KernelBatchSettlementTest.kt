@@ -31,6 +31,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -503,6 +504,19 @@ class KernelBatchSettlementTest {
             outcomes.drop(1).forEach { it.assert().isEqualTo(BatchOutcome.Again) }
             undone.assert().containsExactly("b", "c")
         }
+
+    @Test
+    fun `a command behind an unknown stream whose request is voided is compensated and runs again`() = runTest {
+        // #8523: the first's slot is empty, so its request is voided: surely not appended, nor anything after it.
+        create()
+        log.script = { streams -> streams.map { AppendOutcome.Unknown(IOException("connection reset")) } }
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+        (outcomes[0].outcome() as CommandOutcome.Rejected).rejection.code
+            .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+        undone.assert().containsExactly("a", "b")
+        log.versions(ref).assert().containsExactly(1)
+    }
 
     @Test
     fun `a command behind an unknown stream whose slot another stream holds is compensated and runs again`() =
