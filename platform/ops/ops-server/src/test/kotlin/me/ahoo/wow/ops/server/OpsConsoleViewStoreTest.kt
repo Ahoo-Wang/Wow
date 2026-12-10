@@ -63,10 +63,12 @@ class OpsConsoleViewStoreTest {
             "http://evil.example",
             "https://evil.example/vs",
             "//evil.example/vs",
+            "/foo://bar",
             "/\\evil.example",
             "/api?x=1",
             "/api#frag",
             "/api path",
+            "/api\u0007",
         ).forEach { bad ->
             assertThrows<IllegalArgumentException> {
                 ConsoleProperties(ConsoleProperties.ViewStore(basePath = bad)).viewStore.validate()
@@ -77,6 +79,7 @@ class OpsConsoleViewStoreTest {
             "ftp://view-store:8086",
             "/view-store",
             "http://",
+            "http:///no-host",
             "http://bad host:8086",
             "http://view-store:8086?x=1",
             "http://view-store:8086#frag",
@@ -151,6 +154,7 @@ class OpsConsoleViewStoreTest {
                 postRes.statusCode().assert().isEqualTo(OK)
                 postRes.body().assert().isEqualTo("""{"ok":true}""")
                 postRes.headers().firstValue("wow-request-id").orElse(null).assert().isEqualTo("req-99")
+                postRes.headers().firstValue("x-hop-only").isPresent.assert().isFalse()
                 assertCapturedPost(captured.get())
 
                 val deleteUri = URI.create("${ops.server.http.base}/view-store/view/v-1")
@@ -163,6 +167,17 @@ class OpsConsoleViewStoreTest {
                 captured.get().method.assert().isEqualTo("DELETE")
 
                 ops.get("/view-store/forbidden", Who.OPERATOR).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+
+                val optionsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("${ops.server.http.base}/view-store"))
+                        .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
+                        .header("Wow-Custom-Hop", "strip-via-connection")
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                optionsRes.statusCode().assert().isEqualTo(OK)
+                captured.get().method.assert().isEqualTo("OPTIONS")
+                captured.get().path.assert().isEqualTo("/view-store")
 
                 listOf(
                     "/view-store/%2e%2e/secret",
@@ -184,8 +199,11 @@ class OpsConsoleViewStoreTest {
     @Test
     fun `relay path validation should reject traversal, matrix params, backslashes, control chars, and bad encoding`() {
         val relay = ViewStoreRelay("http://view-store.internal:8086/sub", WebClient.create())
+        relay.resolveTargetUri("/view-store", null).assert()
+            .isEqualTo(URI.create("http://view-store.internal:8086/sub/view-store"))
         relay.resolveTargetUri("/view-store/views/v-1", "limit=10").assert()
             .isEqualTo(URI.create("http://view-store.internal:8086/sub/view-store/views/v-1?limit=10"))
+        relay.resolveTargetUri("/view-store/views/v-1", "bad query").assert().isNull()
         listOf(
             "/other/path",
             "/view-store/../secret",
@@ -195,6 +213,8 @@ class OpsConsoleViewStoreTest {
             "/view-store/./secret",
             "/view-store/%ZZ/secret",
             "/view-store/a\\b",
+            "/view-store/a%5cb",
+            "/view-store/a\u0000b",
             "/view-store/a%00b",
             "/view-store/a%2fb",
         ).forEach { badPath ->
@@ -249,6 +269,8 @@ class OpsConsoleViewStoreTest {
                     val reply = """{"ok":true}""".toByteArray()
                     exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                     exchange.responseHeaders.add("Wow-Request-Id", "req-99")
+                    exchange.responseHeaders.add(HttpHeaders.CONNECTION, "x-hop-only, , keep-alive")
+                    exchange.responseHeaders.add("X-Hop-Only", "drop-me")
                     exchange.sendResponseHeaders(OK, reply.size.toLong())
                     exchange.responseBody.use { it.write(reply) }
                 }
