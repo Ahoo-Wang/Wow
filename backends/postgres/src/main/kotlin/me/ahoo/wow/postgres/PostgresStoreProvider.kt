@@ -47,8 +47,9 @@ import kotlin.time.Duration.Companion.milliseconds
 /**
  * The PostgreSQL stores (`wow.stores.<name>.type: postgres`), each over the application's `DataSource`
  * that its `data-source` option names, else the only one, and its queries over the one its `query-data-source` option
- * names, else the same; its `operation-timeout` option bounds each of its other calls
- * ([PostgresTimeouts.OPERATION] when not set). Found by `ServiceLoader`.
+ * names, else the same; its `append-timeout` option bounds an append, all of it
+ * ([PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT] when not set), and its `operation-timeout` option each of its other
+ * calls ([PostgresTimeouts.OPERATION] when not set). Found by `ServiceLoader`.
  */
 internal class PostgresStoreProvider : StoreProvider {
     override val type: String = TYPE
@@ -57,7 +58,7 @@ internal class PostgresStoreProvider : StoreProvider {
 
     override fun available(config: StoreConfig): Boolean = config.resources.has(DataSource::class.java)
 
-    override val options: List<ProviderOption<*>> = listOf(DATA_SOURCE, QUERY_DATA_SOURCE, OPERATION_TIMEOUT)
+    override val options: List<ProviderOption<*>> = listOf(DATA_SOURCE, QUERY_DATA_SOURCE, APPEND_TIMEOUT, OPERATION_TIMEOUT)
 
     override fun open(config: StoreConfig): Store {
         val dataSource = config.resources.resource(
@@ -77,7 +78,16 @@ internal class PostgresStoreProvider : StoreProvider {
             "Set it (or wow.$TYPE.${OPERATION_TIMEOUT.key}) to at least a millisecond and at most " +
                 "${Int.MAX_VALUE.milliseconds}: a call of the store waits that long for a reply at most.",
         ) { "The operation timeout of the PostgreSQL store ${config.name} cannot be $timeout." }
-        return PostgresStore(config, dataSource, queries ?: dataSource, timeout)
+        val append = config.settings.option(APPEND_TIMEOUT)
+        // Its network timeout and its statement_timeout are whole milliseconds in an Int, as the operation timeout's.
+        configCheck(
+            append.inWholeMilliseconds in 1..Int.MAX_VALUE,
+            "${config.key}.${APPEND_TIMEOUT.key}",
+            append,
+            "Set it (or wow.$TYPE.${APPEND_TIMEOUT.key}) to at least a millisecond and at most " +
+                "${Int.MAX_VALUE.milliseconds}: an append takes that long at most, its wait for a connection included.",
+        ) { "The append timeout of the PostgreSQL store ${config.name} cannot be $append." }
+        return PostgresStore(config, dataSource, queries ?: dataSource, timeout, append)
     }
 
     companion object {
@@ -99,11 +109,20 @@ internal class PostgresStoreProvider : StoreProvider {
                 "take the appends' connections; the store's data-source when not set.",
         ).perInstance()
 
-        /** The option bounding each of the store's calls besides the schema's and the queries'. */
+        /** The option bounding an append, all of it: its wait for a connection, its statements and their locks. */
+        val APPEND_TIMEOUT = ProviderOption.duration(
+            "append-timeout",
+            "how long an append may take, all of it (its wait for a connection, its statement and the locks it waits " +
+                "for): below the default wait timeout, so a command appending while the database is stalled is " +
+                "answered before its wait ends. The server cancels the statement at the bound, so it commits nothing.",
+            PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT,
+        )
+
+        /** The option bounding each of the store's calls besides the schema's, the appends' and the queries'. */
         val OPERATION_TIMEOUT = ProviderOption.duration(
             "operation-timeout",
             "how long each call of a PostgreSQL store may wait for a reply besides the schema's statements " +
-                "(5 minutes) and the queries (their own statement_timeout): a reply lost on the way fails the call, " +
+                "(5 minutes), the appends (append-timeout) and the queries (their own statement_timeout): a reply lost on the way fails the call, " +
                 "and its connection, instead of blocking it forever.",
             PostgresTimeouts.OPERATION,
         )
@@ -122,6 +141,7 @@ internal class PostgresStore(
     val dataSource: DataSource,
     val queryDataSource: DataSource = dataSource,
     operationTimeout: Duration = PostgresTimeouts.OPERATION,
+    appendTimeout: Duration = PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT,
 ) : Store(config) {
     private val ddl = config.ddl
 
@@ -130,6 +150,7 @@ internal class PostgresStore(
         pollInterval = config.polling.interval,
         maxPollInterval = config.polling.maxInterval,
         ddl = ddl,
+        appendTimeout = appendTimeout,
     )
 
     /** [dataSource] for the stores: each connection bounded by the operation timeout ([PostgresTimeouts]). */
