@@ -67,6 +67,10 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
       - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # No cache: main's scope is written by every ci.yml run on main, and a restored Gradle home would run in this
@@ -96,6 +100,10 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
       - uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # As submit's, so the pull request tries what main will run.

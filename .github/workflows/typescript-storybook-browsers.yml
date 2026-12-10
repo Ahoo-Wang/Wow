@@ -83,7 +83,10 @@ jobs:
       - name: Install Playwright browser
         env:
           BROWSER: ${{ matrix.browser }}
-        run: pnpm --filter wow-storybook exec playwright install --with-deps "$BROWSER"
+        # Without the system packages when apt cannot fetch them; the warning marks a run that fell back.
+        run: |
+          pnpm --filter wow-storybook exec playwright install --with-deps "$BROWSER" ||
+            { echo "::warning::${{ github.job }} / Install Playwright browser: the system packages did not install, so ${BROWSER} was installed without them."; pnpm --filter wow-storybook exec playwright install "$BROWSER"; }
       # Only the browser project: the node unit tests of the story data do not
       # depend on the browser and already run in ci.yml. The
       # shards split by measured duration, as there (scripts/shard-sequencer.mjs).

@@ -1,0 +1,176 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { ROOT } from './project-version.mjs';
+import { scopes } from './ci-scope.mjs';
+import { workflowJobs } from './test-support/workflow-jobs.mjs';
+
+const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
+  .filter(file => /\.ya?ml$/.test(file))
+  .sort();
+
+const INIT_SCRIPT = '.github/gradle/ci-mirror.init.gradle.kts';
+const MIRROR_URL =
+  'https://maven-central.storage-download.googleapis.com/maven2';
+
+test('CI Gradle mirror init script prepends Google mirror, keeps fallbacks, and stays CI-only', () => {
+  const script = readFileSync(join(ROOT, INIT_SCRIPT), 'utf8');
+  assert.ok(script.includes(MIRROR_URL), 'missing Google Maven Central mirror');
+  assert.match(script, /gradle\.settingsEvaluated\s*\{/);
+  assert.match(script, /pluginManagement\.repositories/);
+  assert.match(script, /dependencyResolutionManagement\.repositories/);
+  assert.match(script, /gradle\.beforeProject\s*\{/);
+  assert.match(script, /gradle\.afterProject\s*\{/);
+  assert.match(script, /gradlePluginPortal\(\)/);
+  assert.match(script, /mavenCentral\(\)/);
+
+  // Local developer build files must never hardcode the CI mirror.
+  for (const file of [
+    'settings.gradle.kts',
+    'build.gradle.kts',
+    'gradle.properties',
+    'build-logic/wow-gradle-plugin/settings.gradle.kts',
+  ]) {
+    const content = readFileSync(join(ROOT, file), 'utf8');
+    assert.ok(
+      !content.includes('storage-download.googleapis.com'),
+      `${file} must not reference the CI-only mirror`,
+    );
+  }
+
+  // #8627 retry properties stay in gradle.properties.
+  const props = readFileSync(join(ROOT, 'gradle.properties'), 'utf8');
+  assert.match(
+    props,
+    /^systemProp\.org\.gradle\.internal\.network\.retry\.max\.attempts=6$/m,
+  );
+  assert.match(
+    props,
+    /^systemProp\.org\.gradle\.internal\.network\.retry\.initial\.backOff=4000$/m,
+  );
+
+  // Editing the init script triggers JVM CI jobs.
+  assert.equal(scopes([INIT_SCRIPT]).jvm, true);
+});
+
+test('every Gradle CI job installs the CI Maven Central mirror init script in init.d', () => {
+  for (const file of WORKFLOWS) {
+    const jobs = workflowJobs(file);
+    for (const [name, { steps }] of Object.entries(jobs)) {
+      const setupIndex = steps.findIndex(step =>
+        /gradle\/actions\/setup-gradle@/.test(step),
+      );
+      const submitIndex = steps.findIndex(step =>
+        /gradle\/actions\/dependency-submission@/.test(step),
+      );
+      if (setupIndex < 0 && submitIndex < 0) continue;
+
+      const mirrorIndex = steps.findIndex(
+        step =>
+          step.includes(INIT_SCRIPT) &&
+          step.includes('${GRADLE_USER_HOME:-$HOME/.gradle}/init.d'),
+      );
+      assert.ok(
+        mirrorIndex >= 0,
+        `${file}:${name} runs Gradle without installing ${INIT_SCRIPT}`,
+      );
+      if (setupIndex >= 0) {
+        assert.ok(
+          mirrorIndex > setupIndex,
+          `${file}:${name} must install ${INIT_SCRIPT} after setup-gradle`,
+        );
+      }
+      if (submitIndex >= 0) {
+        assert.ok(
+          mirrorIndex < submitIndex,
+          `${file}:${name} must install ${INIT_SCRIPT} before dependency-submission`,
+        );
+      }
+    }
+  }
+});
+
+test('ci.yml shares GRADLE_RO_DEP_CACHE across check and integration shards, and release workflows never use it', () => {
+  const ci = workflowJobs('ci.yml');
+  for (const name of ['check', 'integration']) {
+    const { body, steps } = ci[name];
+    const restore = steps.find(step => /actions\/cache\/restore@/.test(step));
+    const save = steps.find(step => /actions\/cache\/save@/.test(step));
+    assert.ok(restore, `ci.yml:${name} does not restore GRADLE_RO_DEP_CACHE`);
+    assert.ok(save, `ci.yml:${name} does not save GRADLE_RO_DEP_CACHE`);
+    assert.match(
+      restore,
+      /path: \$\{\{ runner\.temp \}\}\/gradle-ro-dep-cache\/modules-2/,
+      `ci.yml:${name} restore path`,
+    );
+    assert.match(
+      save,
+      /path: \$\{\{ runner\.temp \}\}\/gradle-ro-dep-cache\/modules-2/,
+      `ci.yml:${name} save path`,
+    );
+    assert.match(
+      restore,
+      /hashFiles\('gradle\/libs\.versions\.toml'/,
+      `ci.yml:${name} cache key must hash gradle/libs.versions.toml`,
+    );
+    // Only main JDK 25 saves the shared read-only cache, on cache miss.
+    assert.match(
+      save,
+      /github\.ref == 'refs\/heads\/main' && matrix\.java == '25' && matrix\.shard == '(?:apps|platform)' && steps\.gradle-ro-cache\.outputs\.cache-hit != 'true'/,
+      `ci.yml:${name} save guard`,
+    );
+    assert.match(
+      body,
+      /echo "GRADLE_RO_DEP_CACHE=\$\{RUNNER_TEMP\}\/gradle-ro-dep-cache" >> "\$GITHUB_ENV"/,
+      `ci.yml:${name} exports GRADLE_RO_DEP_CACHE`,
+    );
+  }
+
+  for (const file of [
+    'image-deploy.yml',
+    'package-deploy.yml',
+    'documentation-deploy.yml',
+    'dependency-submission.yml',
+  ]) {
+    const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /GRADLE_RO_DEP_CACHE|gradle-ro-dep/,
+      `${file} must not use GRADLE_RO_DEP_CACHE`,
+    );
+  }
+});
+
+test('every playwright install --with-deps step falls back without --with-deps on apt failures', () => {
+  for (const file of WORKFLOWS) {
+    const jobs = workflowJobs(file);
+    for (const [name, { steps }] of Object.entries(jobs)) {
+      for (const step of steps) {
+        if (!/playwright install --with-deps/.test(step)) continue;
+        assert.match(
+          step,
+          /::warning::/,
+          `${file}:${name} playwright --with-deps fallback must emit ::warning::`,
+        );
+        assert.match(
+          step,
+          /playwright install (?:chromium|"\$BROWSER")/,
+          `${file}:${name} playwright --with-deps must fall back to playwright install without --with-deps`,
+        );
+      }
+    }
+  }
+});

@@ -143,6 +143,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      # Shared read-only Gradle dependency cache across JDK 25 and JDK 21 shards (and secondary Gradle jobs):
+      # keyed on dependency declarations so JDK 21 admission/nightly shards reuse the jars resolved on main
+      # without cold-downloading everything from Maven Central simultaneously.
+      - name: Restore shared Gradle read-only dependency cache
+        id: gradle-ro-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       # setup-java leaves the JDK's home in JAVA_HOME_<major>_X64, where Gradle finds the test launcher.
       - name: Check the modules with coverage, the tests on JDK ${{ matrix.java }}
         if: matrix.java == '25'
@@ -186,6 +206,28 @@ jobs:
           path: coverage-artifact/
           retention-days: 1
           if-no-files-found: error
+      # Only the JDK 25 apps shard on main publishes the shared read-only dependency cache, after a successful build
+      # (never on failure, so no transient 404 records enter it) and after stopping the daemon so metadata is flushed.
+      - name: Stage shared Gradle read-only dependency cache
+        if: github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'apps' && steps.gradle-ro-cache.outputs.cache-hit != 'true'
+        run: |
+          ./gradlew --stop || true
+          home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          stage="${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp -a "$home/caches/modules-2/files-2.1" "$stage/"
+          for meta in "$home"/caches/modules-2/metadata-*; do
+            [ -d "$meta" ] || continue
+            cp -a "$meta" "$stage/"
+          done
+          find "$stage" -name '*.lock' -delete
+      - name: Save shared Gradle read-only dependency cache
+        if: github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'apps' && steps.gradle-ro-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
       # stay missing for this job's next runs, which would fail from the record without asking again.
       - name: Forget the artifacts a repository answered 404 for
@@ -227,6 +269,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       - name: Check the architecture rules
         if: needs.scope.outputs.architecture == 'true'
         run: ./gradlew :architecture:test "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
@@ -280,6 +338,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        id: gradle-ro-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-integration-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-integration-
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       - name: Run the integration tests with coverage on JDK ${{ matrix.java }}
         if: matrix.java == '25'
         env:
@@ -310,6 +386,26 @@ jobs:
           path: coverage-artifact/
           retention-days: 1
           if-no-files-found: error
+      - name: Stage shared Gradle read-only dependency cache
+        if: github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'platform' && steps.gradle-ro-cache.outputs.cache-hit != 'true'
+        run: |
+          ./gradlew --stop || true
+          home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          stage="${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp -a "$home/caches/modules-2/files-2.1" "$stage/"
+          for meta in "$home"/caches/modules-2/metadata-*; do
+            [ -d "$meta" ] || continue
+            cp -a "$meta" "$stage/"
+          done
+          find "$stage" -name '*.lock' -delete
+      - name: Save shared Gradle read-only dependency cache
+        if: github.ref == 'refs/heads/main' && matrix.java == '25' && matrix.shard == 'platform' && steps.gradle-ro-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: ${{ steps.gradle-ro-cache.outputs.cache-primary-key }}
       # A failed or cancelled shard keeps its evidence: the test reports and, for a test that hung, the jstacks the
       # build wrote (build.gradle.kts, HangWatch) before the job's timeout.
       - name: Upload the reports of a failed or hung shard
@@ -858,6 +954,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       - name: Build the catalog's image
         run: |
           ./gradlew --stacktrace :eshop-catalog-server:installDist
@@ -909,6 +1021,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       # The service with the in-memory query backend of its own tests (its test
       # classes and the query backend specs, :query-tck, once :query's test
       # fixtures), as the global setup (test/view-store/globalSetup.ts) loads it.
@@ -970,6 +1098,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       - name: Build the distribution and the image
         run: |
           ./gradlew :migrate-data:installDist --stacktrace
@@ -1105,7 +1249,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
       - name: Install Playwright browser
-        run: pnpm --filter wow-storybook exec playwright install --with-deps chromium
+        # Without the system packages when apt cannot fetch them; the warning marks a run that fell back.
+        run: |
+          pnpm --filter wow-storybook exec playwright install --with-deps chromium ||
+            { echo "::warning::${{ github.job }} / Install Playwright browser: the system packages did not install, so Chromium was installed without them."; pnpm --filter wow-storybook exec playwright install chromium; }
       - name: Test Storybook interactions
         env:
           SHARD: ${{ matrix.shard }}
@@ -1223,6 +1370,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       - name: Build the eShop services
         run: ./gradlew :eshop-e2e:eshopLocalClasspath --stacktrace
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -1328,6 +1491,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       # The server's distribution and test classes: the suite starts it with
       # its ledger simulator (e2e/start-ops-server.mjs).
       - name: Build the ops server
@@ -1435,6 +1614,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+      - name: Restore shared Gradle read-only dependency cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gradle-ro-dep-cache/modules-2
+          key: gradle-ro-dep-v1-${{ runner.os }}-check-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', 'build.gradle.kts', 'settings.gradle.kts', 'build-logic/**/build.gradle.kts', 'build-logic/**/settings.gradle.kts') }}
+          restore-keys: |
+            gradle-ro-dep-v1-${{ runner.os }}-check-
+      - name: Enable shared Gradle read-only dependency cache
+        run: |
+          if [ -d "${RUNNER_TEMP}/gradle-ro-dep-cache/modules-2/files-2.1" ]; then
+            echo "GRADLE_RO_DEP_CACHE=${RUNNER_TEMP}/gradle-ro-dep-cache" >> "$GITHUB_ENV"
+          fi
       # The server's distribution and test classes: the suite starts it with
       # its warehouse simulator (e2e/start-catalog-server.mjs).
       - name: Build the catalog server
@@ -1505,6 +1700,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
       - name: Test and build the Axon server
         run: ./gradlew -p test/benchmarks/axon-server test installDist --stacktrace
       # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
