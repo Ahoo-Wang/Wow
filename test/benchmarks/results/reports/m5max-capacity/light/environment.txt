@@ -1,0 +1,14 @@
+## run-all.sh 2026-12-10T03:53:45-0800
+commit: ae85af0c933308d11b9368647b19c5a91c3e6014
+server build: ae85af0c933308d11b9368647b19c5a91c3e6014 (<checkout>/test/benchmarks/server/build/install/benchmark-server)
+load generator build: ae85af0c933308d11b9368647b19c5a91c3e6014
+changed paths: 0
+machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
+macOS: 27.2.1 (26B131)
+engine: OrbStack 2.2.5 (2020500)
+docker: 29.8.2, 16 CPUs, 50498138112 bytes
+jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
+mode: clean
+step JFR: off
+allowed JVMs (pid, %cpu, rss KB, started, command): 21861 21695 
+  21695   0.0 2180944 Thu Dec 10 03:51:52 2026     /Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.inv
