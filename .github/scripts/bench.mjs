@@ -1210,6 +1210,7 @@ export function anomalies(suite, noise = {}) {
   );
   return [
     ...checkpointPairs(suite),
+    ...storeLatencyPairs(suite),
     ...(refusal
       ? [
           {
@@ -1237,6 +1238,24 @@ const checkpointsOf = run =>
  * autoanalyzes (in every window under load), are shown in the run table, never an anomaly.
  */
 export function checkpointPairs(suite) {
+  return armPairs(suite).flatMap(([first, second]) => {
+    const [x, y] = [checkpointsOf(first), checkpointsOf(second)];
+    return x > 0 === y > 0
+      ? []
+      : [
+          {
+            suite: labelOf(suite),
+            run: `${first.name}/${second.name}`,
+            context: 'pairs',
+            kind: "store checkpoint in one arm's window",
+            detail: `${first.name} ${x} checkpoint(s), ${second.name} ${y}`,
+          },
+        ];
+  });
+}
+
+/** The ok runs of a suite's two arms paired by round and mode, the first arm's first. */
+function armPairs(suite) {
   const [a, b] = (suite.arms ?? []).map(arm => arm.id);
   if (!a || !b) return [];
   const ok = (suite.runs ?? []).filter(run => run.status === 'ok');
@@ -1249,21 +1268,56 @@ export function checkpointPairs(suite) {
           run.round === first.round &&
           (run.mode ?? '') === (first.mode ?? ''),
       );
-      if (!second) return [];
-      const [x, y] = [checkpointsOf(first), checkpointsOf(second)];
-      return x > 0 === y > 0
-        ? []
-        : [
-            {
-              suite: labelOf(suite),
-              run: `${first.name}/${second.name}`,
-              context: 'pairs',
-              kind: "store checkpoint in one arm's window",
-              detail: `${first.name} ${x} checkpoint(s), ${second.name} ${y}`,
-            },
-          ];
+      return second ? [[first, second]] : [];
     });
 }
+
+/**
+ * How far apart a pair's arms may run in the store's own latency before the pair is flagged (#8714): one build on the
+ * M5 Max moved 1.35–1.71× in its time per write command and 1.41–1.50× in its time per sync over an hour (MongoDB on one
+ * CPU, 26 runs), while two runs in one mode were 1.01–1.09× apart. A pair whose arms ran at different store latencies
+ * compares the store's modes, not the builds.
+ */
+export const STORE_LATENCY_BOUND = 1.25;
+
+/**
+ * The pairs of a suite whose arms ran at store latencies more than [STORE_LATENCY_BOUND] apart (#8714): the store's
+ * time per sync or per write command over the measured window, wherever both arms have it.
+ */
+export function storeLatencyPairs(suite) {
+  return armPairs(suite).flatMap(([first, second]) => {
+    const x = first.metrics?.storeLatency ?? {};
+    const y = second.metrics?.storeLatency ?? {};
+    const apart = ['syncMs', 'writeMs'].filter(
+      key =>
+        x[key] > 0 &&
+        y[key] > 0 &&
+        Math.max(x[key], y[key]) / Math.min(x[key], y[key]) >
+          STORE_LATENCY_BOUND,
+    );
+    return apart.length === 0
+      ? []
+      : [
+          {
+            suite: labelOf(suite),
+            run: `${first.name}/${second.name}`,
+            context: 'pairs',
+            kind: 'store latency differs between the arms',
+            detail: apart
+              .map(
+                key =>
+                  `${STORE_LATENCY_NAMES[key]}: ${first.name} ${x[key].toFixed(2)} ms, ${second.name} ${y[key].toFixed(2)} ms`,
+              )
+              .join('; '),
+          },
+        ];
+  });
+}
+
+const STORE_LATENCY_NAMES = {
+  syncMs: 'per sync',
+  writeMs: 'per write command',
+};
 
 function suiteAnomalies(suite, noise) {
   const thresholds = noise[noiseLabel(suite)];
@@ -2380,6 +2434,8 @@ export function metrics(result) {
     edgeAnomalies: resources.anomalies ?? [],
     // The stores' own maintenance between the measured phase's edges (#8666): checkpoints, autovacuums, autoanalyzes.
     storeMaintenance: maintenanceOf(resources.stores),
+    // The store's own latency over the measured window (#8714): its time per sync and per write command.
+    storeLatency: storeLatencyOf(resources.stores),
   };
 }
 
@@ -2388,6 +2444,27 @@ export function metrics(result) {
  * checkpoints (by time and on request), autovacuums and autoanalyzes, MongoDB's checkpoints; only the non-zero ones,
  * none from a result before these counters.
  */
+/**
+ * The store's own latency over a run's measured window, from its counters at the edges (#8714): MongoDB's journal
+ * sync time per sync and write latency per write command (`wiredTiger.log`, `opLatencies.writes`); PostgreSQL's WAL
+ * sync time per sync (`pg_stat_wal`), whose edge counters give no time per commit. Milliseconds; null where a counter
+ * is absent or counted nothing.
+ */
+export function storeLatencyOf(stores) {
+  const per = (time, count, scale) =>
+    count > 0 && Number.isFinite(time) ? time / count / scale : null;
+  const mongo = stores?.mongo?.delta;
+  const pg = stores?.postgres?.delta;
+  if (mongo)
+    return {
+      syncMs: per(mongo.log_sync_time_us, mongo.log_sync, 1000),
+      writeMs: per(mongo.write_latency_us, mongo.write_ops, 1000),
+    };
+  if (pg)
+    return { syncMs: per(pg.wal_sync_time, pg.wal_sync, 1), writeMs: null };
+  return {};
+}
+
 export function maintenanceOf(stores) {
   const found = {};
   const pg = stores?.postgres?.delta ?? {};
@@ -2626,13 +2703,13 @@ function clusterTable(suite) {
 
 function runTable(runs) {
   const lines = [
-    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Published stream | Store maintenance | Errors |`,
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    `| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | ${BUSY} (bulkhead) | Query bound | Published stream | Store maintenance | Store latency | Errors |`,
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const run of runs) {
     if (run.status !== 'ok') {
       lines.push(
-        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | | | |`,
+        `| ${run.name} | ${run.arm} | ${num(run.rate)}/s | **${run.status}** | | | | | | | | | | | | | | | | | |`,
       );
       continue;
     }
@@ -2648,7 +2725,7 @@ function runTable(runs) {
         `${Number.isFinite(m.loadGeneratorCores) ? `${num(m.loadGeneratorCores, 2)} of ${m.loadGeneratorCpus}` : '-'} | ` +
         `${m.bottleneck && !run.handover ? `${m.bottleneck.side} ${num(m.bottleneck.cores, 2)}` : '-'} | ` +
         `${run.handover ? '-' : num(m.cpuMsPerOp, 2)} | ${bytes(m.allocatedBytesPerOp)} | ${m.busy || '-'} | ` +
-        `${queryLimitsText(run.queryLimits)} | ${PUBLISHED_TEXT[m.published] ?? '-'} | ${maintenanceText(m.storeMaintenance)} | ${errorsText(otherErrors(m.errors))} |`,
+        `${queryLimitsText(run.queryLimits)} | ${PUBLISHED_TEXT[m.published] ?? '-'} | ${maintenanceText(m.storeMaintenance)} | ${latencyText(m.storeLatency)} | ${errorsText(otherErrors(m.errors))} |`,
     );
   }
   return lines;
@@ -2672,6 +2749,15 @@ export function publishedNote(runs) {
 }
 
 // A run's store maintenance inside its measured window in the run table: '-' for none.
+// A run's store latency in the run table: per sync and per write command, '-' for none.
+const latencyText = latency =>
+  [
+    latency?.syncMs != null ? `${latency.syncMs.toFixed(2)} ms/sync` : null,
+    latency?.writeMs != null ? `${latency.writeMs.toFixed(2)} ms/write` : null,
+  ]
+    .filter(Boolean)
+    .join(', ') || '-';
+
 const maintenanceText = maintenance =>
   Object.entries(maintenance ?? {})
     .map(([key, n]) => `${key} ${n}`)

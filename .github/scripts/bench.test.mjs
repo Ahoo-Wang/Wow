@@ -44,6 +44,7 @@ import {
   noiseLabel,
   publishedNote,
   checkpointPairs,
+  storeLatencyPairs,
   measurementOf,
   suiteMeasurement,
   measurementRefusal,
@@ -700,6 +701,82 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     'PostgreSQL checkpoints (timed)': 1,
     'PostgreSQL autovacuums': 2,
   });
+  // The store's latency per sync and per write command (#8714): MongoDB both, PostgreSQL its WAL sync.
+  assert.deepEqual(
+    metrics({
+      resources: {
+        stores: {
+          mongo: {
+            delta: {
+              log_sync: 100,
+              log_sync_time_us: 120000,
+              write_ops: 50,
+              write_latency_us: 200000,
+            },
+          },
+        },
+      },
+    }).storeLatency,
+    { syncMs: 1.2, writeMs: 4 },
+  );
+  assert.deepEqual(
+    metrics({
+      resources: {
+        stores: { postgres: { delta: { wal_sync: 200, wal_sync_time: 330 } } },
+      },
+    }).storeLatency,
+    { syncMs: 1.65, writeMs: null },
+  );
+  // A pair whose arms ran at store latencies more than 1.25x apart is flagged, naming both; within it, or one arm
+  // without the figure, is not.
+  const latencyPair = (base, head) => ({
+    name: 'e1-mongo-uniform',
+    dataset: '100k',
+    arms: [{ id: 'base' }, { id: 'head' }],
+    runs: [
+      {
+        name: 'r1-base',
+        arm: 'base',
+        round: 1,
+        status: 'ok',
+        metrics: { storeLatency: base },
+      },
+      {
+        name: 'r1-head',
+        arm: 'head',
+        round: 1,
+        status: 'ok',
+        metrics: { storeLatency: head },
+      },
+    ],
+  });
+  assert.deepEqual(
+    storeLatencyPairs(
+      latencyPair({ syncMs: 1.1, writeMs: 3.0 }, { syncMs: 1.2, writeMs: 4.5 }),
+    ),
+    [
+      {
+        suite: 'e1-mongo-uniform@100k',
+        run: 'r1-base/r1-head',
+        context: 'pairs',
+        kind: 'store latency differs between the arms',
+        detail: 'per write command: r1-base 3.00 ms, r1-head 4.50 ms',
+      },
+    ],
+  );
+  assert.deepEqual(
+    storeLatencyPairs(
+      latencyPair({ syncMs: 1.1, writeMs: 3.0 }, { syncMs: 1.3, writeMs: 3.6 }),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    storeLatencyPairs(latencyPair({ syncMs: 0.66 }, { syncMs: 1.65 })).map(
+      a => a.detail,
+    ),
+    ['per sync: r1-base 0.66 ms, r1-head 1.65 ms'],
+  );
+  assert.deepEqual(storeLatencyPairs(latencyPair({ syncMs: 0.66 }, {})), []);
   // Maintenance alone is never an anomaly of a run.
   assert.deepEqual(
     anomaliesOf({ name: 'r', status: 'failed', metrics: maintained }).map(
@@ -805,7 +882,7 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   const rendered = renderSuite(suite);
   assert.match(
     rendered,
-    /\| Query bound \| Published stream \| Store maintenance \| Errors \|/,
+    /\| Query bound \| Published stream \| Store maintenance \| Store latency \| Errors \|/,
   );
   // The suite's mode, clean by default (#8669).
   assert.equal(suite.measurement, 'clean');
@@ -816,11 +893,11 @@ test('a published stream asked for and never read is an anomaly, and the run tab
   );
   assert.match(
     rendered,
-    /\| r2-base \| base \| [^\n]*\| \*\*not sampled\*\* \| - \| [^|]* \|\n/,
+    /\| r2-base \| base \| [^\n]*\| \*\*not sampled\*\* \| - \| - \| [^|]* \|\n/,
   );
   assert.match(
     rendered,
-    /\| r1-head \| head \| [^\n]*\| sampled \| - \| [^|]* \|\n/,
+    /\| r1-head \| head \| [^\n]*\| sampled \| - \| - \| [^|]* \|\n/,
   );
   // Every row of each run table has its header's cells.
   const lines = rendered.split('\n');
