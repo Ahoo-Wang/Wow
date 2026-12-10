@@ -1,0 +1,200 @@
+epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
+1796914405	1.47	3.92	6.34	18	sysmond 8, bash 2, Activity Monitor 1		29		0.0		
+1796914416	1.87	3.92	6.31	29	sysmond 15, Activity Monitor 6, runningboardd 2		129		0.1		
+1796914428	5.95	4.74	6.58	4	AppleCentauriAlpha 1, Stats 1, Activity Monitor 1		936	2	0.0		
+1796914440	6.40	4.90	6.60	4	desktop app 1, wifip2pd 1, AppleCentauriAlpha 1		1038	18	0.2		
+1796914452	6.92	5.07	6.64	10	mDNSResponder 5, configd 1, AppleCentauriAlpha 1		20	0	0.0		
+1796914464	9.14	5.58	6.80	5	Stats 3, AppleCentauriAlpha 1, wifip2pd 0		340	27	0.0		
+1796914476	10.17	6.00	6.93	5	Stats 2, launchd 1, AppleCentauriAlpha 0		502	27	0.0		
+1796914489	9.67	6.03	6.93	6	sysmond 2, Activity Monitor 1, AppleCentauriAlpha 1		524	27	0.0		
+1796914501	9.43	6.16	6.96	2	Activity Monitor 1, AppleCentauriAlpha 0, wifip2pd 0		484	27	0.0		
+1796914513	10.26	6.45	7.05	2	AppleCentauriAlpha 1, Activity Monitor 1, wifip2pd 0		444	27	0.0		
+1796914525	10.55	6.69	7.13	11	docker 4, sysmond 3, Activity Monitor 1		218	0	51.0		
+1796914538	9.16	6.52	7.06	8	sysmond 3, Activity Monitor 1, AppleCentauriAlpha 1		89		0.0		
+1796914550	8.14	6.41	7.01	2	desktop app 1, wifip2pd 0, AppleCentauriAlpha 0		921	3	0.0		
+1796914562	8.43	6.53	7.05	16	Stats 6, WindowServer 3, PerfPowerServices 3		933	6	0.0		
+1796914575	8.34	6.58	7.06	8	sysmond 3, AppleCentauriAlpha 2, Activity Monitor 1		1083	32	0.1		
+1796914587	10.15	7.11	7.24	384	remindd 41, accountsd 40, logd 27		1196	84	0.0		
+1796914599	9.74	7.12	7.25	81	logd 68, cloudd 4, photolibraryd 1		733	95	0.0		
+1796914611	10.56	7.44	7.36	42	logd 34, sysmond 3, Stats 3		690	95	0.0		
+1796914623	9.55	7.32	7.32	40	logd 34, Activity Monitor 2, Stats 1		617	97	0.0		
+1796914636	12.00	7.96	7.54	4	Activity Monitor 1, AppleCentauriAlpha 1, Stats 1		875	82	0.1		
+1796914648	12.15	8.13	7.61	92	duetexpertd 84, biomesyncd 2, BiomeAgent 1		827	96	0.0		
+1796914660	10.09	7.88	7.53	17	sysmond 7, lsof 6, Activity Monitor 3		28		0.0		
+1796914670	10.38	8.00	7.57	6	mdworker_shared 1, ContinuityCaptureAgent 1, wifip2pd 1		13		0.0		
+1796914682	10.69	8.15	7.63	9	sysmond 3, Stats 2, WindowServer 1		928	2	0.0		
+1796914695	10.44	8.17	7.64	12	Stats 5, deleted 2, WindowServer 1		1055	18	0.2		
+1796914707	9.59	8.11	7.63	12	sysmond 6, mDNSResponder 1, AppleCentauriAlpha 1		573	14	0.0		
+1796914720	9.20	8.08	7.62	4	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 1		294	3	0.0		
+1796914732	8.92	8.07	7.63	6	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		259	3	0.0		
+1796914744	8.24	7.95	7.59	10	sysmond 4, Activity Monitor 4, wifip2pd 0		340	3	0.0		
+1796914756	7.96	7.92	7.59	12	Stats 4, sysmond 3, Activity Monitor 1		328	3	0.3		
+1796914768	7.74	7.87	7.57	7	Stats 3, Activity Monitor 1, WindowServer 1		230	4	0.0		
+1796914781	6.62	7.61	7.49	17	sysmond 8, Activity Monitor 3, Stats 1		38		0.2		
+1796914793	5.76	7.40	7.41	5	Stats 1, AppleCentauriAlpha 1, wifip2pd 1		627		0.0		
+1796914805	8.75	7.98	7.62	7	sysmond 3, Activity Monitor 1, ContinuityCaptureAgent 1		913	3	0.0		
+1796914817	9.39	8.14	7.68	2	wifip2pd 1, AppleCentauriAlpha 1, ControlCenter 0		932	2	0.0		
+1796914829	9.07	8.12	7.68	7	Stats 2, java 1, AppleCentauriAlpha 1		23	0	0.5		
+1796914843	9.28	8.20	7.71	7	sysmond 3, Activity Monitor 1, AppleCentauriAlpha 1		324	6	0.0		
+1796914855	9.23	8.23	7.73	4	sysmond 1, Activity Monitor 1, AppleCentauriAlpha 1		542	10	0.0		
+1796914867	8.65	8.15	7.71	6	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		367	8	0.0		
+1796914879	7.85	7.99	7.66	2	AppleCentauriAlpha 1, wifip2pd 0, airportd 0		406	8	0.0		
+1796914891	8.41	8.11	7.70	61	amsengagementd 24, com.apple.sbd 8, sysmond 5		454	8	0.0		
+1796914904	9.83	8.42	7.82	6	Stats 2, Activity Monitor 1, AppleCentauriAlpha 1		308	4	0.0		
+1796914916	8.08	8.10	7.72	8	mDNSResponder 3, Activity Monitor 2, AppleCentauriAlpha 1		19		0.0		
+1796914928	7.06	7.88	7.64	7	sysmond 4, Activity Monitor 2, AppleCentauriAlpha 1		869	3	0.0		
+1796914940	7.73	7.99	7.68	1	AppleCentauriAlpha 1, wifip2pd 0, sleep 0		941	2	0.0		
+1796914952	7.84	8.00	7.69	5	Stats 2, AppleCentauriAlpha 1, WindowServer 1		1109	31	0.0		
+1796914965	7.31	7.89	7.65	12	sysmond 4, Stats 3, Activity Monitor 2		485	7	0.0		
+1796914977	8.07	8.05	7.72	5	sysmond 3, AppleCentauriAlpha 0, bash 0		510	8	0.0		
+1796914989	7.67	7.96	7.69	1	AppleCentauriAlpha 1, wifip2pd 0, Activity Monitor 0		252	5	0.0		
+1796915001	6.96	7.79	7.63	1	wifip2pd 0, AppleCentauriAlpha 0, Stats 0		332	7	0.0		
+1796915013	6.42	7.65	7.58	6	Stats 4, AppleCentauriAlpha 1, wifip2pd 0		336	8	0.0		
+1796915025	6.06	7.51	7.54	6	Stats 3, AppleCentauriAlpha 1, wifip2pd 1		249	6	0.0		
+1796915038	5.64	7.38	7.49	155	runningboardd 62, PerfPowerServices 39, airportd 16		190		0.0		
+1796915048	4.93	7.17	7.41	9	runningboardd 3, Activity Monitor 1, AppleCentauriAlpha 1		115		0.0		
+1796915060	5.44	7.20	7.42	3	Activity Monitor 1, wifip2pd 0, AppleCentauriAlpha 0		925	3	0.0		
+1796915072	6.58	7.37	7.48	6	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		1057	18	0.2		
+1796915084	7.44	7.52	7.53	13	Stats 6, WindowServer 1, configd 1		31	0	0.0		
+1796915097	6.48	7.30	7.45	6	sysmond 4, Stats 1, wifip2pd 0		574	43	0.0		
+1796915109	6.80	7.34	7.46	9	java 5, AppleCentauriAlpha 1, wifip2pd 1		670	42	0.0		
+1796915121	6.45	7.23	7.42	6	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		612	42	0.0		
+1796915133	7.04	7.33	7.45	6	sysmond 4, Activity Monitor 1, AppleCentauriAlpha 1		615	42	0.0		
+1796915145	8.52	7.65	7.56	17	Stats 5, sysmond 3, Activity Monitor 2		660	43	0.0		
+1796915158	9.21	7.83	7.63	9	docker 5, Activity Monitor 2, AppleCentauriAlpha 1		92	0	0.0		
+1796915170	8.32	7.69	7.58	24	runningboardd 8, Activity Monitor 7, sysmond 3		219		0.0		
+1796915182	11.24	8.30	7.80	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 1		1126	12	0.1		
+1796915194	11.51	8.44	7.85	8	sysmond 3, Stats 2, AppleCentauriAlpha 1		842	21	0.0		
+1796915206	9.60	8.18	7.77	13	sysmond 6, Stats 2, Activity Monitor 2		263	8	0.0		
+1796915219	8.52	7.99	7.71	5	Stats 1, Activity Monitor 1, wifip2pd 1		278	8	0.0		
+1796915231	7.85	7.86	7.66	7	sysmond 3, AppleCentauriAlpha 1, Activity Monitor 1		253	8	0.0		
+1796915243	8.11	7.91	7.68	14	sysmond 8, Activity Monitor 4, AppleCentauriAlpha 1		268	8	0.0		
+1796915255	7.79	7.85	7.66	2	Activity Monitor 1, wifip2pd 1, AppleCentauriAlpha 1		241	7	0.0		
+1796915267	6.66	7.60	7.58	6	sysmond 3, AppleCentauriAlpha 1, WindowServer 1		287	8	0.0		
+1796915279	5.86	7.39	7.50	8	Stats 3, WindowServer 2, AppleCentauriAlpha 1		84		0.0		
+1796915290	5.33	7.23	7.45	29	sysmond 9, runningboardd 6, Activity Monitor 5		653		0.1		
+1796915303	6.62	7.43	7.51	4	Stats 1, wifip2pd 1, Activity Monitor 1		1129	13	0.1		
+1796915315	10.13	8.18	7.78	17	sysmond 5, Stats 3, Activity Monitor 2		43	0	0.0		
+1796915327	9.62	8.15	7.77	8	sysmond 5, Activity Monitor 1, wifip2pd 0		537	74	0.0		
+1796915339	8.83	8.02	7.73	6	sysmond 3, Activity Monitor 2, wifip2pd 1		515	74	0.0		
+1796915351	8.50	7.98	7.72	11	Stats 5, Activity Monitor 2, AppleCentauriAlpha 1		487	74	0.0		
+1796915364	8.14	7.91	7.70	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 0		549	74	0.0		
+1796915376	8.52	8.00	7.73	4	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		529	74	0.0		
+1796915388	10.60	8.47	7.90	1	AppleCentauriAlpha 1, wifip2pd 0, homeenergyd 0		130	0	0.0		
+1796915401	9.35	8.28	7.84	11	sysmond 4, Stats 2, Activity Monitor 1		176		0.1		
+1796915413	10.40	8.53	7.94	5	sysmond 3, AppleCentauriAlpha 1, wifip2pd 1		1251	13	0.1		
+1796915425	10.89	8.71	8.01	2	wifip2pd 0, AppleCentauriAlpha 0, mdworker_shared 0		767	20	0.0		
+1796915437	10.65	8.74	8.03	10	Stats 5, Activity Monitor 1, WindowServer 1		208	6	0.0		
+1796915449	9.48	8.55	7.97	9	sysmond 3, AppleCentauriAlpha 1, Activity Monitor 1		222	4	0.0		
+1796915462	7.96	8.26	7.88	4	AppleCentauriAlpha 1, wifip2pd 1, Stats 1		171	3	0.0		
+1796915474	7.70	8.20	7.86	11	sysmond 5, Activity Monitor 2, Stats 2		212	3	0.0		
+1796915486	6.44	7.90	7.76	4	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 1		384	3	0.0		
+1796915498	6.23	7.80	7.73	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 1		218	3	0.0		
+1796915510	7.78	8.10	7.83	24	sysmond 10, Stats 3, Activity Monitor 2		41		0.0		
+1796915521	6.82	7.88	7.76	7	Stats 2, AppleCentauriAlpha 1, wifip2pd 1		106		0.1		
+1796915533	9.92	8.50	7.98	2	AppleCentauriAlpha 1, wifip2pd 1, Activity Monitor 0		1184	26	0.1		
+1796915545	8.70	8.28	7.91	2	wifip2pd 1, Activity Monitor 1, AppleCentauriAlpha 1		50	1	0.0		
+1796915557	7.15	7.96	7.80	7	Stats 3, AppleCentauriAlpha 1, WindowServer 1		310	5	0.0		
+1796915569	6.27	7.74	7.72	3	Stats 2, wifip2pd 0, AppleCentauriAlpha 0		363	5	0.0		
+1796915582	5.32	7.46	7.62	6	sysmond 3, Stats 1, AppleCentauriAlpha 1		385	4	0.0		
+1796915594	6.68	7.69	7.70	2	AppleCentauriAlpha 1, Stats 1, wifip2pd 0		402	6	0.0		
+1796915606	5.95	7.50	7.64	2	AppleCentauriAlpha 1, wifip2pd 1, Stats 0		349	5	0.0		
+1796915618	5.61	7.35	7.58	11	sysmond 4, docker 3, PerfPowerServices 2		63		0.0		
+1796915630	5.14	7.19	7.52	6	desktop app 2, runningboardd 1, AppleCentauriAlpha 1		76		0.0		
+1796915642	10.30	8.16	7.85	10	sysmond 4, Stats 2, AppleCentauriAlpha 1		1167	12	0.0		
+1796915655	10.56	8.30	7.91	7	Activity Monitor 1, AppleCentauriAlpha 1, Stats 1		745	21	0.0		
+1796915667	9.47	8.17	7.87	2	AppleCentauriAlpha 1, Stats 1, wifip2pd 0		219	11	0.0		
+1796915679	8.92	8.10	7.84	11	sysmond 5, Activity Monitor 3, wifip2pd 1		184	5	0.0		
+1796915691	8.17	7.96	7.80	3	AppleCentauriAlpha 1, wifip2pd 1, Activity Monitor 0		237	5	0.0		
+1796915703	7.07	7.73	7.72	12	Stats 5, sysmond 3, WindowServer 2		320	6	0.0		
+1796915716	6.21	7.53	7.65	9	sysmond 3, Activity Monitor 2, Stats 2		287	5	0.0		
+1796915728	5.79	7.37	7.59	3	AppleCentauriAlpha 1, wifip2pd 1, Activity Monitor 1		235	5	13.2		
+1796915740	5.43	7.24	7.54	43	airportd 12, configd 6, runningboardd 4		64		0.0		
+1796915750	4.67	7.02	7.46	7	runningboardd 2, Activity Monitor 2, wifip2pd 1		279		0.0		
+1796915762	9.57	7.96	7.78	1	AppleCentauriAlpha 1, wifip2pd 0, java 0		1136	13	0.1		
+1796915774	9.22	7.93	7.77	31	Stats 10, sysmond 6, Activity Monitor 2		63	0	0.0		
+1796915787	8.10	7.73	7.71	5	Activity Monitor 1, Stats 1, AppleCentauriAlpha 1		324	16	0.0		
+1796915799	7.32	7.58	7.65	6	sysmond 3, Activity Monitor 1, AppleCentauriAlpha 1		337	16	0.0		
+1796915811	6.83	7.46	7.61	1	AppleCentauriAlpha 1, wifip2pd 0, Activity Monitor 0		395	17	0.0		
+1796915823	6.06	7.26	7.53	2	wifip2pd 0, AppleCentauriAlpha 0, Stats 0		476	16	0.0		
+1796915835	5.44	7.09	7.47	9	Stats 3, sysmond 3, AppleCentauriAlpha 1		454	16	0.0		
+1796915847	5.26	6.97	7.42	5	Stats 2, WindowServer 1, wifip2pd 1		87	0	0.0		
+1796915860	4.76	6.80	7.35	15	Stats 4, runningboardd 4, Activity Monitor 2		83		0.3		
+1796915873	6.54	7.06	7.43	7	sysmond 3, AppleCentauriAlpha 1, Stats 1		706	6	0.0		
+1796915885	8.69	7.52	7.59	7	sysmond 3, Activity Monitor 1, AppleCentauriAlpha 1		819	20	0.0		
+1796915897	7.11	7.23	7.49	4	Activity Monitor 2, AppleCentauriAlpha 1, wifip2pd 1		311	8	0.0		
+1796915909	6.48	7.09	7.43	11	sysmond 6, Activity Monitor 2, wifip2pd 1		336	8	0.0		
+1796915921	6.17	7.00	7.40	5	Activity Monitor 2, AppleCentauriAlpha 1, wifip2pd 1		211	7	0.0		
+1796915933	6.03	6.92	7.36	9	sysmond 3, Stats 2, Activity Monitor 1		287	8	0.0		
+1796915946	5.47	6.78	7.31	4	Activity Monitor 1, AppleCentauriAlpha 1, Stats 1		249	8	0.0		
+1796915958	5.97	6.82	7.31	3	AppleCentauriAlpha 1, Stats 1, wifip2pd 0		261	8	0.0		
+1796915970	5.28	6.65	7.24	4	Activity Monitor 1, Stats 1, AppleCentauriAlpha 1		54		0.0		
+1796915981	4.62	6.46	7.17	10	runningboardd 6, wifip2pd 1, AppleCentauriAlpha 1		896		0.0		
+1796915993	8.05	7.10	7.38	7	sysmond 2, Stats 2, Activity Monitor 1		1201	14	0.2		
+1796916006	10.28	7.60	7.56	15	sysmond 6, Activity Monitor 2, airportd 1		44	0	0.0		
+1796916018	10.95	7.87	7.65	3	AppleCentauriAlpha 1, wifip2pd 1, Activity Monitor 1		557	16	0.0		
+1796916030	11.74	8.12	7.75	48	java 44, Activity Monitor 1, wifip2pd 1		649	18	0.0		
+1796916042	10.36	8.00	7.71	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 0		599	17	0.0		
+1796916054	9.96	7.99	7.71	8	Stats 3, Activity Monitor 1, AppleCentauriAlpha 1		623	17	0.0		
+1796916067	8.73	7.79	7.64	11	sysmond 3, launchd 3, Activity Monitor 2		552	17	0.0		
+1796916079	10.76	8.27	7.81	6	sysmond 3, Activity Monitor 1, Stats 1		75	0	0.0		
+1796916091	9.48	8.08	7.75	22	Stats 8, runningboardd 4, deleted 3		161		0.0		
+1796916104	8.87	8.00	7.73	3	Activity Monitor 1, wifip2pd 1, AppleCentauriAlpha 1		922	3	0.0		
+1796916116	9.45	8.15	7.78	3	AppleCentauriAlpha 1, wifip2pd 1, Stats 0		922	2	0.0		
+1796916128	10.86	8.50	7.91	4	sysmond 3, AppleCentauriAlpha 1, wifip2pd 0		334	2	0.0		
+1796916140	10.38	8.47	7.91	2	sysmond 1, AppleCentauriAlpha 0, wifip2pd 0		378	16	0.0		
+1796916152	9.05	8.27	7.84	13	Stats 7, deleted 4, WindowServer 1		303	15	0.0		
+1796916165	8.37	8.15	7.81	7	sysmond 3, Stats 1, AppleCentauriAlpha 1		302	16	0.0		
+1796916177	7.48	7.96	7.74	3	sysmond 1, AppleCentauriAlpha 1, wifip2pd 0		302	16	0.0		
+1796916189	6.89	7.80	7.69	4	Activity Monitor 2, AppleCentauriAlpha 1, wifip2pd 1		385	16	0.0		
+1796916201	6.45	7.67	7.65	2	wifip2pd 0, AppleCentauriAlpha 0, searchpartyd 0		392	17	0.0		
+1796916213	7.12	7.78	7.69	20	Stats 6, sysmond 4, deleted 3		67		0.0		
+1796916223	6.91	7.71	7.66	32	sysmond 15, Activity Monitor 9, Stats 3		18		0.0		
+1796916236	9.51	8.26	7.85	6	AppleCentauriAlpha 1, wifip2pd 1, ContinuityCaptureAgent 1		880	2	0.0		
+1796916248	10.22	8.47	7.94	2	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 0		1070	18	0.2		
+1796916260	9.04	8.27	7.87	5	AppleCentauriAlpha 1, Activity Monitor 1, mDNSResponder 1		1236	61	0.0		
+1796916272	11.49	8.89	8.10	4	Stats 1, AppleCentauriAlpha 1, wifip2pd 0		1009	89	0.0		
+1796916285	12.22	9.12	8.19	6	sysmond 3, AppleCentauriAlpha 1, Activity Monitor 1		910	95	0.0		
+1796916297	12.72	9.33	8.28	13	sysmond 7, Activity Monitor 3, AppleCentauriAlpha 1		1021	94	0.0		
+1796916309	13.77	9.71	8.43	56	java 54, AppleCentauriAlpha 1, wifip2pd 0		998	90	0.0		
+1796916321	14.49	10.00	8.55	7	Stats 3, mdworker_shared 1, WindowServer 1		857	96	0.0		
+1796916333	12.54	9.80	8.50	13	Stats 7, Activity Monitor 2, WindowServer 2		129		0.0		
+1796916346	10.69	9.49	8.41	7	Stats 3, AppleCentauriAlpha 1, wifip2pd 1		196		0.0		
+1796916358	12.65	9.92	8.58	6	sysmond 3, Activity Monitor 1, AppleCentauriAlpha 1		840	8	0.0		
+1796916370	12.60	9.99	8.62	2	AppleCentauriAlpha 1, mdworker_shared 0, wifip2pd 0		763	21	0.0		
+1796916382	10.89	9.71	8.53	1	wifip2pd 0, AppleCentauriAlpha 0, homeenergyd 0		292	8	0.0		
+1796916394	10.40	9.68	8.54	8	sysmond 3, Stats 2, Activity Monitor 2		235	7	0.0		
+1796916407	9.19	9.44	8.47	4	Activity Monitor 2, Stats 1, wifip2pd 0		255	8	0.0		
+1796916419	9.65	9.53	8.52	3	Activity Monitor 1, AppleCentauriAlpha 1, Stats 1		221	8	0.0		
+1796916431	8.40	9.27	8.44	4	sysmond 3, AppleCentauriAlpha 1, wifip2pd 0		429	9	0.0		
+1796916443	6.99	8.91	8.32	3	Activity Monitor 1, wifip2pd 0, AppleCentauriAlpha 0		286	8	0.0		
+1796916455	6.30	8.70	8.25	14	airportd 2, Activity Monitor 2, runningboardd 1		31		0.0		
+1796916465	5.48	8.44	8.17	8	Stats 2, Activity Monitor 1, WindowServer 1		103		0.0		
+1796916478	6.32	8.46	8.18	4	Stats 1, AppleCentauriAlpha 1, wifip2pd 1		1139	12	0.0		
+1796916490	8.74	8.91	8.34	15	mDNSResponder 6, Stats 2, configd 2		14	0	0.0		
+1796916502	8.84	8.91	8.35	2	AppleCentauriAlpha 1, Stats 0, wifip2pd 0		704	75	0.0		
+1796916514	9.09	8.95	8.37	1	AppleCentauriAlpha 0, wifip2pd 0, Activity Monitor 0		610	75	0.0		
+1796916526	8.70	8.87	8.35	9	Stats 4, WindowServer 1, AppleCentauriAlpha 1		633	75	0.1		
+1796916539	9.92	9.12	8.44	5	Activity Monitor 2, Stats 1, AppleCentauriAlpha 1		621	75	0.0		
+1796916551	10.40	9.25	8.50	5	sysmond 3, AppleCentauriAlpha 1, Stats 0		681	74	0.0		
+1796916563	10.25	9.27	8.52	9	docker 4, Activity Monitor 3, AppleCentauriAlpha 1		40		0.0		
+1796916575	8.83	9.00	8.43	8	Activity Monitor 3, sysmond 3, mDNSResponder 1		165		0.0		
+1796916587	7.85	8.78	8.36	6	Stats 3, Activity Monitor 1, WindowServer 1		931	3	0.0		
+1796916600	9.05	9.00	8.45	11	sysmond 3, Stats 2, Activity Monitor 1		914	2	0.0		
+1796916612	8.85	8.97	8.44	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 0		26	1	0.0		
+1796916624	9.84	9.18	8.52	2	Activity Monitor 1, AppleCentauriAlpha 0, wifip2pd 0		330	11	0.0		
+1796916636	10.42	9.34	8.59	5	sysmond 3, wifip2pd 0, AppleCentauriAlpha 0		309	11	0.0		
+1796916648	9.58	9.19	8.55	21	sysmond 13, Activity Monitor 6, AppleCentauriAlpha 1		382	12	0.0		
+1796916660	8.74	9.02	8.49	17	Stats 10, locationd 2, airportd 1		392	12	6.1		
+1796916673	9.19	9.12	8.54	7	Activity Monitor 3, WindowServer 1, Stats 1		300	10	0.0		
+1796916685	12.01	9.70	8.75	14	sysmond 8, Activity Monitor 4, AppleCentauriAlpha 1		354	8	0.0		
+1796916697	10.31	9.41	8.66	21	airportd 6, Activity Monitor 3, configd 3		168		0.0		
+1796916709	8.54	9.06	8.54	8	sysmond 3, Stats 3, AppleCentauriAlpha 1		974	31	0.0		
+1796916721	9.08	9.16	8.58	6	Stats 3, AppleCentauriAlpha 1, WindowServer 1		950	2	0.0		
+1796916734	8.28	8.98	8.53	9	sysmond 3, Activity Monitor 2, Stats 1		1041	30	0.0		
+1796916746	7.39	8.77	8.46	3	Activity Monitor 1, AppleCentauriAlpha 1, wifip2pd 0		795	42	0.0		
+1796916758	8.27	8.91	8.52	13	sysmond 8, Activity Monitor 3, AppleCentauriAlpha 1		773	40	0.0		
+1796916770	8.26	8.89	8.52	2	AppleCentauriAlpha 1, wifip2pd 1, desktop app 0		773	41	0.0		
+1796916782	9.36	9.11	8.60	4	Stats 2, AppleCentauriAlpha 1, wifip2pd 0		758	41	0.0		
+1796916795	10.15	9.30	8.67	5	sysmond 3, AppleCentauriAlpha 1, wifip2pd 0		766	41	0.0		
+1796916807	11.29	9.57	8.77	2	AppleCentauriAlpha 1, wifip2pd 1, Activity Monitor 0		938	41	0.1		

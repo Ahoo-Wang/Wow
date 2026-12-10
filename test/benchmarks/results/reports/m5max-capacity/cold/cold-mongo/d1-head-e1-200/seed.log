@@ -1,0 +1,2 @@
+[seed] 1000000 accounts in 95.3s, 904 retried, 0 failed; p50 35.3 ms, p99 282.6 ms
+[seed] first failure: acc-0000411: java.net.SocketException: Connection reset by peer (connect failed)

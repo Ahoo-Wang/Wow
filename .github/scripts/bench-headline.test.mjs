@@ -23,7 +23,10 @@ import {
   axonComparison,
   headlineOf,
   jdkOf,
+  m5maxCapacity,
   m5maxSnapshot,
+  storeCountersPerCommand,
+  windowVerdicts,
   recovery,
   reportModes,
   REHEARSAL_IMAGE,
@@ -391,4 +394,195 @@ test('a headline names its report’s measurement mode, diagnostic for data from
     () => headlineOf(root, 'm5max-snapshot'),
     /^Error: m5max-snapshot mixes measurement modes \(clean, diagnostic\): a report's figures are of one mode$/,
   );
+});
+
+test("the M5 Max sizing report's figures carry their window's verdict, every cost reading kept, a trial left out", () => {
+  const root = mkdtempSync(join(tmpdir(), 'headline-capacity-'));
+  const base = join(root, REPORTS_DIR, 'm5max-capacity');
+  const item = (name, environment, window) => {
+    mkdirSync(join(base, name), { recursive: true });
+    writeFileSync(join(base, name, 'environment.txt'), environment);
+    writeFileSync(join(base, name, 'window.md'), window);
+  };
+  const env =
+    'commit: 1111111111aaaa\nserver build: 2222222222bbbb (<checkout>/x)\njdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)\n';
+  const suite = (itemName, name, body) => {
+    mkdirSync(join(base, itemName, name), { recursive: true });
+    writeFileSync(
+      join(base, itemName, name, 'suite.json'),
+      JSON.stringify({ name, measurement: 'clean', ...body }),
+    );
+  };
+  const metrics = {
+    throughput: 1000,
+    failed: 0,
+    p50: 1.5,
+    p99: 4.25,
+    serverCores: 0.5,
+    containers: { postgres: 25, kafka: 10 },
+    cpuMsPerOp: 0.85,
+  };
+  const pg = [{ backend: 'postgres' }];
+  item(
+    'cost',
+    env,
+    '| m5max-capacity-cost-pg/d1-head-e1-1000 | 1 | 2 | 0 | 0 | 0 | none | ok |\n| m5max-capacity-cost-pg/d2-head-e1-3000 | 1 | 2 | 0 | 0 | 0 | 69792 | other JVMs ran (pids 69792) |\n',
+  );
+  suite('cost', 'm5max-capacity-cost-pg', {
+    kind: 'fixed',
+    arms: pg,
+    runs: [
+      {
+        name: 'd1-head-e1-1000',
+        scenario: 'E1',
+        rate: 1000,
+        status: 'ok',
+        metrics,
+      },
+      {
+        name: 'd2-head-e1-3000',
+        scenario: 'E1',
+        rate: 3000,
+        status: 'ok',
+        metrics,
+      },
+    ],
+  });
+  mkdirSync(join(base, 'cost', 'm5max-capacity-cost-pg', 'd1-head-e1-1000'));
+  writeFileSync(
+    join(
+      base,
+      'cost',
+      'm5max-capacity-cost-pg',
+      'd1-head-e1-1000',
+      'result.json',
+    ),
+    JSON.stringify({
+      results: { ok: 40000 },
+      resources: {
+        stores: {
+          postgres: { delta: { xact_commit: 48000, wal_bytes: 50000000 } },
+        },
+      },
+    }),
+  );
+  suite('cost', 'm5max-capacity-cost-pg-e2-trial', {
+    kind: 'fixed',
+    arms: pg,
+    runs: [
+      {
+        name: 'd1-head-e2-500',
+        scenario: 'E2',
+        rate: 500,
+        status: 'ok',
+        metrics,
+      },
+    ],
+  });
+  item(
+    'cost-2',
+    env,
+    '| m5max-capacity-cost-pg/d1-head-e1-1000 | 1 | 2 | 0 | 0 | 0 | none | ok |\n',
+  );
+  suite('cost-2', 'm5max-capacity-cost-pg', {
+    kind: 'fixed',
+    arms: pg,
+    runs: [
+      {
+        name: 'd1-head-e1-1000',
+        scenario: 'E1',
+        rate: 1000,
+        status: 'ok',
+        metrics: { ...metrics, failed: 3 },
+      },
+    ],
+  });
+  item(
+    'sustainable',
+    env,
+    '| m5max-capacity-sustainable-pg/e4-state-probe4 | 1 | 2 | 0 | 0 | 0 | none | ok |\n',
+  );
+  suite('sustainable', 'm5max-capacity-sustainable-pg', {
+    kind: 'capacity',
+    arms: pg,
+    capacity: {
+      'E4-state': {
+        saturation: 50000,
+        rate: 35000.4,
+        run: 'e4-state-probe4',
+        p50: 3,
+        p99: 90,
+        cpuMsPerOp: 0.2,
+        upper: 36000,
+      },
+    },
+  });
+
+  const figures = m5maxCapacity(root, 'm5max-capacity');
+  const cost = figures.find(f => f.id === 'cost.postgres.e1.1000');
+  assert.equal(cost.commit, '2222222222');
+  assert.equal(cost.jdk, '25.0.5+8');
+  assert.deepEqual(
+    cost.readings.map(r => [r.reading, r.verdict, r.failed]),
+    [
+      ['cost', 'ok', 0],
+      ['cost-2', 'ok', 3],
+    ],
+  );
+  // CPU per command by who used it, and the store's counters per command from the run's own result.json.
+  assert.deepEqual(
+    [
+      cost.readings[0].nodeMs,
+      cost.readings[0].storeMs,
+      cost.readings[0].kafkaMs,
+      cost.readings[0].cpuMsPerOp,
+    ],
+    [0.5, 0.25, 0.1, 0.85],
+  );
+  assert.deepEqual(
+    [cost.readings[0].commits, cost.readings[0].walBytes],
+    [1.2, 1250],
+  );
+  assert.equal(
+    figures.find(f => f.id === 'cost.postgres.e1.3000').readings[0].verdict,
+    'other JVMs ran (pids 69792)',
+  );
+  assert.ok(!figures.some(f => f.scenario === 'E2'), 'a trial is left out');
+  const bisection = figures.find(f => f.id === 'bisection.postgres.e4-state');
+  assert.deepEqual(
+    [bisection.kind, bisection.value, bisection.verdict, bisection.source],
+    [
+      'bisection',
+      35000.4,
+      'ok',
+      'm5max-capacity/sustainable/m5max-capacity-sustainable-pg/e4-state-probe4',
+    ],
+  );
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("a window's verdicts are read by measurement, and the store's counters per command by store", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'headline-window-'));
+  writeFileSync(
+    join(dir, 'window.md'),
+    '# x\n\n| Measurement | From | Verdict |\n| --- | ---: | --- |\n| s/r1 | 1 | ok |\n| s/r2 | 2 | disturbed |\n',
+  );
+  assert.deepEqual(windowVerdicts(join(dir, 'window.md')), {
+    's/r1': 'ok',
+    's/r2': 'disturbed',
+  });
+  assert.deepEqual(windowVerdicts(join(dir, 'none.md')), {});
+  const mongo = {
+    results: { ok: 100 },
+    resources: { stores: { mongo: { delta: { transactions_committed: 50 } } } },
+  };
+  assert.deepEqual(storeCountersPerCommand(mongo, 'mongo'), {
+    commits: 0.5,
+    walBytes: null,
+  });
+  assert.deepEqual(
+    storeCountersPerCommand({ results: { ok: 0 } }, 'postgres'),
+    {},
+  );
+  rmSync(dir, { recursive: true, force: true });
 });

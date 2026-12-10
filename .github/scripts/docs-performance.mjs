@@ -14,6 +14,12 @@ import {
 } from './bench-headline.mjs';
 import { cpuModel } from '../../documentation/docs/.vitepress/theme/perf-figures.mjs';
 import { boundBlock, handoverBlock, leasesBlock } from './docs-recovery.mjs';
+import {
+  coldBlock,
+  costsBlock,
+  lightBlock,
+  sustainableBlock,
+} from './docs-capacity.mjs';
 
 // The figures the documentation quotes, in English and Chinese, generated from
 // the benchmark reports so that no page shows a number its report no longer has
@@ -35,10 +41,11 @@ import { boundBlock, handoverBlock, leasesBlock } from './docs-recovery.mjs';
 // headline file is not quoted. No figure is computed across two reports, so
 // none across two builds.
 
-/** The reports the pages quote, in their order: the snapshots' tables, the Axon comparisons' spans, then recovery. */
+/** The reports the pages quote, in their order: the snapshots' tables, the Axon comparisons' spans, sizing, then recovery. */
 export const HEADLINES = [
   'test/benchmarks/results/reports/m5max-snapshot/headline.json',
   'test/benchmarks/results/reports/m5max-axon/headline.json',
+  'test/benchmarks/results/reports/m5max-capacity/headline.json',
   'test/benchmarks/results/reports/m5max-recovery/headline.json',
 ];
 
@@ -297,7 +304,7 @@ const environmentBlock = environment => (locale, headlines) =>
 
 /**
  * The blocks a page may hold, by name: each writes its table, in a locale, from the headlines. `snapshots` holds every
- * snapshot's; `m5max` the workstation's; the recovery report's (docs-recovery.mjs) theirs. No page quotes an Actions
+ * snapshot's; `m5max` the workstation's; the recovery report's (docs-recovery.mjs) and the sizing report's (docs-capacity.mjs) theirs. No page quotes an Actions
  * run: Actions is the guard run (a head's paired ratios against a baseline).
  */
 export const BLOCKS = {
@@ -306,6 +313,10 @@ export const BLOCKS = {
   'recovery-leases': leasesBlock,
   'recovery-handover': handoverBlock,
   'recovery-bound': boundBlock,
+  'capacity-costs': costsBlock,
+  'capacity-sustainable': sustainableBlock,
+  'capacity-cold': coldBlock,
+  'capacity-light': lightBlock,
 };
 
 const BLOCK = /<!-- performance:begin ([^\s]*) -->|<!-- performance:end -->/g;

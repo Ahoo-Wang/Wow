@@ -1,0 +1,30 @@
+## begin 2026-12-10T05:21:04-0800
+uptime:  5:21  up 10:28, 2 users, load averages: 6.32 14.50 16.02
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
+busiest other processes (% of one core):
+  3.1 1314 Stats
+  2.4 620 sysmond
+  2.1 64906 bash
+  0.9 644 ContinuityCaptureAgent
+  0.8 708 Activity Monitor
+  0.8 633 AppleCentauriAlpha
+  0.7 761 wifip2pd
+  0.6 666 rapportd
+allowed JVMs (% of one core): 21861 21695  0.0
+other JVMs:
+## end 2026-12-10T06:01:16-0800
+uptime:  6:01  up 11:08, 2 users, load averages: 10.49 8.69 8.91
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
+busiest other processes (% of one core):
+  8.4 473 airportd
+  5.4 350 configd
+  4.4 620 sysmond
+  3.4 85046 pfd
+  2.8 2533 InternetSharing
+  2.7 479 mDNSResponder
+  2.4 638 UserEventAgent
+  1.1 633 AppleCentauriAlpha
+allowed JVMs (% of one core): 21861 21695  0.0
+other JVMs:

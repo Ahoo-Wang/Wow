@@ -86,6 +86,50 @@ outline: deep
 
 仍然存在的限制：Saga 的命令要等一个订阅，而准入看不到订阅的队列。下游订阅滞后时，过载仍可能在 10 s 后表现为 `504`，而不是 `429`。
 
+## 轻负载下 {#at-light-load}
+
+E3 Saga 一步在远低于峰值的固定速率下，逐档运行：
+
+<!-- performance:begin capacity-light -->
+<!-- 由 .github/scripts/docs-capacity.mjs 依据容量报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
+
+Apple M5 Max, 18 cores, 64 GB，JDK 25.0.5+8，构建 `ae85af0c93`；同一台工作站：节点、存储与压测客户端共用它的核心，没有绑定 CPU。
+E3 Saga 一步，开环，固定的低速率，每档 60 s。
+
+| 存储 | 速率 | p50 | p99 |
+| --- | ---: | ---: | ---: |
+| PostgreSQL | 50/s | 8.89 ms | 16.06 ms |
+| PostgreSQL | 100/s | 5.76 ms | 11.58 ms |
+| PostgreSQL | 200/s | 3.5 ms | 17.66 ms |
+| PostgreSQL | 300/s | 2.42 ms | 16.06 ms |
+| PostgreSQL | 400/s | 2.14 ms | 101.89 ms |
+| PostgreSQL | 500/s | 1.95 ms | 34.81 ms |
+| MongoDB | 50/s | 10.24 ms | 18.05 ms |
+| MongoDB | 100/s | 6.21 ms | 11.78 ms |
+| MongoDB | 200/s | 4.99 ms | 95.23 ms |
+| MongoDB | 300/s | 4.29 ms | 19.84 ms |
+| MongoDB | 400/s | 4.83 ms | 18.69 ms |
+| MongoDB | 500/s | 5.34 ms | 20.22 ms |
+<!-- performance:end -->
+
+## 冷缓存 {#a-cold-cache}
+
+一百万个账户，键均匀分布，缓存未命中，命令要从存储读出它的聚合：
+
+<!-- performance:begin capacity-cold -->
+<!-- 由 .github/scripts/docs-capacity.mjs 依据容量报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
+
+Apple M5 Max, 18 cores, 64 GB，JDK 25.0.5+8，构建 `ae85af0c93`；同一台工作站：节点、存储与压测客户端共用它的核心，没有绑定 CPU。
+1,000,000 个账户，键均匀分布，缓存全部未命中；开环，固定速率。
+
+| 存储 | 操作 | 速率 | p50 | p99 | 每条命令 CPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| PostgreSQL | E1 写入 | 200/s | 3.68 ms | 6.97 ms | 4.381 ms |
+| PostgreSQL | E4 单点读取 | 500/s | 0.92 ms | 1.55 ms | 0.888 ms |
+| MongoDB | E1 写入 | 200/s | 3.73 ms | 7.78 ms | 4.667 ms |
+| MongoDB | E4 单点读取 | 500/s | 1.05 ms | 1.89 ms | 1.228 ms |
+<!-- performance:end -->
+
 ## 三个节点，以及失去一个节点 {#three-nodes-and-a-node-lost}
 
 工作站上的三个节点见[上表](#how-far-one-node-goes-on-a-workstation)中的三节点行：节点、存储与负载生成器共用它的 CPU 核。集群怎样收回失去的节点的分区，以及一次计划内的移交，也在同一台机器上测量（[见下文](#recovery)）。
