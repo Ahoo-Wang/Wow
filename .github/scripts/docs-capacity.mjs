@@ -56,6 +56,11 @@ const WORDS = {
     coldHead: '| Store | Operation | Rate | p50 | p99 | CPU per command |',
     coldNote: accounts =>
       `${accounts.toLocaleString('en-US')} accounts with uniform keys, so the caches miss; open loop at fixed rates.`,
+    clusterNote:
+      'Three nodes on this one host, requests round-robin, 90 s measured a run; in the hand-over run node 2 is stopped (SIGTERM) 25 s into the measured phase, its partitions taken over by the other two, and restarted 20 s later. A row with two readings gives their range. The three nodes, the stores and the load generator share the cores: the figures say what a hand-over costs here, not what a cluster on separate machines gains.',
+    clusterHead:
+      "| Store | Scenario | Rate | Run | Readings | p50 | p99 | Worst second's p99 | Seconds below half the rate | Failed |",
+    runs: { steady: 'steady', handover: 'node 2 stopped and restarted' },
     lightHead: '| Store | Rate | p50 | p99 |',
     lightNote: 'E3 saga steps in open loop at fixed light rates, 60 s each.',
     none: '-',
@@ -98,6 +103,11 @@ const WORDS = {
     coldHead: '| 存储 | 操作 | 速率 | p50 | p99 | 每条命令 CPU |',
     coldNote: accounts =>
       `${accounts.toLocaleString('en-US')} 个账户，键均匀分布，缓存全部未命中；开环，固定速率。`,
+    clusterNote:
+      '同一台主机上的三个节点，请求轮询分发，每次运行测量 90 s；在移交运行中，节点 2 在测量阶段开始 25 s 后被停止（SIGTERM），它的分区由另外两个节点接管，20 s 后重新启动。一行有两次读数时给出其范围。三个节点、存储与压测客户端共用这些核心：这些数字说明的是移交在这里的代价，而不是跨多台机器的集群带来的收益。',
+    clusterHead:
+      '| 存储 | 场景 | 速率 | 运行 | 读数 | p50 | p99 | 最差一秒的 p99 | 低于半速的秒数 | 失败 |',
+    runs: { steady: '稳定', handover: '停止并重启节点 2' },
     lightHead: '| 存储 | 速率 | p50 | p99 |',
     lightNote: 'E3 Saga 一步，开环，固定的低速率，每档 60 s。',
     none: '-',
@@ -256,5 +266,37 @@ export function lightBlock(locale, headlines) {
       f =>
         `| ${words.stores[f.store]} | ${rate(f.rate)} | ${ms(f.p50Ms)} | ${ms(f.p99Ms)} |`,
     ),
+  ].join('\n');
+}
+
+/** Three nodes, steady and with node 2 stopped and restarted: each run's latency and its seconds below half the rate. */
+export function clusterBlock(locale, headlines) {
+  const words = WORDS[locale];
+  const figures = figuresOf(headlines, 'cluster').sort(
+    (a, b) =>
+      byStoreAndScenario(a, b) || Number(a.handover) - Number(b.handover),
+  );
+  if (figures.length === 0) return words.generated;
+  const rows = figures.flatMap(figure => {
+    const readings = figure.readings.filter(quotable);
+    if (readings.length === 0) return [];
+    const cell = (key, digits, unit = '') => {
+      const values = readings.map(r => r[key]);
+      const [low, high] = [Math.min(...values), Math.max(...values)];
+      return `${low === high ? num(low, digits) : `${num(low, digits)}–${num(high, digits)}`}${unit}`;
+    };
+    return [
+      `| ${words.stores[figure.store]} | ${words.scenarios[figure.scenario.toLowerCase()]} | ${rate(figure.rate)} | ${figure.handover ? words.runs.handover : words.runs.steady} | ${readings.length} | ${cell('p50Ms', 2, ' ms')} | ${cell('p99Ms', 2, ' ms')} | ${cell('worstSecondP99Ms', 2, ' ms')} | ${cell('weakSeconds', 0)} | ${cell('failed', 0)} |`,
+    ];
+  });
+  return [
+    words.generated,
+    '',
+    whereOf(words, figures),
+    words.clusterNote,
+    '',
+    words.clusterHead,
+    '| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ...rows,
   ].join('\n');
 }

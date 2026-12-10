@@ -229,7 +229,7 @@ test('a named block replaces what is between its markers and nothing else', () =
 test('a block of no known name, or a marker without its pair, is refused, naming the page', () => {
   assert.throws(
     () => withFigures(`${begin('curves')}\n${END}\n`, 'en', [], 'p.md'),
-    /p\.md: no block is named curves \(snapshots, m5max, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light\)/,
+    /p\.md: no block is named curves \(snapshots, m5max, recovery-leases, recovery-handover, recovery-bound, capacity-costs, capacity-sustainable, capacity-cold, capacity-light, capacity-cluster\)/,
   );
   for (const text of [
     `${BEGIN}\nno end\n`,
