@@ -233,6 +233,13 @@ jobs:
         if: steps.dist.outputs.cache-hit != 'true'
         with:
           cache-read-only: true
+      - name: Install CI Maven Central mirror init script
+        if: steps.dist.outputs.cache-hit != 'true'
+        run: |
+          if [ -f .github/gradle/ci-mirror.init.gradle.kts ]; then
+            mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+            cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+          fi
       - name: Build
         if: steps.dist.outputs.cache-hit != 'true'
         env:

@@ -95,12 +95,209 @@ jobs:
           REF: ${{ github.ref }}
         run: node .github/scripts/release-plan.mjs
 
-  image-deploy:
+  # Builds the consoles and server distributions once in a single cache-free,
+  # credential-free job so a release resolves Maven Central and compiles shared
+  # Wow modules once instead of four times in parallel, while keeping pnpm and
+  # Gradle isolated from the registry credentials. Reads the registries first
+  # and builds only the images not yet on GHCR, so a re-run that only finishes
+  # registry copies skips the build altogether.
+  build-dists:
     needs: plan
+    name: Build distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      ops-server-artifact-id: ${{ steps.upload-ops-server.outputs.artifact-id }}
+      view-store-server-artifact-id: ${{ steps.upload-view-store-server.outputs.artifact-id }}
+      analytics-catalog-server-artifact-id: ${{ steps.upload-analytics-catalog-server.outputs.artifact-id }}
+      migrate-data-artifact-id: ${{ steps.upload-migrate-data.outputs.artifact-id }}
+      ops-server-sha256: ${{ steps.pack.outputs.ops-server-sha256 }}
+      view-store-server-sha256: ${{ steps.pack.outputs.view-store-server-sha256 }}
+      analytics-catalog-server-sha256: ${{ steps.pack.outputs.analytics-catalog-server-sha256 }}
+      migrate-data-sha256: ${{ steps.pack.outputs.migrate-data-sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No pnpm store cache: a release's jobs that run unpinned code on the
+      # runner (npm-check, #8532) can save an entry into the tag's scope, and a
+      # restore on a tag falls back to main's, which every ci.yml run on main
+      # writes (its unpinned code runs in a container since #8470). The consoles
+      # go into the pushed images; their store is filled from the registry,
+      # checked against the lockfile's integrity.
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+
+      # A version, once pushed, is never replaced by other bytes (#8453). Check
+      # every image anonymously before installing pnpm or running Gradle so a
+      # re-run that only finishes copies builds nothing.
+      - name: Read what the registries hold
+        id: registries
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          any_build=false
+          consoles=false
+          tasks=()
+          for entry in \
+            wow-ops-server:ops-server \
+            wow-view-store-server:view-store-server \
+            wow-analytics-catalog-server:analytics-catalog-server \
+            wow-migrate-data:migrate-data; do
+            image=${entry%%:*}
+            project=${entry#*:}
+            out=$(GITHUB_OUTPUT='' node .github/scripts/registry-push.mjs image "$image" --version "$VERSION")
+            printf '%s\n' "$out"
+            build=$(awk -F= '$1 == "build" { print $2 }' <<<"$out")
+            echo "${project}=${build}" >> "$GITHUB_OUTPUT"
+            if [ "$build" = true ]; then
+              any_build=true
+              tasks+=(":${project}:installDist")
+              if [ "$project" = ops-server ] || [ "$project" = analytics-catalog-server ]; then
+                consoles=true
+              fi
+            fi
+          done
+          {
+            echo "any-build=${any_build}"
+            echo "consoles=${consoles}"
+            echo "gradle-tasks=${tasks[*]}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        if: steps.registries.outputs.consoles == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # The consoles the ops and analytics catalog servers serve from their
+      # distributions' ui/. Built once in one workspace install.
+      - name: Build the consoles
+        if: steps.registries.outputs.consoles == 'true'
+        env:
+          BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
+          BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
+        run: |
+          pnpm install --frozen-lockfile
+          if [ "$BUILD_OPS" = true ]; then
+            pnpm --filter "wow-ops-console..." build
+          fi
+          if [ "$BUILD_CATALOG" = true ]; then
+            pnpm --filter "wow-analytics-catalog-console..." build
+          fi
+
+      - name: Set up JDK 21
+        if: steps.registries.outputs.any-build == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # No cache, for the same reason: a restored Gradle home or build cache
+      # would run in this build and reach the jars the images are built from.
+      # Read-only only stops this job from saving.
+      - name: Set up Gradle
+        if: steps.registries.outputs.any-build == 'true'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      - name: Install CI Maven Central mirror init script
+        if: steps.registries.outputs.any-build == 'true'
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+
+      - name: Build Dists
+        if: steps.registries.outputs.any-build == 'true'
+        env:
+          GRADLE_TASKS: ${{ steps.registries.outputs.gradle-tasks }}
+        run: |
+          read -r -a tasks <<<"$GRADLE_TASKS"
+          ./gradlew --stacktrace "${tasks[@]}"
+
+      # Pack each distribution as a tarball so bin/<app> keeps its executable
+      # mode across upload-artifact/download-artifact, and record its SHA-256
+      # in an immutable job output that image-deploy checks before unpacking.
+      - name: Pack distributions
+        id: pack
+        if: steps.registries.outputs.any-build == 'true'
+        env:
+          BUILD_OPS: ${{ steps.registries.outputs.ops-server }}
+          BUILD_VIEW_STORE: ${{ steps.registries.outputs.view-store-server }}
+          BUILD_CATALOG: ${{ steps.registries.outputs.analytics-catalog-server }}
+          BUILD_MIGRATE: ${{ steps.registries.outputs.migrate-data }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/dists"
+          pack() {
+            local flag=$1 project=$2 context=$3
+            [ "$flag" = true ] || return 0
+            local tarball="${RUNNER_TEMP}/dists/${project}.tar"
+            tar -C "${context}/build/install" -cf "$tarball" "$project"
+            local digest
+            digest=$(sha256sum "$tarball" | awk '{print $1}')
+            echo "${project}-sha256=${digest}" >> "$GITHUB_OUTPUT"
+          }
+          pack "$BUILD_OPS" ops-server platform/ops/ops-server
+          pack "$BUILD_VIEW_STORE" view-store-server platform/view-store/view-store-server
+          pack "$BUILD_CATALOG" analytics-catalog-server platform/analytics/catalog/server
+          pack "$BUILD_MIGRATE" migrate-data migration/migrate-data
+
+      - name: Upload ops-server dist
+        id: upload-ops-server
+        if: steps.registries.outputs.ops-server == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-ops-server
+          path: ${{ runner.temp }}/dists/ops-server.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload view-store-server dist
+        id: upload-view-store-server
+        if: steps.registries.outputs.view-store-server == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-view-store-server
+          path: ${{ runner.temp }}/dists/view-store-server.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload analytics-catalog-server dist
+        id: upload-analytics-catalog-server
+        if: steps.registries.outputs.analytics-catalog-server == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-analytics-catalog-server
+          path: ${{ runner.temp }}/dists/analytics-catalog-server.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload migrate-data dist
+        id: upload-migrate-data
+        if: steps.registries.outputs.migrate-data == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-migrate-data
+          path: ${{ runner.temp }}/dists/migrate-data.tar
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  image-deploy:
+    needs: [plan, build-dists]
     name: Push ${{ matrix.image }}
     runs-on: ubuntu-latest
-    # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); with none (below) the
-    # time is unmeasured until the first release run: the timeout is a bound.
+    # 1.9 to 3.2 minutes with the caches (10.0.0-rc.1); the distributions are
+    # built once in build-dists above, leaving only Docker buildx and pushes here.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -112,25 +309,21 @@ jobs:
           - image: wow-ops-server
             project: ops-server
             context: platform/ops/ops-server
-            console: wow-ops-console
             service: ops service
             caveat: run it behind your gateway.
           - image: wow-view-store-server
             project: view-store-server
             context: platform/view-store/view-store-server
-            console: ''
             service: view store service
             caveat: it does no authentication, run it behind your gateway.
           - image: wow-analytics-catalog-server
             project: analytics-catalog-server
             context: platform/analytics/catalog/server
-            console: wow-analytics-catalog-console
             service: analytics catalog service and its data-owner console
             caveat: run it behind your gateway.
           - image: wow-migrate-data
             project: migrate-data
             context: migration/migrate-data
-            console: ''
             service: data migration tool, migrate-data, which moves a 9.x service's data into Wow 10
             caveat: rehearse every migration on a copy of the data first.
     steps:
@@ -155,12 +348,6 @@ jobs:
           fi
           echo "description=${description}" >> "$GITHUB_OUTPUT"
 
-      # No pnpm store cache: a release's jobs that run unpinned code on the
-      # runner (npm-check, #8532) can save an entry into the tag's scope, and a
-      # restore on a tag falls back to main's, which every ci.yml run on main
-      # writes (its unpinned code runs in a container since #8470). The console goes into the pushed image, beside the registry
-      # credentials; its store is filled from the registry, checked against the
-      # lockfile's integrity.
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -179,40 +366,26 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: node .github/scripts/registry-push.mjs image "$IMAGE" --version "$VERSION"
 
-      - name: Set up pnpm
-        if: matrix.console != '' && steps.registries.outputs.build == 'true'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      # The console the server serves from its distribution's ui/.
-      - name: Build the console
-        if: matrix.console != '' && steps.registries.outputs.build == 'true'
-        env:
-          CONSOLE: ${{ matrix.console }}
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter "${CONSOLE}..." build
-
-      - name: Set up JDK 21
+      # By ID: the tarball build-dists uploaded, which no later upload replaces.
+      - name: Download dist
         if: steps.registries.outputs.build == 'true'
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          java-version: '21'
-          distribution: 'temurin'
+          artifact-ids: ${{ needs.build-dists.outputs[format('{0}-artifact-id', matrix.project)] }}
+          path: ${{ runner.temp }}/dists
 
-      # No cache, for the same reason: a restored Gradle home or build cache
-      # would run in this build and reach the jars the image is built from.
-      # Read-only only stops this job from saving.
-      - name: Set up Gradle
-        if: steps.registries.outputs.build == 'true'
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-        with:
-          cache-disabled: true
-
-      - name: Build Dist
+      - name: Verify and unpack dist
         if: steps.registries.outputs.build == 'true'
         env:
           PROJECT: ${{ matrix.project }}
-        run: ./gradlew ":${PROJECT}:installDist"
+          CONTEXT: ${{ matrix.context }}
+          EXPECTED_SHA256: ${{ needs.build-dists.outputs[format('{0}-sha256', matrix.project)] }}
+        run: |
+          tarball="${RUNNER_TEMP}/dists/${PROJECT}.tar"
+          test -n "$EXPECTED_SHA256"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$tarball" | sha256sum -c -
+          mkdir -p "${CONTEXT}/build/install"
+          tar -C "${CONTEXT}/build/install" -xf "$tarball"
 
       - name: Set up QEMU
         if: steps.registries.outputs.build == 'true'

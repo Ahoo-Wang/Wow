@@ -80,6 +80,11 @@ jobs:
         with:
           cache-disabled: true
 
+      - name: Install CI Maven Central mirror init script
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cp .github/gradle/ci-mirror.init.gradle.kts "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/"
+
       - name: Generate KotlinDoc
         run: ./gradlew dokkaGenerateHtml
 

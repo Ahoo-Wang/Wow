@@ -275,7 +275,81 @@ const namedSteps = steps =>
   steps.map(step => [/^(?:- )?name: (.*)$/m.exec(step)?.[1], step]);
 
 test('the image push reads the registries first, and builds only when none holds the version', () => {
-  const image = workflowJobs('image-deploy.yml')['image-deploy'];
+  const imageWorkflow = workflowJobs('image-deploy.yml');
+  const buildDists = imageWorkflow['build-dists'];
+  assert.ok(buildDists, 'image-deploy.yml has no build-dists job');
+  assert.deepEqual(buildDists.needs, ['plan']);
+  // build-dists holds no deploy secret and only reads contents.
+  assert.doesNotMatch(buildDists.body, /secrets\.|packages:\s*write/);
+  const buildSteps = namedSteps(buildDists.steps);
+  const buildNames = buildSteps.map(([name]) => name);
+  const buildRead = buildNames.indexOf('Read what the registries hold');
+  assert.ok(buildRead >= 0, 'build-dists does not read the registries');
+  assert.match(buildSteps[buildRead][1], /^ {8}id: registries$/m);
+  assert.match(
+    buildSteps[buildRead][1],
+    /node \.github\/scripts\/registry-push\.mjs image "\$image" --version "\$VERSION"/,
+  );
+  // Consoles, Gradle dists, tarball packing and artifact uploads run after the
+  // registry read and only when at least one image needs building.
+  for (const name of [
+    'Set up pnpm',
+    'Build the consoles',
+    'Set up JDK 21',
+    'Set up Gradle',
+    'Install CI Maven Central mirror init script',
+    'Build Dists',
+    'Pack distributions',
+  ]) {
+    const at = buildNames.indexOf(name);
+    assert.ok(at > buildRead, `build-dists: ${name} runs before the read`);
+    assert.match(
+      buildSteps[at][1],
+      /^ {8}if: steps\.registries\.outputs\.(?:any-build|consoles) == 'true'$/m,
+      `build-dists: ${name}`,
+    );
+  }
+  for (const project of [
+    'ops-server',
+    'view-store-server',
+    'analytics-catalog-server',
+    'migrate-data',
+  ]) {
+    const upload = buildSteps.find(
+      ([name]) => name === `Upload ${project} dist`,
+    )?.[1];
+    assert.ok(upload, `build-dists does not upload ${project} dist`);
+    assert.match(
+      upload,
+      new RegExp(
+        `^ {8}if: steps\\.registries\\.outputs\\.${project} == 'true'$`,
+        'm',
+      ),
+    );
+    assert.match(
+      buildDists.body,
+      new RegExp(
+        `^ {6}${project}-artifact-id: \\$\\{\\{ steps\\.upload-${project}\\.outputs\\.artifact-id \\}\\}$`,
+        'm',
+      ),
+    );
+    assert.match(
+      buildDists.body,
+      new RegExp(
+        `^ {6}${project}-sha256: \\$\\{\\{ steps\\.pack\\.outputs\\.${project}-sha256 \\}\\}$`,
+        'm',
+      ),
+    );
+  }
+
+  const image = imageWorkflow['image-deploy'];
+  assert.deepEqual(image.needs, ['plan', 'build-dists']);
+  // image-deploy runs no pnpm, JDK or Gradle; it only downloads and verifies
+  // build-dists's tarball by artifact ID and SHA-256 before Docker buildx.
+  assert.doesNotMatch(
+    image.body,
+    /pnpm\/action-setup|actions\/setup-java|gradle\/actions\/setup-gradle|\.\/gradlew/,
+  );
   const steps = namedSteps(image.steps);
   const names = steps.map(([name]) => name);
   const read = names.indexOf('Read what the registries hold');
@@ -286,13 +360,10 @@ test('the image push reads the registries first, and builds only when none holds
     readStep,
     /node \.github\/scripts\/registry-push\.mjs image "\$IMAGE" --version "\$VERSION"/,
   );
-  // Everything that builds runs after the read, and only on its `build`.
+  // Everything that unpacks or builds runs after the read, and only on its `build`.
   for (const name of [
-    'Set up pnpm',
-    'Build the console',
-    'Set up JDK 21',
-    'Set up Gradle',
-    'Build Dist',
+    'Download dist',
+    'Verify and unpack dist',
     'Set up QEMU',
     'Build and push to GHCR',
   ]) {
@@ -300,10 +371,24 @@ test('the image push reads the registries first, and builds only when none holds
     assert.ok(at > read, `${name} runs before the read`);
     assert.match(
       steps[at][1],
-      /^ {8}if: (?:matrix\.console != '' && )?steps\.registries\.outputs\.build == 'true'$/m,
+      /^ {8}if: steps\.registries\.outputs\.build == 'true'$/m,
       name,
     );
   }
+  const downloadStep =
+    steps.find(([name]) => name === 'Download dist')?.[1] ?? '';
+  assert.doesNotMatch(downloadStep, /^ {10}(?:name|pattern):/m);
+  assert.match(
+    downloadStep,
+    /^ {10}artifact-ids: \$\{\{ needs\.build-dists\.outputs\[format\('\{0\}-artifact-id', matrix\.project\)\] \}\}$/m,
+  );
+  const unpackStep =
+    steps.find(([name]) => name === 'Verify and unpack dist')?.[1] ?? '';
+  assert.match(
+    unpackStep,
+    /EXPECTED_SHA256: \$\{\{ needs\.build-dists\.outputs\[format\('\{0\}-sha256', matrix\.project\)\] \}\}/,
+  );
+  assert.match(unpackStep, /sha256sum -c -/);
   // A run that built nothing points GHCR's floating tags at the digest there.
   const tag = steps.find(([name]) => name === 'Tag on GHCR')?.[1] ?? '';
   assert.match(tag, /^ {8}if: steps\.registries\.outputs\.build == 'false'$/m);
