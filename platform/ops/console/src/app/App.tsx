@@ -28,6 +28,7 @@ import { CALLER_PATH, OVERVIEW_PATH, PARKED_PATH } from "@/views/bindings.ts";
 import { OVERVIEW_WORDS } from "@/views/overview.ts";
 import { PARKED_WORDS } from "@/views/parked.ts";
 import { OpsHost } from "./OpsHost.tsx";
+import { ThemeMenu } from "./ThemeMenu.tsx";
 import { useCaller } from "./services.tsx";
 
 function LanguageMenu() {
@@ -98,8 +99,9 @@ const PLACES = [
 
 /**
  * The console's shell: one bar with the product, its places — the
- * overview and the parked entries — then the caller and the language; the
- * page below fills the rest of the window and scrolls inside itself.
+ * overview and the parked entries — then the caller, the theme and the
+ * language; the page below fills the rest of the window and scrolls inside
+ * itself.
  */
 export default function App() {
   const { locale, t } = useI18n();
@@ -134,6 +136,7 @@ export default function App() {
             </nav>
             <div className="ml-auto flex h-13 min-w-0 items-center gap-1.5">
               <CallerLink />
+              <ThemeMenu />
               <LanguageMenu />
             </div>
           </header>
