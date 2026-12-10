@@ -45,7 +45,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 有意地迁移到下一个次版本，所有 Wow 包一起，在读过它发布说明中的 “Breaking” 部分之后。Fetcher 的 peer 依赖遵循语义化版本，所以插入符范围适合它们：打开波浪号设置时，用显式的范围添加它们（`pnpm add @ahoo-wang/fetcher@^<version>`）。
 
-如果你发布用 `wow-generator` 构建的共享客户端库，不要在 `peerDependencies` 中固定 `@ahoo-wang/wow-client` 的精确版本：改为声明次版本兼容范围——预发布期间用 `>=10.0.0-rc.4 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——并避免使用 `^10.0.0`（因为次版本可能带有破坏性改动）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 和 `@ahoo-wang/wow-client` 的精确版本，既保证客户端库自身的构建可复现，又让消费它的各个前端应用在同一个次版本线内升级预发布或补丁版本时不出现 unmet peer 依赖警告（[将生成的客户端打包为共享库](./generate#packaging-generated-clients-as-a-library)）。
+如果你发布用 `wow-generator` 构建的共享客户端库，不要在 `peerDependencies` 中固定 `@ahoo-wang/wow-client` 的精确版本：改为声明次版本兼容范围——预发布期间用 `>=10.0.0-rc.5 <10.1.0`，10.0.0 GA 后用 `~10.0.0`——并避免使用 `^10.0.0`（因为次版本可能带有破坏性改动）。仅在 `devDependencies` 中固定 `@ahoo-wang/wow-generator` 和 `@ahoo-wang/wow-client` 的精确版本，既保证客户端库自身的构建可复现，又让消费它的各个前端应用在同一个次版本线内升级预发布或补丁版本时不出现 unmet peer 依赖警告（[将生成的客户端打包为共享库](./generate#packaging-generated-clients-as-a-library)）。
 
 ### 实验性声明 {#experimental-declarations}
 

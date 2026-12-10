@@ -112,7 +112,7 @@ pnpm exec wow-generator generate -i ./manifest.json -o ./src/generated
 pnpm exec tsc --noEmit -p ./tsconfig.json
 ```
 
-`@ahoo-wang/fetcher-eventstream` is `@ahoo-wang/wow-client`'s peer, for the `…Stream` methods. An OpenAPI document's API clients also import `@ahoo-wang/fetcher-decorator`. If the generated output is published as a shared client library, declare `@ahoo-wang/wow-client` in `peerDependencies` as a minor-compatible range (`>=10.0.0-rc.4 <10.1.0` during pre-releases, `~10.0.0` after 10.0.0 GA) and pin exact versions only in `devDependencies` ([Packaging generated clients as a library](../../../typescript/generate#packaging-generated-clients-as-a-library)).
+`@ahoo-wang/fetcher-eventstream` is `@ahoo-wang/wow-client`'s peer, for the `…Stream` methods. An OpenAPI document's API clients also import `@ahoo-wang/fetcher-decorator`. If the generated output is published as a shared client library, declare `@ahoo-wang/wow-client` in `peerDependencies` as a minor-compatible range (`>=10.0.0-rc.5 <10.1.0` during pre-releases, `~10.0.0` after 10.0.0 GA) and pin exact versions only in `devDependencies` ([Packaging generated clients as a library](../../../typescript/generate#packaging-generated-clients-as-a-library)).
 
 A context's clients are built together by its `<Context>Client`, from `WowClientOptions`. `fetcher` sends the requests (the default fetcher when absent), with the host's interceptors (authentication, say), and `basePath` is a path put before every route, such as a gateway's prefix. Generation does not call the services. The eShop basket's:
 
