@@ -5,13 +5,13 @@ The latest saturation snapshot of Wow 10 on the local Apple M5 Max (decision D39
 - single-node closed-loop ceilings on disk, PostgreSQL and MongoDB, with uniform, Zipf and one-hot-account keys for E1 and uniform keys for E3;
 - three nodes on this one host.
 
-Measured on 2026-12-09, from 09:59 to 11:16 (PST), in the **clean** measurement mode. The server is `d64fb61ad0`, the code baseline of 10.0.0-rc.2. The harness and the load generator are main at `505f3948f3`, with mongod's allocator variable set. The benchmark's JVMs run on JDK 25. It replaces the snapshot of the same server build measured on 2026-12-08 in the diagnostic mode, on MongoDB's image as shipped ([`10959ce1cf`](https://github.com/Ahoo-Wang/Wow/blob/10959ce1cf/test/benchmarks/results/reports/m5max-snapshot.md)); only the diagnostic re-runs below refer to its figures. The raw results and the scripts are in [`m5max-snapshot/`](m5max-snapshot/).
+Measured on 2026-12-09, from 20:44 to 22:00 (PST), in the **clean** measurement mode. The server, the load generator and the harness are all `1e79800e1f` (`main`), built clean from that commit, with mongod's allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`). The benchmark's JVMs run on JDK 25. It replaces the clean snapshot of `d64fb61ad0` measured on 2026-12-09 with main's harness at `505f3948f3` ([`5617e69f50`](https://github.com/Ahoo-Wang/Wow/blob/5617e69f50/test/benchmarks/results/reports/m5max-snapshot.md)); only the diagnostic re-runs below refer to an earlier snapshot's figures. The raw results and the scripts are in [`m5max-snapshot/`](m5max-snapshot/).
 
 ## Setup
 
 | | |
 | --- | --- |
-| Builds measured | The server: `d64fb61ad0aed5bdc21811d9956df5b8b9ebd131` (the code baseline of 10.0.0-rc.2), built clean from that commit ([`arm-install.sh`](m5max-snapshot/scripts/arm-install.sh); each sweep's `install.txt`: `dirty=no`). The harness and the load generator: main at `505f3948f32dcf39a8498957a61ff3ed6282a8c9`, a clean checkout (`environment.txt` records both commits, and no changed paths) |
+| Builds measured | The server, the load generator and the harness: `1e79800e1fbe164e2cb2c5ee35fbcb8684ced761` (`main`), a clean checkout, each install stamped with that commit (each sweep's `install.txt`: `dirty=no`; `environment.txt` records the commit and no changed paths) |
 | Measurement mode | Clean (`bench.sh --mode=clean`): nothing reads inside a measured step but the host's sampler; the stores' and Kafka's readers run beside their containers, and only at the steps' edges. The four diagnostic re-runs below are labelled apart |
 | The JDK | Temurin 25.0.5+8 for the servers and the load generator (D393) |
 | Machine | Apple M5 Max (`Mac17,14`), 18 cores (6 Super + 12 Performance), 64 GB, macOS 27.2.1 (26B131) |
@@ -140,11 +140,10 @@ Four of this snapshot's figures fell by more than the 3% noise floor under those
 
 ## Reproduce
 
-From a clean checkout at `505f3948f3` on this machine, with the load generator built (`./gradlew :benchmark-load:installDist`), the server built from `d64fb61ad0` by `arm-install.sh`, JDK 25 (`JAVA_HOME=$(/usr/libexec/java_home -v 25)`), and no other JVM running:
+From a clean checkout at `1e79800e1f` on this machine, with the server and the load generator built (`./gradlew :benchmark-server:installDist :benchmark-load:installDist`), JDK 25 (`JAVA_HOME=$(/usr/libexec/java_home -v 25)`), and no other JVM running:
 
 ```bash
-SERVER_INSTALL="$(test/benchmarks/results/reports/m5max-snapshot/scripts/arm-install.sh d64fb61ad0)" \
-  test/benchmarks/results/reports/m5max-snapshot/scripts/run-all.sh
+test/benchmarks/results/reports/m5max-snapshot/scripts/run-all.sh
 ```
 
 `MODE=clean` is the scripts' default; `MODE=diagnostic` runs the same sweeps with the stores' statistics read inside each step. An idle JVM that cannot be stopped is allowed by its pid, `ALLOW_JVM_PIDS="<pid> …"`. `01-single-node.sh <backend>` or `02-three-nodes.sh <backend>` reruns one session. A measurement with a void or disturbed step runs again in its session once the host is quiet, at most twice, and the attempt stays as `<measurement>.void-<n>/`.
