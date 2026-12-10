@@ -22,7 +22,9 @@
 # One check a store the session uses, each a source file of its own: Java compiles a source file whole, so one file
 # for all three needed every store's driver on the class path, and an install that carries only the drivers of the
 # stores it uses (axon-server: PostgreSQL's, no MongoDB or Kafka client) refused every session at compile time.
-# Refuses (exit 2) naming what answered; an install without the store's client is named and not checked.
+# Refuses (exit 2) naming what answered, and so an install without the client of a store its session uses: a missing
+# MongoDB or Kafka client fails the check's compilation (java exits 1, javac's errors are named), a missing PostgreSQL
+# driver is DriverManager's "No suitable driver" (exit 3).
 # Uses the caller's opt, uses_bus, log, REPO, HARNESS, MONGO_PORT and JAVA_HOME.
 store_preflight() {
   local lib; lib="$(opt install "$REPO/test/benchmarks/server/build/install/benchmark-server")/lib"
@@ -39,7 +41,6 @@ store_preflight() {
     rc=0; line=$("$JAVA_HOME/bin/java" -cp "$lib/*" "$HARNESS/preflight/${line%% *}.java" ${line#* } 2>&1) || rc=$?
     case $rc in
       0) ;;
-      5) log "store preflight: $line" ;;
       *) log "store preflight refused: $line"; exit 2 ;;
     esac
   done

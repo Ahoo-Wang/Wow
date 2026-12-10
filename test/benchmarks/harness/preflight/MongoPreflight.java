@@ -23,18 +23,16 @@ import java.util.concurrent.TimeUnit;
  *   java -cp '<server install>/lib/*' MongoPreflight.java <uri> <replica set> <container hostname>
  *
  * Exit 0 when it answers as expected, 3 when something else answers (printing what), 4 when nothing answers in
- * 5 s, 5 when the install lacks the store's client (nothing checked). One store a file: Java compiles a
- * source file whole, so a check names only its own store's driver, and an install that carries one store's driver
- * (axon-server: PostgreSQL's alone) is checked for that store without the others' drivers on its class path.
+ * 5 s. An install without the store's client is refused: a missing MongoDB or Kafka client fails to compile (java
+ * exits 1 with javac's errors), a missing PostgreSQL driver is DriverManager's "No suitable driver" (3).
+ *
+ * One store a file: Java compiles a source file whole, so a check names only its own store's driver, and an install
+ * that carries one store's driver (axon-server: PostgreSQL's alone) is checked for that store without the others'
+ * drivers on its class path.
  */
 public class MongoPreflight {
     public static void main(String[] args) {
-        try {
-            mongo(args[0], args[1], args[2]);
-        } catch (NoClassDefFoundError e) {
-            System.out.println("not checked: the install has no mongo client (" + e.getMessage() + ")");
-            System.exit(5);
-        }
+        mongo(args[0], args[1], args[2]);
     }
 
     private static void fail(int code, String what) {
