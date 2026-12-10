@@ -1,0 +1,296 @@
+1796905143 [run.mjs] 2026-12-10T12:19:03.655Z suite cold-pg
+1796905143 ::group::bench.sh run --backend=postgres --install=<checkout>/test/benchmarks/server/build/install/benchmark-server --scenario=E1 --distribution=uniform --accounts=1000000 --seed-concurrency=512 --rate=200.0 --warm-up=30 --measure=40 --label=cold-pg-d1-head-e1-200 --out=<checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-pg/d1-head-e1-200 --mode=clean (bench.signals.enabled=true)
+1796905143 [bench] server build ae85af0c93, load generator ae85af0c93
+1796905145 [bench] starting kafka and postgres
+1796905145  Network wow-e2e-bench_default Creating 
+1796905145  Network wow-e2e-bench_default Creating 
+1796905145  Network wow-e2e-bench_default Created 
+1796905145  Network wow-e2e-bench_default Created 
+1796905145  Container wow-e2e-bench-postgres Creating 
+1796905145  Container wow-e2e-bench-kafka Creating 
+1796905145  Container wow-e2e-bench-kafka Created 
+1796905145  Container wow-e2e-bench-postgres Created 
+1796905145  Container wow-e2e-bench-postgres Starting 
+1796905145  Container wow-e2e-bench-kafka Starting 
+1796905145  Container wow-e2e-bench-postgres Started 
+1796905145  Container wow-e2e-bench-kafka Started 
+1796905145  Container wow-e2e-bench-kafka Waiting 
+1796905145  Container wow-e2e-bench-postgres Waiting 
+1796905147  Container wow-e2e-bench-postgres Healthy 
+1796905151  Container wow-e2e-bench-kafka Healthy 
+1796905152 [bench] starting node 1 on postgres
+1796905155 [bench] nodes up; settling 2s
+1796905157 [bench] seeding 1000000 accounts
+1796905241 [seed] 1000000 accounts in 84.4s, 1269 retried, 0 failed; p50 33.8 ms, p99 325.6 ms
+1796905241 [seed] first failure: acc-0000302: java.net.SocketException: Connection reset by peer (connect failed)
+1796905241 [bench] checking every scenario once
+1796905242 [check] E1: ok (74.1 ms)
+1796905242 [bench] running E1 at 200.0/s
+1796905242 [run] E1 @ 200.0/s: warm-up
+1796905267 [run] E1 @ 200.0/s: edge
+1796905272 [run] E1 @ 200.0/s: measure
+1796905312 [run] E1 @ 200.0/s: drain
+1796905314 # cold-pg-d1-head-e1-200: E1
+1796905314 
+1796905314 deposit, answered once stored; backend postgres, nodes 1, heap 1g, gc G1, serverJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), loadJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), stores kafka postgres, storeWriteIops , primed false, primeSeconds 0, settleSeconds 0, accounts 1000000, tmpfs false, mongoCacheGb 2, mode clean.
+1796905314 
+1796905314 Open loop at 200.0/s, uniform over 1000000 accounts, 30 s warm-up, 40 s measured.
+1796905314 
+1796905314 | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Max | Worst-second p99 |
+1796905314 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+1796905314 | 200.0/s | 8000 | 0 | 3.7 ms | 5.0 ms | 7.0 ms | 25.2 ms | 41.2 ms | 33.5 ms |
+1796905314 
+1796905314 Mode: clean.
+1796905314 
+1796905314 Load generator: 0.12 cores of 18 available to it.
+1796905314 
+1796905314 | Process | CPU (cores) | RSS max | Heap used max | GC count | GC time |
+1796905314 | --- | --- | --- | --- | --- | --- |
+1796905314 | node-1 | 0.38 | not read in clean mode (1514 MB at the end) | not read in clean mode (430 MB at the end) | 2 | 0.033 s |
+1796905314 
+1796905314 | Container | CPU avg | CPU max | Memory |
+1796905314 | --- | --- | --- | --- |
+1796905314 | wow-e2e-bench-kafka | 27.0% | not read in clean mode | 1038 MiB at the end, peak 2307 MiB |
+1796905314 | wow-e2e-bench-postgres | 22.8% | not read in clean mode | 1536 MiB at the end, peak 2984 MiB |
+1796905314 
+1796905314 Store operations, postgres (seconds -4.654 to 40.265): {epoch=44.91874694824219, xact_commit=34071, xact_rollback=0, tup_inserted=8987, tup_updated=43917, tup_deleted=0, tup_fetched=69020, tup_returned=119615, blks_read=20003, blks_hit=455125, wal_records=136470, wal_fpi=0, wal_bytes=14545531, wal_buffers_full=0, wal_write=9154, wal_sync=9154, wal_write_time=87.75200000000001, wal_sync_time=11419.878, checkpoint_buffers=0, bgwriter_buffers=22100, checkpoints_timed=0, checkpoints_requested=0, autovacuums=3, autoanalyzes=3}
+1796905314 Store operations, kafkaEndOffsets (seconds -29.874 to 40.993): {wow.transfer.account.state=13824, wow.transfer.commands=0}
+1796905314 
+1796905314 Published stream transfer.account (read from the drain on, clean mode): 0 entries behind at the drain's first read, the oldest waiting 0.0 s; caught up 0.5 s after the load
+1796905314 
+1796905314 Not read in clean mode: the containers' CPU and memory each second, and their peaks.
+1796905314 
+1796905314 Not read in clean mode: the stores' counters each second (their series).
+1796905314 
+1796905314 Not read in clean mode: the servers' CPU and resident memory each second, and their peaks.
+1796905314 
+1796905314 Not read in clean mode: the servers' heap each second (its peak and mean).
+1796905314 
+1796905314 Not read in clean mode: the disks' writes and flushes each second.
+1796905314 
+1796905314 Not read in clean mode: the published stream in the warm-up and the measured phase (its rates, series and lags there).
+1796905314 
+1796905315 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-pg/d1-head-e1-200
+1796905319 ::endgroup::
+1796905319 ::group::bench.sh run --backend=postgres --install=<checkout>/test/benchmarks/server/build/install/benchmark-server --scenario=E4-state --distribution=uniform --accounts=1000000 --seed-concurrency=512 --rate=500.0 --warm-up=30 --measure=40 --label=cold-pg-d2-head-e4-state-500 --out=<checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-pg/d2-head-e4-state-500 --mode=clean (bench.signals.enabled=true)
+1796905319 [bench] server build ae85af0c93, load generator ae85af0c93
+1796905321 [bench] starting kafka and postgres
+1796905321  Network wow-e2e-bench_default Creating 
+1796905321  Network wow-e2e-bench_default Creating 
+1796905321  Network wow-e2e-bench_default Created 
+1796905321  Network wow-e2e-bench_default Created 
+1796905321  Container wow-e2e-bench-postgres Creating 
+1796905321  Container wow-e2e-bench-kafka Creating 
+1796905321  Container wow-e2e-bench-kafka Created 
+1796905321  Container wow-e2e-bench-postgres Created 
+1796905321  Container wow-e2e-bench-kafka Starting 
+1796905321  Container wow-e2e-bench-postgres Starting 
+1796905321  Container wow-e2e-bench-postgres Started 
+1796905321  Container wow-e2e-bench-kafka Started 
+1796905321  Container wow-e2e-bench-postgres Waiting 
+1796905321  Container wow-e2e-bench-kafka Waiting 
+1796905325  Container wow-e2e-bench-postgres Healthy 
+1796905327  Container wow-e2e-bench-kafka Healthy 
+1796905328 [bench] starting node 1 on postgres
+1796905331 [bench] nodes up; settling 2s
+1796905333 [bench] seeding 1000000 accounts
+1796905417 [seed] 1000000 accounts in 84.6s, 787 retried, 0 failed; p50 34.0 ms, p99 321.5 ms
+1796905417 [seed] first failure: acc-0000412: java.net.SocketException: Connection reset by peer (connect failed)
+1796905418 [bench] checking every scenario once
+1796905418 [check] E4-state: ok (54.3 ms)
+1796905418 [bench] running E4-state at 500.0/s
+1796905418 [run] E4-state @ 500.0/s: warm-up
+1796905443 [run] E4-state @ 500.0/s: edge
+1796905448 [run] E4-state @ 500.0/s: measure
+1796905488 [run] E4-state @ 500.0/s: drain
+1796905490 # cold-pg-d2-head-e4-state-500: E4-state
+1796905490 
+1796905490 state read by id from the snapshots; backend postgres, nodes 1, heap 1g, gc G1, serverJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), loadJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), stores kafka postgres, storeWriteIops , primed false, primeSeconds 0, settleSeconds 0, accounts 1000000, tmpfs false, mongoCacheGb 2, mode clean.
+1796905490 
+1796905490 Open loop at 500.0/s, uniform over 1000000 accounts, 30 s warm-up, 40 s measured.
+1796905490 
+1796905490 | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Max | Worst-second p99 |
+1796905490 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+1796905490 | 500.0/s | 20000 | 0 | 0.9 ms | 1.1 ms | 1.6 ms | 13.7 ms | 27.7 ms | 18.4 ms |
+1796905490 
+1796905490 Mode: clean.
+1796905490 
+1796905490 Load generator: 0.10 cores of 18 available to it.
+1796905490 
+1796905490 | Process | CPU (cores) | RSS max | Heap used max | GC count | GC time |
+1796905490 | --- | --- | --- | --- | --- | --- |
+1796905490 | node-1 | 0.15 | not read in clean mode (1525 MB at the end) | not read in clean mode (681 MB at the end) | 3 | 0.018 s |
+1796905490 
+1796905490 | Container | CPU avg | CPU max | Memory |
+1796905490 | --- | --- | --- | --- |
+1796905490 | wow-e2e-bench-kafka | 23.0% | not read in clean mode | 1016 MiB at the end, peak 2394 MiB |
+1796905490 | wow-e2e-bench-postgres | 6.6% | not read in clean mode | 1402 MiB at the end, peak 3067 MiB |
+1796905490 
+1796905490 Store operations, postgres (seconds -4.653 to 40.225): {epoch=44.877907037734985, xact_commit=22549, xact_rollback=0, tup_inserted=0, tup_updated=1003, tup_deleted=0, tup_fetched=23396, tup_returned=36060, blks_read=4775, blks_hit=89604, wal_records=1186, wal_fpi=0, wal_bytes=94668, wal_buffers_full=0, wal_write=65, wal_sync=65, wal_write_time=1.3979999999999961, wal_sync_time=176.10800000000017, checkpoint_buffers=0, bgwriter_buffers=22000, checkpoints_timed=0, checkpoints_requested=0, autovacuums=3, autoanalyzes=3}
+1796905490 Store operations, kafkaEndOffsets (seconds -29.874 to 40.68): {wow.transfer.account.state=0, wow.transfer.commands=0}
+1796905490 
+1796905490 Published stream transfer.account (read from the drain on, clean mode): 0 entries behind at the drain's first read, the oldest waiting 0.0 s; caught up 0.5 s after the load
+1796905490 
+1796905490 Not read in clean mode: the containers' CPU and memory each second, and their peaks.
+1796905490 
+1796905490 Not read in clean mode: the stores' counters each second (their series).
+1796905490 
+1796905490 Not read in clean mode: the servers' CPU and resident memory each second, and their peaks.
+1796905490 
+1796905490 Not read in clean mode: the servers' heap each second (its peak and mean).
+1796905490 
+1796905490 Not read in clean mode: the disks' writes and flushes each second.
+1796905490 
+1796905490 Not read in clean mode: the published stream in the warm-up and the measured phase (its rates, series and lags there).
+1796905490 
+1796905491 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-pg/d2-head-e4-state-500
+1796905495 ::endgroup::
+1796905495 [run.mjs] 2026-12-10T12:24:55.543Z suite cold-pg done, 0 failures
+1796905495 [run.mjs] 2026-12-10T12:24:55.543Z suite cold-mongo
+1796905495 ::group::bench.sh run --backend=mongo --install=<checkout>/test/benchmarks/server/build/install/benchmark-server --scenario=E1 --distribution=uniform --accounts=1000000 --seed-concurrency=512 --rate=200.0 --warm-up=30 --measure=40 --label=cold-mongo-d1-head-e1-200 --out=<checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-mongo/d1-head-e1-200 --mode=clean (bench.signals.enabled=true)
+1796905495 [bench] server build ae85af0c93, load generator ae85af0c93
+1796905496 [bench] starting kafka and mongo
+1796905497  Network wow-e2e-bench_default Creating 
+1796905497  Network wow-e2e-bench_default Creating 
+1796905497  Network wow-e2e-bench_default Created 
+1796905497  Network wow-e2e-bench_default Created 
+1796905497  Container wow-e2e-bench-kafka Creating 
+1796905497  Container wow-e2e-bench-mongo Creating 
+1796905497  Container wow-e2e-bench-mongo Created 
+1796905497  Container wow-e2e-bench-kafka Created 
+1796905497  Container wow-e2e-bench-mongo Starting 
+1796905497  Container wow-e2e-bench-kafka Starting 
+1796905497  Container wow-e2e-bench-mongo Started 
+1796905497  Container wow-e2e-bench-kafka Started 
+1796905497  Container wow-e2e-bench-mongo Waiting 
+1796905497  Container wow-e2e-bench-kafka Waiting 
+1796905502  Container wow-e2e-bench-mongo Healthy 
+1796905503  Container wow-e2e-bench-kafka Healthy 
+1796905504 [bench] starting node 1 on mongo
+1796905507 [bench] nodes up; settling 2s
+1796905509 [bench] seeding 1000000 accounts
+1796905604 [seed] 1000000 accounts in 95.3s, 904 retried, 0 failed; p50 35.3 ms, p99 282.6 ms
+1796905604 [seed] first failure: acc-0000411: java.net.SocketException: Connection reset by peer (connect failed)
+1796905605 [bench] checking every scenario once
+1796905605 [check] E1: ok (100.7 ms)
+1796905605 [bench] running E1 at 200.0/s
+1796905605 [run] E1 @ 200.0/s: warm-up
+1796905631 [run] E1 @ 200.0/s: edge
+1796905636 [run] E1 @ 200.0/s: measure
+1796905676 [run] E1 @ 200.0/s: drain
+1796905677 # cold-mongo-d1-head-e1-200: E1
+1796905677 
+1796905677 deposit, answered once stored; backend mongo, nodes 1, heap 1g, gc G1, serverJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), loadJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), stores kafka mongo, storeWriteIops , primed false, primeSeconds 0, settleSeconds 0, accounts 1000000, tmpfs false, mongoCacheGb 2, mode clean.
+1796905677 
+1796905677 Open loop at 200.0/s, uniform over 1000000 accounts, 30 s warm-up, 40 s measured.
+1796905677 
+1796905677 | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Max | Worst-second p99 |
+1796905677 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+1796905677 | 200.0/s | 8000 | 0 | 3.7 ms | 6.2 ms | 7.8 ms | 20.7 ms | 34.2 ms | 22.5 ms |
+1796905677 
+1796905678 Mode: clean.
+1796905678 
+1796905678 Load generator: 0.10 cores of 18 available to it.
+1796905678 
+1796905678 | Process | CPU (cores) | RSS max | Heap used max | GC count | GC time |
+1796905678 | --- | --- | --- | --- | --- | --- |
+1796905678 | node-1 | 0.38 | not read in clean mode (1575 MB at the end) | not read in clean mode (669 MB at the end) | 4 | 0.056 s |
+1796905678 
+1796905678 | Container | CPU avg | CPU max | Memory |
+1796905678 | --- | --- | --- | --- |
+1796905678 | wow-e2e-bench-kafka | 23.0% | not read in clean mode | 937 MiB at the end, peak 2109 MiB |
+1796905678 | wow-e2e-bench-mongo | 32.6% | not read in clean mode | 2601 MiB at the end, peak 3165 MiB |
+1796905678 
+1796905678 Store operations, mongo (seconds -4.487 to 40.421): {epoch=44.908000230789185, insert=8897, query=23769, update=33244, delete=7, getmore=9, command=280, log_sync=17474, log_sync_time_us=17807758, log_write=60587, transactions_committed=60586, wtime_waits=17904, wtime_ms=9373, write_ops=17904, write_latency_us=29571357, transaction_ops=0, transaction_latency_us=0, transactions_aborted=0, retried_commands=0, write_conflicts=0, server_status_commands=1, checkpoints=0}
+1796905678 Store operations, kafkaEndOffsets (seconds -29.869 to 40.804): {wow.transfer.account.state=13816, wow.transfer.commands=0}
+1796905678 
+1796905678 Published stream transfer.account (read from the drain on, clean mode): 0 entries behind at the drain's first read, the oldest waiting 0.0 s; caught up 0.8 s after the load
+1796905678 
+1796905678 Not read in clean mode: the containers' CPU and memory each second, and their peaks.
+1796905678 
+1796905678 Not read in clean mode: the stores' counters each second (their series).
+1796905678 
+1796905678 Not read in clean mode: the servers' CPU and resident memory each second, and their peaks.
+1796905678 
+1796905678 Not read in clean mode: the servers' heap each second (its peak and mean).
+1796905678 
+1796905678 Not read in clean mode: the disks' writes and flushes each second.
+1796905678 
+1796905678 Not read in clean mode: the published stream in the warm-up and the measured phase (its rates, series and lags there).
+1796905678 
+1796905678 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-mongo/d1-head-e1-200
+1796905682 ::endgroup::
+1796905682 ::group::bench.sh run --backend=mongo --install=<checkout>/test/benchmarks/server/build/install/benchmark-server --scenario=E4-state --distribution=uniform --accounts=1000000 --seed-concurrency=512 --rate=500.0 --warm-up=30 --measure=40 --label=cold-mongo-d2-head-e4-state-500 --out=<checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-mongo/d2-head-e4-state-500 --mode=clean (bench.signals.enabled=true)
+1796905683 [bench] server build ae85af0c93, load generator ae85af0c93
+1796905684 [bench] starting kafka and mongo
+1796905684  Network wow-e2e-bench_default Creating 
+1796905684  Network wow-e2e-bench_default Creating 
+1796905684  Network wow-e2e-bench_default Created 
+1796905684  Network wow-e2e-bench_default Created 
+1796905684  Container wow-e2e-bench-mongo Creating 
+1796905684  Container wow-e2e-bench-kafka Creating 
+1796905684  Container wow-e2e-bench-mongo Created 
+1796905684  Container wow-e2e-bench-kafka Created 
+1796905684  Container wow-e2e-bench-mongo Starting 
+1796905684  Container wow-e2e-bench-kafka Starting 
+1796905684  Container wow-e2e-bench-mongo Started 
+1796905684  Container wow-e2e-bench-kafka Started 
+1796905684  Container wow-e2e-bench-mongo Waiting 
+1796905684  Container wow-e2e-bench-kafka Waiting 
+1796905690  Container wow-e2e-bench-mongo Healthy 
+1796905690  Container wow-e2e-bench-kafka Healthy 
+1796905691 [bench] starting node 1 on mongo
+1796905694 [bench] nodes up; settling 2s
+1796905696 [bench] seeding 1000000 accounts
+1796905793 [seed] 1000000 accounts in 96.6s, 643 retried, 0 failed; p50 35.3 ms, p99 284.7 ms
+1796905793 [seed] first failure: acc-0000426: java.net.SocketException: Connection reset by peer (connect failed)
+1796905793 [bench] checking every scenario once
+1796905793 [check] E4-state: ok (57.1 ms)
+1796905794 [bench] running E4-state at 500.0/s
+1796905794 [run] E4-state @ 500.0/s: warm-up
+1796905819 [run] E4-state @ 500.0/s: edge
+1796905824 [run] E4-state @ 500.0/s: measure
+1796905864 [run] E4-state @ 500.0/s: drain
+1796905866 # cold-mongo-d2-head-e4-state-500: E4-state
+1796905866 
+1796905866 state read by id from the snapshots; backend mongo, nodes 1, heap 1g, gc G1, serverJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), loadJvm openjdk version "25.0.5" 2026-10-20 LTS OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS) OpenJDK 64-Bit Server VM Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode, sharing), stores kafka mongo, storeWriteIops , primed false, primeSeconds 0, settleSeconds 0, accounts 1000000, tmpfs false, mongoCacheGb 2, mode clean.
+1796905866 
+1796905866 Open loop at 500.0/s, uniform over 1000000 accounts, 30 s warm-up, 40 s measured.
+1796905866 
+1796905866 | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Max | Worst-second p99 |
+1796905866 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+1796905866 | 500.0/s | 20000 | 0 | 1.1 ms | 1.4 ms | 1.9 ms | 7.6 ms | 16.6 ms | 7.0 ms |
+1796905866 
+1796905866 Mode: clean.
+1796905866 
+1796905866 Load generator: 0.11 cores of 18 available to it.
+1796905866 
+1796905866 | Process | CPU (cores) | RSS max | Heap used max | GC count | GC time |
+1796905866 | --- | --- | --- | --- | --- | --- |
+1796905866 | node-1 | 0.17 | not read in clean mode (1538 MB at the end) | not read in clean mode (692 MB at the end) | 2 | 0.029 s |
+1796905866 
+1796905866 | Container | CPU avg | CPU max | Memory |
+1796905866 | --- | --- | --- | --- |
+1796905866 | wow-e2e-bench-kafka | 22.8% | not read in clean mode | 1020 MiB at the end, peak 2289 MiB |
+1796905866 | wow-e2e-bench-mongo | 21.2% | not read in clean mode | 2191 MiB at the end, peak 2968 MiB |
+1796905866 
+1796905866 Store operations, mongo (seconds -4.548 to 40.356): {epoch=44.90400004386902, insert=0, query=22697, update=45, delete=7, getmore=9, command=243, log_sync=41, log_sync_time_us=90482, log_write=1031, transactions_committed=1031, wtime_waits=52, wtime_ms=80, write_ops=52, write_latency_us=210136, transaction_ops=0, transaction_latency_us=0, transactions_aborted=0, retried_commands=0, write_conflicts=0, server_status_commands=1, checkpoints=0}
+1796905866 Store operations, kafkaEndOffsets (seconds -29.874 to 41.097): {wow.transfer.account.state=0, wow.transfer.commands=0}
+1796905866 
+1796905866 Published stream transfer.account (read from the drain on, clean mode): 0 entries behind at the drain's first read, the oldest waiting 0.0 s; caught up 0.8 s after the load
+1796905866 
+1796905866 Not read in clean mode: the containers' CPU and memory each second, and their peaks.
+1796905866 
+1796905866 Not read in clean mode: the stores' counters each second (their series).
+1796905866 
+1796905866 Not read in clean mode: the servers' CPU and resident memory each second, and their peaks.
+1796905866 
+1796905866 Not read in clean mode: the servers' heap each second (its peak and mean).
+1796905866 
+1796905866 Not read in clean mode: the disks' writes and flushes each second.
+1796905866 
+1796905866 Not read in clean mode: the published stream in the warm-up and the measured phase (its rates, series and lags there).
+1796905866 
+1796905867 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-capacity-20261210-1152/cold/cold-mongo/d2-head-e4-state-500
+1796905871 ::endgroup::
+1796905871 [run.mjs] 2026-12-10T12:31:11.581Z suite cold-mongo done, 0 failures
