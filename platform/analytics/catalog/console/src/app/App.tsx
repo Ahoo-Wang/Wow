@@ -38,6 +38,7 @@ import {
   SOURCES_PATH,
 } from "@/views/bindings.ts";
 import { CatalogHost } from "./CatalogHost.tsx";
+import { ThemeMenu } from "./ThemeMenu.tsx";
 import { useCaller } from "./services.tsx";
 
 function LanguageMenu() {
@@ -116,8 +117,7 @@ const PLACES = [
 /**
  * The console's shell: one bar with the product, its places — the
  * sources, the datasets, a served dataset's rows, the boards over them and
- * the drafts — then the
- * caller and the language; the
+ * the drafts — then the caller, the theme and the language; the
  * page below fills the rest of the window and scrolls inside itself.
  */
 export default function App() {
@@ -153,6 +153,7 @@ export default function App() {
             </nav>
             <div className="ml-auto flex h-13 min-w-0 items-center gap-1.5">
               <CallerLink />
+              <ThemeMenu />
               <LanguageMenu />
             </div>
           </header>

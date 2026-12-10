@@ -18,6 +18,7 @@ import { useI18n } from "@/i18n.tsx";
 import { consoleBindings } from "@/views/bindings.ts";
 import { engineMessages } from "@/views/messages.ts";
 import { useServices } from "./services.tsx";
+import { COLOR_MODE_STORAGE_KEY } from "./ThemeMenu.tsx";
 
 /** Wow's blue, the console's brand over the engine's default look. */
 const BRAND = "oklch(0.546 0.245 262.881)";
@@ -39,7 +40,7 @@ export function OpsHost({ children }: { children: ReactNode }) {
       messages={engineMessages(locale)}
       bindings={bindings}
       brand={BRAND}
-      rememberColorMode="wow-ops-console.color-mode"
+      rememberColorMode={COLOR_MODE_STORAGE_KEY}
     >
       {children}
     </ViewHost>

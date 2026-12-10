@@ -27,6 +27,7 @@ import {
 } from "@/views/referenceActions.ts";
 import { ServedProvider, type Served } from "./served.tsx";
 import { useCaller, useServices, useSettings } from "./services.tsx";
+import { COLOR_MODE_STORAGE_KEY } from "./ThemeMenu.tsx";
 
 /** Wow's blue, the console's brand over the engine's default look. */
 const BRAND = "oklch(0.546 0.245 262.881)";
@@ -145,7 +146,7 @@ export function CatalogHost({ children }: { children: ReactNode }) {
         messages={engineMessages(locale)}
         bindings={bindings}
         brand={BRAND}
-        rememberColorMode="wow-analytics-catalog-console.color-mode"
+        rememberColorMode={COLOR_MODE_STORAGE_KEY}
       >
         {children}
       </ViewHost>
