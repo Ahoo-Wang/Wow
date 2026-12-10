@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres
 import io.mockk.every
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Answers this statement mock with [rows] whichever way it is run: a plain query (`executeQuery`), or an append's insert
@@ -32,3 +33,12 @@ internal fun PreparedStatement.answering(rows: () -> ResultSet) {
     every { moreResults } returnsMany listOf(false, true)
     every { resultSet } answers { checkNotNull(last) }
 }
+
+/**
+ * A deadline no runner reaches, for a test that drives the appenders directly and is not about the bound
+ * ([PostgresAppendDeadline]): a mocked group of thousands of streams takes seconds on a loaded runner, which the
+ * production default of 5 seconds would cut short.
+ */
+internal fun unreachedDeadline(): PostgresAppendDeadline = PostgresAppendDeadline(UNREACHED.inWholeMilliseconds)
+
+private val UNREACHED = 10.minutes

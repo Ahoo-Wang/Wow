@@ -39,8 +39,6 @@ import java.sql.Array as SqlArray
  * [AppendOutcome.Rejected] (#8202).
  */
 class PostgresPostCommitRefusalTest {
-    private fun deadline() = PostgresAppendDeadline(PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT.inWholeMilliseconds)
-
     private val context = "shop"
     private val tables = PostgresEventLogTables(context)
     private val logRows = PostgresLogRows(context)
@@ -112,7 +110,7 @@ class PostgresPostCommitRefusalTest {
             Append.of(stream(refund, "r0")),
             Append.of(stream(refund, "r1")),
         )
-        val outcomes = groupAppender.appendAll(listOf(0, 1), streams, marks = null, deadline = deadline())
+        val outcomes = groupAppender.appendAll(listOf(0, 1), streams, marks = null, deadline = unreachedDeadline())
 
         calls.assert().isEqualTo(3)
         refundEnsures.assert().isEqualTo(5)
@@ -193,7 +191,7 @@ class PostgresPostCommitRefusalTest {
             Append.of(stream(refund, "r1")),
             Append.of(stream(order, "o1")),
         )
-        val outcomes = groupAppender.appendAll(listOf(0, 1, 1), streams, marks = null, deadline = deadline())
+        val outcomes = groupAppender.appendAll(listOf(0, 1, 1), streams, marks = null, deadline = unreachedDeadline())
 
         calls.assert().isEqualTo(4)
         orderEnsures.assert().isEqualTo(4)
