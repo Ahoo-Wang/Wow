@@ -7,61 +7,49 @@
     "zipfExponent": 1.1
   },
   "targets": ["http://127.0.0.1:18080"],
-  "saturationThroughput": 1768.6666666666667,
+  "saturationThroughput": 1678.0,
   "saturationConcurrency": 64,
-  "generatorCores": 0.24731149755199539,
+  "generatorCores": 0.24972076270602864,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
       "concurrency": 64,
       "seconds": 30,
-      "throughput": 1768.6666666666667,
-      "ok": 53060,
+      "throughput": 1678.0,
+      "ok": 50340,
       "errors": {},
       "p50Ms": 4.735,
-      "p99Ms": 189.439,
-      "generatorCores": 0.24731149755199539,
-      "sentOk": 69984,
+      "p99Ms": 198.655,
+      "generatorCores": 0.24972076270602864,
+      "sentOk": 64131,
       "sentFailed": 0
     },
     {
       "concurrency": 128,
       "seconds": 30,
-      "throughput": 1622.9666666666667,
-      "ok": 48689,
+      "throughput": 1672.8,
+      "ok": 50184,
       "errors": {},
-      "p50Ms": 5.023,
-      "p99Ms": 643.071,
-      "generatorCores": 0.2143455123455181,
-      "sentOk": 67131,
+      "p50Ms": 4.767,
+      "p99Ms": 403.455,
+      "generatorCores": 0.22591292515167566,
+      "sentOk": 68504,
       "sentFailed": 0
     },
     {
       "concurrency": 2048,
-      "seconds": 30,
-      "throughput": 1719.1666666666667,
-      "ok": 51575,
-      "errors": {},
-      "p50Ms": 4.831,
-      "p99Ms": 6717.439,
-      "generatorCores": 0.21987765159992353,
-      "sentOk": 72846,
-      "sentFailed": 0
-    },
-    {
-      "concurrency": 4096,
       "seconds": 13,
-      "throughput": 1764.7692307692307,
-      "ok": 22942,
+      "throughput": 1146.4615384615386,
+      "ok": 14904,
       "errors": {
-        "http-504-timeout": 652
+        "http-504-timeout": 391
       },
-      "p50Ms": 7.775,
-      "p99Ms": 9895.935,
-      "generatorCores": 0.24459081756285458,
-      "sentOk": 44687,
-      "sentFailed": 1417
+      "p50Ms": 8.191,
+      "p99Ms": 9109.503,
+      "generatorCores": 0.16753906703411622,
+      "sentOk": 34580,
+      "sentFailed": 2220
     }
   ],
   "meta": {
@@ -74,9 +62,9 @@
     "stores": "postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "15",
-    "settleSeconds": "4",
+    "primeSeconds": "18",
+    "settleSeconds": "5",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-contention-e3-zipf/2-axon-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/rc5-axon2-20261210-0738/m5max-axon-contention-e3-zipf/2-axon-up"
   }
 }

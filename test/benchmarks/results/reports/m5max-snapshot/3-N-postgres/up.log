@@ -1,4 +1,4 @@
-[bench] server build d64fb61ad0, load generator 505f3948f3
+[bench] server build 1e79800e1f, load generator 1e79800e1f
 [bench] starting kafka and postgres
  Network wow-e2e-bench_default Creating 
  Network wow-e2e-bench_default Creating 
@@ -8,10 +8,10 @@
  Container wow-e2e-bench-kafka Creating 
  Container wow-e2e-bench-kafka Created 
  Container wow-e2e-bench-postgres Created 
- Container wow-e2e-bench-postgres Starting 
  Container wow-e2e-bench-kafka Starting 
- Container wow-e2e-bench-postgres Started 
+ Container wow-e2e-bench-postgres Starting 
  Container wow-e2e-bench-kafka Started 
+ Container wow-e2e-bench-postgres Started 
  Container wow-e2e-bench-kafka Waiting 
  Container wow-e2e-bench-postgres Waiting 
  Container wow-e2e-bench-postgres Healthy 
@@ -21,19 +21,19 @@
 [bench] starting node 3 on postgres
 [bench] nodes up; settling 15s
 [bench] seeding 100000 accounts
-[seed] 100000 accounts in 17.6s, 0 retried, 0 failed; p50 17.9 ms, p99 88.1 ms
+[seed] 100000 accounts in 17.7s, 0 retried, 0 failed; p50 17.9 ms, p99 88.1 ms
 [bench] checking every scenario once
-[check] E1: ok (36.6 ms)
-[check] E2: ok (23.1 ms)
-[check] E3: ok (24.1 ms)
-[check] E1-large: ok (7.4 ms)
-[check] E4-state: ok (1.7 ms)
-[check] E4-list: ok (54.4 ms)
+[check] E1: ok (35.5 ms)
+[check] E2: ok (22.3 ms)
+[check] E3: ok (26.2 ms)
+[check] E1-large: ok (7.6 ms)
+[check] E4-state: ok (1.6 ms)
+[check] E4-list: ok (51.2 ms)
 [bench] priming 100000 accounts
-[prime] 100000 accounts in 8.5s, 0 failed
-[settle] 1s: node-1 0.04, node-2 0.03, node-3 0.06
-[settle] 2s: node-1 0.02, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.01
-[settle] 3s: node-1 0.02, node-2 0.02, node-3 0.01, wow-e2e-bench-kafka 0.03, wow-e2e-bench-postgres 0.04
-[settle] 4s: node-1 0.01, node-2 0.01, node-3 0.02, wow-e2e-bench-kafka 0.24, wow-e2e-bench-postgres 0.01
+[prime] 100000 accounts in 8.7s, 0 failed
+[settle] 1s: node-1 0.03, node-2 0.05, node-3 0.03
+[settle] 2s: node-1 0.03, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.02
+[settle] 3s: node-1 0.02, node-2 0.02, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.02
+[settle] 4s: node-1 0.02, node-2 0.02, node-3 0.02, wow-e2e-bench-kafka 0.33, wow-e2e-bench-postgres 0.01
 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
-[bench] session up: backend=postgres;nodes=3;accounts=100000;heap=1g;install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server;args=;java=;bus=false;mode=clean; measure with --reuse, stop with bench.sh down
+[bench] session up: backend=postgres;nodes=3;accounts=100000;heap=1g;install=;args=;java=;bus=false;mode=clean; measure with --reuse, stop with bench.sh down

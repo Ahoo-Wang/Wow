@@ -1,0 +1,7 @@
+kotlin-logging: initializing... active logger factory: Slf4jLoggerFactory
+2026-12-10T02:34:01.182-08:00  INFO 72319 --- [transfer-service] [           main] me.ahoo.wow.http.internal.InternalPort   : Wow internal port bound at /127.0.0.1:19090.
+2026-12-10T02:34:01.390-08:00  INFO 72319 --- [transfer-service] [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 18080 (http)
+2026-12-10T02:34:03.716-08:00  WARN 72319 --- [transfer-service] [ctor-http-nio-4] m.a.w.h.caller.AnonymousCallerResolver   : No CallerResolver is configured: every request is served as the anonymous caller (tenant (0), no scope).
+2026-12-10T02:39:56.613-08:00  INFO 72319 --- [transfer-service] [ionShutdownHook] o.s.boot.reactor.netty.GracefulShutdown  : Commencing graceful shutdown. Waiting for active requests to complete
+2026-12-10T02:39:56.616-08:00  INFO 72319 --- [transfer-service] [ netty-shutdown] o.s.boot.reactor.netty.GracefulShutdown  : Graceful shutdown complete
+2026-12-10T02:39:56.896-08:00  INFO 72319 --- [transfer-service] [ionShutdownHook] me.ahoo.wow.http.internal.InternalPort   : Wow internal port stopped.

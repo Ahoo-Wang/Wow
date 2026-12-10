@@ -1,0 +1,650 @@
+kotlin-logging: initializing... active logger factory: Slf4jLoggerFactory
+2026-12-10T02:17:33.309-08:00  INFO 65601 --- [transfer-service] [           main] me.ahoo.wow.http.internal.InternalPort   : Wow internal port bound at /127.0.0.1:19090.
+2026-12-10T02:17:33.512-08:00  INFO 65601 --- [transfer-service] [           main] o.s.boot.reactor.netty.NettyWebServer    : Netty started on port 18080 (http)
+2026-12-10T02:17:35.779-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-15] m.a.w.h.caller.AnonymousCallerResolver   : No CallerResolver is configured: every request is served as the anonymous caller (tenant (0), no scope).
+2026-12-10T02:20:14.448-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [839f0cc5, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/0.0.0.0:0] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x839f0cc5, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/0.0.0.0:0]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [93f79847, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:53811] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x93f79847, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:53811]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [d13c583a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xd13c583a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [839f0cc5-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/0.0.0.0:0] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [79a3dede, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x79a3dede, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [d13c583a-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.450-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [509e55dc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x509e55dc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [93f79847-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:53811] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [79a3dede-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [5c814f82, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x5c814f82, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [509e55dc-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [4a0aa188, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x4a0aa188, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [5c814f82-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [9cf0ecab, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x9cf0ecab, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.451-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [922c73e2, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x922c73e2, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [4a0aa188-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [9cf0ecab-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [5cabafcf, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x5cabafcf, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [922c73e2-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [5cabafcf-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [b9bf7f88, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xb9bf7f88, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-18] reactor.netty.channel.FluxReceive        : [b9bf7f88-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [3f384a9c, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x3f384a9c, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [632050ee, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x632050ee, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.452-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-1] reactor.netty.channel.FluxReceive        : [3f384a9c-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.453-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [48dcde7d, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x48dcde7d, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.453-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [bc9faf5a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xbc9faf5a, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [48dcde7d-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:7223] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [85258b94, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:40962] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0x85258b94, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:40962]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [bc9faf5a-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [f09b5bbc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xf09b5bbc, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-15] reactor.netty.channel.FluxReceive        : [85258b94-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/112.0.0.0:40962] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] r.netty.transport.TransportConnector     : [e34ac8a8, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] Failed to set channel option 'TCP_NODELAY' with value 'true' for channel '[id: 0xe34ac8a8, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359]'
+
+io.netty.channel.ChannelException: java.net.SocketException: Invalid argument
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:255) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setOption(DefaultSocketChannelConfig.java:108) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel$NioSocketChannelConfig.setOption(NioSocketChannel.java:491) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at reactor.netty.transport.TransportConnector.setChannelOptions(TransportConnector.java:211) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at reactor.netty.transport.ServerTransport$Acceptor.channelRead(ServerTransport.java:429) ~[reactor-netty-core-1.4.0.jar:1.4.0]
+	at io.netty.channel.AbstractChannelHandlerContext.fireChannelRead(AbstractChannelHandlerContext.java:357) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline$HeadContext.channelRead(DefaultChannelPipeline.java:1471) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.DefaultChannelPipeline.fireChannelRead(DefaultChannelPipeline.java:960) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioMessageChannel$NioMessageUnsafe.read(AbstractNioMessageChannel.java:100) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.AbstractNioChannel$AbstractNioUnsafe.handle(AbstractNioChannel.java:448) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler$DefaultNioRegistration.handle(NioIoHandler.java:388) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKey(NioIoHandler.java:596) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeysPlain(NioIoHandler.java:541) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.processSelectedKeys(NioIoHandler.java:514) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.nio.NioIoHandler.run(NioIoHandler.java:484) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.runIo(SingleThreadIoEventLoop.java:274) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.channel.SingleThreadIoEventLoop.run(SingleThreadIoEventLoop.java:210) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$5.run(SingleThreadEventExecutor.java:1214) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.2.20.Final.jar:4.2.20.Final]
+	at java.base/java.lang.Thread.run(Thread.java:1474) ~[na:na]
+Caused by: java.net.SocketException: Invalid argument
+	at java.base/sun.nio.ch.Net.setIntOption0(Native Method) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:403) ~[na:na]
+	at java.base/sun.nio.ch.Net.setSocketOption(Net.java:341) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.setOption(SocketChannelImpl.java:285) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setBooleanOption(SocketAdaptor.java:206) ~[na:na]
+	at java.base/sun.nio.ch.SocketAdaptor.setTcpNoDelay(SocketAdaptor.java:242) ~[na:na]
+	at io.netty.channel.socket.DefaultSocketChannelConfig.setTcpNoDelay(DefaultSocketChannelConfig.java:253) ~[netty-transport-4.2.20.Final.jar:4.2.20.Final]
+	... 20 common frames omitted
+
+2026-12-10T02:20:14.454-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-2] reactor.netty.channel.FluxReceive        : [632050ee-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:14711] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.455-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-17] reactor.netty.channel.FluxReceive        : [e34ac8a8-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:14.455-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-16] reactor.netty.channel.FluxReceive        : [f09b5bbc-1, L:/[0:0:0:0:0:0:7f00:1]:18080 - R:/1.0.0.0:34359] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-7] reactor.netty.channel.FluxReceive        : [1f7ae72d-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54454] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-12] reactor.netty.channel.FluxReceive        : [2b1fca74-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54457] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-6] reactor.netty.channel.FluxReceive        : [54d1191a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54479] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-3] reactor.netty.channel.FluxReceive        : [81a2ec2f-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54491] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-5] reactor.netty.channel.FluxReceive        : [8ba11c59-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54485] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-10] reactor.netty.channel.FluxReceive        : [f45383bb-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54453] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-8] reactor.netty.channel.FluxReceive        : [0d918902-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54481] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [a4b2f755-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54483] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-11] reactor.netty.channel.FluxReceive        : [d6e7c96a-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54489] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-14] reactor.netty.channel.FluxReceive        : [1795c87e-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54448] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [tor-http-nio-13] reactor.netty.channel.FluxReceive        : [c6c175d1-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54484] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.521-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-4] reactor.netty.channel.FluxReceive        : [82370cef-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54458] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:20:25.522-08:00  WARN 65601 --- [transfer-service] [ctor-http-nio-9] reactor.netty.channel.FluxReceive        : [1f700749-1, L:/127.0.0.1:18080 - R:/127.0.0.1:54488] An exception has been observed post termination, use DEBUG level to see the full stack: java.net.SocketException: Connection reset
+2026-12-10T02:22:48.768-08:00  INFO 65601 --- [transfer-service] [ionShutdownHook] o.s.boot.reactor.netty.GracefulShutdown  : Commencing graceful shutdown. Waiting for active requests to complete
+2026-12-10T02:22:48.771-08:00  INFO 65601 --- [transfer-service] [ netty-shutdown] o.s.boot.reactor.netty.GracefulShutdown  : Graceful shutdown complete
+2026-12-10T02:22:49.065-08:00  INFO 65601 --- [transfer-service] [ionShutdownHook] me.ahoo.wow.http.internal.InternalPort   : Wow internal port stopped.

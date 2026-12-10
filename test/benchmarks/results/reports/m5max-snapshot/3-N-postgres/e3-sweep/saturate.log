@@ -1,19 +1,15 @@
-1796842472 [settle] 1s: node-1 0.00, node-2 0.00, node-3 0.01
-1796842473 [settle] 2s: node-1 0.01, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.78, wow-e2e-bench-postgres 0.04
-1796842474 [settle] 3s: node-1 0.02, node-2 0.02, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.14
-1796842475 [settle] 4s: node-1 0.00, node-2 0.00, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.31
-1796842476 [settle] 5s: node-1 0.02, node-2 0.01, node-3 0.02, wow-e2e-bench-kafka 0.01, wow-e2e-bench-postgres 0.29
-1796842477 [settle] 6s: node-1 0.00, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.76, wow-e2e-bench-postgres 0.02
-1796842478 [settle] 7s: node-1 0.01, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.03
-1796842479 [settle] 8s: node-1 0.01, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.01
-1796842479 [settle] quiet after 8s (below 0.25 cores for 3 s in a row)
-1796842480 [bench] server build d64fb61ad0, load generator 505f3948f3
-1796842520 [saturate] E3: concurrency=1 throughput=414.2/s p50=2ms errors={}
-1796842560 [saturate] E3: concurrency=4 throughput=921.6/s p50=4ms errors={}
-1796842600 [saturate] E3: concurrency=16 throughput=1248.4/s p50=10ms errors={}
-1796842640 [saturate] E3: concurrency=64 throughput=3294.8/s p50=17ms errors={}
-1796842680 [saturate] E3: concurrency=256 throughput=6888.4/s p50=36ms errors={}
-1796842720 [saturate] E3: concurrency=1024 throughput=7904.7/s p50=112ms errors={}
-1796842762 [saturate] E3: concurrency=4096 throughput=6673.9/s p50=337ms errors={http-429-wow.command.busy=16314, http-504-wow.wait.timeout=227}
-1796842762 [saturate] saturation: 7904.7/s at concurrency 1024
-1796842763 [bench] results in <checkout>/test/benchmarks/results/e2e/m5max-clean-20261209/3-N-postgres/e3-sweep
+1796881148 [settle] 1s: node-1 0.01, node-2 0.01, node-3 0.01
+1796881149 [settle] 2s: node-1 0.01, node-2 0.00, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.07
+1796881150 [settle] 3s: node-1 0.01, node-2 0.03, node-3 0.00, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.07
+1796881151 [settle] 4s: node-1 0.01, node-2 0.01, node-3 0.01, wow-e2e-bench-kafka 0.02, wow-e2e-bench-postgres 0.10
+1796881151 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
+1796881152 [bench] server build 1e79800e1f, load generator 1e79800e1f
+1796881192 [saturate] E3: concurrency=1 throughput=404.1/s p50=2ms errors={}
+1796881232 [saturate] E3: concurrency=4 throughput=887.2/s p50=4ms errors={}
+1796881272 [saturate] E3: concurrency=16 throughput=1756.1/s p50=8ms errors={}
+1796881312 [saturate] E3: concurrency=64 throughput=3225.5/s p50=17ms errors={}
+1796881352 [saturate] E3: concurrency=256 throughput=6971.3/s p50=36ms errors={}
+1796881392 [saturate] E3: concurrency=1024 throughput=8003.1/s p50=109ms errors={}
+1796881435 [saturate] E3: concurrency=4096 throughput=6810.3/s p50=323ms errors={http-429-wow.command.busy=10473, http-504-wow.wait.timeout=3030}
+1796881435 [saturate] saturation: 8003.1/s at concurrency 1024
+1796881435 [bench] results in <checkout>/test/benchmarks/results/e2e/rc5-snapshot-20261210-0444/3-N-postgres/e3-sweep

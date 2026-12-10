@@ -1,39 +1,39 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796841647	17.82	14.59	12.82	43	WindowServer 22, WallpaperAerialsExtension 6, sysmond 4	unrelated-container 0.21%	417	0	0.0		@1796841647679,wow-e2e-bench-mongo=2382493757,wow-e2e-bench-kafka=336736525
-1796841659	14.54	14.02	12.65	53	WindowServer 31, Stats 6, WallpaperAerialsExtension 6	unrelated-container 0.25%	244	0	0.2		@1796841657687,wow-e2e-bench-mongo=2392016727,wow-e2e-bench-kafka=339466815
-1796841672	12.62	13.62	12.52	57	WindowServer 31, Stats 4, WallpaperAerialsExtension 4	unrelated-container 0.28%	189	0	0.2		@1796841667695,wow-e2e-bench-mongo=2399498828,wow-e2e-bench-kafka=341351648
-1796841684	11.54	13.36	12.44	50	WindowServer 25, mdworker_shared 8, WallpaperAerialsExtension 5	unrelated-container 0.37%	277	0	0.0		@1796841677698,wow-e2e-bench-mongo=2405980366,wow-e2e-bench-kafka=344007166
-1796841696	9.44	12.80	12.26	48	WindowServer 30, sysmond 5, WallpaperAerialsExtension 3	unrelated-container 0.38%	171	0	0.2		@1796841697705,wow-e2e-bench-mongo=2418175689,wow-e2e-bench-kafka=348604102
-1796841708	8.53	12.49	12.16	48	WindowServer 33, WallpaperAerialsExtension 4, desktop app 3	unrelated-container 0.38%	200	0	0.5		@1796841707711,wow-e2e-bench-mongo=2423662756,wow-e2e-bench-kafka=351321430
-1796841720	7.45	12.06	12.01	93	WindowServer 55, loginwindow 16, Stats 4	unrelated-container 0.31%	181	0	0.2		@1796841717723,wow-e2e-bench-mongo=2428757169,wow-e2e-bench-kafka=353386814
-1796841733	7.15	11.84	11.93	50	WindowServer 29, sysmond 5, WallpaperAerialsExtension 4	unrelated-container 0.33%	138	1	0.2		@1796841727731,wow-e2e-bench-mongo=2433452392,wow-e2e-bench-kafka=356156409
-1796841745	5.93	11.34	11.75	38	WindowServer 24, WallpaperAerialsExtension 4, desktop app 3	unrelated-container 0.34%	163	1	0.3		@1796841737735,wow-e2e-bench-mongo=2438592342,wow-e2e-bench-kafka=358455467
-1796841757	6.02	11.18	11.69	62	WindowServer 33, sysmond 8, WallpaperAerialsExtension 5	unrelated-container 0.36%	138	0	0.2		@1796841757760,wow-e2e-bench-mongo=2446975251,wow-e2e-bench-kafka=363959047
-1796841769	5.20	10.75	11.52	46	WindowServer 33, WallpaperAerialsExtension 6, desktop app 3	unrelated-container 0.45%	199	1	0.2		@1796841767773,wow-e2e-bench-mongo=2451370889,wow-e2e-bench-kafka=365988238
-1796841782	5.07	10.54	11.44	94	WindowServer 55, loginwindow 19, WallpaperAerialsExtension 5	unrelated-container 0.43%	225	1	0.3		@1796841777785,wow-e2e-bench-mongo=2455223855,wow-e2e-bench-kafka=368787593
-1796841794	4.59	10.26	11.33	51	WindowServer 27, WallpaperAerialsExtension 6, sysmond 4	unrelated-container 0.52%	137	0	0.2		@1796841787791,wow-e2e-bench-mongo=2459193202,wow-e2e-bench-kafka=371565064
-1796841806	3.81	9.81	11.15	56	WindowServer 33, WallpaperAerialsExtension 6, sysmond 5	unrelated-container 0.53%	130	0	0.2		@1796841807800,wow-e2e-bench-mongo=2466063955,wow-e2e-bench-kafka=376901866
-1796841818	3.61	9.57	11.05	46	WindowServer 31, WallpaperAerialsExtension 6, desktop app 3	unrelated-container 0.44%	151	0	0.9		@1796841817806,wow-e2e-bench-mongo=2469656930,wow-e2e-bench-kafka=379144003
-1796841830	3.34	9.21	10.89	64	WindowServer 31, WallpaperAerialsExtension 6, Stats 6	unrelated-container 0.23%	228	10	0.0		@1796841827818,wow-e2e-bench-mongo=2472769509,wow-e2e-bench-kafka=382118476
-1796841843	3.28	9.01	10.80	67	WindowServer 39, Stats 9, WallpaperAerialsExtension 6	unrelated-container 0.20%	212	5	0.2		@1796841837822,wow-e2e-bench-mongo=2477128643,wow-e2e-bench-kafka=384679668
-1796841855	3.48	8.77	10.69	49	WindowServer 28, WallpaperAerialsExtension 6, desktop app 3	unrelated-container 0.23%	351	3	0.1		@1796841847831,wow-e2e-bench-mongo=2481806764,wow-e2e-bench-kafka=387025261
-1796841867	3.81	8.67	10.63	62	WindowServer 30, sysmond 12, WallpaperAerialsExtension 5	unrelated-container 0.22%	161	2	0.0		@1796841867843,wow-e2e-bench-mongo=2491241081,wow-e2e-bench-kafka=391743230
-1796841879	3.99	8.54	10.56	41	WindowServer 26, WallpaperAerialsExtension 5, sysmond 3	unrelated-container 0.23%	244	3	0.0		@1796841877850,wow-e2e-bench-mongo=2495827088,wow-e2e-bench-kafka=394521507
-1796841891	4.21	8.37	10.46	52	WindowServer 32, WallpaperAerialsExtension 6, Stats 6	unrelated-container 0.22%	308	4	0.0		@1796841887855,wow-e2e-bench-mongo=2501368938,wow-e2e-bench-kafka=397238745
-1796841904	4.09	8.21	10.38	50	WindowServer 33, WallpaperAerialsExtension 6, desktop app 3	unrelated-container 0.23%	289	5	0.0		@1796841897861,wow-e2e-bench-mongo=2507272668,wow-e2e-bench-kafka=399364140
-1796841916	6.26	8.45	10.43	39	WindowServer 24, WallpaperAerialsExtension 6, desktop app 2	unrelated-container 0.22%	388	8	0.0		@1796841917867,wow-e2e-bench-mongo=2523983059,wow-e2e-bench-kafka=404719404
-1796841928	7.36	8.63	10.47	42	WindowServer 24, WallpaperAerialsExtension 6, sysmond 3	unrelated-container 0.22%	468	7	0.1		@1796841927872,wow-e2e-bench-mongo=2533502893,wow-e2e-bench-kafka=407975495
-1796841940	8.83	8.87	10.52	39	WindowServer 26, WallpaperAerialsExtension 5, desktop app 2	unrelated-container 0.23%	391	7	0.0		@1796841937880,wow-e2e-bench-mongo=2543291340,wow-e2e-bench-kafka=410439759
-1796841952	9.39	8.97	10.54	40	WindowServer 24, Stats 3, WallpaperAerialsExtension 3	unrelated-container 0.24%	520	9	0.0		@1796841947892,wow-e2e-bench-mongo=2553039583,wow-e2e-bench-kafka=413403568
-1796841965	9.60	9.04	10.53	32	WindowServer 22, WallpaperAerialsExtension 3, Stats 2	unrelated-container 0.23%	547	12	0.2		@1796841957896,wow-e2e-bench-mongo=2566022829,wow-e2e-bench-kafka=416966814
-1796841977	12.04	9.58	10.71	24	WindowServer 17, WallpaperAerialsExtension 3, desktop app 1	unrelated-container 0.25%	503	11	0.0		@1796841977904,wow-e2e-bench-mongo=2596248281,wow-e2e-bench-kafka=423426368
-1796841989	10.96	9.43	10.64	27	WindowServer 18, WallpaperAerialsExtension 2, desktop app 1	unrelated-container 0.23%	615	12	0.0		@1796841987906,wow-e2e-bench-mongo=2609836740,wow-e2e-bench-kafka=425944939
-1796842001	12.66	9.87	10.77	29	WindowServer 20, sysmond 3, WallpaperAerialsExtension 2	unrelated-container 0.26%	728	14	0.0		@1796841997908,wow-e2e-bench-mongo=2627938969,wow-e2e-bench-kafka=429941552
-1796842013	13.14	10.07	10.83	27	WindowServer 21, WallpaperAerialsExtension 2, desktop app 1	unrelated-container 0.25%	527	8	0.0		@1796842007915,wow-e2e-bench-mongo=2649359219,wow-e2e-bench-kafka=433110608
-1796842025	11.40	9.83	10.74	36	WindowServer 22, sysmond 4, WallpaperAerialsExtension 3	unrelated-container 0.24%	676	14	0.0		@1796842027987,wow-e2e-bench-mongo=2690018874,wow-e2e-bench-kafka=440294339
-1796842038	10.79	9.76	10.70	31	WindowServer 22, WallpaperAerialsExtension 3, desktop app 1	unrelated-container 0.25%	644	14	0.0		@1796842037990,wow-e2e-bench-mongo=2710481071,wow-e2e-bench-kafka=444626059
-1796842050	12.33	10.12	10.81	28	WindowServer 17, WallpaperAerialsExtension 4, sysmond 3	unrelated-container 0.23%	642	12	0.0		@1796842047998,wow-e2e-bench-mongo=2731978083,wow-e2e-bench-kafka=447776397
-1796842062	13.24	10.40	10.90	24	WindowServer 18, WallpaperAerialsExtension 2, desktop app 1	unrelated-container 0.25%	699	12	0.0		@1796842058003,wow-e2e-bench-mongo=2754825347,wow-e2e-bench-kafka=451889731
-1796842074	12.99	10.44	10.91	30	WindowServer 23, WallpaperAerialsExtension 3, VTDecoderXPCService 1	unrelated-container 0.24%	1344	35	0.0		@1796842068007,wow-e2e-bench-mongo=2770853774,wow-e2e-bench-kafka=454696904
-1796842087	19.43	12.05	11.48	33	WindowServer 24, WallpaperAerialsExtension 2, Stats 2	unrelated-container 0.22%	1319	36	0.0		@1796842088015,wow-e2e-bench-mongo=2842523571,wow-e2e-bench-kafka=462907841
-1796842099	17.98	11.98	11.46	28	WindowServer 18, WallpaperAerialsExtension 2, Stats 2	unrelated-container 0.24%	1285	37	26.7		@1796842098018,wow-e2e-bench-mongo=2884088592,wow-e2e-bench-kafka=467911102
+1796880325	19.43	12.99	11.21	30	WindowServer 15, WallpaperAerialsExtension 3, sysmond 2		232	0	0.0		@1796880325009,wow-e2e-bench-mongo=2350673102,wow-e2e-bench-kafka=330262279
+1796880337	17.53	12.92	11.21	56	WindowServer 26, sysmond 11, Activity Monitor 8		183	0	0.0		@1796880335014,wow-e2e-bench-mongo=2360416313,wow-e2e-bench-kafka=332959406
+1796880349	15.13	12.56	11.11	37	WindowServer 24, WallpaperAerialsExtension 5, VTDecoderXPCService 2		197	0	0.0		@1796880345018,wow-e2e-bench-mongo=2368328168,wow-e2e-bench-kafka=335509933
+1796880361	13.19	12.23	11.01	80	WindowServer 53, loginwindow 14, WallpaperAerialsExtension 6		313	0	0.0		@1796880355022,wow-e2e-bench-mongo=2374756230,wow-e2e-bench-kafka=337439641
+1796880373	11.33	11.86	10.89	51	WindowServer 33, WallpaperAerialsExtension 5, Stats 4		305	0	0.0		@1796880375030,wow-e2e-bench-mongo=2387182154,wow-e2e-bench-kafka=341951705
+1796880385	10.53	11.67	10.84	43	WindowServer 29, WallpaperAerialsExtension 6, VTDecoderXPCService 2		156	0	0.1		@1796880385035,wow-e2e-bench-mongo=2392849762,wow-e2e-bench-kafka=344581326
+1796880398	9.12	11.30	10.72	36	WindowServer 26, WallpaperAerialsExtension 5, VTDecoderXPCService 2		155	1	0.1		@1796880395040,wow-e2e-bench-mongo=2398032245,wow-e2e-bench-kafka=347326141
+1796880410	8.09	11.01	10.62	38	WindowServer 28, WallpaperAerialsExtension 5, VTDecoderXPCService 2		179	1	0.1		@1796880405043,wow-e2e-bench-mongo=2402842566,wow-e2e-bench-kafka=349246180
+1796880422	8.48	10.99	10.62	61	WindowServer 37, Stats 7, WallpaperAerialsExtension 5		167	0	0.1		@1796880415048,wow-e2e-bench-mongo=2407871417,wow-e2e-bench-kafka=352034395
+1796880434	7.49	10.69	10.52	52	WindowServer 32, WallpaperAerialsExtension 5, sysmond 5		176	0	0.1		@1796880435056,wow-e2e-bench-mongo=2416378357,wow-e2e-bench-kafka=357001744
+1796880447	6.49	10.31	10.39	37	WindowServer 26, WallpaperAerialsExtension 5, VTDecoderXPCService 2		155	0	0.1		@1796880445059,wow-e2e-bench-mongo=2420614581,wow-e2e-bench-kafka=359953967
+1796880459	5.65	10.01	10.28	51	WindowServer 30, WallpaperAerialsExtension 7, sysmond 6		139	1	0.1		@1796880455066,wow-e2e-bench-mongo=2424680906,wow-e2e-bench-kafka=361943716
+1796880471	5.01	9.73	10.18	49	WindowServer 32, WallpaperAerialsExtension 8, VTDecoderXPCService 3		124	0	0.1		@1796880465073,wow-e2e-bench-mongo=2428525922,wow-e2e-bench-kafka=364877582
+1796880483	4.41	9.36	10.04	50	WindowServer 31, Stats 8, WallpaperAerialsExtension 6		122	0	0.1		@1796880485085,wow-e2e-bench-mongo=2435703476,wow-e2e-bench-kafka=370001887
+1796880495	4.19	9.15	9.96	51	WindowServer 29, WallpaperAerialsExtension 7, sysmond 5		164	0	0.1		@1796880495096,wow-e2e-bench-mongo=2439326792,wow-e2e-bench-kafka=372910863
+1796880508	4.16	8.90	9.85	40	WindowServer 25, WallpaperAerialsExtension 6, Activity Monitor 2		256	10	0.0		@1796880505099,wow-e2e-bench-mongo=2442815832,wow-e2e-bench-kafka=375064227
+1796880520	4.84	8.89	9.84	42	WindowServer 29, WallpaperAerialsExtension 6, sysmond 3		235	4	0.0		@1796880515107,wow-e2e-bench-mongo=2446604313,wow-e2e-bench-kafka=378001341
+1796880532	4.49	8.61	9.72	49	WindowServer 35, WallpaperAerialsExtension 7, VTDecoderXPCService 2		212	3	0.1		@1796880525111,wow-e2e-bench-mongo=2451433610,wow-e2e-bench-kafka=379873595
+1796880544	4.50	8.48	9.66	51	WindowServer 34, Stats 4, WallpaperAerialsExtension 3		199	3	0.1		@1796880545124,wow-e2e-bench-mongo=2460677347,wow-e2e-bench-kafka=385283905
+1796880556	4.11	8.26	9.57	45	WindowServer 32, sysmond 3, WallpaperAerialsExtension 3		296	6	0.0		@1796880555127,wow-e2e-bench-mongo=2466959740,wow-e2e-bench-kafka=387407972
+1796880568	4.41	8.12	9.50	41	WindowServer 25, Activity Monitor 4, WallpaperAerialsExtension 3		179	3	0.0		@1796880565129,wow-e2e-bench-mongo=2473386575,wow-e2e-bench-kafka=390218732
+1796880581	3.97	7.90	9.40	27	WindowServer 19, WallpaperAerialsExtension 4, VTDecoderXPCService 2		388	6	0.0		@1796880575131,wow-e2e-bench-mongo=2479029557,wow-e2e-bench-kafka=392116487
+1796880593	3.51	7.61	9.27	33	WindowServer 25, WallpaperAerialsExtension 4, VTDecoderXPCService 2		411	7	0.0		@1796880595140,wow-e2e-bench-mongo=2495275936,wow-e2e-bench-kafka=398121735
+1796880605	4.76	7.74	9.30	48	WindowServer 28, Activity Monitor 6, sysmond 6		258	4	0.0		@1796880605151,wow-e2e-bench-mongo=2504245349,wow-e2e-bench-kafka=400241094
+1796880617	4.71	7.57	9.21	39	WindowServer 28, Stats 3, WallpaperAerialsExtension 3		371	7	0.1		@1796880615153,wow-e2e-bench-mongo=2511003339,wow-e2e-bench-kafka=403017107
+1796880629	4.46	7.42	9.14	30	WindowServer 22, WallpaperAerialsExtension 2, Activity Monitor 1		449	10	0.0		@1796880625158,wow-e2e-bench-mongo=2519947022,wow-e2e-bench-kafka=405246067
+1796880642	6.75	7.79	9.24	27	WindowServer 18, WallpaperAerialsExtension 3, sysmond 3		552	10	0.0		@1796880635160,wow-e2e-bench-mongo=2532444291,wow-e2e-bench-kafka=408985127
+1796880654	9.39	8.34	9.42	23	WindowServer 17, WallpaperAerialsExtension 3, VTDecoderXPCService 1		525	11	0.0		@1796880655165,wow-e2e-bench-mongo=2561598459,wow-e2e-bench-kafka=415003903
+1796880666	10.24	8.57	9.49	31	WindowServer 23, WallpaperAerialsExtension 4, VTDecoderXPCService 1		388	7	0.0		@1796880665168,wow-e2e-bench-mongo=2575244982,wow-e2e-bench-kafka=418523597
+1796880678	9.83	8.56	9.47	28	WindowServer 19, WallpaperAerialsExtension 3, Stats 2		804	13	0.0		@1796880675171,wow-e2e-bench-mongo=2590847793,wow-e2e-bench-kafka=421241753
+1796880690	10.14	8.66	9.49	29	WindowServer 20, WallpaperAerialsExtension 2, Stats 2		860	12	0.0		@1796880685178,wow-e2e-bench-mongo=2610554492,wow-e2e-bench-kafka=425239582
+1796880703	8.96	8.46	9.40	24	WindowServer 16, WallpaperAerialsExtension 3, mdworker_shared 2		751	14	0.0		@1796880695180,wow-e2e-bench-mongo=2631016399,wow-e2e-bench-kafka=428335468
+1796880715	8.43	8.36	9.36	24	WindowServer 17, WallpaperAerialsExtension 3, VTDecoderXPCService 1		705	14	0.0		@1796880715186,wow-e2e-bench-mongo=2671379567,wow-e2e-bench-kafka=435211379
+1796880727	9.58	8.61	9.43	25	WindowServer 18, WallpaperAerialsExtension 2, VTDecoderXPCService 1		838	10	0.0		@1796880725189,wow-e2e-bench-mongo=2692698781,wow-e2e-bench-kafka=439423559
+1796880739	12.29	9.22	9.63	31	WindowServer 20, Stats 3, sysmond 3		797	13	0.1		@1796880735199,wow-e2e-bench-mongo=2717972387,wow-e2e-bench-kafka=442351216
+1796880751	13.51	9.60	9.76	30	WindowServer 22, WallpaperAerialsExtension 3, Stats 2		1255	37	0.0		@1796880745202,wow-e2e-bench-mongo=2736685682,wow-e2e-bench-kafka=446297788
+1796880764	17.35	10.67	10.15	77	desktop app 49, WindowServer 18, WallpaperAerialsExtension 4		1480	47	0.0		@1796880765208,wow-e2e-bench-mongo=2807843018,wow-e2e-bench-kafka=454485866
+1796880776	20.36	11.54	10.46	29	WindowServer 20, WallpaperAerialsExtension 3, sysmond 3		1276	36	0.0		@1796880775213,wow-e2e-bench-mongo=2850056502,wow-e2e-bench-kafka=458190233

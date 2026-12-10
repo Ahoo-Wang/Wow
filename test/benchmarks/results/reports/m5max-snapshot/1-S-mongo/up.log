@@ -1,4 +1,4 @@
-[bench] server build d64fb61ad0, load generator 505f3948f3
+[bench] server build 1e79800e1f, load generator 1e79800e1f
 [bench] starting kafka and mongo
  Network wow-e2e-bench_default Creating 
  Network wow-e2e-bench_default Creating 
@@ -8,30 +8,30 @@
  Container wow-e2e-bench-kafka Creating 
  Container wow-e2e-bench-mongo Created 
  Container wow-e2e-bench-kafka Created 
- Container wow-e2e-bench-kafka Starting 
  Container wow-e2e-bench-mongo Starting 
- Container wow-e2e-bench-kafka Started 
+ Container wow-e2e-bench-kafka Starting 
  Container wow-e2e-bench-mongo Started 
- Container wow-e2e-bench-kafka Waiting 
+ Container wow-e2e-bench-kafka Started 
  Container wow-e2e-bench-mongo Waiting 
+ Container wow-e2e-bench-kafka Waiting 
  Container wow-e2e-bench-mongo Healthy 
  Container wow-e2e-bench-kafka Healthy 
 [bench] starting node 1 on mongo
 [bench] nodes up; settling 2s
 [bench] seeding 100000 accounts
-[seed] 100000 accounts in 15.2s, 0 retried, 0 failed; p50 16.0 ms, p99 71.7 ms
+[seed] 100000 accounts in 14.5s, 0 retried, 0 failed; p50 15.6 ms, p99 53.8 ms
 [bench] checking every scenario once
-[check] E1: ok (37.2 ms)
-[check] E2: ok (31.2 ms)
-[check] E3: ok (26.7 ms)
-[check] E1-large: ok (10.9 ms)
-[check] E4-state: ok (2.0 ms)
-[check] E4-list: ok (54.6 ms)
+[check] E1: ok (40.4 ms)
+[check] E2: ok (34.1 ms)
+[check] E3: ok (30.3 ms)
+[check] E1-large: ok (7.6 ms)
+[check] E4-state: ok (2.1 ms)
+[check] E4-list: ok (65.0 ms)
 [bench] priming 100000 accounts
-[prime] 100000 accounts in 8.8s, 0 failed
-[settle] 1s: node-1 0.03
-[settle] 2s: node-1 0.08, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.04
-[settle] 3s: node-1 0.04, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.13
-[settle] 4s: node-1 0.01, wow-e2e-bench-kafka 0.75, wow-e2e-bench-mongo 0.14
+[prime] 100000 accounts in 8.5s, 0 failed
+[settle] 1s: node-1 0.02
+[settle] 2s: node-1 0.03, wow-e2e-bench-kafka 0.02, wow-e2e-bench-mongo 0.23
+[settle] 3s: node-1 0.09, wow-e2e-bench-kafka 0.06, wow-e2e-bench-mongo 0.03
+[settle] 4s: node-1 0.04, wow-e2e-bench-kafka 0.06, wow-e2e-bench-mongo 0.24
 [settle] quiet after 4s (below 0.25 cores for 3 s in a row)
-[bench] session up: backend=mongo;nodes=1;accounts=100000;heap=1g;install=<checkout>/test/benchmarks/results/e2e/installs/d64fb61ad0/benchmark-server;args=;java=;bus=false;mode=clean; measure with --reuse, stop with bench.sh down
+[bench] session up: backend=mongo;nodes=1;accounts=100000;heap=1g;install=;args=;java=;bus=false;mode=clean; measure with --reuse, stop with bench.sh down

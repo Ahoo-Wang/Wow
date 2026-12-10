@@ -2,9 +2,13 @@
 
 The industry comparison on the M5 Max: Wow with no bus (wow.transport=none) against Axon Framework 4 on one PostgreSQL, one node each, W A A W: closed-loop sweeps of E1 and E3 to their peaks, then each at half of its own sustainable rate.
 
+Mode: clean.
+
 E1 and E3, uniform keys over 100000 accounts; warm-up 20 s, measured 40 s in open loop, sweeps of 30 s steps after 10 s, the concurrency ×2 a step to 4096 and on while it rises, to 12288 at most, located first with 8 s steps after 3 s and measured at full length around the peak and the sustainable rate, a failing step ending after 10 s; 2 round(s) of one session per arm, ABBA. Runner: unknown, ? cores.
 
-Primed: each session touched each of the 100000 accounts once after seeding, untimed (7–14 s); every run on it first waited until the nodes were quiet (3–4 s).
+Primed: each session touched each of the 100000 accounts once after seeding, untimed (5–19 s); every run on it first waited until the nodes were quiet (4–7 s).
+
+- `wow`: build 1e79800e1f
 
 Sessions, in order: 1-wow, 1-axon, 2-axon, 2-wow.
 
@@ -12,93 +16,100 @@ Sessions, in order: 1-wow, 1-axon, 2-axon, 2-wow.
 
 | Sweep | wow | axon | wow/axon | A/A spread | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| E3 | 12404/s at 2048; 12042/s at 2048 | 2314/s at 64; 2326/s at 128 | 5.18–5.36 | 3.0% | wow higher |
+| E3 | 11975/s at 512; 13395/s at 1024 | 2205/s at 32; 2202/s at 32 | 5.43–6.08 | 11.9% | wow higher |
 
-The load generator used at most 0.95 of its 18 CPUs at a peak; no Kafka ran, as neither server uses one.
+The load generator used at most 1.15 of its 18 CPUs at a peak; no Kafka ran, as neither server uses one.
 
 Sustainable rates, apart from the peaks: the most a sweep's step did with p99 within 200 ms and no failure (`≥` at the sweep's top step).
 
 | Sweep | wow | axon | wow/axon | A/A spread | Verdict |
 | --- | --- | --- | --- | --- | --- |
-| E3 | 11655/s at 1024 (p99 149.5 ms); 11668/s at 1024 (p99 140.3 ms) | 2314/s at 64 (p99 100.4 ms); 2320/s at 32 (p99 38.9 ms) | 5.02–5.04 | 0.2% | wow higher |
+| E3 | 11975/s at 512 (p99 68.1 ms); 13395/s at 1024 (p99 116.2 ms) | 2205/s at 32 (p99 46.3 ms); 2202/s at 32 (p99 47.4 ms) | 5.43–6.08 | 11.9% | wow higher |
 
 **Own share**: with the same headroom, each one's latency and cost per command. Each arm at 50% of the sustainable rate its own sweep found in the session, after the sweeps, in session order.
 
 | Scenario | Metric | wow | axon |
 | --- | --- | --- | --- |
-| E3 | Rate | 5827/s, 5834/s | 1157/s, 1160/s |
-| E3 | Throughput | 5752.7/s, 5743.3/s | 1083.7/s, 1159.8/s |
-| E3 | Kept up | **no**, **no** | **no**, yes |
-| E3 | Failed | 2985, 3631 | 2942, 0 |
-| E3 | p50 | 69.12 ms, 68.61 ms | 3.95 ms, 2.99 ms |
-| E3 | p99 | 454.7 ms, 434.2 ms | 7340.0 ms, 38.7 ms |
-| E3 | Node CPU ms/op | 0.392, 0.386 | 0.861, 0.927 |
-| E3 | PostgreSQL CPU ms/op | 0.254, 0.251 | 0.623, 0.681 |
-| E3 | PostgreSQL transactions/op | 0.28, 0.27 | 4.48, 5.44 |
-| E3 | PostgreSQL WAL bytes/op | 3.8 KB, 3.8 KB | 3.0 KB, 3.1 KB |
-| E3 | Node alloc/op | 182.8 KB, 183.7 KB | 279.5 KB, 257.6 KB |
-| E3 | Node GC time | 0.7%, 0.7% | 0.7%, 1.4% |
-| E3 | Node RSS max | 1498 MB, 1495 MB | 1605 MB, 1610 MB |
+| E3 | Rate | 5988/s, 6697/s | 1102/s, 1101/s |
+| E3 | Throughput | 5263.9/s, 6146.6/s | 1102.3/s, 900.4/s |
+| E3 | Kept up | **no**, **no** | yes, **no** |
+| E3 | Failed | 28950, 22030 | 0, 8024 |
+| E3 | p50 | 23.30 ms, 22.02 ms | 2.96 ms, 1613.82 ms |
+| E3 | p99 | 835.6 ms, 622.6 ms | 610.3 ms, 9175.0 ms |
+| E3 | Node CPU ms/op | 0.322, 0.321 | 0.911, 0.909 |
+| E3 | PostgreSQL CPU ms/op | 0.180, 0.174 | 0.586, 0.493 |
+| E3 | PostgreSQL transactions/op | 0.24, 0.23 | 5.87, 3.16 |
+| E3 | PostgreSQL WAL bytes/op | 4.9 KB, 3.6 KB | 3.4 KB, 2.8 KB |
+| E3 | Node alloc/op | 151.4 KB, 157.9 KB | 288.9 KB, 265.1 KB |
+| E3 | Node GC time | 0.5%, 0.7% | 1.5%, 0.4% |
+| E3 | Node RSS max | -, - | -, - |
 
 **Correctness**: what each session's store held once its runs were done and the nodes quiet, against what the runs asked of it (stored, then expected: a range between the operations that reached their completion point and those sent, as one that timed out may still commit).
 
 | Session | accounts opened | deposits stored | transfers stored | transfer amounts locked | transfers entered or refused | entries confirmed | refusals unlocked |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-wow | 100000 (100000) | 100001 (100001–100001) | 2082981 (2080150–2337854) | 2082981 (2082981) | 2082981 (2082981) | 2082981 (2082981) | 0 (0) |
-| 1-axon | 100000 (100000) | 100001 (100001–100001) | 623940 (623813–623940) | 623940 (623940) | 623940 (623940) | 623940 (623940) | 0 (0) |
-| 2-axon | 100000 (100000) | 100001 (100001–100001) | 633495 (633495–634175) | 633495 (633495) | 633495 (633495) | 633495 (633495) | 0 (0) |
-| 2-wow | 100000 (100000) | 100001 (100001–100001) | 2072084 (2068207–2385419) | 2072084 (2072084) | 2072084 (2072084) | 2072084 (2072084) | 0 (0) |
+| 1-wow | 100000 (100000) | 100001 (100001–100001) | 2514935 (2514243–2689527) | 2514935 (2514935) | 2514935 (2514935) | 2514935 (2514935) | 0 (0) |
+| 1-axon | 100000 (100000) | 100001 (100001–100001) | 569156 (569132–569190) | 569156 (569156) | 569156 (569156) | 569156 (569156) | 0 (0) |
+| 2-axon | 100000 (100000) | 100001 (100001–100001) | 664515 (663767–664741) | 664515 (664515) | 664515 (664515) | 664515 (664515) | 0 (0) |
+| 2-wow | 100000 (100000) | 100001 (100001–100001) | 2307422 (2307279–2476561) | 2307422 (2307422) | 2307422 (2307422) | 2307422 (2307422) | 0 (0) |
 
 **Storage**: the store's tables after each session, their indexes and TOAST included.
 
 | Session | Event rows | Events | Event table | Bytes per event | Snapshots | Snapshot table | Bytes per snapshot | Other tables |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-wow | 6448944 | 8531925 | 4879.4 MB | 600 | 100000 | 52.8 MB | 553 | 1.0 MB |
-| 1-axon | 2695761 | 2695761 | 1285.0 MB | 500 | 46 | 0.1 MB | 2671 | 0.4 MB |
-| 2-axon | 2733981 | 2733981 | 1304.4 MB | 500 | 51 | 0.1 MB | 2249 | 0.5 MB |
-| 2-wow | 6416253 | 8488337 | 4855.1 MB | 600 | 100000 | 51.5 MB | 540 | 1.0 MB |
+| 1-wow | 7744806 | 10259741 | 5616.6 MB | 574 | 100000 | 39.8 MB | 417 | 1.0 MB |
+| 1-axon | 2476625 | 2476625 | 1184.8 MB | 502 | 32 | 0.1 MB | 2560 | 0.5 MB |
+| 2-axon | 2858061 | 2858061 | 1363.6 MB | 500 | 84 | 0.1 MB | 1853 | 0.4 MB |
+| 2-wow | 7122267 | 9429689 | 5152.4 MB | 573 | 100000 | 41.6 MB | 437 | 1.1 MB |
 
 **Startup**: each node from its launch to its first answer (the harness probes five times a second), its RSS then, and after the session's runs.
 
 | Session | Ready after | RSS at ready | RSS after the runs |
 | --- | --- | --- | --- |
-| 1-wow | 1.8 s | 486.4 MB | 1497.8 MB |
-| 1-axon | 1.1 s | 366.9 MB | 1605.0 MB |
-| 2-axon | 1.1 s | 396.9 MB | 1610.0 MB |
-| 2-wow | 1.8 s | 484.6 MB | 1495.2 MB |
+| 1-wow | 2.0 s | 538.8 MB | 1500.4 MB |
+| 1-axon | 1.1 s | 374.7 MB | 1619.6 MB |
+| 2-axon | 1.1 s | 361.6 MB | 1587.9 MB |
+| 2-wow | 2.0 s | 502.7 MB | 1523.6 MB |
 
 The sweeps' steps (throughput, and p99 or the errors):
 
-| Sweep | Arm | Peak | Stopped | 32 clients | 64 clients | 128 clients | 1024 clients | 2048 clients |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-wow-e3-sweep | wow | 12404/s at 2048 | more than 1% failed | - | - | - | 11655/s, p99 149.5 ms | 12404/s, p99 276.5 ms |
-| 1-axon-e3-sweep | axon | 2314/s at 64 | peaked below its top step | 2311/s, p99 42.0 ms | 2314/s, p99 100.4 ms | 2195/s, p99 356.4 ms | - | - |
-| 2-axon-e3-sweep | axon | 2326/s at 128 | peaked below its top step | 2320/s, p99 38.9 ms | 2311/s, p99 95.2 ms | 2326/s, p99 389.1 ms | - | - |
-| 2-wow-e3-sweep | wow | 12042/s at 2048 | more than 1% failed | - | - | - | 11668/s, p99 140.3 ms | 12042/s, p99 667.6 ms |
+| Sweep | Arm | Peak | Stopped | 16 clients | 32 clients | 64 clients | 128 clients | 512 clients | 1024 clients | 2048 clients |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1-wow-e3-sweep | wow | 11975/s at 512 | more than 1% failed | - | - | - | - | 11975/s, p99 68.1 ms | 10215/s, p99 749.6 ms | 8370/s, p99 991.2 ms |
+| 1-axon-e3-sweep | axon | 2205/s at 32 | peaked below its top step | - | 2205/s, p99 46.3 ms | 1881/s, p99 216.1 ms | 1550/s, p99 491.5 ms | - | - | - |
+| 2-axon-e3-sweep | axon | 2202/s at 32 | peaked below its top step | 1616/s, p99 29.8 ms | 2202/s, p99 47.4 ms | 1880/s, p99 206.8 ms | - | 1098/s, p99 6881.3 ms | 2089/s, p99 6651.9 ms | - |
+| 2-wow-e3-sweep | wow | 13395/s at 1024 | more than 1% failed | - | - | - | - | - | 13395/s, p99 116.2 ms | 10195/s, p99 786.4 ms |
 
 The short steps that located them (3 s warm-up, 8 s measured), not part of the results:
 
 | Sweep | Arm | 1 clients | 2 clients | 4 clients | 8 clients | 16 clients | 32 clients | 64 clients | 128 clients | 256 clients | 512 clients | 1024 clients | 2048 clients | 4096 clients |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-wow-e3-sweep | wow | 348/s, p99 7.7 ms | 214/s, p99 21.8 ms | 1053/s, p99 11.0 ms | 1816/s, p99 7.6 ms | 2909/s, p99 9.7 ms | 4166/s, p99 13.6 ms | 5486/s, p99 19.6 ms | 6848/s, p99 32.8 ms | 5605/s, p99 66.6 ms | 7851/s, p99 98.3 ms | 12632/s, p99 153.6 ms | 14031/s, p99 272.4 ms | 6766/s, 108248 errors |
-| 1-axon-e3-sweep | axon | 520/s, p99 2.7 ms | 801/s, p99 5.9 ms | 1339/s, p99 4.8 ms | 2043/s, p99 7.5 ms | 2236/s, p99 27.5 ms | 2362/s, p99 36.9 ms | 2395/s, p99 104.4 ms | 2037/s, p99 342.0 ms | 2369/s, p99 536.6 ms | 2371/s, p99 725.0 ms | 2309/s, p99 1073.2 ms | 2299/s, p99 3506.2 ms | 1971/s, p99 2867.2 ms |
-| 2-axon-e3-sweep | axon | 514/s, p99 2.7 ms | 785/s, p99 5.2 ms | 1347/s, p99 4.8 ms | 2038/s, p99 7.4 ms | 2284/s, p99 17.2 ms | 2353/s, p99 35.3 ms | 2356/s, p99 109.1 ms | 2321/s, p99 208.9 ms | 2353/s, p99 569.3 ms | 2349/s, p99 761.9 ms | 2334/s, p99 1548.3 ms | 2307/s, p99 3506.2 ms | 1896/s, p99 3194.9 ms |
-| 2-wow-e3-sweep | wow | 604/s, p99 2.6 ms | 842/s, p99 3.5 ms | 1184/s, p99 5.1 ms | 1778/s, p99 9.3 ms | 2882/s, p99 9.6 ms | 4171/s, p99 13.2 ms | 5524/s, p99 20.0 ms | 6258/s, p99 35.8 ms | 5736/s, p99 59.4 ms | 7832/s, p99 114.7 ms | 12481/s, p99 161.8 ms | 14204/s, p99 217.1 ms | 4726/s, 163459 errors |
+| 1-wow-e3-sweep | wow | 545/s, p99 2.4 ms | 773/s, p99 3.8 ms | 970/s, p99 16.2 ms | 1705/s, p99 14.1 ms | 3095/s, p99 9.3 ms | 4141/s, p99 20.9 ms | 4229/s, p99 115.7 ms | 6122/s, p99 127.5 ms | 11186/s, p99 37.1 ms | 13655/s, p99 59.4 ms | 14685/s, p99 113.2 ms | 13170/s, p99 337.9 ms | 10933/s, 105676 errors |
+| 1-axon-e3-sweep | axon | 383/s, p99 6.7 ms | 791/s, p99 4.0 ms | 1163/s, p99 11.3 ms | 2010/s, p99 7.8 ms | 2315/s, p99 14.7 ms | 1870/s, p99 76.8 ms | 2417/s, p99 94.2 ms | 2404/s, p99 169.0 ms | 1922/s, p99 868.4 ms | 2394/s, p99 663.6 ms | 2381/s, p99 1663.0 ms | 1381/s, p99 5636.1 ms | 2029/s, p99 2818.0 ms |
+| 2-axon-e3-sweep | axon | 344/s, p99 7.4 ms | 796/s, p99 4.0 ms | 1164/s, p99 10.6 ms | 2048/s, p99 7.4 ms | 2332/s, p99 15.0 ms | 1900/s, p99 72.2 ms | 876/s, p99 292.9 ms | 884/s, p99 692.2 ms | 1272/s, p99 761.9 ms | 2384/s, p99 741.4 ms | 2401/s, p99 974.8 ms | 1865/s, p99 4620.3 ms | 2028/s, p99 2998.3 ms |
+| 2-wow-e3-sweep | wow | 544/s, p99 2.3 ms | 770/s, p99 3.8 ms | 939/s, p99 14.8 ms | 1969/s, p99 7.0 ms | 3152/s, p99 8.9 ms | 4278/s, p99 20.9 ms | 3876/s, p99 185.3 ms | 8687/s, p99 22.7 ms | 11132/s, p99 37.4 ms | 13286/s, p99 85.0 ms | 14536/s, p99 145.4 ms | 13502/s, p99 224.3 ms | 11347/s, 93688 errors |
 
-| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | wow.query.busy (bulkhead) | Query bound | Errors |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1-wow-e3-own | wow | 5827.3/s | 5752.7/s | 230107 | 2985 | 69.1 ms | 155.6 ms | 454.7 ms | n/a | 569.3 ms | 2.26 cores | postgres 146% | 1.03 of 18 | server 2.26 | 0.65 | 182.8 KB | - | - | generator-overload 2985 |
-| 1-axon-e3-own | axon | 1157.2/s | 1083.7/s | 43346 | 2942 | 4.0 ms | 5341.2 ms | 7340.0 ms | n/a | 8224.8 ms | 0.93 cores | postgres 67% | 0.21 of 18 | server 0.93 | 1.48 | 279.5 KB | - | - | generator-overload 2942 |
-| 2-axon-e3-own | axon | 1159.8/s | 1159.8/s | 46392 | 0 | 3.0 ms | 5.3 ms | 38.7 ms | n/a | 233.5 ms | 1.08 cores | postgres 79% | 0.18 of 18 | server 1.08 | 1.61 | 257.6 KB | - | - | - |
-| 2-wow-e3-own | wow | 5834.1/s | 5743.3/s | 229733 | 3631 | 68.6 ms | 252.9 ms | 434.2 ms | n/a | 522.2 ms | 2.22 cores | postgres 144% | 1.02 of 18 | server 2.22 | 0.64 | 183.7 KB | - | - | generator-overload 3631 |
+| Run | Arm | Rate | Throughput | OK | Failed | p50 | p95 | p99 | p999 | Worst-second p99 | Server CPU | Container CPU | Load generator | Busiest | CPU ms/op | Alloc/op | wow.query.busy (bulkhead) | Query bound | Published stream | Store maintenance | Store latency | Errors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1-wow-e3-own | wow | 5987.6/s | 5263.9/s | 210554 | 28950 | 23.3 ms | 602.1 ms | 835.6 ms | n/a | 1081.3 ms | 1.70 cores | postgres 95% | 1.10 of 18 | server 1.70 | 0.50 | 151.4 KB | - | - | - | PostgreSQL checkpoints (requested) 1 | 1.88 ms/sync | generator-overload 28950 |
+| 1-axon-e3-own | axon | 1102.3/s | 1102.3/s | 44092 | 0 | 3.0 ms | 171.0 ms | 610.3 ms | n/a | 794.6 ms | 1.00 cores | postgres 65% | 0.20 of 18 | server 1.00 | 1.50 | 288.9 KB | - | - | - | PostgreSQL autovacuums 1, PostgreSQL autoanalyzes 2 | 0.52 ms/sync | - |
+| 2-axon-e3-own | axon | 1101.0/s | 900.4/s | 36016 | 8024 | 1613.8 ms | 6258.7 ms | 9175.0 ms | n/a | 9961.5 ms | 0.82 cores | postgres 44% | 0.19 of 18 | server 0.82 | 1.40 | 265.1 KB | - | - | - | PostgreSQL autovacuums 1, PostgreSQL autoanalyzes 3 | 1.47 ms/sync | generator-overload 7327 · http-504-timeout 697 |
+| 2-wow-e3-own | wow | 6697.3/s | 6146.6/s | 245862 | 22030 | 22.0 ms | 438.3 ms | 622.6 ms | n/a | 815.1 ms | 1.98 cores | postgres 107% | 1.29 of 18 | server 1.98 | 0.50 | 157.9 KB | - | - | - | PostgreSQL autovacuums 4, PostgreSQL autoanalyzes 5 | 1.50 ms/sync | generator-overload 22030 |
 
 Anomalies:
 
 | Suite | Run | Context | Anomaly | Detail |
 | --- | --- | --- | --- | --- |
-| m5max-axon-peak@100k | 1-wow-e3-own | steady | **error spike** | 2985 of 233092 failed: generator-overload 2985; generator-overload: 2000 in flight at most (per-target ceiling) |
-| m5max-axon-peak@100k | 1-axon-e3-own | steady | **unstable** | second half against first, beyond the default limits: throughput +14.6% (±5.0%), p50 -99.6% (±25.0%) |
-| m5max-axon-peak@100k | 1-axon-e3-own | steady | **error spike** | 2942 of 46288 failed: generator-overload 2942; generator-overload: 2000 in flight at most (per-target ceiling) |
-| m5max-axon-peak@100k | 1-axon-e3-own | steady | **p99 > 10× p50** | p50 4.0 ms, p99 7340.0 ms |
-| m5max-axon-peak@100k | 2-wow-e3-own | steady | **error spike** | 3631 of 233364 failed: generator-overload 3631; generator-overload: 2000 in flight at most (per-target ceiling) |
+| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e3-own | pairs | **store checkpoint in one arm's window** | 1-wow-e3-own 1 checkpoint(s), 1-axon-e3-own 0 |
+| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e3-own | pairs | **store latency differs between the arms** | per sync: 1-wow-e3-own 1.88 ms, 1-axon-e3-own 0.52 ms |
+| m5max-axon-peak@100k | 1-wow-e3-own | steady | **unstable** | second half against first, beyond the default limits: throughput -6.1% (±5.0%), p99 +103.6% (±50.0%) |
+| m5max-axon-peak@100k | 1-wow-e3-own | steady | **generator-bound** | 28950 of 239504 not sent: the load generator's in-flight cap (2048, per-target ceiling) was full, not the node's error; the round is left out of the intervals |
+| m5max-axon-peak@100k | 1-wow-e3-own | steady | **throughput dip** | 2 s below half the rate (lowest 1663/s) |
+| m5max-axon-peak@100k | 1-wow-e3-own | steady | **p99 > 10× p50** | p50 23.3 ms, p99 835.6 ms |
+| m5max-axon-peak@100k | 1-axon-e3-own | steady | **p99 > 10× p50** | p50 3.0 ms, p99 610.3 ms |
+| m5max-axon-peak@100k | 2-axon-e3-own | steady | **unstable** | second half against first, beyond the default limits: p50 -57.8% (±25.0%) |
+| m5max-axon-peak@100k | 2-axon-e3-own | steady | **generator-bound** | 7327 of 44040 not sent: the load generator's in-flight cap (2048, per-target ceiling) was full, not the node's error; the round is left out of the intervals |
+| m5max-axon-peak@100k | 2-axon-e3-own | steady | **error spike** | 8024 of 44040 failed: generator-overload 7327 · http-504-timeout 697; generator-overload: 2048 in flight at most (per-target ceiling) |
+| m5max-axon-peak@100k | 2-wow-e3-own | steady | **generator-bound** | 22030 of 267892 not sent: the load generator's in-flight cap (2048, per-target ceiling) was full, not the node's error; the round is left out of the intervals |
+| m5max-axon-peak@100k | 2-wow-e3-own | steady | **p99 > 10× p50** | p50 22.0 ms, p99 622.6 ms |
 

@@ -1,30 +1,30 @@
-## begin 2026-12-09T11:03:30-0800
-uptime: 11:03  up 3 days,  9:12, 2 users, load averages: 28.43 31.26 23.75
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
+## begin 2026-12-09T21:47:59-0800
+uptime: 21:47  up  2:55, 2 users, load averages: 22.46 31.38 24.17
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  24.7 419 WindowServer
-  4.9 721 WallpaperAerialsExtension
-  2.2 66318 VTDecoderXPCService
-  2.2 65261 desktop app
-  1.9 2551 Activity Monitor
-  1.2 594 AppleCentauriAlpha
-  0.8 864 Stats
-  0.7 664 wifip2pd
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  25.5 409 WindowServer
+  6.5 716 WallpaperAerialsExtension
+  6.5 473 airportd
+  3.8 350 configd
+  1.9 479 mDNSResponder
+  1.8 638 UserEventAgent
+  1.7 767 VTDecoderXPCService
+  1.4 2533 InternetSharing
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:
-## end 2026-12-09T11:08:16-0800
-uptime: 11:08  up 3 days,  9:17, 2 users, load averages: 48.70 32.14 25.30
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-mongo wow-e2e-bench-kafka unrelated-container 
+## end 2026-12-09T21:52:45-0800
+uptime: 21:52  up 3 hrs, 2 users, load averages: 50.18 32.77 25.86
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-mongo wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  26.1 419 WindowServer
-  7.4 864 Stats
-  4.0 721 WallpaperAerialsExtension
-  3.2 488 symptomsd
-  1.8 65261 desktop app
-  1.6 360 configd
-  1.6 2551 Activity Monitor
-  1.5 66318 VTDecoderXPCService
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  25.6 409 WindowServer
+  14.4 473 airportd
+  9.1 36055 pfd
+  7.2 350 configd
+  5.2 2533 InternetSharing
+  4.9 716 WallpaperAerialsExtension
+  4.9 504 symptomsd
+  4.3 638 UserEventAgent
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:

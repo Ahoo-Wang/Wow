@@ -11,77 +11,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "value": 9835.4,
+      "value": 10332.7,
       "clients": 256,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 9835.4,
+        "value": 10332.7,
         "clients": 256,
-        "p50Ms": 28.4,
-        "p99Ms": 65
+        "p50Ms": 27.1,
+        "p99Ms": 59.1
       },
       "steps": [
         {
           "clients": 1,
-          "value": 413.1,
-          "p50Ms": 1.9,
-          "p99Ms": 5.9,
+          "value": 443.4,
+          "p50Ms": 1.7,
+          "p99Ms": 6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1073.2,
-          "p50Ms": 3.01,
-          "p99Ms": 9.8,
+          "value": 1060.4,
+          "p50Ms": 3.04,
+          "p99Ms": 10.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3400.1,
-          "p50Ms": 4.13,
-          "p99Ms": 12,
+          "value": 2845.6,
+          "p50Ms": 4.83,
+          "p99Ms": 14.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 7853.8,
-          "p50Ms": 7.13,
+          "value": 7789.7,
+          "p50Ms": 7.17,
           "p99Ms": 19.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 9835.4,
-          "p50Ms": 28.41,
-          "p99Ms": 65,
+          "value": 10332.7,
+          "p50Ms": 27.14,
+          "p99Ms": 59.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 9145.9,
-          "p50Ms": 154.62,
-          "p99Ms": 358.4,
+          "value": 10270.7,
+          "p50Ms": 137.22,
+          "p99Ms": 303.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 18741.9,
-          "p50Ms": 94.72,
-          "p99Ms": 1040.4,
-          "failedShare": 0.4725,
-          "refused": 503703
+          "value": 19223.4,
+          "p50Ms": 94.21,
+          "p99Ms": 1187.8,
+          "failedShare": 0.4714,
+          "refused": 514265
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-mongo/e1-hot-sweep"
@@ -93,77 +93,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 28406.1,
+      "value": 28764.4,
       "clients": 4096,
       "lowerBound": true,
       "single": false,
       "sustainable": {
-        "value": 27929.6,
+        "value": 27726.5,
         "clients": 1024,
         "p50Ms": 35.1,
-        "p99Ms": 74.8
+        "p99Ms": 91.1
       },
       "steps": [
         {
           "clients": 1,
-          "value": 508.4,
-          "p50Ms": 1.46,
-          "p99Ms": 5.6,
+          "value": 490.8,
+          "p50Ms": 1.47,
+          "p99Ms": 5.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1555.3,
-          "p50Ms": 1.94,
-          "p99Ms": 6.8,
+          "value": 1480.1,
+          "p50Ms": 2.01,
+          "p99Ms": 7.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 4000.1,
-          "p50Ms": 3.47,
-          "p99Ms": 9.8,
+          "value": 3881.8,
+          "p50Ms": 3.55,
+          "p99Ms": 10.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8744.3,
-          "p50Ms": 6.66,
-          "p99Ms": 16.5,
+          "value": 7915.4,
+          "p50Ms": 6.88,
+          "p99Ms": 18,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 16368.3,
-          "p50Ms": 15.1,
-          "p99Ms": 28.7,
+          "value": 16498.3,
+          "p50Ms": 14.91,
+          "p99Ms": 30.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 27929.6,
+          "value": 27726.5,
           "p50Ms": 35.07,
-          "p99Ms": 74.8,
+          "p99Ms": 91.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 28406.1,
+          "value": 28764.4,
           "p50Ms": 136.19,
-          "p99Ms": 331.8,
+          "p99Ms": 309.2,
           "failedShare": 0,
           "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-mongo/e1-sweep"
@@ -175,7 +175,7 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 27652.5,
+      "value": 27597.1,
       "clients": 4096,
       "lowerBound": false,
       "single": false,
@@ -183,24 +183,24 @@
       "steps": [
         {
           "clients": 4096,
-          "value": 27652.5,
-          "p50Ms": 138.24,
-          "p99Ms": 346.1,
+          "value": 27597.1,
+          "p50Ms": 139.26,
+          "p99Ms": 356.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 8192,
-          "value": 18385.3,
-          "p50Ms": 446.46,
-          "p99Ms": 520.2,
-          "failedShare": 0.0019,
-          "refused": 1052
+          "value": 18442.9,
+          "p50Ms": 442.37,
+          "p99Ms": 518.1,
+          "failedShare": 0,
+          "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-mongo/e1-top"
@@ -212,77 +212,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "value": 15803.6,
+      "value": 15722.9,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 14561.2,
+        "value": 14539,
         "clients": 256,
-        "p50Ms": 15.9,
-        "p99Ms": 41
+        "p50Ms": 15.6,
+        "p99Ms": 40.4
       },
       "steps": [
         {
           "clients": 1,
-          "value": 484.5,
-          "p50Ms": 1.53,
-          "p99Ms": 5.6,
+          "value": 483.8,
+          "p50Ms": 1.48,
+          "p99Ms": 5.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1404,
-          "p50Ms": 2.16,
-          "p99Ms": 7.6,
+          "value": 1309.6,
+          "p50Ms": 2.25,
+          "p99Ms": 8.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3544.5,
-          "p50Ms": 3.92,
-          "p99Ms": 11.7,
+          "value": 3593.3,
+          "p50Ms": 3.84,
+          "p99Ms": 11.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8049.9,
-          "p50Ms": 7.04,
-          "p99Ms": 19.6,
+          "value": 8179.5,
+          "p50Ms": 6.97,
+          "p99Ms": 19.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 14561.2,
-          "p50Ms": 15.87,
-          "p99Ms": 41,
+          "value": 14539,
+          "p50Ms": 15.55,
+          "p99Ms": 40.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 15803.6,
-          "p50Ms": 18.94,
-          "p99Ms": 409.6,
+          "value": 15722.9,
+          "p50Ms": 19.07,
+          "p99Ms": 407.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 18201,
-          "p50Ms": 59.65,
-          "p99Ms": 1761.3,
-          "failedShare": 0.1463,
-          "refused": 93598
+          "value": 18425.1,
+          "p50Ms": 59.13,
+          "p99Ms": 1753.1,
+          "failedShare": 0.1472,
+          "refused": 95420
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-mongo/e1-zipf-sweep"
@@ -294,77 +294,77 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 9145.7,
+      "value": 9143.4,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 6442,
+        "value": 6496.1,
         "clients": 256,
-        "p50Ms": 37.9,
+        "p50Ms": 37.4,
         "p99Ms": 78.3
       },
       "steps": [
         {
           "clients": 1,
-          "value": 219.8,
-          "p50Ms": 4.16,
-          "p99Ms": 8.9,
+          "value": 223.2,
+          "p50Ms": 4,
+          "p99Ms": 9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 523.7,
-          "p50Ms": 6.72,
-          "p99Ms": 18,
+          "value": 585.9,
+          "p50Ms": 6.4,
+          "p99Ms": 14.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1579.8,
-          "p50Ms": 9.41,
-          "p99Ms": 21,
+          "value": 1584.5,
+          "p50Ms": 9.34,
+          "p99Ms": 21.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 3209.9,
-          "p50Ms": 17.92,
-          "p99Ms": 81.4,
+          "value": 3031.5,
+          "p50Ms": 18.3,
+          "p99Ms": 124.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 6442,
-          "p50Ms": 37.89,
+          "value": 6496.1,
+          "p50Ms": 37.38,
           "p99Ms": 78.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 9145.7,
-          "p50Ms": 106.5,
-          "p99Ms": 297,
+          "value": 9143.4,
+          "p50Ms": 105.47,
+          "p99Ms": 242.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 6448.7,
-          "p50Ms": 372.74,
-          "p99Ms": 6684.7,
-          "failedShare": 0.7415,
-          "refused": 554318
+          "value": 6664.9,
+          "p50Ms": 352.25,
+          "p99Ms": 5341.2,
+          "failedShare": 0.6741,
+          "refused": 411774
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-mongo/e3-sweep"
@@ -376,77 +376,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "value": 10971.7,
+      "value": 11124.2,
       "clients": 256,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 10971.7,
+        "value": 11124.2,
         "clients": 256,
-        "p50Ms": 25.1,
-        "p99Ms": 134.1
+        "p50Ms": 24.4,
+        "p99Ms": 69.1
       },
       "steps": [
         {
           "clients": 1,
-          "value": 1020.5,
-          "p50Ms": 0.89,
+          "value": 1009.9,
+          "p50Ms": 0.9,
           "p99Ms": 2.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1948.8,
-          "p50Ms": 1.8,
-          "p99Ms": 5.8,
+          "value": 1995.9,
+          "p50Ms": 1.78,
+          "p99Ms": 5.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3865.3,
-          "p50Ms": 3.39,
-          "p99Ms": 13.9,
+          "value": 3162.5,
+          "p50Ms": 3.84,
+          "p99Ms": 15.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 10503.4,
-          "p50Ms": 5.57,
-          "p99Ms": 14.1,
+          "value": 8619.9,
+          "p50Ms": 6.17,
+          "p99Ms": 19.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 10971.7,
-          "p50Ms": 25.09,
-          "p99Ms": 134.1,
+          "value": 11124.2,
+          "p50Ms": 24.45,
+          "p99Ms": 69.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 9334.1,
-          "p50Ms": 132.09,
-          "p99Ms": 454.7,
+          "value": 8917.1,
+          "p50Ms": 136.19,
+          "p99Ms": 532.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 20710.3,
-          "p50Ms": 92.67,
-          "p99Ms": 1671.2,
-          "failedShare": 0.4771,
-          "refused": 566876
+          "value": 20422.2,
+          "p50Ms": 91.14,
+          "p99Ms": 1507.3,
+          "failedShare": 0.4709,
+          "refused": 545353
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-postgres/e1-hot-sweep"
@@ -458,77 +458,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 39220.2,
+      "value": 40240.4,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 39220.2,
+        "value": 40240.4,
         "clients": 1024,
-        "p50Ms": 25.5,
-        "p99Ms": 47.9
+        "p50Ms": 25,
+        "p99Ms": 44
       },
       "steps": [
         {
           "clients": 1,
-          "value": 1019.2,
-          "p50Ms": 0.89,
-          "p99Ms": 2.8,
+          "value": 989.7,
+          "p50Ms": 0.87,
+          "p99Ms": 3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 2148.5,
+          "value": 2333.9,
           "p50Ms": 1.61,
-          "p99Ms": 6.5,
+          "p99Ms": 4.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 5891.9,
-          "p50Ms": 2.27,
-          "p99Ms": 8,
+          "value": 6208.7,
+          "p50Ms": 2.24,
+          "p99Ms": 6.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 9328.7,
-          "p50Ms": 5.73,
-          "p99Ms": 17.9,
+          "value": 9172.9,
+          "p50Ms": 5.82,
+          "p99Ms": 18.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 24152.9,
-          "p50Ms": 10.18,
-          "p99Ms": 18.9,
+          "value": 24554.3,
+          "p50Ms": 10.05,
+          "p99Ms": 19.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 39220.2,
-          "p50Ms": 25.47,
-          "p99Ms": 47.9,
+          "value": 40240.4,
+          "p50Ms": 24.96,
+          "p99Ms": 44,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 37432.3,
-          "p50Ms": 106.5,
-          "p99Ms": 228.4,
+          "value": 38691.8,
+          "p50Ms": 103.42,
+          "p99Ms": 210.9,
           "failedShare": 0,
           "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-postgres/e1-sweep"
@@ -540,32 +540,37 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 37600.2,
+      "value": 38808.4,
       "clients": 4096,
       "lowerBound": false,
       "single": false,
-      "sustainable": null,
+      "sustainable": {
+        "value": 38808.4,
+        "clients": 4096,
+        "p50Ms": 102.9,
+        "p99Ms": 189.4
+      },
       "steps": [
         {
           "clients": 4096,
-          "value": 37600.2,
-          "p50Ms": 105.47,
-          "p99Ms": 215,
+          "value": 38808.4,
+          "p50Ms": 102.91,
+          "p99Ms": 189.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 8192,
-          "value": 20884.9,
-          "p50Ms": 389.12,
-          "p99Ms": 548.9,
-          "failedShare": 0.0343,
-          "refused": 22255
+          "value": 21160.6,
+          "p50Ms": 378.88,
+          "p99Ms": 487.4,
+          "failedShare": 0.0346,
+          "refused": 22753
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-postgres/e1-top"
@@ -577,77 +582,77 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "value": 18299.3,
-      "clients": 256,
+      "value": 18145,
+      "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 18299.3,
+        "value": 18069,
         "clients": 256,
         "p50Ms": 12.1,
-        "p99Ms": 34.6
+        "p99Ms": 31.7
       },
       "steps": [
         {
           "clients": 1,
-          "value": 904,
-          "p50Ms": 0.94,
-          "p99Ms": 3.1,
+          "value": 1057.3,
+          "p50Ms": 0.89,
+          "p99Ms": 1.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1996.9,
-          "p50Ms": 1.69,
-          "p99Ms": 6.4,
+          "value": 2087,
+          "p50Ms": 1.7,
+          "p99Ms": 6.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 4304.7,
-          "p50Ms": 2.83,
-          "p99Ms": 12.2,
+          "value": 5077.3,
+          "p50Ms": 2.53,
+          "p99Ms": 9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8565.8,
-          "p50Ms": 5.79,
-          "p99Ms": 20.7,
+          "value": 10794.8,
+          "p50Ms": 4.99,
+          "p99Ms": 14.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 18299.3,
+          "value": 18069,
           "p50Ms": 12.1,
-          "p99Ms": 34.6,
+          "p99Ms": 31.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 18209.8,
-          "p50Ms": 14.72,
-          "p99Ms": 346.1,
+          "value": 18145,
+          "p50Ms": 14.78,
+          "p99Ms": 333.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 22811,
+          "value": 23392.1,
           "p50Ms": 43.01,
-          "p99Ms": 1736.7,
-          "failedShare": 0.1472,
-          "refused": 118158
+          "p99Ms": 1613.8,
+          "failedShare": 0.1479,
+          "refused": 121758
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-postgres/e1-zipf-sweep"
@@ -659,77 +664,77 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 9109.9,
+      "value": 9023.6,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 8888,
+        "value": 8946.7,
         "clients": 256,
-        "p50Ms": 27.5,
-        "p99Ms": 58.9
+        "p50Ms": 27.6,
+        "p99Ms": 53.2
       },
       "steps": [
         {
           "clients": 1,
-          "value": 505.7,
-          "p50Ms": 1.83,
-          "p99Ms": 5.4,
+          "value": 499.8,
+          "p50Ms": 1.9,
+          "p99Ms": 4.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1070.1,
-          "p50Ms": 3.57,
-          "p99Ms": 6.3,
+          "value": 974.2,
+          "p50Ms": 3.63,
+          "p99Ms": 13.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1880.4,
-          "p50Ms": 6.66,
-          "p99Ms": 21.8,
+          "value": 1394.2,
+          "p50Ms": 9.47,
+          "p99Ms": 35.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 5106.3,
-          "p50Ms": 11.65,
-          "p99Ms": 23.7,
+          "value": 5373.3,
+          "p50Ms": 11.39,
+          "p99Ms": 21.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 8888,
-          "p50Ms": 27.52,
-          "p99Ms": 58.9,
+          "value": 8946.7,
+          "p50Ms": 27.65,
+          "p99Ms": 53.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 9109.9,
-          "p50Ms": 87.55,
-          "p99Ms": 729.1,
+          "value": 9023.6,
+          "p50Ms": 86.02,
+          "p99Ms": 737.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 6889.4,
-          "p50Ms": 280.57,
-          "p99Ms": 4948,
-          "failedShare": 0.6743,
-          "refused": 425578
+          "value": 6593,
+          "p50Ms": 292.86,
+          "p99Ms": 3227.6,
+          "failedShare": 0.703,
+          "refused": 465984
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/1-S-postgres/e3-sweep"
@@ -741,29 +746,29 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 17688.3,
+      "value": 19199.3,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
       "sustainable": {
-        "value": 17688.3,
+        "value": 19199.3,
         "clients": 1024,
-        "p50Ms": 43,
-        "p99Ms": 169
+        "p50Ms": 39.9,
+        "p99Ms": 127.5
       },
       "steps": [
         {
           "clients": 1024,
-          "value": 17688.3,
-          "p50Ms": 43.01,
-          "p99Ms": 169,
+          "value": 19199.3,
+          "p50Ms": 39.94,
+          "p99Ms": 127.5,
           "failedShare": 0,
           "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-mongo/e1-c1024"
@@ -775,77 +780,77 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 18382.3,
+      "value": 18831.4,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 18382.3,
+        "value": 18831.4,
         "clients": 1024,
-        "p50Ms": 42.2,
-        "p99Ms": 130.6
+        "p50Ms": 41.5,
+        "p99Ms": 127
       },
       "steps": [
         {
           "clients": 1,
-          "value": 331,
-          "p50Ms": 2.61,
-          "p99Ms": 6.4,
+          "value": 346.4,
+          "p50Ms": 2.58,
+          "p99Ms": 6.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1420.9,
-          "p50Ms": 2.29,
+          "value": 1498.6,
+          "p50Ms": 2.21,
           "p99Ms": 6.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 2856.2,
-          "p50Ms": 4.54,
-          "p99Ms": 13.2,
+          "value": 3903.8,
+          "p50Ms": 3.68,
+          "p99Ms": 9.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 7418.9,
-          "p50Ms": 7.1,
-          "p99Ms": 18.9,
+          "value": 8359.4,
+          "p50Ms": 6.94,
+          "p99Ms": 15.6,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 14256.9,
-          "p50Ms": 17.41,
-          "p99Ms": 32.6,
+          "value": 14499.9,
+          "p50Ms": 17.15,
+          "p99Ms": 31.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 18382.3,
-          "p50Ms": 42.24,
-          "p99Ms": 130.6,
+          "value": 18831.4,
+          "p50Ms": 41.47,
+          "p99Ms": 127,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 19133.7,
-          "p50Ms": 111.61,
-          "p99Ms": 671.7,
-          "failedShare": 0.0864,
-          "refused": 54296
+          "value": 19416.1,
+          "p50Ms": 111.1,
+          "p99Ms": 622.6,
+          "failedShare": 0.0875,
+          "refused": 55854
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-mongo/e1-sweep"
@@ -857,7 +862,7 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 5880.7,
+      "value": 6488.6,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
@@ -865,16 +870,16 @@
       "steps": [
         {
           "clients": 1024,
-          "value": 5880.7,
-          "p50Ms": 133.12,
-          "p99Ms": 557.1,
+          "value": 6488.6,
+          "p50Ms": 125.95,
+          "p99Ms": 466.9,
           "failedShare": 0,
           "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-mongo/e3-c1024"
@@ -886,77 +891,77 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 6216.8,
+      "value": 6186.8,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 5427.9,
+        "value": 5518.5,
         "clients": 256,
-        "p50Ms": 45.6,
-        "p99Ms": 87
+        "p50Ms": 44.8,
+        "p99Ms": 89.1
       },
       "steps": [
         {
           "clients": 1,
-          "value": 156.6,
-          "p50Ms": 5.82,
-          "p99Ms": 12.4,
+          "value": 156.3,
+          "p50Ms": 5.92,
+          "p99Ms": 12.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 659.2,
+          "value": 663.3,
           "p50Ms": 5.6,
-          "p99Ms": 12.3,
+          "p99Ms": 12.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1504.4,
-          "p50Ms": 9.73,
-          "p99Ms": 20.6,
+          "value": 1467.1,
+          "p50Ms": 9.92,
+          "p99Ms": 22.3,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 3046,
-          "p50Ms": 20.35,
-          "p99Ms": 38.4,
+          "value": 3197.6,
+          "p50Ms": 19.45,
+          "p99Ms": 37.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 5427.9,
-          "p50Ms": 45.57,
-          "p99Ms": 87,
+          "value": 5518.5,
+          "p50Ms": 44.8,
+          "p99Ms": 89.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 6216.8,
-          "p50Ms": 137.22,
-          "p99Ms": 458.8,
+          "value": 6186.8,
+          "p50Ms": 135.17,
+          "p99Ms": 471,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 5473.6,
-          "p50Ms": 428.03,
-          "p99Ms": 6127.6,
-          "failedShare": 0.0545,
-          "refused": 7182
+          "value": 5696.9,
+          "p50Ms": 303.1,
+          "p99Ms": 7405.6,
+          "failedShare": 0.0396,
+          "refused": 5383
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-mongo/e3-sweep"
@@ -968,29 +973,29 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 22035,
+      "value": 22140,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
       "sustainable": {
-        "value": 22035,
+        "value": 22140,
         "clients": 1024,
-        "p50Ms": 35.1,
-        "p99Ms": 108
+        "p50Ms": 34.6,
+        "p99Ms": 106
       },
       "steps": [
         {
           "clients": 1024,
-          "value": 22035,
-          "p50Ms": 35.07,
-          "p99Ms": 108,
+          "value": 22140,
+          "p50Ms": 34.56,
+          "p99Ms": 106,
           "failedShare": 0,
           "refused": 0
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-postgres/e1-c1024"
@@ -1002,77 +1007,77 @@
       "nodes": 3,
       "scenario": "E1",
       "keys": "uniform",
-      "value": 23664.4,
+      "value": 23721.9,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 23664.4,
+        "value": 23721.9,
         "clients": 1024,
-        "p50Ms": 34,
-        "p99Ms": 94.7
+        "p50Ms": 33.8,
+        "p99Ms": 95.7
       },
       "steps": [
         {
           "clients": 1,
-          "value": 775.5,
-          "p50Ms": 1.1,
-          "p99Ms": 3,
+          "value": 839.9,
+          "p50Ms": 1.05,
+          "p99Ms": 2.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 1030.3,
-          "p50Ms": 3.21,
-          "p99Ms": 8.6,
+          "value": 2184.8,
+          "p50Ms": 1.74,
+          "p99Ms": 4.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 3920,
-          "p50Ms": 3.55,
-          "p99Ms": 9.7,
+          "value": 4407.3,
+          "p50Ms": 3.39,
+          "p99Ms": 7.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 8207.5,
-          "p50Ms": 6.66,
-          "p99Ms": 16.4,
+          "value": 8970.9,
+          "p50Ms": 6.4,
+          "p99Ms": 14.1,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 17611.2,
-          "p50Ms": 14.27,
-          "p99Ms": 25,
+          "value": 17345.8,
+          "p50Ms": 14.34,
+          "p99Ms": 27.5,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 23664.4,
-          "p50Ms": 34.05,
-          "p99Ms": 94.7,
+          "value": 23721.9,
+          "p50Ms": 33.79,
+          "p99Ms": 95.7,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 24344.1,
-          "p50Ms": 79.36,
+          "value": 24509.8,
+          "p50Ms": 80.89,
           "p99Ms": 471,
-          "failedShare": 0.0845,
-          "refused": 67421
+          "failedShare": 0.0849,
+          "refused": 68176
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-postgres/e1-sweep"
@@ -1084,7 +1089,7 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 6475.4,
+      "value": 6528.3,
       "clients": 1024,
       "lowerBound": false,
       "single": true,
@@ -1092,8 +1097,8 @@
       "steps": [
         {
           "clients": 1024,
-          "value": 6475.4,
-          "p50Ms": 114.69,
+          "value": 6528.3,
+          "p50Ms": 116.22,
           "p99Ms": 774.1,
           "failedShare": 0,
           "refused": 0
@@ -1101,7 +1106,7 @@
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-postgres/e3-c1024"
@@ -1113,77 +1118,77 @@
       "nodes": 3,
       "scenario": "E3",
       "keys": "uniform",
-      "value": 7904.7,
+      "value": 8003.1,
       "clients": 1024,
       "lowerBound": false,
       "single": false,
       "sustainable": {
-        "value": 6888.4,
+        "value": 6971.3,
         "clients": 256,
-        "p50Ms": 36.4,
-        "p99Ms": 62
+        "p50Ms": 36.1,
+        "p99Ms": 60.4
       },
       "steps": [
         {
           "clients": 1,
-          "value": 414.2,
-          "p50Ms": 2.33,
-          "p99Ms": 4.2,
+          "value": 404.1,
+          "p50Ms": 2.38,
+          "p99Ms": 4.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4,
-          "value": 921.6,
-          "p50Ms": 4.13,
-          "p99Ms": 10.4,
+          "value": 887.2,
+          "p50Ms": 4.29,
+          "p99Ms": 9.9,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 16,
-          "value": 1248.4,
-          "p50Ms": 10.62,
-          "p99Ms": 45.1,
+          "value": 1756.1,
+          "p50Ms": 8.57,
+          "p99Ms": 18.2,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 64,
-          "value": 3294.8,
-          "p50Ms": 17.41,
-          "p99Ms": 97.8,
+          "value": 3225.5,
+          "p50Ms": 17.54,
+          "p99Ms": 128,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 256,
-          "value": 6888.4,
-          "p50Ms": 36.35,
-          "p99Ms": 62,
+          "value": 6971.3,
+          "p50Ms": 36.09,
+          "p99Ms": 60.4,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 1024,
-          "value": 7904.7,
-          "p50Ms": 112.13,
-          "p99Ms": 356.4,
+          "value": 8003.1,
+          "p50Ms": 109.57,
+          "p99Ms": 333.8,
           "failedShare": 0,
           "refused": 0
         },
         {
           "clients": 4096,
-          "value": 6673.9,
-          "p50Ms": 337.92,
-          "p99Ms": 5013.5,
-          "failedShare": 0.0763,
-          "refused": 16314
+          "value": 6810.3,
+          "p50Ms": 323.58,
+          "p99Ms": 2687,
+          "failedShare": 0.062,
+          "refused": 10473
         }
       ],
       "disturbed": [],
       "void": [],
-      "commit": "d64fb61ad0",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
       "source": "m5max-snapshot/3-N-postgres/e3-sweep"

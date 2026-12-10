@@ -2,7 +2,7 @@
   "schema": "wow-headline/1",
   "report": "m5max-axon",
   "environment": "m5max",
-  "mode": "diagnostic",
+  "mode": "clean",
   "figures": [
     {
       "id": "axon.m5max-axon-contention-e1-hot.e1-hot.peak",
@@ -13,24 +13,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "lo": 8.9,
-      "hi": 9.09,
+      "lo": 14.3,
+      "hi": 14.71,
       "bound": "≥",
-      "band": 0.013,
+      "band": 0.027,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        23942.7,
-        23634.2
+        33732.5,
+        33770.1
       ],
       "axon": [
-        2654.4,
-        2633.3
+        2296.1,
+        2358.6
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-hot.e1-hot.sustainable",
@@ -41,24 +42,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "hot",
-      "lo": 5.13,
-      "hi": 5.42,
+      "lo": 6.07,
+      "hi": 7.77,
       "bound": "",
-      "band": 0.048,
+      "band": 0.138,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        14274.4,
-        13617.9
+        14318.7,
+        16117
       ],
       "axon": [
-        2654.4,
-        2633.3
+        2072.9,
+        2358.6
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-hot.wow",
@@ -67,25 +69,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        620,
-        620
+        574,
+        576
       ],
       "bytesPerSnapshot": [
-        440,
-        440
+        370,
+        373
       ],
       "readyMs": [
-        1793,
-        1834
+        2001,
+        2047
       ],
       "rssMbAtReady": [
-        465,
-        470
+        502,
+        518
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-hot.axon",
@@ -94,25 +97,26 @@
       "arm": "axon",
       "store": "postgres",
       "bytesPerEvent": [
-        473,
-        473
+        474,
+        474
       ],
       "bytesPerSnapshot": [
         278528,
         278528
       ],
       "readyMs": [
-        1148,
-        1154
+        1121,
+        1127
       ],
       "rssMbAtReady": [
-        371,
-        398
+        368,
+        371
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-zipf.e1-zipf.peak",
@@ -123,24 +127,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "lo": 3.75,
-      "hi": 3.88,
+      "lo": 5.34,
+      "hi": 5.54,
       "bound": "≥",
-      "band": 0.02,
+      "band": 0.025,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        23812.1,
-        23351.7
+        31527.6,
+        31160.4
       ],
       "axon": [
-        6142,
-        6219.7
+        5834.1,
+        5692.2
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-zipf.e1-zipf.sustainable",
@@ -151,24 +156,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "zipf",
-      "lo": 3.02,
-      "hi": 3.23,
+      "lo": 4.05,
+      "hi": 4.07,
       "bound": "",
-      "band": 0.056,
+      "band": 0.004,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        19837,
-        18780.8
+        23186.9,
+        23137.5
       ],
       "axon": [
-        6142,
-        6219.7
+        5715.2,
+        5692.2
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-zipf.wow",
@@ -177,25 +183,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        628,
-        628
+        582,
+        584
       ],
       "bytesPerSnapshot": [
-        438,
-        439
+        345,
+        345
       ],
       "readyMs": [
-        1790,
-        1827
+        2220,
+        2229
       ],
       "rssMbAtReady": [
-        465,
-        471
+        507,
+        513
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-zipf.axon",
@@ -204,25 +211,26 @@
       "arm": "axon",
       "store": "postgres",
       "bytesPerEvent": [
-        470,
+        471,
         471
       ],
       "bytesPerSnapshot": [
-        958,
-        1129
+        937,
+        1041
       ],
       "readyMs": [
-        1148,
-        1150
+        1124,
+        1127
       ],
       "rssMbAtReady": [
-        379,
-        379
+        378,
+        380
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e3-zipf.e3-zipf.peak",
@@ -233,24 +241,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "zipf",
-      "lo": 1.37,
-      "hi": 1.45,
+      "lo": 1.28,
+      "hi": 1.52,
       "bound": "",
-      "band": 0.047,
+      "band": 0.177,
       "verdict": "wow higher",
-      "comparable": false,
+      "comparable": true,
       "wow": [
-        2447.5,
-        2562.2
+        2554.1,
+        2169.9
       ],
       "axon": [
-        1784.9,
-        1768.7
+        1695.8,
+        1678
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e3-zipf.e3-zipf.sustainable",
@@ -261,24 +270,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "zipf",
-      "lo": 1.37,
-      "hi": 1.45,
+      "lo": 0.98,
+      "hi": 1.44,
       "bound": "",
-      "band": 0.047,
-      "verdict": "wow higher",
-      "comparable": false,
+      "band": 0.457,
+      "verdict": "level (within the A/A spread)",
+      "comparable": true,
       "wow": [
-        2447.5,
-        2562.2
+        2423.8,
+        1663.6
       ],
       "axon": [
-        1784.9,
-        1768.7
+        1695.8,
+        1678
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e3-zipf.wow",
@@ -287,25 +297,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        614,
-        616
+        586,
+        588
       ],
       "bytesPerSnapshot": [
-        438,
-        439
+        342,
+        345
       ],
       "readyMs": [
-        1809,
-        1816
+        1995,
+        1999
       ],
       "rssMbAtReady": [
-        463,
-        476
+        499,
+        500
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e3-zipf.axon",
@@ -318,21 +329,22 @@
         513
       ],
       "bytesPerSnapshot": [
-        785,
-        869
+        934,
+        977
       ],
       "readyMs": [
-        1139,
-        1143
+        1126,
+        1129
       ],
       "rssMbAtReady": [
-        382,
-        403
+        365,
+        370
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e1.e1.peak",
@@ -343,24 +355,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "lo": 4.83,
-      "hi": 4.84,
+      "lo": 6.35,
+      "hi": 6.53,
       "bound": "",
-      "band": 0.001,
+      "band": 0.014,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        37311.3,
-        37343.8
+        45865.7,
+        46528.3
       ],
       "axon": [
-        7725,
-        7716.2
+        7221.3,
+        7127
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e1.e1.sustainable",
@@ -371,24 +384,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "lo": 4.83,
-      "hi": 4.84,
+      "lo": 6.35,
+      "hi": 6.53,
       "bound": "",
-      "band": 0.001,
+      "band": 0.014,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        37311.3,
-        37343.8
+        45865.7,
+        46528.3
       ],
       "axon": [
-        7725,
-        7716.2
+        7221.3,
+        7127
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e1.wow",
@@ -397,25 +411,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        615,
-        615
+        571,
+        574
       ],
       "bytesPerSnapshot": [
-        502,
-        503
+        421,
+        427
       ],
       "readyMs": [
-        1790,
-        1823
+        1987,
+        2209
       ],
       "rssMbAtReady": [
-        461,
-        487
+        504,
+        529
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e1.axon",
@@ -424,21 +439,22 @@
       "arm": "axon",
       "store": "postgres",
       "bytesPerEvent": [
-        462,
-        462
+        461,
+        463
       ],
       "readyMs": [
-        1137,
-        1151
+        1119,
+        2234
       ],
       "rssMbAtReady": [
-        371,
-        385
+        376,
+        384
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e3.e3.peak",
@@ -449,24 +465,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "lo": 5.18,
-      "hi": 5.36,
+      "lo": 5.43,
+      "hi": 6.08,
       "bound": "",
-      "band": 0.03,
+      "band": 0.119,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        12404.3,
-        12041.8
+        11975.2,
+        13394.6
       ],
       "axon": [
-        2314.5,
-        2326.5
+        2204.6,
+        2201.9
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e3.e3.sustainable",
@@ -477,24 +494,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "lo": 5.02,
-      "hi": 5.04,
+      "lo": 5.43,
+      "hi": 6.08,
       "bound": "",
-      "band": 0.002,
+      "band": 0.119,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        11654.6,
-        11668.1
+        11975.2,
+        13394.6
       ],
       "axon": [
-        2314.5,
-        2319.7
+        2204.6,
+        2201.9
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e3.wow",
@@ -503,25 +521,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        600,
-        600
+        573,
+        574
       ],
       "bytesPerSnapshot": [
-        540,
-        553
+        417,
+        437
       ],
       "readyMs": [
-        1810,
-        1824
+        1992,
+        1998
       ],
       "rssMbAtReady": [
-        485,
-        486
+        503,
+        539
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e3.axon",
@@ -531,24 +550,25 @@
       "store": "postgres",
       "bytesPerEvent": [
         500,
-        500
+        502
       ],
       "bytesPerSnapshot": [
-        2249,
-        2671
+        1853,
+        2560
       ],
       "readyMs": [
-        1133,
-        1141
+        1120,
+        1125
       ],
       "rssMbAtReady": [
-        367,
-        397
+        362,
+        375
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e1.e1.peak",
@@ -559,24 +579,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "lo": 2.51,
-      "hi": 2.58,
+      "lo": 3.16,
+      "hi": 3.52,
       "bound": "",
-      "band": 0.016,
+      "band": 0.099,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        37065.2,
-        37553.6
+        46259.9,
+        45593
       ],
       "axon": [
-        14538.1,
-        14771
+        14423.7,
+        13129.8
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e1.e1.sustainable",
@@ -587,24 +608,25 @@
       "nodes": 1,
       "scenario": "E1",
       "keys": "uniform",
-      "lo": 2.51,
-      "hi": 2.58,
+      "lo": 3.16,
+      "hi": 3.52,
       "bound": "",
-      "band": 0.016,
+      "band": 0.099,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        37065.2,
-        37553.6
+        46259.9,
+        45593
       ],
       "axon": [
-        14538.1,
-        14771
+        14423.7,
+        13129.8
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e1.wow-pool-32",
@@ -613,25 +635,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        613,
-        613
+        573,
+        574
       ],
       "bytesPerSnapshot": [
-        492,
-        494
+        448,
+        455
       ],
       "readyMs": [
-        1824,
-        1830
+        1990,
+        2241
       ],
       "rssMbAtReady": [
-        470,
-        470
+        481,
+        517
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e1.axon-pool-32",
@@ -641,20 +664,21 @@
       "store": "postgres",
       "bytesPerEvent": [
         454,
-        457
+        458
       ],
       "readyMs": [
-        1135,
-        1143
+        1112,
+        1120
       ],
       "rssMbAtReady": [
-        376,
-        400
+        381,
+        388
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e3.e3.peak",
@@ -665,24 +689,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "lo": 3.31,
-      "hi": 3.36,
+      "lo": 3.25,
+      "hi": 3.91,
       "bound": "",
-      "band": 0.01,
+      "band": 0.138,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        12386.1,
-        12510
+        12984.7,
+        11413.6
       ],
       "axon": [
-        3741.8,
-        3718.3
+        3514.7,
+        3324.2
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e3.e3.sustainable",
@@ -693,24 +718,25 @@
       "nodes": 1,
       "scenario": "E3",
       "keys": "uniform",
-      "lo": 3.13,
-      "hi": 3.18,
+      "lo": 3.6,
+      "hi": 4.32,
       "bound": "",
-      "band": 0.012,
+      "band": 0.138,
       "verdict": "wow higher",
       "comparable": true,
       "wow": [
-        11571.7,
-        11713.3
+        12984.7,
+        11413.6
       ],
       "axon": [
-        3683.8,
-        3697.5
+        3005,
+        3172.2
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e3.wow-pool-32",
@@ -719,25 +745,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        599,
-        599
+        573,
+        574
       ],
       "bytesPerSnapshot": [
-        460,
-        519
+        436,
+        469
       ],
       "readyMs": [
-        1801,
-        1818
+        2031,
+        2219
       ],
       "rssMbAtReady": [
-        500,
-        513
+        486,
+        488
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e3.axon-pool-32",
@@ -746,25 +773,26 @@
       "arm": "axon",
       "store": "postgres",
       "bytesPerEvent": [
-        503,
+        501,
         505
       ],
       "bytesPerSnapshot": [
-        540,
-        889
+        700,
+        1254
       ],
       "readyMs": [
-        1135,
-        1151
+        1144,
+        1147
       ],
       "rssMbAtReady": [
-        361,
-        367
+        364,
+        372
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-same-rate.wow",
@@ -773,25 +801,26 @@
       "arm": "wow",
       "store": "postgres",
       "bytesPerEvent": [
-        631,
-        632
+        594,
+        595
       ],
       "bytesPerSnapshot": [
-        439,
-        442
+        348,
+        349
       ],
       "readyMs": [
-        1807,
-        1817
+        1991,
+        2016
       ],
       "rssMbAtReady": [
-        464,
-        466
+        506,
+        518
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-same-rate/suite.json"
+      "source": "m5max-axon/m5max-axon-same-rate/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-same-rate.axon",
@@ -800,21 +829,22 @@
       "arm": "axon",
       "store": "postgres",
       "bytesPerEvent": [
-        477,
-        477
+        478,
+        479
       ],
       "readyMs": [
-        1127,
-        1143
+        1121,
+        1123
       ],
       "rssMbAtReady": [
-        374,
-        388
+        379,
+        402
       ],
-      "commit": "cc11b16aa8",
+      "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-same-rate/suite.json"
+      "source": "m5max-axon/m5max-axon-same-rate/suite.json",
+      "harness": "dff7918e2e"
     }
   ]
 }

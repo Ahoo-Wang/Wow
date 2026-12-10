@@ -20,7 +20,6 @@ import {
   REPORTS,
   REPORTS_DIR,
   SCHEMA,
-  actionsSnapshot,
   axonComparison,
   headlineOf,
   jdkOf,
@@ -46,120 +45,6 @@ function rootWith(files) {
   }
   return root;
 }
-
-const RUNNER = {
-  cpu: 'AMD EPYC 7763 64-Core Processor',
-  cores: 4,
-  jdk: 'Eclipse Adoptium 25.0.5+8-LTS',
-};
-const REFS = { headSha: 'a7c372ad3ef808f479776a6183247c39f46189fc' };
-
-test('an Actions capacity suite gives each scenario its sustainable rate, beside its saturation', () => {
-  const root = rootWith({
-    'actions-snapshot/l4/sustainable-pg.100k/suite.json': {
-      kind: 'capacity',
-      distribution: 'uniform',
-      arms: [{ id: 'head', backend: 'postgres' }],
-      refs: REFS,
-      runner: RUNNER,
-      saturation: { E1: { throughput: 4912.5 } },
-      capacity: {
-        E1: {
-          rate: 2609.765625,
-          p50: 4.575,
-          p99: 160.767,
-          cpuMsPerOp: 0.96685,
-        },
-      },
-    },
-  });
-  const [figure] = actionsSnapshot(root, 'actions-snapshot');
-  assert.deepEqual(figure, {
-    id: 'sustainable.postgres.E1',
-    kind: 'sustainable',
-    store: 'postgres',
-    nodes: 1,
-    scenario: 'E1',
-    keys: 'uniform',
-    value: 2609.8,
-    p50Ms: 4.6,
-    p99Ms: 160.8,
-    cpuMsPerOp: 0.97,
-    saturation: 4912.5,
-    commit: 'a7c372ad3e',
-    cpu: RUNNER.cpu,
-    jdk: '25.0.5+8',
-    run: REPORTS['actions-snapshot'].runs.l4,
-    source: 'actions-snapshot/l4/sustainable-pg.100k/suite.json',
-  });
-});
-
-test('a saturation whose search reached its most clients still gaining is marked a lower bound', () => {
-  const root = rootWith({
-    'actions-snapshot/l4/sustainable-mongo.100k/suite.json': {
-      kind: 'capacity',
-      distribution: 'uniform',
-      arms: [{ id: 'head', backend: 'mongo' }],
-      refs: REFS,
-      runner: RUNNER,
-      saturation: {
-        E1: { throughput: 5010.75, capped: true },
-        E2: { throughput: 2261.625, capped: false },
-      },
-      capacity: {
-        E1: { rate: 2975.1, p50: 18.2, p99: 198.7, cpuMsPerOp: 0.95 },
-        E2: { rate: 1272.2, p50: 28.8, p99: 190.5, cpuMsPerOp: 2.2 },
-      },
-    },
-  });
-  const [e1, e2] = actionsSnapshot(root, 'actions-snapshot');
-  assert.equal(e1.saturationLowerBound, true);
-  assert.equal('saturationLowerBound' in e2, false);
-});
-
-test("an L3 round of the head is a unit cost at its own rate, the node's, the store's and Kafka's CPU apart", () => {
-  const root = rootWith({
-    'actions-snapshot/l3/e1-pg-uniform.100k/suite.json': {
-      kind: 'paired',
-      scenario: 'E1',
-      accounts: 100000,
-      arms: [
-        { id: 'base', backend: 'postgres' },
-        { id: 'head', backend: 'postgres' },
-      ],
-      refs: REFS,
-      runner: RUNNER,
-      runs: [
-        { name: 'r1-base', arm: 'base', status: 'ok', rate: 1000, metrics: {} },
-        {
-          name: 'r1-head',
-          arm: 'head',
-          status: 'ok',
-          rate: 1000,
-          metrics: {
-            throughput: 1000,
-            cpuMsPerOp: 1.5,
-            serverCores: 0.7,
-            containers: { postgres: 50, kafka: 30 },
-            commitsPerOp: 0.65,
-            walBytesPerOp: 1290.4,
-            allocatedBytesPerOp: 99000,
-            p50: 2,
-            p99: 40,
-          },
-        },
-      ],
-    },
-  });
-  const figures = actionsSnapshot(root, 'actions-snapshot');
-  assert.equal(figures.length, 1, 'the base arm is not quoted');
-  assert.equal(figures[0].id, 'unit.postgres.e1-pg-uniform.100k.r1-head');
-  assert.equal(figures[0].rate, 1000);
-  assert.equal(figures[0].nodeCpuMsPerOp, 0.7);
-  assert.equal(figures[0].storeCpuMsPerOp, 0.5);
-  assert.equal(figures[0].busCpuMsPerOp, 0.3);
-  assert.equal(figures[0].walBytesPerOp, 1290);
-});
 
 test("the M5 Max snapshot's sweeps are summarize.py's, each step kept, an attempt set aside left out", () => {
   const root = rootWith({
@@ -421,6 +306,7 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   const root = rootWith({
     'm5max-axon/m5max-axon-peak-e1/suite.json': suite(true),
     'm5max-axon/m5max-axon-contention-e1-zipf/suite.json': suite(false),
+    'm5max-axon/m5max-axon-peak-e1/1-wow-e1-sweep/install.txt': `server=commit=${'1e79800e1f'.padEnd(40, '0')} dirty=no\nload=commit=${'d'.repeat(40)} dirty=no\n`,
   });
   const figures = axonComparison(root, 'm5max-axon');
   const peak = figures.find(f => f.id === 'axon.m5max-axon-peak-e1.e1.peak');
@@ -429,11 +315,15 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   assert.equal(peak.verdict, 'wow higher');
   assert.equal(peak.comparable, true);
   assert.equal(peak.cpu, M5MAX);
-  assert.equal(
-    figures.find(f => f.id === 'axon.m5max-axon-contention-e1-zipf.e1.peak')
-      .comparable,
-    false,
+  // The build is the Wow server's stamp, not the suite's head (the harness's checkout); without a stamp, the head.
+  assert.equal(peak.commit, '1e79800e1f');
+  assert.equal(peak.harness, 'cc11b16aa8');
+  const zipf = figures.find(
+    f => f.id === 'axon.m5max-axon-contention-e1-zipf.e1.peak',
   );
+  assert.equal(zipf.comparable, false);
+  assert.equal(zipf.commit, 'cc11b16aa8');
+  assert.equal(zipf.harness, undefined);
   const footprint = figures.find(
     f => f.id === 'footprint.m5max-axon-peak-e1.wow',
   );
@@ -441,84 +331,6 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   assert.deepEqual(footprint.bytesPerSnapshot, [502, 502]);
   assert.deepEqual(footprint.readyMs, [1800, 1800]);
   assert.deepEqual(footprint.rssMbAtReady, [461, 461]);
-});
-
-test("a follow-up's cold start is each arm's probe at its rounds' rate beside its first round, on one runner", () => {
-  const metrics = (serverCores, mongo, kafka, extra) => ({
-    serverCores,
-    containers: { mongo, kafka },
-    failed: 0,
-    ...extra,
-  });
-  const root = rootWith({
-    'actions-snapshot/followups/44198387310/e3-mongo.1k/suite.json': {
-      scenario: 'E3',
-      distribution: 'uniform',
-      accounts: 1000,
-      aa: true,
-      primed: false,
-      warmUp: 120,
-      arms: [{ id: 'a', backend: 'mongo' }],
-      refs: REFS,
-      runner: RUNNER,
-      rates: { a: 423.9 },
-      probes: {
-        0: {
-          arm: 'a',
-          status: 'ok',
-          rate: 1004.8,
-          metrics: metrics(1, 58, 42),
-        },
-        1: {
-          arm: 'a',
-          status: 'ok',
-          rate: 423.9,
-          metrics: metrics(0.998, 65.25, 41.72, {
-            p50Series: [2637.8, 754, 41.2],
-          }),
-        },
-      },
-      runs: [
-        {
-          name: 'r1-a',
-          arm: 'a',
-          status: 'ok',
-          metrics: metrics(0.49, 84.8, 33.6, { p50: 5.5 }),
-        },
-      ],
-    },
-    'actions-snapshot/followups/44198387310/e1-mongo-uniform.100k/suite.json': {
-      aa: true,
-      primed: true,
-    },
-  });
-  const [start, ...rest] = actionsSnapshot(root, 'actions-snapshot');
-  assert.deepEqual(rest, [], 'a primed suite has no cold start');
-  assert.equal(start.id, 'start.mongo.e3-mongo.1k.a');
-  assert.equal(start.rate, 423.9);
-  assert.deepEqual(start.cold, {
-    warmUpSeconds: 10,
-    nodeCores: 1,
-    storeCores: 0.65,
-    busCores: 0.42,
-    failed: 0,
-    p50FirstMs: 2637.8,
-    p50LastMs: 41.2,
-    lastSecond: 12,
-  });
-  assert.deepEqual(start.warm, {
-    warmUpSeconds: 120,
-    nodeCores: 0.49,
-    storeCores: 0.85,
-    busCores: 0.34,
-    failed: 0,
-    p50Ms: 5.5,
-  });
-  assert.equal(start.run, '44198387310');
-  assert.equal(
-    start.source,
-    'actions-snapshot/followups/44198387310/e3-mongo.1k/suite.json',
-  );
 });
 
 test('each run a report is said to come from is one its report names', () => {

@@ -1,0 +1,37 @@
+[settle] 1s: node-1 8.47
+[settle] 2s: node-1 9.35, wow-e2e-bench-postgres 1.71
+[settle] 3s: node-1 9.73, wow-e2e-bench-postgres 1.71
+[settle] 4s: node-1 9.77, wow-e2e-bench-postgres 1.73
+[settle] 5s: node-1 6.09, wow-e2e-bench-postgres 1.21
+[settle] 6s: node-1 3.33, wow-e2e-bench-postgres 0.89
+[settle] 7s: node-1 3.21, wow-e2e-bench-postgres 0.13
+[settle] 8s: node-1 2.96, wow-e2e-bench-postgres 0.14
+[settle] 9s: node-1 3.24, wow-e2e-bench-postgres 0.07
+[settle] 10s: node-1 3.26, wow-e2e-bench-postgres 0.11
+[settle] 11s: node-1 3.15, wow-e2e-bench-postgres 0.09
+[settle] 12s: node-1 3.03, wow-e2e-bench-postgres 0.11
+[settle] 13s: node-1 2.77, wow-e2e-bench-postgres 0.06
+[settle] 14s: node-1 3.10, wow-e2e-bench-postgres 0.08
+[settle] 15s: node-1 3.00, wow-e2e-bench-postgres 0.07
+[settle] 16s: node-1 3.08, wow-e2e-bench-postgres 0.10
+[settle] 17s: node-1 2.98, wow-e2e-bench-postgres 0.05
+[settle] 18s: node-1 2.98, wow-e2e-bench-postgres 0.06
+[settle] 19s: node-1 2.63, wow-e2e-bench-postgres 0.04
+[settle] 20s: node-1 2.98, wow-e2e-bench-postgres 0.05
+[settle] 21s: node-1 3.00, wow-e2e-bench-postgres 0.04
+[settle] 22s: node-1 2.98, wow-e2e-bench-postgres 0.06
+[settle] 23s: node-1 3.03, wow-e2e-bench-postgres 0.05
+[settle] 24s: node-1 2.90, wow-e2e-bench-postgres 0.05
+[settle] 25s: node-1 2.72, wow-e2e-bench-postgres 0.04
+[settle] 26s: node-1 2.97, wow-e2e-bench-postgres 0.05
+[settle] 27s: node-1 3.01, wow-e2e-bench-postgres 0.03
+[settle] 28s: node-1 2.99, wow-e2e-bench-postgres 0.05
+[settle] 29s: node-1 2.95, wow-e2e-bench-postgres 0.03
+[settle] 30s: node-1 3.08, wow-e2e-bench-postgres 0.04
+[settle] 31s: node-1 3.31, wow-e2e-bench-postgres 0.02
+[settle] 32s: node-1 4.85, wow-e2e-bench-postgres 0.43
+[settle] 33s: node-1 0.61, wow-e2e-bench-postgres 1.52
+[settle] 34s: node-1 0.00, wow-e2e-bench-postgres 0.00
+[settle] 35s: node-1 0.00, wow-e2e-bench-postgres 0.02
+[settle] 36s: node-1 0.01, wow-e2e-bench-postgres 0.24
+[settle] quiet after 37s (below 0.25 cores for 3 s in a row)

@@ -1,30 +1,30 @@
-## up, attempt 1 2026-12-09T10:48:39-0800
-uptime: 10:48  up 3 days,  8:57, 2 users, load averages: 16.60 12.10 11.52
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: unrelated-container 
+## up, attempt 1 2026-12-09T21:33:16-0800
+uptime: 21:33  up  2:40, 2 users, load averages: 22.77 12.73 10.92
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: 
 busiest other processes (% of one core):
-  21.8 419 WindowServer
-  4.4 721 WallpaperAerialsExtension
-  1.9 58097 bash
-  1.7 2551 Activity Monitor
-  1.6 611 sysmond
-  1.5 66318 VTDecoderXPCService
-  1.0 594 AppleCentauriAlpha
-  0.8 65261 desktop app
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  21.6 409 WindowServer
+  6.8 716 WallpaperAerialsExtension
+  2.1 29407 bash
+  1.7 767 VTDecoderXPCService
+  1.5 620 sysmond
+  1.4 708 Activity Monitor
+  0.8 496 syspolicyd
+  0.7 761 wifip2pd
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:
-## down 2026-12-09T11:02:09-0800
-uptime: 11:02  up 3 days,  9:11, 2 users, load averages: 34.13 34.27 24.01
-swap: total = 1024.00M  used = 139.50M  free = 884.50M  (encrypted)
-containers: wow-e2e-bench-postgres wow-e2e-bench-kafka unrelated-container 
+## down 2026-12-09T21:46:40-0800
+uptime: 21:46  up  2:54, 2 users, load averages: 47.95 37.22 25.36
+swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
+containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  21.2 419 WindowServer
-  3.1 721 WallpaperAerialsExtension
-  1.5 66318 VTDecoderXPCService
-  1.1 594 AppleCentauriAlpha
-  0.8 864 Stats
-  0.7 664 wifip2pd
-  0.6 65261 desktop app
-  0.5 58097 bash
-allowed JVMs (% of one core): 37488 8705 62036 87988 91415 0.0
+  22.7 409 WindowServer
+  4.4 716 WallpaperAerialsExtension
+  3.6 620 sysmond
+  1.6 767 VTDecoderXPCService
+  1.3 29407 bash
+  1.0 633 AppleCentauriAlpha
+  0.9 473 airportd
+  0.6 761 wifip2pd
+allowed JVMs (% of one core): 11109 11158 12447  0.0
 other JVMs:

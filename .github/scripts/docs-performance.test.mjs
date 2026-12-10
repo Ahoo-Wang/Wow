@@ -80,7 +80,7 @@ const HEADLINE = {
 
 const ACTIONS = {
   schema: 'wow-headline/1',
-  report: 'actions-snapshot',
+  report: 'runner-snapshot',
   environment: 'actions',
   figures: [
     {
@@ -96,7 +96,7 @@ const ACTIONS = {
       commit: 'd8284109df',
       cpu: 'AMD EPYC 9V45 96-Core Processor',
       jdk: '25.0.5+8',
-      source: 'actions-snapshot/l4/sustainable-pg.100k/suite.json',
+      source: 'runner-snapshot/l4/sustainable-pg.100k/suite.json',
     },
     {
       id: 'unit.postgres.e1-pg-uniform.100k.r1-head',
@@ -104,7 +104,7 @@ const ACTIONS = {
       commit: 'a7c372ad3e',
       cpu: 'AMD EPYC 7763 64-Core Processor',
       jdk: '25.0.5+8',
-      source: 'actions-snapshot/l3/e1-pg-uniform.100k/suite.json',
+      source: 'runner-snapshot/l3/e1-pg-uniform.100k/suite.json',
     },
   ],
 };
@@ -229,7 +229,7 @@ test('a named block replaces what is between its markers and nothing else', () =
 test('a block of no known name, or a marker without its pair, is refused, naming the page', () => {
   assert.throws(
     () => withFigures(`${begin('curves')}\n${END}\n`, 'en', [], 'p.md'),
-    /p\.md: no block is named curves \(snapshots, actions, m5max, unit-costs, example, recovery-leases, recovery-handover, recovery-bound\)/,
+    /p\.md: no block is named curves \(snapshots, m5max, recovery-leases, recovery-handover, recovery-bound\)/,
   );
   for (const text of [
     `${BEGIN}\nno end\n`,
@@ -249,16 +249,16 @@ test('a block of no known name, or a marker without its pair, is refused, naming
 
 test("an inline span is its figure's number, a rate, a time or a count, rewritten when it drifts", () => {
   const text = [
-    'PostgreSQL sustains <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->2,000/s<!-- /perf --> at',
-    'p99 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->?<!-- /perf -->, and one M5 Max node',
+    'PostgreSQL sustains <!-- perf:runner-snapshot/sustainable.postgres.E1:value -->2,000/s<!-- /perf --> at',
+    'p99 <!-- perf:runner-snapshot/sustainable.postgres.E1:p99Ms -->?<!-- /perf -->, and one M5 Max node',
     '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value --><!-- /perf --> with',
     '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1<!-- /perf --> clients.',
   ].join('\n');
   assert.equal(
     withFigures(text, 'zh', [HEADLINE, ACTIONS], 'p.md'),
     [
-      'PostgreSQL sustains <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->2,609.8/s<!-- /perf --> at',
-      'p99 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->160.8 ms<!-- /perf -->, and one M5 Max node',
+      'PostgreSQL sustains <!-- perf:runner-snapshot/sustainable.postgres.E1:value -->2,609.8/s<!-- /perf --> at',
+      'p99 <!-- perf:runner-snapshot/sustainable.postgres.E1:p99Ms -->160.8 ms<!-- /perf -->, and one M5 Max node',
       '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->23,030.1/s<!-- /perf --> with',
       '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> clients.',
     ].join('\n'),
@@ -290,16 +290,16 @@ test("a pinned process's CPUs print as how many the harness gave it", () => {
 
 test('a span names where its figure was measured: the build as code, the CPU as a reader names it, the JDK', () => {
   const text = [
-    '<!-- perf:actions-snapshot/sustainable.postgres.E1:commit --><!-- /perf -->',
-    '<!-- perf:actions-snapshot/sustainable.postgres.E1:cpu --><!-- /perf -->',
+    '<!-- perf:runner-snapshot/sustainable.postgres.E1:commit --><!-- /perf -->',
+    '<!-- perf:runner-snapshot/sustainable.postgres.E1:cpu --><!-- /perf -->',
     '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:cpu --><!-- /perf -->',
     '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:jdk --><!-- /perf -->',
   ].join('\n');
   assert.equal(
     withFigures(text, 'en', [HEADLINE, ACTIONS], 'p.md'),
     [
-      '<!-- perf:actions-snapshot/sustainable.postgres.E1:commit -->`d8284109df`<!-- /perf -->',
-      '<!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 9V45<!-- /perf -->',
+      '<!-- perf:runner-snapshot/sustainable.postgres.E1:commit -->`d8284109df`<!-- /perf -->',
+      '<!-- perf:runner-snapshot/sustainable.postgres.E1:cpu -->EPYC 9V45<!-- /perf -->',
       '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:cpu -->Apple M5 Max<!-- /perf -->',
       '<!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:jdk -->25.0.5+8<!-- /perf -->',
     ].join('\n'),
@@ -310,24 +310,24 @@ test('a span whose report, figure or number the headlines do not hold is refused
   const span = ref => `x <!-- perf:${ref} -->1<!-- /perf -->`;
   assert.throws(
     () =>
-      withFigures(span('actions-axon/peak.e1:value'), 'en', [ACTIONS], 'p.md'),
-    /p\.md: perf:actions-axon\/peak\.e1:value names no quoted report \(actions-snapshot\)/,
+      withFigures(span('runner-axon/peak.e1:value'), 'en', [ACTIONS], 'p.md'),
+    /p\.md: perf:runner-axon\/peak\.e1:value names no quoted report \(runner-snapshot\)/,
   );
   assert.throws(
     () =>
       withFigures(
-        span('actions-snapshot/sustainable.mongo.E1:value'),
+        span('runner-snapshot/sustainable.mongo.E1:value'),
         'en',
         [ACTIONS],
         'p.md',
       ),
-    /actions-snapshot has no figure sustainable\.mongo\.E1/,
+    /runner-snapshot has no figure sustainable\.mongo\.E1/,
   );
   // A field the figure lacks, and one that is not a number (the sustainable step a sweep did not find).
   for (const ref of [
-    'actions-snapshot/sustainable.postgres.E1:p50Ms',
+    'runner-snapshot/sustainable.postgres.E1:p50Ms',
     'm5max-snapshot/sweep.mongo.3.e3-sweep:sustainable.value',
-    'actions-snapshot/sustainable.postgres.E1:store',
+    'runner-snapshot/sustainable.postgres.E1:store',
   ]) {
     assert.throws(
       () => withFigures(span(ref), 'en', [HEADLINE, ACTIONS], 'p.md'),
@@ -342,7 +342,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
     mkdirSync(join(root, dirname(path)), { recursive: true });
     writeFileSync(join(root, path), `# Page\n\n${BEGIN}\n${END}\n`);
   }
-  const report = join(root, dirname(HEADLINES[1]));
+  const report = join(root, dirname(HEADLINES[0]));
   mkdirSync(report, { recursive: true });
   writeFileSync(
     join(report, 'environment.txt'),
@@ -375,7 +375,7 @@ test("the pages take the headlines of the reports present in the tree, from thei
   writeFileSync(join(root, dirname(guide), 'plain.md'), '# Plain\n');
   const pages = performancePages(root);
   assert.deepEqual(Object.keys(pages), [
-    HEADLINES[1],
+    HEADLINES[0],
     PAGES.en,
     guide,
     PAGES.zh,
@@ -384,10 +384,10 @@ test("the pages take the headlines of the reports present in the tree, from thei
     pages[guide],
     'One node: <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:value -->≥ 37,713.6/s<!-- /perf -->.\n',
   );
-  assert.match(pages[HEADLINES[1]], /"schema": "wow-headline\/1"/);
+  assert.match(pages[HEADLINES[0]], /"schema": "wow-headline\/1"/);
   assert.ok(pages[PAGES.en].includes('[m5max-snapshot]'));
   assert.ok(pages[PAGES.en].includes('≥ 37,713.6/s, at 4,096 clients'));
-  assert.ok(!pages[PAGES.en].includes('actions-snapshot'));
+  assert.ok(!pages[PAGES.en].includes('GitHub Actions'));
 });
 
 test('a report with no row the table quotes is left out of the block', () => {
@@ -398,11 +398,11 @@ test('a report with no row the table quotes is left out of the block', () => {
   );
 });
 
-test('the block says once that each figure is from the build, JDK and runner its row names, in each locale', () => {
+test('the block says once that each figure is from the build, JDK and machine its row names, in each locale', () => {
   const en = performanceBlock('en', [HEADLINE]);
   assert.equal(
     en.match(
-      /Each figure is from the build, the JDK and the runner its row names\./g,
+      /Each figure is from the build, the JDK and the machine its row names\./g,
     ).length,
     1,
   );
@@ -469,7 +469,7 @@ test('a closed-loop peak whose search reached its most clients still gaining is 
         commit: 'e3a4e937aa',
         cpu: 'Intel(R) Xeon(R) 6975P-C',
         jdk: '25.0.5+8',
-        source: 'actions-snapshot/l4/sustainable-mongo.100k/suite.json',
+        source: 'runner-snapshot/l4/sustainable-mongo.100k/suite.json',
       },
     ],
   };
@@ -484,19 +484,11 @@ test("an environment's block holds its report's tables alone", () => {
   const block = name =>
     withFigures(`${begin(name)}\n${END}\n`, 'en', [ACTIONS, HEADLINE], 'p.md');
   assert.match(
-    block('actions'),
-    /\*\*GitHub Actions, one 4-core runner a suite\*\*/,
-  );
-  assert.doesNotMatch(
-    block('actions'),
-    /Apple M5 Max, 18 cores, 64 GB, one host/,
-  );
-  assert.match(
     block('m5max'),
     /\*\*Apple M5 Max, 18 cores, 64 GB, one host\*\*/,
   );
-  assert.doesNotMatch(block('m5max'), /GitHub Actions/);
-  assert.match(block('snapshots'), /GitHub Actions[\s\S]*Apple M5 Max/);
+  assert.doesNotMatch(block('m5max'), /runner-snapshot/);
+  assert.throws(() => block('actions'), /no block is named actions/);
 });
 
 test('a row measured on a JDK other than 25 says so, and one whose run recorded none says that', () => {

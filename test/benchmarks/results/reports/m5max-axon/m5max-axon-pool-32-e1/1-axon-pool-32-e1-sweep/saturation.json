@@ -6,46 +6,34 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080"],
-  "saturationThroughput": 14538.1,
-  "saturationConcurrency": 512,
-  "generatorCores": 1.6046390063310108,
+  "saturationThroughput": 12468.9,
+  "saturationConcurrency": 1024,
+  "generatorCores": 1.3459328176184808,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
-      "concurrency": 256,
-      "seconds": 30,
-      "throughput": 14328.533333333333,
-      "ok": 429856,
-      "errors": {},
-      "p50Ms": 6.335,
-      "p99Ms": 111.103,
-      "generatorCores": 1.5888029569496378,
-      "sentOk": 562231,
-      "sentFailed": 0
-    },
-    {
-      "concurrency": 512,
-      "seconds": 30,
-      "throughput": 14538.1,
-      "ok": 436143,
-      "errors": {},
-      "p50Ms": 24.191,
-      "p99Ms": 135.167,
-      "generatorCores": 1.6046390063310108,
-      "sentOk": 582015,
-      "sentFailed": 0
-    },
-    {
       "concurrency": 1024,
       "seconds": 30,
-      "throughput": 14177.033333333333,
-      "ok": 425311,
+      "throughput": 12468.9,
+      "ok": 374067,
       "errors": {},
-      "p50Ms": 62.975,
-      "p99Ms": 185.343,
-      "generatorCores": 1.5544849919875328,
-      "sentOk": 568342,
+      "p50Ms": 67.071,
+      "p99Ms": 288.767,
+      "generatorCores": 1.3459328176184808,
+      "sentOk": 458152,
+      "sentFailed": 214
+    },
+    {
+      "concurrency": 2048,
+      "seconds": 30,
+      "throughput": 8735.166666666666,
+      "ok": 262055,
+      "errors": {},
+      "p50Ms": 203.775,
+      "p99Ms": 536.575,
+      "generatorCores": 0.8759516834933414,
+      "sentOk": 345219,
       "sentFailed": 0
     }
   ],
@@ -60,8 +48,8 @@
     "storeWriteIops": "",
     "primed": "true",
     "primeSeconds": "8",
-    "settleSeconds": "8",
+    "settleSeconds": "16",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-pool-32-e1/1-axon-pool-32-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/rc5-axon2-20261210-0738/m5max-axon-pool-32-e1/1-axon-pool-32-up"
   }
 }

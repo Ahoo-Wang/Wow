@@ -1,16 +1,36 @@
 {
-  "seconds": 3.041873125,
+  "seconds": 7.256434667,
   "quiet": true,
   "quietCores": 0.25,
+  "containersWatched": true,
+  "containersNotWatched": null,
   "cores": [
-    {
-      "node-1": 0.030000000000001137
-    },
     {
       "node-1": 0.010000000000005116
     },
     {
-      "node-1": 0.03999999999999204
+      "node-1": 0.009999999999990905,
+      "wow-e2e-bench-postgres": 0.023189243027888447
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-postgres": 0.19303486055776892
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-postgres": 0.3094438927507448
+    },
+    {
+      "node-1": 0.009999999999990905,
+      "wow-e2e-bench-postgres": 0.0016845238095238096
+    },
+    {
+      "node-1": 0.04999999999999716,
+      "wow-e2e-bench-postgres": 0.031617821782178215
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-postgres": 0.00914484126984127
     }
   ]
 }

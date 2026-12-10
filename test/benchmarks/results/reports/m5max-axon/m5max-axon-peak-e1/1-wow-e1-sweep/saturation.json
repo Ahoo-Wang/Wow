@@ -6,35 +6,47 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080"],
-  "saturationThroughput": 37311.3,
+  "saturationThroughput": 45865.73333333333,
   "saturationConcurrency": 2048,
-  "generatorCores": 3.0814676818841167,
+  "generatorCores": 3.654031591479653,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
+      "concurrency": 1024,
+      "seconds": 30,
+      "throughput": 44538.833333333336,
+      "ok": 1336165,
+      "errors": {},
+      "p50Ms": 22.655,
+      "p99Ms": 40.703,
+      "generatorCores": 3.6840412777864078,
+      "sentOk": 1782516,
+      "sentFailed": 1
+    },
+    {
       "concurrency": 2048,
       "seconds": 30,
-      "throughput": 37311.3,
-      "ok": 1119339,
+      "throughput": 45865.73333333333,
+      "ok": 1375972,
       "errors": {},
-      "p50Ms": 53.503,
-      "p99Ms": 99.327,
-      "generatorCores": 3.0814676818841167,
-      "sentOk": 1494452,
+      "p50Ms": 43.775,
+      "p99Ms": 82.943,
+      "generatorCores": 3.654031591479653,
+      "sentOk": 1850893,
       "sentFailed": 0
     },
     {
       "concurrency": 4096,
       "seconds": 30,
-      "throughput": 36072.833333333336,
-      "ok": 1082185,
+      "throughput": 39080.0,
+      "ok": 1172400,
       "errors": {},
-      "p50Ms": 110.591,
-      "p99Ms": 250.879,
-      "generatorCores": 2.898475781868731,
-      "sentOk": 1445157,
-      "sentFailed": 0
+      "p50Ms": 102.399,
+      "p99Ms": 186.367,
+      "generatorCores": 3.0421928885841556,
+      "sentOk": 1592095,
+      "sentFailed": 1334
     }
   ],
   "meta": {
@@ -47,9 +59,9 @@
     "stores": "postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "7",
+    "primeSeconds": "5",
     "settleSeconds": "4",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-peak-e1/1-wow-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/rc5-axon2-20261210-0738/m5max-axon-peak-e1/1-wow-up"
   }
 }

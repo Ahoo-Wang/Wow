@@ -6,35 +6,35 @@
     "accounts": 100000
   },
   "targets": ["http://127.0.0.1:18080"],
-  "saturationThroughput": 12041.833333333334,
-  "saturationConcurrency": 2048,
-  "generatorCores": 0.9429321669571075,
+  "saturationThroughput": 13394.6,
+  "saturationConcurrency": 1024,
+  "generatorCores": 1.146154215696213,
   "availableProcessors": 18,
   "note": "Closed loop: the latencies only show the knee; open-loop runs at 50% and 80% of the saturation throughput give the results.",
   "steps": [
     {
       "concurrency": 1024,
       "seconds": 30,
-      "throughput": 11668.133333333333,
-      "ok": 350044,
+      "throughput": 13394.6,
+      "ok": 401838,
       "errors": {},
-      "p50Ms": 84.991,
-      "p99Ms": 140.287,
-      "generatorCores": 0.9446488879415023,
-      "sentOk": 472082,
+      "p50Ms": 75.775,
+      "p99Ms": 116.223,
+      "generatorCores": 1.146154215696213,
+      "sentOk": 537382,
       "sentFailed": 0
     },
     {
       "concurrency": 2048,
       "seconds": 30,
-      "throughput": 12041.833333333334,
-      "ok": 361255,
+      "throughput": 10195.233333333334,
+      "ok": 305857,
       "errors": {},
-      "p50Ms": 160.767,
-      "p99Ms": 667.647,
-      "generatorCores": 0.9429321669571075,
-      "sentOk": 491692,
-      "sentFailed": 406
+      "p50Ms": 166.911,
+      "p99Ms": 786.431,
+      "generatorCores": 0.8001824283840316,
+      "sentOk": 428367,
+      "sentFailed": 0
     }
   ],
   "meta": {
@@ -47,9 +47,9 @@
     "stores": "postgres",
     "storeWriteIops": "",
     "primed": "true",
-    "primeSeconds": "7",
-    "settleSeconds": "3",
+    "primeSeconds": "9",
+    "settleSeconds": "6",
     "accounts": "100000",
-    "session": "<checkout>/test/benchmarks/results/e2e/m5max-axon/m5max-axon-peak-e3/2-wow-up"
+    "session": "<checkout>/test/benchmarks/results/e2e/rc5-axon2-20261210-0738/m5max-axon-peak-e3/2-wow-up"
   }
 }
