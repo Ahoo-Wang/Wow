@@ -192,9 +192,9 @@ export function reasonOf(error: unknown): string {
  * every panel with the scope unchanged, and a warning must not vanish on
  * that. And it is read second: the dashboard re-validates the merged filter
  * against the child's fields, and the child admits the same merged tree, so
- * a kind that warns is heard twice. The panel shows the wording, and the
- * same sentence twice tells nobody anything more, so a warning the
- * dashboard already reported is not repeated.
+ * a rule that warns or notes is heard twice. The panel shows the wording,
+ * and the same sentence twice tells nobody anything more, so a warning or
+ * note the dashboard already reported is not repeated.
  *
  * Then what the child's **last result** has to say (`resultIssues`): the
  * summaries that fell back to this page because their query failed, an
@@ -211,25 +211,33 @@ export function panelIssues(
 ): Issue[] {
   const snapshot = runtime.getSnapshot();
   // What its own config says beside running: a warning, and a note — the
-  // chart it cannot draw for this shape, drawn as its table (`chart.as-table`)
-  // — which a panel would otherwise show without a word, as the workbench
-  // never does.
+  // chart it cannot draw for this shape, drawn as its table (`chart.as-table`),
+  // or a presence note (`filter.presence.empty-is-missing`) — which a panel
+  // would otherwise show without a word, as the workbench never does. Any
+  // warning or note the dashboard already reported in `own` is not repeated.
   const caveats = snapshot.issues.filter(
     found =>
-      found.severity === 'note' ||
-      (found.severity === 'warning' &&
-        !own.some(
-          said =>
-            said.severity === 'warning' &&
-            said.code === found.code &&
-            dequal(said.params, found.params),
-        )),
+      (found.severity === 'note' || found.severity === 'warning') &&
+      notOwned(own, found),
   );
   return [
     ...own,
     ...atPanel(index, caveats),
     ...atPanel(index, drawnResultIssues(snapshot)),
   ];
+}
+
+/**
+ * Whether `own` has not already reported the same finding (severity, code and
+ * parameters), whatever path it was raised at.
+ */
+export function notOwned(own: readonly Issue[], found: Issue): boolean {
+  return !own.some(
+    said =>
+      said.severity === found.severity &&
+      said.code === found.code &&
+      dequal(said.params, found.params),
+  );
 }
 
 /**

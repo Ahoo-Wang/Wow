@@ -147,7 +147,11 @@ export function AnalysisParts({
   const searchBox = useSearchBox(runtime);
   // The status line says every dimension, metric and field a finding names
   // as the screen does, never by a program's key (`analysisIssueNamer`).
-  const nameIssue = analysisIssueNamer(analysis, messages);
+  const nameIssue = analysisIssueNamer(
+    analysis,
+    messages,
+    runtime?.definition.fields,
+  );
 
   const result = useAnalysisResult(runtime, { analysis, workbench });
   // The chart on screen hands itself over here, for the toolbar's export

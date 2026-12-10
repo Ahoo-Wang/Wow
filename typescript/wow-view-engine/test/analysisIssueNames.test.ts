@@ -309,4 +309,48 @@ describe('an analysis finding says what the screen shows', () => {
       operator: 'contains',
     });
   });
+
+  it('falls back to definition and element fields, keeping the path when unlabelled', () => {
+    const namer = analysisIssueNamer(
+      { groups: [], metrics: [], fields: [], conditionFields: [] },
+      formatters(defaultMessages),
+      [
+        {
+          name: 'state.successorSkuIds',
+          label: 'Successor SKUs',
+          kind: 'array',
+        },
+        {
+          name: 'items',
+          label: 'Items',
+          kind: 'array',
+          elements: [{ name: 'sku', label: 'SKU', kind: 'string' }],
+        },
+        { name: 'state.unlabelled', label: '', kind: 'array' },
+      ],
+    );
+    expect(
+      namer({
+        code: 'filter.presence.empty-is-missing',
+        severity: 'note',
+        path: ['filter', 'children', 0],
+        params: { field: 'state.successorSkuIds' },
+      }).params,
+    ).toEqual({ field: 'Successor SKUs' });
+    expect(
+      namer({
+        code: 'filter.presence.empty-is-missing',
+        severity: 'note',
+        path: ['filter', 'children', 1],
+        params: { field: 'items.sku' },
+      }).params,
+    ).toEqual({ field: 'SKU' });
+    const unlabelled: Issue = {
+      code: 'filter.presence.empty-is-missing',
+      severity: 'note',
+      path: ['filter', 'children', 2],
+      params: { field: 'state.unlabelled' },
+    };
+    expect(namer(unlabelled)).toBe(unlabelled);
+  });
 });

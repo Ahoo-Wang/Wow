@@ -25,6 +25,7 @@ import {
   useViewMessages,
   type MessageFormatters,
 } from '../kit/MessagesProvider.js';
+import { dedupeIssues } from '../kit/StatusStrip.js';
 import { ToneBadge } from '../kit/variants.js';
 import { presentationMark } from './PanelBodies.js';
 
@@ -67,15 +68,17 @@ export function panelMarks({
     // wears the finding in its header. A broken one says why in its body;
     // whatever else it has to say — a config can carry a warning beside its
     // error — still goes in the header.
-    warnings: panel.issues
-      .filter(found => found.severity === 'warning' && found !== shown)
-      .map(nameIssue),
+    warnings: dedupeIssues(
+      panel.issues
+        .filter(found => found.severity === 'warning' && found !== shown)
+        .map(nameIssue),
+    ),
     // What is true of the panel's answer and nothing is wrong with — the
     // groups its own limit left out — rides beside the title quietly: no
     // warning colour on the glyph, none on the panel's edge.
-    notes: panel.issues
-      .filter(found => found.severity === 'note')
-      .map(nameIssue),
+    notes: dedupeIssues(
+      panel.issues.filter(found => found.severity === 'note').map(nameIssue),
+    ),
     unreached,
     pressesFilter,
     // A look of its own, on purpose (D22 D): a reader comparing the panel
