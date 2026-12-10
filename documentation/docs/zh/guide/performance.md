@@ -17,13 +17,13 @@ outline: deep
 
 ## Wow 怎样处理一条命令，以及为什么它便宜 {#what-wow-does-with-a-command-and-why-that-is-cheap}
 
-一条命令发往拥有其聚合所在分区的节点。正在使用的聚合在其所属节点的缓存里，所以它的命令对着内存做决定，途中不从数据库读任何东西；节点第一次遇到的聚合会加载一次，来自它的快照和其后的事件（[冷缓存](#a-cold-cache)测的就是这种情况）。
+一条命令发往拥有其聚合所在分区的节点。正在使用的聚合在其所属节点的缓存里，所以它的命令对着内存做决定，途中不从数据库读任何东西；节点第一次遇到的聚合会加载一次，来自它的快照和其后的事件。
 
 - **一个聚合的命令在它自己的通道里按序执行，不加锁。** 排在一条命令之后的命令与它一起提交，多个分区的追加合并成一条语句，所以一次写入至多一次数据库往返、一次提交，速率越高，命令共用得越多。
 - **不在命令的路径上：** 快照、Saga 与 Sink 在提交之后跟随日志。
 - **调用方要求什么时候应答，就什么时候应答**（`Wow-Wait`）：写入用 `committed`，读自己的写用 `snapshot`，列表必须看到它时用 `queryable`，或 Saga 的下一步。
 
-**换来的代价。** 每条命令的请求 id 都存在一个唯一键下，所以发了两次的命令只处理一次。因此一个事件在 Wow 的 PostgreSQL 日志里占 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> 字节，Axon 的为 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.axon:bytesPerEvent.0 -->461<!-- /perf -->，均含索引。工作站上一个节点在启动后 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:readyMs.0 -->1,987 ms<!-- /perf --> 就绪，常驻内存 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:rssMbAtReady.0 -->504<!-- /perf --> MB（构建 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->，<!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->，JDK <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:jdk -->25.0.5+8<!-- /perf -->）。
+**换来的代价。** 每条命令的请求 id 都存在一个唯一键下，所以发了两次的命令只处理一次。因此一个事件在 Wow 的 PostgreSQL 日志里占 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> 字节，Axon 的为 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.axon:bytesPerEvent.0 -->461<!-- /perf -->，均含索引。工作站上一个节点在启动后 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:readyMs.0 -->1,987 ms<!-- /perf --> 就绪，常驻内存 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:rssMbAtReady.0 -->504<!-- /perf --> MB（服务端构建 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->，harness <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:harness -->`dff7918e2e`<!-- /perf -->，<!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->，JDK <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:jdk -->25.0.5+8<!-- /perf -->）。
 
 ## 怎样测量 {#what-was-measured}
 
@@ -32,12 +32,10 @@ outline: deep
 | 场景 | 一次操作是什么 | 何时应答 |
 | --- | --- | --- |
 | E1 写入 | 向一个账户存款 | 它的提交已存储 |
-| E2 读自己的写 | 一次存款，再读该账户 | 读到的结果包含这次存款 |
 | E3 Saga 链 | 在一个账户上发起一笔转账 | Saga 在另一个账户上的入账已存储 |
-| E4 读取 | 按 id 读一个账户，或读一页十个 | 应答本身 |
 
 - **峰值：** 失败命令不超过 1% 的最好一级闭环负载。**≥** 表示测量本身无法再往上走的峰值。
-- **可持续：** p99 保持在 200 ms 以内的最高速率：要求没有错误。规划时用这个数字。
+- **可持续：** p99 保持在 200 ms 以内且没有错误的最高速率。规划时用这个数字。
 - **延迟只算已应答的命令。** 越过峰值后，被拒绝的命令立刻返回，所以要看的是应答速率。
 - **每个数字都注明其构建、CPU 与 JDK，没有跨构建计算的数字。** 比较只在同一台机器上的同一批测量中进行，两侧交替运行（与 Axon 比较时为 W A A W），让两侧在同一时间面对同一台机器。两次运行的两个数字从不并列成一个差值。
 - 完整方法与原始数据见[基准报告](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports)。
@@ -142,22 +140,8 @@ Apple M5 Max, 18 cores, 64 GB，JDK 25.0.5+8，3 个节点，每轮 5,250 条命
 
 **仍未解决：** 两次修复之后，MongoDB 的每一轮里仍有等待超时。移来的分区在追赶时，会在旧属主留下的每个未关闭的序列块上等满 MongoDB 的停顿宽限期。这项工作正在进行，其结果尚未测量。
 
-**追赶大的积压。** 节点追赶大的积压时（例如导入的历史，或一次长时间的停机），同一时间只读取有限个分区，好让实时命令保有存储。这个上限是 `wow.subscription.max-catch-ups`，默认两个许可：落后其头部超过一页的分区要先等到许可才读取；不超过一页的立即读取。默认两个许可时，没有实时订单失败；不设上限时，有订单失败。下面的演练是**受存储所限**的（PostgreSQL 上的 50,000 个订单）。分区会一直持有许可，直到它上面的每个订阅都追到头部、暂停，或 30 秒内毫无进展；当追赶**受 Sink 所限**时（例如大批量导入之后，一个缓慢但仍在推进的传输 Sink），这个 Sink 会一直占着许可，挡住其他分区上受存储所限的订阅。在受 Sink 所限的首次激活期间，请在存储承受范围内调高 `wow.subscription.max-catch-ups`，并按订阅观察 `wow.subscription.backlog`（[扩缩容与限制](../operate/scaling#subscriptions)）。
+**追赶大的积压。** 节点追赶大的积压时（例如导入的历史，或一次长时间的停机），同一时间只读取有限个分区，好让实时命令保有存储。这个上限是 `wow.subscription.max-catch-ups`，默认两个许可：落后其头部超过一页的分区要先等到许可才读取；不超过一页的立即读取。分区会一直持有许可，直到它上面的每个订阅都追到头部、暂停，或 30 秒内毫无进展；当追赶**受 Sink 所限**时（例如大批量导入之后，一个缓慢但仍在推进的传输 Sink），这个 Sink 会一直占着许可，挡住其他分区上受存储所限的订阅。在受 Sink 所限的首次激活期间，请在存储承受范围内调高 `wow.subscription.max-catch-ups`，并按订阅观察 `wow.subscription.backlog`（[扩缩容与限制](../operate/scaling#subscriptions)）。
 
-<!-- performance:begin recovery-bound -->
-<!-- 由 .github/scripts/docs-recovery.mjs 依据恢复报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
-
-GitHub Actions ubuntu-26.04，未记录 CPU 型号，JDK 25.0.5，V10 主机追赶导入的日志期间的实时订单；每种设置一次运行（44137290807 与 44137289607），在不同的 runner 上。
-
-| 追赶许可 | 任务 | 失败（共 6,000） | 最差一秒的 p99 | 追赶 |
-| --- | --- | ---: | ---: | ---: |
-| 2（默认），`0853cbf27b` | runner | 0 | 10,260 ms | 87.5 s |
-| 2（默认），`0853cbf27b` | kind | 0 | 4,614 ms | 59.4 s |
-| 不设上限，`7c0896effd` | runner | 7 | 22,566 ms | 66.3 s |
-| 不设上限，`7c0896effd` | kind | 2,587 | 30,475 ms | 107.2 s |
-
-两次运行都是 `f33284fa69` 加上演练的埋点，用的是先前的规则：它对大的积压在第一页之后的处理与现在相同。
-<!-- performance:end -->
 
 [恢复报告](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-recovery.md#a-nodes-first-activation-on-a-migrated-history-6412-then-6424)中还有一个节点在迁移来的历史上首次激活的测量：发布的代码对比这些修复之前的代码。
 

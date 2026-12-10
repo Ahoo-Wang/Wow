@@ -30,7 +30,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-hot.e1-hot.sustainable",
@@ -58,7 +59,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-hot.wow",
@@ -85,7 +87,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-hot.axon",
@@ -112,7 +115,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-hot/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-zipf.e1-zipf.peak",
@@ -140,7 +144,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e1-zipf.e1-zipf.sustainable",
@@ -168,7 +173,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-zipf.wow",
@@ -195,7 +201,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e1-zipf.axon",
@@ -222,7 +229,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e1-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e3-zipf.e3-zipf.peak",
@@ -250,7 +258,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-contention-e3-zipf.e3-zipf.sustainable",
@@ -278,7 +287,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e3-zipf.wow",
@@ -305,7 +315,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-contention-e3-zipf.axon",
@@ -332,7 +343,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json"
+      "source": "m5max-axon/m5max-axon-contention-e3-zipf/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e1.e1.peak",
@@ -360,7 +372,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e1.e1.sustainable",
@@ -388,7 +401,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e1.wow",
@@ -415,7 +429,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e1.axon",
@@ -438,7 +453,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e3.e3.peak",
@@ -466,7 +482,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-peak-e3.e3.sustainable",
@@ -494,7 +511,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e3.wow",
@@ -521,7 +539,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-peak-e3.axon",
@@ -548,7 +567,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-peak-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-peak-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e1.e1.peak",
@@ -576,7 +596,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e1.e1.sustainable",
@@ -604,7 +625,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e1.wow-pool-32",
@@ -631,7 +653,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e1.axon-pool-32",
@@ -654,7 +677,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e1/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e3.e3.peak",
@@ -682,7 +706,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "axon.m5max-axon-pool-32-e3.e3.sustainable",
@@ -710,7 +735,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e3.wow-pool-32",
@@ -737,7 +763,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-pool-32-e3.axon-pool-32",
@@ -764,7 +791,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json"
+      "source": "m5max-axon/m5max-axon-pool-32-e3/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-same-rate.wow",
@@ -791,7 +819,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-same-rate/suite.json"
+      "source": "m5max-axon/m5max-axon-same-rate/suite.json",
+      "harness": "dff7918e2e"
     },
     {
       "id": "footprint.m5max-axon-same-rate.axon",
@@ -814,7 +843,8 @@
       "commit": "1e79800e1f",
       "cpu": "Apple M5 Max, 18 cores, 64 GB",
       "jdk": "25.0.5+8",
-      "source": "m5max-axon/m5max-axon-same-rate/suite.json"
+      "source": "m5max-axon/m5max-axon-same-rate/suite.json",
+      "harness": "dff7918e2e"
     }
   ]
 }

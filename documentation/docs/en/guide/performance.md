@@ -17,13 +17,13 @@ Sizing a deployment instead? See [Capacity planning](../operate/performance).
 
 ## What Wow does with a command, and why that is cheap
 
-A command goes to the node that owns its aggregate's partition. An aggregate in use is in its owner's cache, so its command is decided against memory and reads nothing from the database on its way; one the node meets for the first time is loaded once, from its snapshot and the events after it ([A cold cache](#a-cold-cache) measures that case).
+A command goes to the node that owns its aggregate's partition. An aggregate in use is in its owner's cache, so its command is decided against memory and reads nothing from the database on its way; one the node meets for the first time is loaded once, from its snapshot and the events after it.
 
 - **One aggregate's commands run in order in its own lane, with no lock.** Commands queued behind one commit with it, and the appends of several partitions merge into one statement, so a write takes at most one round trip to the database and one commit, and commands share both as the rate rises.
 - **Off the command's path:** snapshots, sagas and sinks follow the log after the commit.
 - **The answer comes when the caller asks for it** (`Wow-Wait`): `committed` for a write, `snapshot` to read your write, `queryable` when a list must show it, or a saga's next step.
 
-**What it costs in return.** Every command keeps its request id under a unique key, so a command sent twice is handled once. That is why an event takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> bytes in Wow's PostgreSQL log, against <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.axon:bytesPerEvent.0 -->461<!-- /perf --> in Axon's, indexes included. A node on the workstation is ready <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:readyMs.0 -->1,987 ms<!-- /perf --> after launch, at <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:rssMbAtReady.0 -->504<!-- /perf --> MB resident (build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->, JDK <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:jdk -->25.0.5+8<!-- /perf -->).
+**What it costs in return.** Every command keeps its request id under a unique key, so a command sent twice is handled once. That is why an event takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> bytes in Wow's PostgreSQL log, against <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.axon:bytesPerEvent.0 -->461<!-- /perf --> in Axon's, indexes included. A node on the workstation is ready <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:readyMs.0 -->1,987 ms<!-- /perf --> after launch, at <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:rssMbAtReady.0 -->504<!-- /perf --> MB resident (servers' build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, harness <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:harness -->`dff7918e2e`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->, JDK <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:jdk -->25.0.5+8<!-- /perf -->).
 
 ## How it was measured {#what-was-measured}
 
@@ -32,12 +32,10 @@ The domain is the benchmark's own: accounts, and a transfer between two of them 
 | Scenario | What one operation is | Answered when |
 | --- | --- | --- |
 | E1 write | A deposit to one account | Its commit is stored |
-| E2 read your write | A deposit, then a read of the account | The read shows the deposit |
 | E3 saga chain | A transfer prepared on one account | The saga's entry on the other account is stored |
-| E4 read | One account by id, or a page of ten | The answer |
 
 - **Peak:** the best closed-loop step with at most 1% of its commands failed. **≥** marks a peak where the measurement itself could go no further.
-- **Sustainable:** the highest rate whose p99 stays within 200 ms: with no error. This is the figure to plan on.
+- **Sustainable:** the highest rate whose p99 stays within 200 ms with no error. This is the figure to plan on.
 - **Latencies are of the answered commands.** Past the peak a refused command returns at once, so the answered rate is what counts.
 - **Each figure names its build, CPU and JDK, and nothing is computed across builds.** A comparison is made only within one batch on one machine, its arms alternating (W A A W against Axon), so that both arms meet the same machine at the same time. Two figures from two runs are never set side by side as a difference.
 - The method in full and the raw data are in the [benchmark reports](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports).
@@ -142,22 +140,8 @@ Batch 1's builds carried log probes, which add log lines only.
 
 **Still open:** after both fixes, a wait still timed out in every MongoDB round. A moved partition's catch-up waits out MongoDB's stall grace at each sequence block the old owner left open. This is being worked on, and its result has not been measured.
 
-**Catching up on a large backlog.** A node catching up on a large backlog, such as an imported history or a long stop, reads a bounded number of partitions at a time, so that live commands keep the store. The bound is `wow.subscription.max-catch-ups`, two permits by default: a partition more than a page behind its head waits for a permit before it reads; one a page or less behind reads at once. With the default two, no live order failed; with no bound, orders failed. The rehearsal below was **store-bound** (50,000 orders on PostgreSQL). A partition holds its permit until every subscription on it reaches the head, pauses, or makes no progress for 30 seconds; when catch-up is **sink-bound** (for example, a slow transport sink still advancing after a large import), that sink keeps the permit and holds back other partitions' store-bound subscriptions. For a sink-bound first activation, raise `wow.subscription.max-catch-ups` within what the store can absorb and watch `wow.subscription.backlog` by subscription ([Scaling and Limits](../operate/scaling#subscriptions)).
+**Catching up on a large backlog.** A node catching up on a large backlog, such as an imported history or a long stop, reads a bounded number of partitions at a time, so that live commands keep the store. The bound is `wow.subscription.max-catch-ups`, two permits by default: a partition more than a page behind its head waits for a permit before it reads; one a page or less behind reads at once. A partition holds its permit until every subscription on it reaches the head, pauses, or makes no progress for 30 seconds; when catch-up is **sink-bound** (for example, a slow transport sink still advancing after a large import), that sink keeps the permit and holds back other partitions' store-bound subscriptions. For a sink-bound first activation, raise `wow.subscription.max-catch-ups` within what the store can absorb and watch `wow.subscription.backlog` by subscription ([Scaling and Limits](../operate/scaling#subscriptions)).
 
-<!-- performance:begin recovery-bound -->
-<!-- Generated by .github/scripts/docs-recovery.mjs from the recovery report's headline.json; regenerate with `pnpm docs:reference`. Do not edit. -->
-
-GitHub Actions ubuntu-26.04, CPU model not recorded, JDK 25.0.5, live orders while a V10 host catches up on an imported log; one run each (44137290807 and 44137289607), on separate runners.
-
-| Catch-up permits | Job | Failed of 6,000 | Worst second's p99 | Catch-up |
-| --- | --- | ---: | ---: | ---: |
-| 2 (the default), `0853cbf27b` | runner | 0 | 10,260 ms | 87.5 s |
-| 2 (the default), `0853cbf27b` | kind | 0 | 4,614 ms | 59.4 s |
-| no bound, `7c0896effd` | runner | 7 | 22,566 ms | 66.3 s |
-| no bound, `7c0896effd` | kind | 2,587 | 30,475 ms | 107.2 s |
-
-Both runs were of `f33284fa69` with the rehearsal's instrumentation, at the earlier rule, which treats a large backlog the same after its first page.
-<!-- performance:end -->
 
 The [recovery report](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-recovery.md#a-nodes-first-activation-on-a-migrated-history-6412-then-6424) also has a node's first activation on a migrated history, the code that ships against the code before these fixes.
 

@@ -1,6 +1,6 @@
 ---
 title: Capacity Planning
-description: Turn a load into a deployment, from measured unit costs per command, one node's sustainable rate and the ceilings that do not move with nodes; every figure generated from a committed benchmark report, with its build, CPU and JDK.
+description: Turn a load into a deployment, from one node's sustainable rate, the storage per aggregate and the ceilings that do not move with nodes, measured on one workstation; every figure generated from a committed benchmark report, with its build, CPU and JDK.
 outline: deep
 ---
 
@@ -8,7 +8,7 @@ outline: deep
 
 This page turns your load into a deployment: how many nodes, how much database, and where adding nodes stops helping. Every number on it is written from a committed benchmark report when the documentation is built, and names the build, the CPU and the JDK it was measured on. For what Wow does with a command and how it compares, see [Performance](../guide/performance); for what a node does under load, [Scaling and Capacity](./scaling).
 
-- **Four inputs, two tables and the ceilings, then the formulas.**
+- **Four inputs, one node's sustainable rate, the storage per aggregate and the ceilings, then the formulas.**
 - **Every figure is one workstation's** (an Apple M5 Max), with the database, Kafka and the load generator on the same host as the nodes. [When the numbers transfer](#transfer) says when they hold for yours, and how to measure your own.
 
 ## What was measured {#what-was-measured}
@@ -18,13 +18,9 @@ The domain is the benchmark's own: accounts, and a transfer between two of them 
 | Scenario | What one operation is | Answered when |
 | --- | --- | --- |
 | E1 write | A deposit to one account | Its commit is stored |
-| E2 read your write | A deposit, then a read of the account's state | The read shows the deposit's version |
 | E3 saga step | A transfer prepared on one account | The saga's entry on the other account is stored |
-| E4 read | One account's state by id, or a page of ten accounts | The answer |
-| Mixed | Writes and reads together: half E1, the rest E4 | Each as its scenario |
-| Large | E1 with five events of about 2 KB each | As E1 |
 
-On GitHub Actions each suite runs on a 4-core runner of its own, whose CPU model its row names. On the Apple M5 Max (18 cores, 64 GB) the stores run in containers on the same host.
+On the Apple M5 Max (18 cores, 64 GB) the stores run in containers on the same host.
 
 ## 1. Your four inputs {#inputs}
 
@@ -37,14 +33,14 @@ On GitHub Actions each suite runs on a 4-core runner of its own, whose CPU model
 
 ## 2. Storage per aggregate {#storage}
 
-**Per aggregate, on PostgreSQL** (Wow in the first session of the `m5max-axon-peak-e1` suite in the [m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) report, build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->):
+**Per aggregate, on PostgreSQL** (Wow in the first of the two Wow sessions of the `m5max-axon-peak-e1` suite, the session the guide quotes too, in the [m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) report, servers' build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, harness <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:harness -->`dff7918e2e`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->):
 
-- an event in the log takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.1 -->574<!-- /perf --> bytes, indexes included;
-- a snapshot, one an aggregate, rewritten in place, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerSnapshot.1 -->427<!-- /perf --> bytes.
+- an event in the log takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.0 -->571<!-- /perf --> bytes, indexes included;
+- a snapshot, one an aggregate, rewritten in place, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerSnapshot.0 -->421<!-- /perf --> bytes.
 
-**Not measured:** CPU per command (the split between the node, the database and Kafka); the bytes per event and per snapshot on MongoDB; the heap a cached state takes; a cold cache (a million accounts, nothing cached); latency at light, fixed rates; a node stopped under steady load (the latency of the hand-over); and what a subscription costs. The pages quote the workstation alone, and these were measured on cloud runners only.
+**Not measured:** CPU per command (the split between the node, the database and Kafka); the bytes per event and per snapshot on MongoDB; the heap a cached state takes; a cold cache (a million accounts, nothing cached); latency at light, fixed rates; a node stopped under steady load (the latency of the hand-over); and what a subscription costs. None of these is measured on the workstation, so this page gives no worked example and no formula for CPU, commits or WAL.
 
-## 3. One node's sustainable rate (T2) {#sustainable}
+## 3. One node's sustainable rate {#sustainable}
 
 The highest rate with p99 within 200 ms and no error: the best step of a closed-loop sweep on the workstation.
 
@@ -78,7 +74,7 @@ Three nodes on this one host: the nodes, the stores and the load generator divid
 
 MongoDB's figures above were measured with its allocator variable set (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). On the `mongo:8.0.38` image as shipped, the same build's uniform E1 ran about 11,400/s at 1,024 clients ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681), [MongoDB 8.0's allocator](./mongodb.md#mongodb-8-0-s-allocator)).
 
-## 4. Ceilings (T3) {#ceilings}
+## 4. Ceilings {#ceilings}
 
 Limits that more nodes do not raise.
 
@@ -93,25 +89,22 @@ Limits that more nodes do not raise.
 
 ## 5. From inputs to a deployment {#formulas}
 
-- **Nodes** = the larger of:
-  - ⌈Σ rate ÷ (its sustainable rate in T2 × 0.6)⌉, so each node runs at about 60% of its sustainable rate;
-
-  plus one, so a lost node's partitions fit on the others.
+- **Nodes** = ⌈Σ rate ÷ (its sustainable rate in [section 3](#sustainable) × 0.6)⌉, so each node runs at about 60% of its sustainable rate, plus one, so a lost node's partitions fit on the others.
 - **Log storage** = events a day × bytes per event × days kept; **snapshots** = aggregates × bytes per snapshot ([section 2](#storage)'s per-aggregate figures). Count events, not commands or commits: a command writes one event or more, and one commit can hold several commands. In the benchmark's domain a deposit (E1) writes one event; a transfer (E3) writes four, two when prepared, one when entered and one when confirmed; and the Large write five of about 2 KB each, which the bytes per event above, measured on small events, do not cover.
 - **Heap** = the hot set × the heap a cached state takes (not measured), × 10 while the state cache is a tenth of the heap ([What Wow derives](./configuration#what-wow-derives)), plus the commands in flight.
 - **Partitions:** [Nodes and partitions](./scaling#nodes-and-partitions) has the rule.
 
-## 7. Where it stops scaling {#where-it-stops}
+## 6. Where it stops scaling {#where-it-stops}
 
 Nodes add throughput until the database is full.
 
 - **The bound:** the service's rate ≤ the database's CPU ÷ the database CPU per command, from a run at your own rate. Past it, more nodes add nothing; the next step is a bigger or less shared database.
-- **Then a hot aggregate,** at its ceiling (T3) whatever the node count.
+- **Then a hot aggregate,** at its ceiling ([section 4](#ceilings)) whatever the node count.
 - **Then one aggregate type's log on one database;** splitting it is planned for 10.x.
 
 **Scaling across separate machines was not measured.** The three-node runs share one machine with the database, so they show what a cluster costs, not what it gains. To measure it on your own machines, run the same E1 sweep against 1, 2 and 4 nodes on separate hosts with one database, and read where the database's CPU reaches its limit.
 
-## 8. When the numbers transfer, and how to measure your own {#transfer}
+## 7. When the numbers transfer, and how to measure your own {#transfer}
 
 **The figures hold for:**
 
@@ -132,6 +125,6 @@ test/benchmarks/harness/bench.sh run --reuse --backend=postgres --accounts=10000
 test/benchmarks/harness/bench.sh down
 ```
 
-The sweep gives T2's figure for your machine; a run at your own rate gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its raw results.
+The sweep gives section 3's figure for your machine; a run at your own rate gives the CPU per command. On GitHub's runners, `gh workflow run bench.yml -f tier=L4 -f head_ref=<tag>`. The [benchmark guide](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/README.md) explains the harness and every suite, and [`test/benchmarks/results/reports/`](https://github.com/Ahoo-Wang/Wow/tree/main/test/benchmarks/results/reports) keeps the reports these figures come from, each with its raw results.
 
 **Comparing two builds.** A comparison runs both builds in turn on one runner, and calls a latency ratio beyond noise only when its whole 95% interval clears the suite's A/A threshold. One L3 run can therefore flag only a large latency change, of the order of its own intervals' width; the [reports README](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/README.md#reading-a-comparison) gives the sizes per metric. A change of 10 to 20% needs an alternating run with more rounds. CPU and allocation per operation are reported as ratios with no threshold: nothing judges them beyond noise.

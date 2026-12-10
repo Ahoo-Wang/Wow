@@ -317,11 +317,13 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   assert.equal(peak.cpu, M5MAX);
   // The build is the Wow server's stamp, not the suite's head (the harness's checkout); without a stamp, the head.
   assert.equal(peak.commit, '1e79800e1f');
+  assert.equal(peak.harness, 'cc11b16aa8');
   const zipf = figures.find(
     f => f.id === 'axon.m5max-axon-contention-e1-zipf.e1.peak',
   );
   assert.equal(zipf.comparable, false);
   assert.equal(zipf.commit, 'cc11b16aa8');
+  assert.equal(zipf.harness, undefined);
   const footprint = figures.find(
     f => f.id === 'footprint.m5max-axon-peak-e1.wow',
   );

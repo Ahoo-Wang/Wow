@@ -332,7 +332,8 @@ export function axonComparison(root, report) {
     if (!/wow/.test(wow) || !/axon/.test(axon)) continue;
     const from = provenance(suite, `${report}/${name}/suite.json`, run);
     const built = serverBuild(join(dir, name), wow);
-    if (built) from.commit = built;
+    // The servers' build names the figure; the checkout that ran them, when another commit, is its harness.
+    if (built && built !== from.commit) Object.assign(from, { commit: built, harness: from.commit });
     // An arm with a session whose store does not hold what its runs asked of it does not compare (D392 ④).
     const comparable = !(suite.sessions ?? []).some(
       session => session.correctness?.comparable === false,

@@ -315,6 +315,7 @@ const SPAN =
 /** The fields of a figure that name where it was measured, as the prose prints each. */
 const WHERE = {
   commit: commit => `\`${commit}\``,
+  harness: commit => `\`${commit}\``,
   cpu: cpu => cpuName(cpu),
   jdk: jdk => jdk,
 };
