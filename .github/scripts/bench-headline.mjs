@@ -40,6 +40,10 @@ export const REPORTS = {
     environment: 'm5max',
     read: axonComparison,
   },
+  'm5max-capacity': {
+    environment: 'm5max',
+    read: m5maxCapacity,
+  },
   'm5max-recovery': {
     environment: 'm5max',
     runs: {
@@ -314,6 +318,186 @@ function serverBuild(dir, arm) {
     ? /^server=commit=([0-9a-f]{40})/m.exec(readFileSync(runs[0], 'utf8'))
     : null;
   return line?.[1].slice(0, 10);
+}
+
+/** The items of the M5 Max sizing report (#8744), each a directory of suites with its own window.md. */
+export const CAPACITY_ITEMS = [
+  'light',
+  'cold',
+  'sustainable',
+  'cost',
+  'cost-2',
+];
+
+/** The readings of the cost runs, in their order: the first batch's, then the second's. */
+export const COST_READINGS = ['cost', 'cost-2'];
+
+/**
+ * The window's verdict of each measurement of an item (its window.md: `| <suite>/<run> | … | <verdict> |`), by
+ * measurement: `ok`, or why the measurement is void or disturbed.
+ */
+export function windowVerdicts(path) {
+  if (!existsSync(path)) return {};
+  return Object.fromEntries(
+    readFileSync(path, 'utf8')
+      .split('\n')
+      .filter(line => /^\| [^ ]+\/[^ ]+ \|/.test(line))
+      .map(line => {
+        const cells = line.split('|').map(cell => cell.trim());
+        return [cells[1], cells.at(-2)];
+      }),
+  );
+}
+
+/**
+ * The store's counters per command of a run's measured window, from its result.json (`resources.stores.<store>.delta`
+ * over `results.ok`): PostgreSQL's commits (`xact_commit`) and WAL bytes (`wal_bytes`), MongoDB's committed
+ * transactions (`transactions_committed`; MongoDB counts no journal bytes).
+ */
+export function storeCountersPerCommand(result, store) {
+  const ok = result?.results?.ok;
+  const delta = result?.resources?.stores?.[store]?.delta;
+  if (!(ok > 0) || !delta) return {};
+  const per = key =>
+    Number.isFinite(delta[key]) ? round(delta[key] / ok, 2) : null;
+  return store === 'postgres'
+    ? { commits: per('xact_commit'), walBytes: per('wal_bytes') }
+    : { commits: per('transactions_committed'), walBytes: null };
+}
+
+/** A run's CPU per command in milliseconds, by who used it: the node, the store's container, Kafka's, and all three. */
+function cpuPerCommand(metrics, store) {
+  const per = cores =>
+    metrics.throughput > 0
+      ? round((cores * 1000) / metrics.throughput, 3)
+      : null;
+  const container = name => (metrics.containers?.[name] ?? 0) / 100;
+  return {
+    nodeMs: per(metrics.serverCores ?? 0),
+    storeMs: per(container(store)),
+    kafkaMs: per(container('kafka')),
+    cpuMsPerOp: round(metrics.cpuMsPerOp, 3),
+  };
+}
+
+/**
+ * The M5 Max sizing report (#8744): E3 at light fixed rates (`light`), a million accounts with nothing cached
+ * (`cold`), the sustainable rates found by bisection (`sustainable`), and each scenario's CPU per command and store
+ * counters at stated rates, with every reading of it (`cost`, `cost-2`). Each figure carries its window's verdict,
+ * so a page quotes only the measurements the window judged ok. A suite whose name marks it a trial is left out.
+ */
+export function m5maxCapacity(root, report) {
+  const base = join(root, REPORTS_DIR, report);
+  const figures = [];
+  const costs = new Map();
+  for (const item of CAPACITY_ITEMS) {
+    const dir = join(base, item);
+    if (!existsSync(dir)) continue;
+    const environment = join(dir, 'environment.txt');
+    const commit =
+      environmentLine(environment, 'server build')?.slice(0, 10) ??
+      environmentCommit(environment);
+    const jdk = jdkOf(environmentLine(environment, 'jdk'));
+    const verdicts = windowVerdicts(join(dir, 'window.md'));
+    for (const name of suitesIn(dir).filter(suite => !/-trial$/.test(suite))) {
+      const suite = readJson(join(dir, name, 'suite.json'));
+      const store =
+        STORES[suite.arms?.[0]?.backend] ?? suite.arms?.[0]?.backend;
+      const from = run => ({
+        commit,
+        cpu: M5MAX,
+        jdk,
+        source: `${report}/${item}/${name}${run ? `/${run}` : ''}`,
+      });
+      const verdict = run => verdicts[`${name}/${run}`] ?? NOT_RECORDED;
+      const ok = (suite.runs ?? []).filter(run => run.status === 'ok');
+      if (suite.kind === 'steps') {
+        for (const run of ok)
+          figures.push({
+            id: `light.${store}.${run.rate}`,
+            kind: 'light',
+            store,
+            scenario: suite.scenario,
+            rate: run.rate,
+            value: round(run.metrics.throughput),
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            verdict: verdict(run.dir ?? run.name),
+            ...from(run.dir ?? run.name),
+          });
+      } else if (suite.kind === 'capacity') {
+        for (const [scenario, found] of Object.entries(suite.capacity ?? {}))
+          figures.push({
+            // Not `sustainable`: the snapshot table reads that kind as its closed-loop rows.
+            id: `bisection.${store}.${scenario.toLowerCase()}`,
+            kind: 'bisection',
+            store,
+            scenario,
+            value: round(found.rate),
+            upper: round(found.upper),
+            saturation: round(found.saturation),
+            p50Ms: round(found.p50, 2),
+            p99Ms: round(found.p99, 2),
+            cpuMsPerOp: round(found.cpuMsPerOp, 3),
+            verdict: verdict(found.run),
+            ...from(found.run),
+          });
+      } else if (suite.cold) {
+        for (const run of ok)
+          figures.push({
+            id: `cold.${store}.${run.scenario.toLowerCase()}`,
+            kind: 'cold',
+            store,
+            scenario: run.scenario,
+            rate: run.rate,
+            accounts: suite.accounts,
+            value: round(run.metrics.throughput),
+            failed: run.metrics.failed,
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            ...cpuPerCommand(run.metrics, store),
+            verdict: verdict(run.dir ?? run.name),
+            ...from(run.dir ?? run.name),
+          });
+      } else if (COST_READINGS.includes(item)) {
+        for (const run of ok) {
+          const id = `cost.${store}.${run.scenario.toLowerCase()}.${run.rate}`;
+          const result = join(dir, name, run.dir ?? run.name, 'result.json');
+          if (!costs.has(id))
+            costs.set(id, {
+              id,
+              kind: 'cost',
+              store,
+              scenario: run.scenario,
+              rate: run.rate,
+              readings: [],
+              commit,
+              cpu: M5MAX,
+              jdk,
+              source: `${report}/${item}/${name}`,
+            });
+          costs.get(id).readings.push({
+            reading: item,
+            verdict: verdict(run.dir ?? run.name),
+            value: round(run.metrics.throughput),
+            ok: run.metrics.ok,
+            failed: run.metrics.failed,
+            // Commands the load generator did not send, its in-flight cap full: not the node's errors.
+            lost: run.metrics.errors?.['generator-overload'] ?? 0,
+            p50Ms: round(run.metrics.p50, 2),
+            p99Ms: round(run.metrics.p99, 2),
+            ...cpuPerCommand(run.metrics, store),
+            ...storeCountersPerCommand(
+              existsSync(result) ? readJson(result) : undefined,
+              store,
+            ),
+            source: from(run.dir ?? run.name).source,
+          });
+        }
+      }
+    }
+  }
+  return [...figures, ...costs.values()];
 }
 
 /**

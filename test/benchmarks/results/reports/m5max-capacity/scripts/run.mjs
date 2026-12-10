@@ -143,7 +143,8 @@ for (const name of ITEMS[item]) {
   console.log(`[run.mjs] ${new Date().toISOString()} suite ${name}`);
   try {
     const suite = runSuite(name, {
-      benchPath: join(repo, 'test/benchmarks/harness/bench.sh'),
+      // bench.sh behind the build check: an install that is not the tree's build stops the item, never a rebuild.
+      benchPath: join(repo, 'test/benchmarks/results/reports/m5max-capacity/scripts/bench-guard.sh'),
       out: join(out, name),
       warmUp: 30,
       measure: 40,

@@ -1,0 +1,27 @@
+{
+  "seconds": 4.284516375,
+  "quiet": true,
+  "quietCores": 0.25,
+  "containersWatched": true,
+  "containersNotWatched": null,
+  "cores": [
+    {
+      "node-1": 0.009999999999990905
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-kafka": 0.1977027833001988,
+      "wow-e2e-bench-mongo": 0.10594532803180914
+    },
+    {
+      "node-1": 0.030000000000001137,
+      "wow-e2e-bench-kafka": 0.6507724550898204,
+      "wow-e2e-bench-mongo": 0.013960079840319361
+    },
+    {
+      "node-1": 0.010000000000005116,
+      "wow-e2e-bench-kafka": 0.02696924603174603,
+      "wow-e2e-bench-mongo": 0.2145
+    }
+  ]
+}
