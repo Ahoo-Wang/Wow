@@ -1011,9 +1011,15 @@
     "description" : "The peer contexts called over HTTP, by context (`wow.peers.<context>.*`): a saga's synchronous calls to that context and the typed clients of it go to its service, at its `url` when one is set, else where `wow.peer.discovery` finds the service its contract names (DNS by default). A node whose saga calls a context it cannot reach does not start. A context this node serves is never called over HTTP: an entry for it, as in a file several services share, is ignored, a missing `url` included.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties"
   }, {
+    "name" : "wow.postgres.append-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing.",
+    "sourceType" : "me.ahoo.wow.postgres.PostgresStoreProvider",
+    "defaultValue" : "PT5S"
+  }, {
     "name" : "wow.postgres.operation-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long each call of a PostgreSQL store may wait for a reply besides the schema's statements (5 minutes) and the queries (their own statement_timeout): a reply lost on the way fails the call, and its connection, instead of blocking it forever.",
+    "description" : "How long each call of a PostgreSQL store may wait for a reply besides the schema's statements (5 minutes), the appends (append-timeout) and the queries (their own statement_timeout): a reply lost on the way fails the call, and its connection, instead of blocking it forever.",
     "sourceType" : "me.ahoo.wow.postgres.PostgresStoreProvider",
     "defaultValue" : "PT30S"
   }, {

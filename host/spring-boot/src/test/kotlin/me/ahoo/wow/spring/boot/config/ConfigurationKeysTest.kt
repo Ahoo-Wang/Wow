@@ -81,7 +81,13 @@ class ConfigurationKeysTest {
     fun `the options the providers declare for their types are known at runtime, any other key under a type refused`() {
         val providers = StoreProviders.load(javaClass.classLoader).stores.values.map { it.type to it.options }
         val keys = ConfigurationKeys.of(javaClass.classLoader, declared = ProviderOptionKeys.of(providers))
-        keys.unknown(environment("wow.mongo.append-timeout" to "5s", "wow.acme.region" to "eu-1")).assert().isEmpty()
+        keys.unknown(
+            environment(
+                "wow.mongo.append-timeout" to "5s",
+                "wow.postgres.append-timeout" to "5s",
+                "wow.acme.region" to "eu-1",
+            ),
+        ).assert().isEmpty()
         keys.unknown(environment("wow.mongo.nonsense" to "x", "wow.acme.colour" to "red"))
             .assert().containsExactlyInAnyOrder("wow.mongo.nonsense", "wow.acme.colour")
         // A third party's type (the test's `acme`, on the class path) has no metadata: its options are known from its
