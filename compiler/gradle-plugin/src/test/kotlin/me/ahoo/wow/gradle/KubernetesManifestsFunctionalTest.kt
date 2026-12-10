@@ -76,7 +76,7 @@ class KubernetesManifestsFunctionalTest {
     private fun runner(vararg arguments: String, executable: String = helm.path): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*arguments, "-P${HelmService.EXECUTABLE_PROPERTY}=$executable", "--stacktrace")
+        .withArguments(*arguments, "-P${HelmService.EXECUTABLE_PROPERTY}=$executable", "--offline", "--stacktrace")
         .forwardOutput()
 
     /** The service's build file with its `kubernetes` block: the values file and the namespace, each when asked for. */

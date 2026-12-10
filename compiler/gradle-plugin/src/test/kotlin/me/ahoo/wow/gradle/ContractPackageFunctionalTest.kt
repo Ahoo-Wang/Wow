@@ -46,7 +46,7 @@ class ContractPackageFunctionalTest {
     private fun runner(root: File, vararg tasks: String): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*tasks, "--stacktrace")
+        .withArguments(*tasks, "--offline", "--stacktrace")
         .forwardOutput()
 
     private fun entries(jar: File): List<String> = ZipFile(jar).use { zip -> zip.entries().toList().map { it.name } }

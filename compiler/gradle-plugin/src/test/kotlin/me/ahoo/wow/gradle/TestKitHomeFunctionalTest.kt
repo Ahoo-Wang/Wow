@@ -31,7 +31,7 @@ class TestKitHomeFunctionalTest {
     ) {
         System.getProperty("org.gradle.testkit.dir").assert().endsWith("testkit-home")
         File(root, "settings.gradle.kts").writeText("rootProject.name = \"home\"")
-        GradleRunner.create().withProjectDir(root).withArguments("help", "--info").build().output.assert()
+        GradleRunner.create().withProjectDir(root).withArguments("help", "--offline", "--info").build().output.assert()
             .contains("Watching the file system is configured to be disabled")
     }
 }

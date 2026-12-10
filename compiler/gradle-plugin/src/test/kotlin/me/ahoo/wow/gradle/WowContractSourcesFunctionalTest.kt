@@ -62,7 +62,7 @@ class WowContractSourcesFunctionalTest {
     private fun runner(vararg arguments: String, dir: File = projectDir): GradleRunner = GradleRunner.create()
         .withProjectDir(dir)
         .withPluginClasspath()
-        .withArguments(*arguments, "--configuration-cache", "--stacktrace", "--warning-mode=fail")
+        .withArguments(*arguments, "--configuration-cache", "--offline", "--stacktrace", "--warning-mode=fail")
         .forwardOutput()
 
     private val fixture: ContractSourcesFixture by lazy { ContractSourcesFixture(projectDir) }
@@ -336,7 +336,10 @@ class WowContractSourcesFunctionalTest {
                 .useGradleUserHomeDir(home)
                 .useInstallation(File(requireNotNull(System.getProperty("wow-test.gradle.home"))))
                 .connect().use { connection ->
-                    val modules = connection.getModel(IdeaProject::class.java).modules.associateBy { it.name }
+                    val modules = connection.model(IdeaProject::class.java)
+                        .withArguments("--offline")
+                        .get()
+                        .modules.associateBy { it.name }
                     modules.keys.assert().contains("shop-api", "shop-domain", "shop-server", "orders", "client")
                     modules.getValue("shop-domain").dependencies.filterIsInstance<IdeaModuleDependency>()
                         .map { it.targetModuleName }.assert().contains("shop-api")

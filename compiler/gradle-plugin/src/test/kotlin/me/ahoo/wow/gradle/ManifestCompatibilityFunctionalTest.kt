@@ -85,7 +85,7 @@ class ManifestCompatibilityFunctionalTest {
     private fun runner(vararg tasks: String): GradleRunner = GradleRunner.create()
         .withProjectDir(projectDir)
         .withPluginClasspath()
-        .withArguments(*tasks, "--stacktrace")
+        .withArguments(*tasks, "--offline", "--stacktrace")
         .forwardOutput()
 
     @Test

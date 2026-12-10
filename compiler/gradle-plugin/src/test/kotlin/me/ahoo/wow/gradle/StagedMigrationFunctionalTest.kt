@@ -176,7 +176,7 @@ class StagedMigrationFunctionalTest {
     private fun runner(root: File, vararg arguments: String): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath(System.getProperty(API_CLASSPATH).split(File.pathSeparator).map(::File))
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     @Test

@@ -143,7 +143,7 @@ class SchemaOverridesApiFunctionalTest {
     private fun runner(root: File, vararg arguments: String): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     private fun setupCommerceFixture(root: File) {
