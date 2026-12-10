@@ -37,7 +37,7 @@ On GitHub Actions each suite runs on a 4-core runner of its own, whose CPU model
 
 ## 2. Storage per aggregate {#storage}
 
-**Per aggregate, on PostgreSQL** (Wow in the first session of the `m5max-axon-peak-e1` suite in the [m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) report, build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`dff7918e2e`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->):
+**Per aggregate, on PostgreSQL** (Wow in the first session of the `m5max-axon-peak-e1` suite in the [m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) report, build <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->):
 
 - an event in the log takes <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.1 -->574<!-- /perf --> bytes, indexes included;
 - a snapshot, one an aggregate, rewritten in place, <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerSnapshot.1 -->427<!-- /perf --> bytes.

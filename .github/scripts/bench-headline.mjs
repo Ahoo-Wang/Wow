@@ -297,6 +297,26 @@ function environmentLine(path, key) {
 }
 
 /**
+ * The build of Wow's server in a sessions suite: the server stamp a Wow run's `install.txt` records
+ * (`server=commit=<sha> …`), cut to ten characters; undefined without one. The suite's own head is the checkout's
+ * (the harness's), which can be a newer commit than the servers measured.
+ */
+function serverBuild(dir, arm) {
+  const runs = readdirSync(dir, { withFileTypes: true })
+    .filter(
+      entry =>
+        entry.isDirectory() && new RegExp(`^\\d+-${arm}-`).test(entry.name),
+    )
+    .map(entry => join(dir, entry.name, 'install.txt'))
+    .filter(existsSync)
+    .sort();
+  const line = runs.length
+    ? /^server=commit=([0-9a-f]{40})/m.exec(readFileSync(runs[0], 'utf8'))
+    : null;
+  return line?.[1].slice(0, 10);
+}
+
+/**
  * An Axon comparison: per suite and sweep, Wow's peak and sustainable rate over Axon's, as the range bench.mjs gives
  * (peakRatio) with the larger arm's A/A spread (aaSpread) and the verdict a range within it is (level); and each
  * session's storage per event and per snapshot, its readiness and its RSS (bench.mjs's storageTable, startupTable).
@@ -311,6 +331,8 @@ export function axonComparison(root, report) {
     const [wow, axon] = suite.arms.map(arm => arm.id);
     if (!/wow/.test(wow) || !/axon/.test(axon)) continue;
     const from = provenance(suite, `${report}/${name}/suite.json`, run);
+    const built = serverBuild(join(dir, name), wow);
+    if (built) from.commit = built;
     // An arm with a session whose store does not hold what its runs asked of it does not compare (D392 ④).
     const comparable = !(suite.sessions ?? []).some(
       session => session.correctness?.comparable === false,

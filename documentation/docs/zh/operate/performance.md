@@ -37,7 +37,7 @@ outline: deep
 
 ## 2. 每个聚合的存储 {#storage}
 
-**每个聚合，在 PostgreSQL 上**（[m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) 报告中 `m5max-axon-peak-e1` 套件第一次会话中的 Wow，构建 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`dff7918e2e`<!-- /perf -->，<!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->）：
+**每个聚合，在 PostgreSQL 上**（[m5max-axon](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-axon.md) 报告中 `m5max-axon-peak-e1` 套件第一次会话中的 Wow，构建 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:commit -->`1e79800e1f`<!-- /perf -->，<!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:cpu -->Apple M5 Max<!-- /perf -->）：
 
 - 日志中的一个事件占 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerEvent.1 -->574<!-- /perf --> 字节，含索引；
 - 一个快照，每个聚合一个、原地重写，占 <!-- perf:m5max-axon/footprint.m5max-axon-peak-e1.wow:bytesPerSnapshot.1 -->427<!-- /perf --> 字节。

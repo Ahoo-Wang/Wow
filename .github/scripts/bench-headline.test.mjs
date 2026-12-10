@@ -306,6 +306,7 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   const root = rootWith({
     'm5max-axon/m5max-axon-peak-e1/suite.json': suite(true),
     'm5max-axon/m5max-axon-contention-e1-zipf/suite.json': suite(false),
+    'm5max-axon/m5max-axon-peak-e1/1-wow-e1-sweep/install.txt': `server=commit=${'1e79800e1f'.padEnd(40, '0')} dirty=no\nload=commit=${'d'.repeat(40)} dirty=no\n`,
   });
   const figures = axonComparison(root, 'm5max-axon');
   const peak = figures.find(f => f.id === 'axon.m5max-axon-peak-e1.e1.peak');
@@ -314,11 +315,13 @@ test("an Axon comparison is Wow's range over Axon's with the A/A spread's verdic
   assert.equal(peak.verdict, 'wow higher');
   assert.equal(peak.comparable, true);
   assert.equal(peak.cpu, M5MAX);
-  assert.equal(
-    figures.find(f => f.id === 'axon.m5max-axon-contention-e1-zipf.e1.peak')
-      .comparable,
-    false,
+  // The build is the Wow server's stamp, not the suite's head (the harness's checkout); without a stamp, the head.
+  assert.equal(peak.commit, '1e79800e1f');
+  const zipf = figures.find(
+    f => f.id === 'axon.m5max-axon-contention-e1-zipf.e1.peak',
   );
+  assert.equal(zipf.comparable, false);
+  assert.equal(zipf.commit, 'cc11b16aa8');
   const footprint = figures.find(
     f => f.id === 'footprint.m5max-axon-peak-e1.wow',
   );
