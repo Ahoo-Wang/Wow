@@ -101,6 +101,9 @@ class PostgresEventLog(
     /** How long a tail reads nothing behind its partition's counter before it warns ([TailStall]). */
     private val stallWarning = options.stallWarning
 
+    /** The bound of each append, all of it ([PostgresAppendDeadline]). */
+    private val appendMillis = options.appendTimeout.inWholeMilliseconds
+
     private val tables = PostgresEventLogTables(context)
 
     /** A stream's columns, bound and read back. */
@@ -166,13 +169,17 @@ class PostgresEventLog(
         transport: ByteArray?,
         marks: StoreCallMarks?,
         grouped: Boolean,
-    ): AppendOutcome = dispatcher.jdbc {
-        marks?.onThread()
-        require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
-        val partition = Partitioner.partitionOf(stream.ref, partitions)
-        appender.append(partition, stream, transport, marks, grouped)
-            .also { if (it is AppendOutcome.Committed) pacer.committed(partition) }
-            .also { marks?.released() }
+    ): AppendOutcome {
+        // From the call's start: its wait for a thread and a connection counts.
+        val deadline = PostgresAppendDeadline(appendMillis)
+        return dispatcher.jdbc {
+            marks?.onThread()
+            require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
+            val partition = Partitioner.partitionOf(stream.ref, partitions)
+            appender.append(partition, stream, transport, marks, deadline, grouped)
+                .also { if (it is AppendOutcome.Committed) pacer.committed(partition) }
+                .also { marks?.released() }
+        }
     }
 
     /**
@@ -182,6 +189,7 @@ class PostgresEventLog(
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
+        val deadline = PostgresAppendDeadline(appendMillis)
         if (streams.size <= 1) {
             return streams.map { appendOne(it.stream, it.transport, marks, grouped = true) }
         }
@@ -192,7 +200,7 @@ class PostgresEventLog(
         val parts = streams.map { Partitioner.partitionOf(it.stream.ref, partitions) }
         return dispatcher.jdbc {
             marks?.onThread()
-            groups.appendAll(parts, streams, marks).also { marks?.released() }
+            groups.appendAll(parts, streams, marks, deadline).also { marks?.released() }
         }.also { outcomes ->
             parts.withIndex().filter { outcomes[it.index] is AppendOutcome.Committed }.map { it.value }.distinct()
                 .forEach(pacer::committed)

@@ -58,11 +58,11 @@ class PostgresLogUniqueKeyClassificationTest {
         cases.forEach { failure ->
             val connection = mockk<Connection>(relaxed = true)
             val failingInsert = mockk<PreparedStatement>(relaxed = true)
-            every { failingInsert.executeQuery() } throws failure
-            every { connection.prepareStatement(orderTable.append) } returns failingInsert
+            failingInsert.answering { throw failure }
+            every { connection.prepareStatement(match { it.endsWith(orderTable.append) }) } returns failingInsert
 
             val appender = appenderFor(connection)
-            appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null)
+            appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null, deadline())
                 .assert().isInstanceOf(AppendOutcome.Unknown::class.java)
         }
     }
@@ -71,10 +71,11 @@ class PostgresLogUniqueKeyClassificationTest {
     fun `single append classifies 23505 when server error omits table name`() {
         val connection = mockk<Connection>(relaxed = true)
         val failingInsert = mockk<PreparedStatement>(relaxed = true)
-        every { failingInsert.executeQuery() } throws PSQLException(
+        val failure = PSQLException(
             ServerErrorMessage("SERROR\u0000C23505\u0000Mdup\u0000n${orderTable.versionKey}\u0000"),
         )
-        every { connection.prepareStatement(orderTable.append) } returns failingInsert
+        failingInsert.answering { throw failure }
+        every { connection.prepareStatement(match { it.endsWith(orderTable.append) }) } returns failingInsert
 
         val versionQuery = mockk<PreparedStatement>(relaxed = true)
         val versionRows = mockk<ResultSet>(relaxed = true)
@@ -84,7 +85,7 @@ class PostgresLogUniqueKeyClassificationTest {
         every { connection.prepareStatement(orderTable.currentVersion) } returns versionQuery
 
         val appender = appenderFor(connection)
-        appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null)
+        appender.appendIn(connection, orderTable, 0, stream("o-1", 1, "req-1"), null, null, deadline())
             .assert().isEqualTo(AppendOutcome.Conflict(3))
     }
 
@@ -104,7 +105,7 @@ class PostgresLogUniqueKeyClassificationTest {
             val connection = groupConnection(groupFailure = failure, failCatalog = failCatalog)
             val groups = groupAppenderFor(connection)
             val entries = listOf(Append.of(stream("o-1", 1, "req-1")), Append.of(stream("o-2", 1, "req-2")))
-            val outcomes = groups.appendAll(listOf(0, 0), entries, null)
+            val outcomes = groups.appendAll(listOf(0, 0), entries, null, deadline())
             outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
         }
     }
@@ -117,12 +118,14 @@ class PostgresLogUniqueKeyClassificationTest {
         val connection = groupConnection(groupFailure = failure, singleSequences = listOf(10L, 11L))
         val groups = groupAppenderFor(connection)
         val entries = listOf(Append.of(stream("o-1", 1, "req-1")), Append.of(stream("o-2", 1, "req-2")))
-        val outcomes = groups.appendAll(listOf(0, 0), entries, null)
+        val outcomes = groups.appendAll(listOf(0, 0), entries, null, deadline())
         outcomes.assert().containsExactly(
             AppendOutcome.Committed(LogPosition(0, 10L)),
             AppendOutcome.Committed(LogPosition(0, 11L)),
         )
     }
+
+    private fun deadline() = PostgresAppendDeadline(PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT.inWholeMilliseconds)
 
     private fun appenderFor(connection: Connection): PostgresLogAppender {
         val dataSource = dataSourceOf(connection)
@@ -167,9 +170,9 @@ class PostgresLogUniqueKeyClassificationTest {
         } returns existsStatement
 
         val groupStatement = mockk<PreparedStatement>(relaxed = true)
-        every { groupStatement.executeQuery() } throws groupFailure
+        groupStatement.answering { throw groupFailure }
         val groupSql = tables.appendGroup(0, listOf(orderTable), listOf(0, 0))
-        every { connection.prepareStatement(groupSql) } returns groupStatement
+        every { connection.prepareStatement(match { it.endsWith(groupSql) }) } returns groupStatement
 
         if (failCatalog) {
             val catalogStatement = mockk<PreparedStatement>(relaxed = true)
@@ -180,14 +183,14 @@ class PostgresLogUniqueKeyClassificationTest {
         if (singleSequences.isNotEmpty()) {
             val seqIter = singleSequences.iterator()
             val singleStatement = mockk<PreparedStatement>(relaxed = true)
-            every { singleStatement.executeQuery() } answers {
+            singleStatement.answering {
                 val seq = seqIter.next()
                 mockk<ResultSet>(relaxed = true).also { rows ->
                     every { rows.next() } returns true
                     every { rows.getLong(1) } returns seq
                 }
             }
-            every { connection.prepareStatement(orderTable.append) } returns singleStatement
+            every { connection.prepareStatement(match { it.endsWith(orderTable.append) }) } returns singleStatement
         }
 
         return connection

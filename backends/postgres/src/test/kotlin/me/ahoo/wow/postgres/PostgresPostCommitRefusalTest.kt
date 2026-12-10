@@ -78,7 +78,7 @@ class PostgresPostCommitRefusalTest {
             every { autoCommit } returns true
             every { prepareStatement(any()) } answers {
                 mockk<PreparedStatement>(relaxed = true) {
-                    every { executeQuery() } answers {
+                    answering {
                         when (++calls) {
                             1 -> fail(PSQLState.DATA_ERROR, "nul byte")
                             2 -> committedResultSet(1)
@@ -110,7 +110,7 @@ class PostgresPostCommitRefusalTest {
             Append.of(stream(refund, "r0")),
             Append.of(stream(refund, "r1")),
         )
-        val outcomes = groupAppender.appendAll(listOf(0, 1), streams, marks = null)
+        val outcomes = groupAppender.appendAll(listOf(0, 1), streams, marks = null, deadline = PostgresAppendDeadline(PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT.inWholeMilliseconds))
 
         calls.assert().isEqualTo(3)
         refundEnsures.assert().isEqualTo(5)
@@ -145,7 +145,7 @@ class PostgresPostCommitRefusalTest {
             every { createArrayOf(any(), any()) } returns mockk<SqlArray>(relaxed = true)
             every { prepareStatement(any()) } answers {
                 mockk<PreparedStatement>(relaxed = true) {
-                    every { executeQuery() } answers {
+                    answering {
                         when (++calls) {
                             // Round 1 cross-partition arrays statement: definite abort -> appendByPartition.
                             1 -> fail(PSQLState.DATA_ERROR, "nul byte")
@@ -191,7 +191,7 @@ class PostgresPostCommitRefusalTest {
             Append.of(stream(refund, "r1")),
             Append.of(stream(order, "o1")),
         )
-        val outcomes = groupAppender.appendAll(listOf(0, 1, 1), streams, marks = null)
+        val outcomes = groupAppender.appendAll(listOf(0, 1, 1), streams, marks = null, deadline = PostgresAppendDeadline(PostgresEventLogOptions.DEFAULT_APPEND_TIMEOUT.inWholeMilliseconds))
 
         calls.assert().isEqualTo(4)
         orderEnsures.assert().isEqualTo(4)

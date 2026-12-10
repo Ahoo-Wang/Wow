@@ -31,6 +31,7 @@ class PostgresEventLogOptionsTest {
         options.ddl.assert().isEqualTo(Ddl.AUTO)
         options.arraysAbove.assert().isEqualTo(PostgresBatches.ARRAYS_ABOVE).isEqualTo(64)
         options.stallWarning.assert().isEqualTo(30.seconds)
+        options.appendTimeout.assert().isEqualTo(5.seconds)
     }
 
     @Test
@@ -45,6 +46,10 @@ class PostgresEventLogOptionsTest {
         assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(arraysAbove = -1) }
             .hasMessage("The rows above which an append binds as arrays are never negative.")
         assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(stallWarning = Duration.ZERO) }
+        assertThrownBy<IllegalArgumentException> { PostgresEventLogOptions(appendTimeout = Duration.ZERO) }
+        assertThrownBy<IllegalArgumentException> {
+            PostgresEventLogOptions(appendTimeout = (Int.MAX_VALUE.toLong() + 1).milliseconds)
+        }
             .hasMessage("A stalled tail warns after a positive time.")
     }
 
@@ -59,7 +64,7 @@ class PostgresEventLogOptionsTest {
         options.equals("options").assert().isFalse()
         options.toString().assert().isEqualTo(
             "PostgresEventLogOptions(pollInterval=50ms, maxPollInterval=1s, tailBatch=7, ddl=VALIDATE, arraysAbove=64, " +
-                "stallWarning=30s)",
+                "stallWarning=30s, appendTimeout=5s)",
         )
     }
 }
