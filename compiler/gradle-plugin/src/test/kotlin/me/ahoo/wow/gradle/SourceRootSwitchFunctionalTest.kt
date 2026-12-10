@@ -231,7 +231,7 @@ class SourceRootSwitchFunctionalTest {
     private fun runner(dir: File, vararg arguments: String) = GradleRunner.create()
         .withProjectDir(dir)
         .withPluginClasspath()
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     /**

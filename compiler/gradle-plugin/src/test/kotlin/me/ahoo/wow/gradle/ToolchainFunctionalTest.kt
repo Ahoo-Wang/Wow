@@ -83,7 +83,7 @@ class ToolchainFunctionalTest {
     private fun runner(root: File, vararg tasks: String): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*tasks, "--configuration-cache", "--stacktrace")
+        .withArguments(*tasks, "--configuration-cache", "--offline", "--stacktrace")
         .forwardOutput()
 
     /** The major version of a class file: what the JVM that loads it must be at least. */

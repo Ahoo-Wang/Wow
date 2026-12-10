@@ -146,7 +146,7 @@ class WowContractFunctionalTest {
     private fun runner(vararg arguments: String): GradleRunner = GradleRunner.create()
         .withProjectDir(projectDir)
         .withPluginClasspath()
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     @BeforeAll

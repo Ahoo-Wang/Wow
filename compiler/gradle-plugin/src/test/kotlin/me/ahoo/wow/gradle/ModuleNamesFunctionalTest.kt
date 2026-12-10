@@ -127,6 +127,7 @@ class ModuleNamesFunctionalTest {
                 ":orders:domain:jar",
                 ":billing:domain:jar",
                 ":orders-domain:jar",
+                "--offline",
             )
             .build()
         val manifest = ManifestJson.read(File(root, "app/server/build/wow/manifest.json"))
@@ -167,7 +168,7 @@ class ModuleNamesFunctionalTest {
             """,
         )
         val result = GradleRunner.create().withProjectDir(root).withPluginClasspath().forwardOutput()
-            .withArguments(":server:${WowPlugin.MERGE_TASK}")
+            .withArguments(":server:${WowPlugin.MERGE_TASK}", "--offline")
             .buildAndFail()
         result.output.assert().contains(
             "The model provider orders.OrdersDomainModelProvider is registered by project ':orders:domain' and " +

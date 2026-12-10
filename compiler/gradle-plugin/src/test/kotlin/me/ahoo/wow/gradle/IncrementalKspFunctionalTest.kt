@@ -295,7 +295,7 @@ include("d1", "d2")"""
     private fun runner(root: File, vararg arguments: String) = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     /** Every file the modules' KSP and Manifest tasks wrote, by path, with its text. */

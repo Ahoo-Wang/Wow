@@ -1,5 +1,8 @@
+import com.google.devtools.ksp.gradle.KSP_COROUTINES_VERSION
+
 plugins {
     `java-gradle-plugin`
+    alias(libs.plugins.ksp) apply false
 }
 
 description = "Wow Gradle plugin: applies KSP and wow-compiler, and assembles the Manifest with Jackson-introspected schemas"
@@ -108,6 +111,8 @@ dependencies {
     fixtureExternalKspClasspath(libs.ksp.symbol.processing.api)
     fixtureExternalKspClasspath(libs.ksp.symbol.processing.aa.embeddable)
     fixtureExternalKspClasspath(libs.ksp.symbol.processing.common.deps)
+    // KspAATask resolves a detached configuration with kotlinx-coroutines-core-jvm at KSP_COROUTINES_VERSION (#8509).
+    fixtureExternalKspClasspath("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:$KSP_COROUTINES_VERSION")
     fixtureExternalKspClasspath("${kspPlugin.pluginId}:${kspPlugin.pluginId}.gradle.plugin:${kspPlugin.version}")
     fixtureExternalTestClasspath("org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.asProvider().get()}")
     fixtureExternalTestClasspath(platform(libs.junit.bom))

@@ -66,7 +66,7 @@ class FixtureRepositoriesFunctionalTest {
         return GradleRunner.create()
             .withProjectDir(root)
             .withPluginClasspath()
-            .withArguments("dependencies", "--configuration", "compileClasspath", "--stacktrace")
+            .withArguments("dependencies", "--configuration", "compileClasspath", "--offline", "--stacktrace")
             .forwardOutput()
             .build()
             .output

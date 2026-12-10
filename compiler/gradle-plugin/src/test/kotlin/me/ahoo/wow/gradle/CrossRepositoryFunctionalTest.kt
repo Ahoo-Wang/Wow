@@ -112,7 +112,7 @@ class CrossRepositoryFunctionalTest {
         GradleRunner.create()
             .withProjectDir(dir)
             .withPluginClasspath()
-            .withArguments(*arguments, "-Prepro.version=$version", "-Prepro.peer=$peer", "--stacktrace")
+            .withArguments(*arguments, "-Prepro.version=$version", "-Prepro.peer=$peer", "--offline", "--stacktrace")
             .forwardOutput()
 
     private fun publishedModule(name: String, version: String): String =
@@ -239,7 +239,7 @@ class CrossRepositoryFunctionalTest {
                 ${printing("runtimeClasspath")}
                 """,
             )
-            return printed(GradleRunner.create().withProjectDir(consumer).withArguments("files").build())
+            return printed(GradleRunner.create().withProjectDir(consumer).withArguments("files", "--offline").build())
                 .filter { it.startsWith("a-api") || it.startsWith("b-api") }
         }
         val module = """maven { url = uri("$repository") }"""
@@ -280,7 +280,7 @@ class CrossRepositoryFunctionalTest {
             repository,
         )
         val result = GradleRunner.create().withProjectDir(including).withPluginClasspath()
-            .withArguments(":c-server:files", "--stacktrace").forwardOutput().build()
+            .withArguments(":c-server:files", "--offline", "--stacktrace").forwardOutput().build()
         val contracts = result.output.lines().single { it.startsWith("FILES=") }.removePrefix("FILES=").split(',')
             .filter { it.endsWith("-contract.jar") }.map { File(it) }
         // a's from its project's build directory, not the repository's older publication; b's from the repository.
@@ -344,7 +344,7 @@ class CrossRepositoryFunctionalTest {
         )
         listOf("kotlin-dsl", "groovy-dsl").forEach { module ->
             val result = GradleRunner.create().withProjectDir(catalog).withPluginClasspath()
-                .withArguments(":$module:files", "--stacktrace").forwardOutput().build()
+                .withArguments(":$module:files", "--offline", "--stacktrace").forwardOutput().build()
             printed(result).filter { it.startsWith("a-api") }.assert().describedAs(module)
                 .containsExactly("a-api-1.1.0-contract.jar", "a-api-1.1.0.jar")
         }

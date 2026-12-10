@@ -126,7 +126,7 @@ class PublishedArtifactIdFunctionalTest {
     private fun runner(dir: File, vararg arguments: String): GradleRunner = GradleRunner.create()
         .withProjectDir(dir)
         .withPluginClasspath()
-        .withArguments(*arguments, "--stacktrace")
+        .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
     @Test

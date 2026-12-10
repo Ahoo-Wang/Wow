@@ -91,7 +91,7 @@ class ContractSplitFunctionalTest {
     private fun runner(root: File, vararg tasks: String): GradleRunner = GradleRunner.create()
         .withProjectDir(root)
         .withPluginClasspath()
-        .withArguments(*tasks, "--stacktrace")
+        .withArguments(*tasks, "--offline", "--stacktrace")
         .forwardOutput()
 
     /** Builds both services' Manifests, and returns the contexts each service's subscriptions take events of. */

@@ -139,6 +139,7 @@ class WowPluginFunctionalTest {
                 ":shop:jar",
                 ":billing:jar",
                 ":shop:probeBuildClasspath",
+                "--offline",
                 "--stacktrace",
             )
             .forwardOutput()
@@ -539,7 +540,7 @@ class WowPluginFunctionalTest {
         val again = GradleRunner.create()
             .withProjectDir(projectDir)
             .withPluginClasspath()
-            .withArguments(":shop:${WowPlugin.MERGE_TASK}")
+            .withArguments(":shop:${WowPlugin.MERGE_TASK}", "--offline")
             .build()
         again.task(":shop:${WowPlugin.GENERATE_FRAGMENT_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.UP_TO_DATE)
         again.task(":shop:${WowPlugin.MERGE_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.UP_TO_DATE)
