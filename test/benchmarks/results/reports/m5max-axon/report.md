@@ -15,11 +15,7 @@ Checks: a partition paused (D243), a tail read the store after a gap or an overf
 | Suite | Run | Context | Anomaly | Detail |
 | --- | --- | --- | --- | --- |
 | m5max-axon-peak@100k | 1-wow-e1-own/1-axon-e1-own | pairs | **store checkpoint in one arm's window** | 1-wow-e1-own 1 checkpoint(s), 1-axon-e1-own 0 |
-| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e1-own | pairs | **store checkpoint in one arm's window** | 1-wow-e3-own 1 checkpoint(s), 1-axon-e1-own 0 |
-| m5max-axon-peak@100k | 1-wow-e1-own/1-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 1-wow-e1-own 1.05 ms, 1-axon-e1-own 0.58 ms |
-| m5max-axon-peak@100k | 2-wow-e1-own/2-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 2-wow-e1-own 0.97 ms, 2-axon-e1-own 0.68 ms |
-| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 1-wow-e3-own 1.88 ms, 1-axon-e1-own 0.58 ms |
-| m5max-axon-peak@100k | 2-wow-e3-own/2-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 2-wow-e3-own 1.50 ms, 2-axon-e1-own 0.68 ms |
+| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e3-own | pairs | **store checkpoint in one arm's window** | 1-wow-e3-own 1 checkpoint(s), 1-axon-e3-own 0 |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **unstable** | second half against first, beyond the default limits: p99 -86.1% (±50.0%) |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **generator-bound** | 30358 of 917316 not sent: the load generator's in-flight cap (2048, per-target ceiling) was full, not the node's error; the round is left out of the intervals |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **p99 > 10× p50** | p50 11.3 ms, p99 164.9 ms |
@@ -74,7 +70,7 @@ What each server does for a command:
 | Connections | HikariCP at Spring Boot's default, 10 | HikariCP at Spring Boot's default, 10 |
 | Metrics and tracing | None: wow-observability is not on the server's classpath (D174) | None: neither axon-micrometer nor Axon's tracing modules are on its classpath, so its monitors and spans are no-ops |
 | Bus | None (wow.transport=none) | None (no Axon Server) |
-| HTTP | Spring Boot 4.2.0, WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty (Axon Framework 4 runs on Spring Boot 3): other Spring, Reactor and Netty versions |
+| HTTP | Spring Boot (its version not recorded with these results), WebFlux on Reactor Netty | Spring Boot 3.5.16, WebFlux on Reactor Netty (Axon Framework 4 runs on Spring Boot 3): other Spring, Reactor and Netty versions |
 
 ### m5max-axon-peak@100k
 
@@ -535,11 +531,7 @@ Anomalies:
 | Suite | Run | Context | Anomaly | Detail |
 | --- | --- | --- | --- | --- |
 | m5max-axon-peak@100k | 1-wow-e1-own/1-axon-e1-own | pairs | **store checkpoint in one arm's window** | 1-wow-e1-own 1 checkpoint(s), 1-axon-e1-own 0 |
-| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e1-own | pairs | **store checkpoint in one arm's window** | 1-wow-e3-own 1 checkpoint(s), 1-axon-e1-own 0 |
-| m5max-axon-peak@100k | 1-wow-e1-own/1-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 1-wow-e1-own 1.05 ms, 1-axon-e1-own 0.58 ms |
-| m5max-axon-peak@100k | 2-wow-e1-own/2-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 2-wow-e1-own 0.97 ms, 2-axon-e1-own 0.68 ms |
-| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 1-wow-e3-own 1.88 ms, 1-axon-e1-own 0.58 ms |
-| m5max-axon-peak@100k | 2-wow-e3-own/2-axon-e1-own | pairs | **store latency differs between the arms** | per sync: 2-wow-e3-own 1.50 ms, 2-axon-e1-own 0.68 ms |
+| m5max-axon-peak@100k | 1-wow-e3-own/1-axon-e3-own | pairs | **store checkpoint in one arm's window** | 1-wow-e3-own 1 checkpoint(s), 1-axon-e3-own 0 |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **unstable** | second half against first, beyond the default limits: p99 -86.1% (±50.0%) |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **generator-bound** | 30358 of 917316 not sent: the load generator's in-flight cap (2048, per-target ceiling) was full, not the node's error; the round is left out of the intervals |
 | m5max-axon-peak@100k | 1-wow-e1-own | steady | **p99 > 10× p50** | p50 11.3 ms, p99 164.9 ms |
