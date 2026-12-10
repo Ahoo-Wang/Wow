@@ -26,11 +26,12 @@ import kotlin.time.Duration.Companion.minutes
 internal fun PreparedStatement.answering(rows: () -> ResultSet) {
     var last: ResultSet? = null
     every { executeQuery() } answers { rows() }
+    // The bound's SELECT answers rows of its own first, then the insert its rows.
     every { execute() } answers {
         last = rows()
-        false
+        true
     }
-    every { moreResults } returnsMany listOf(false, true)
+    every { moreResults } returns true
     every { resultSet } answers { checkNotNull(last) }
 }
 
