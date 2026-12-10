@@ -33,6 +33,16 @@ class AppendAllocationProbe : PostgresLogFixtures() {
         assumeTrue(out != null, "a probe: set WOW_PROBE_8735 to an output directory")
         val dir = File(out!!).apply { mkdirs() }
         val texts = ConcurrentHashMap<String, AtomicLong>()
+        // WOW_PROBE_8735_QUIET: the server sends no notice below an error (client_min_messages), on connections
+        // opened afresh, to tell what the warnings of SET LOCAL outside a transaction block cost.
+        if (System.getenv("WOW_PROBE_8735_QUIET") != null) {
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute("DO \$\$ BEGIN EXECUTE format('ALTER DATABASE %I SET client_min_messages = error', current_database()); END \$\$")
+                }
+            }
+            PostgresFixture.dataSource.hikariPoolMXBean.softEvictConnections()
+        }
         // The bytes are measured on the pool's own connections; the texts are counted afterwards through a proxy,
         // whose reflection would add allocations of its own.
         val log = PostgresEventLog(PostgresFixture.dataSource, context, 1).also { it.createSchema() }
