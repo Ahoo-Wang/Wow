@@ -33,11 +33,14 @@ import kotlin.time.Duration.Companion.seconds
  * borrow in pgjdbc at run time. The store refuses them when it opens, naming the key.
  */
 class PostgresOperationTimeoutTest {
-    private fun open(timeout: String) = PostgresStoreProvider().open(
+    private fun open(
+        timeout: String,
+        key: String = PostgresStoreProvider.OPERATION_TIMEOUT.key,
+    ) = PostgresStoreProvider().open(
         StoreConfig.of(
             name = "app",
             type = PostgresStoreProvider.TYPE,
-            options = mapOf(PostgresStoreProvider.OPERATION_TIMEOUT.key to timeout),
+            options = mapOf(key to timeout),
             resources = StoreResources.of(mapOf("dataSource" to mockk<DataSource>(relaxed = true))),
         ),
     )
@@ -54,6 +57,18 @@ class PostgresOperationTimeoutTest {
     @Test
     fun `an operation timeout from a millisecond to an Int of milliseconds should open the store`() {
         listOf("1ms", "24d").forEach { open(it).close() }
+    }
+
+    /** The append timeout (#8522) is the network timeout and statement_timeout of an append: the same range. */
+    @Test
+    fun `an append timeout that bounds nothing, or past an Int of milliseconds, should refuse the store`() {
+        val key = PostgresStoreProvider.APPEND_TIMEOUT.key
+        listOf("0s", "-5s", "25d").forEach { refused ->
+            val failure = assertThrows<WowConfigurationException> { open(refused, key).close() }
+            failure.key.assert().isEqualTo("wow.stores.app.append-timeout")
+            failure.fix.assert().contains("wow.postgres.append-timeout")
+        }
+        listOf("1ms", "24d").forEach { open(it, key).close() }
     }
 
     @Test
