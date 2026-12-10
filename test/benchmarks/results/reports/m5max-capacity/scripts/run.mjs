@@ -10,7 +10,10 @@
 // - sustainable: E2 and E4's sustainable rates by bisection (local capacity suites; E2 on PostgreSQL is a trial: no
 //   suite of bench.mjs runs it there);
 // - cost: open-loop runs at stated rates for each scenario on both stores, for the CPU per command split by
-//   container and the store's commits and WAL bytes per command (local fixed suites).
+//   container and the store's commits and WAL bytes per command (local fixed suites);
+// - e5: three nodes, E1 and E3 at fixed rates, steady and with node 2 stopped mid-measurement and restarted
+//   (e5-pg, e5-mongo, unchanged), through a macOS reader of the host's processes (MACOS_PROCESSES); `e5-trial` is
+//   e5-pg alone, the trial that shows the hand-over works on this host before the readings.
 // No CPU sets (macOS has no taskset): the load generator, the node and the stores share the 18 cores.
 //
 //   node run.mjs <light|cold|sustainable|cost> <out>    the item's suites into <out>/<suite>/, then <out>/report.md
@@ -108,6 +111,23 @@ SUITES['m5max-capacity-cost-pg-e2-trial'] = cost(
   'A trial: E2 at stated rates on PostgreSQL, which no suite of bench.mjs runs.',
 );
 
+// The hand-over helper's process functions (bench.mjs's HOST_PROCESSES reads /proc and uses mapfile, which macOS and
+// its bash 3.2 lack), with ps, lsof and plain loops, in the same contract:
+// - node_pid <port>: the pid of the node serving the port; nothing once the node is stopped (it has exited);
+// - node_argv <pid>: its command line into ARGV, split at whitespace (`ps -o args=` prints it joined, so an argument
+//   holding a space would split: the benchmark server's have none); empty for a node that has exited;
+// - node_cwd <pid>: its working directory (lsof); nothing for a node that has exited;
+// - signal <TERM|KILL|0> <pid>: kill; signal 0 fails once the node has exited, which is how the helper waits for a
+//   stopped node to be gone before it restarts it.
+// The helper reads the command line and the directory before it stops the node, so a stopped node's empty answers
+// only end its waits.
+const MACOS_PROCESSES = `
+node_pid() { pgrep -f -- "--server.port=$1" | head -1; }
+node_argv() { read -r -a ARGV <<<"$(ps -ww -o args= -p "$1")"; }
+node_cwd() { lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; }
+signal() { kill "-$1" "$2"; }
+`;
+
 const ITEMS = {
   light: ['cliff-e3-pg', 'cliff-e3-mongo'],
   cold: ['cold-pg', 'cold-mongo'],
@@ -116,6 +136,8 @@ const ITEMS = {
     'm5max-capacity-sustainable-mongo',
     'm5max-capacity-sustainable-pg-e2-trial',
   ],
+  e5: ['e5-pg', 'e5-mongo'],
+  'e5-trial': ['e5-pg'],
   cost: [
     'm5max-capacity-cost-pg',
     'm5max-capacity-cost-mongo',
@@ -152,6 +174,7 @@ for (const name of ITEMS[item]) {
       fraction: 0.8,
       p99LimitMs: 200,
       mode: 'clean',
+      processes: MACOS_PROCESSES,
       installs: {
         head: join(repo, 'test/benchmarks/server/build/install/benchmark-server'),
       },
