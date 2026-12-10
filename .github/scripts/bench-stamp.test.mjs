@@ -146,6 +146,55 @@ test("another commit's build, or a tree with changes, is rebuilt; --install's se
   assert.match(changed.stderr, /this tree is [0-9a-f]{10} with changes/);
 });
 
+/** Commits everything in [repo] as [message]. */
+function commit(repo, message) {
+  git(repo, 'add', '.');
+  git(
+    repo,
+    '-c',
+    'user.name=bench',
+    '-c',
+    'user.email=bench@example.invalid',
+    'commit',
+    '-qm',
+    message,
+  );
+}
+
+test("a commit that changes only results/reports/ keeps the earlier commit's build, on CI too; a code change rebuilds", () => {
+  // A batch commits a part's raw output on the measured checkout before its next part: HEAD moves, nothing a build
+  // reads does, and a rebuild there left a Gradle daemon beside every later measurement.
+  const repo = repository();
+  const built = git(repo, 'rev-parse', 'HEAD');
+  stamped(repo, SERVER, built);
+  stamped(repo, LOAD, built);
+  write(repo, REPORT, 'part 1\n');
+  commit(repo, 'results');
+  const kept = run(repo, 'fresh_installs; record_installs');
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(kept.stdout, '');
+  assert.match(
+    kept.stderr,
+    new RegExp(
+      `server build ${built.slice(0, 10)}, load generator ${built.slice(0, 10)}`,
+    ),
+  );
+  assert.equal(
+    run(repo, 'fresh_installs; echo passed', { env: { CI: 'true' } }).stdout,
+    'passed\n',
+  );
+  write(repo, 'src/Code.kt', 'code\n');
+  commit(repo, 'code');
+  const rebuilt = run(repo, 'fresh_installs');
+  assert.equal(rebuilt.stdout, 'built\n');
+  assert.match(
+    rebuilt.stderr,
+    new RegExp(
+      `benchmark-server \\(${built.slice(0, 10)}\\) benchmark-load \\(${built.slice(0, 10)}\\); rebuilding`,
+    ),
+  );
+});
+
 test("on CI another commit's stamp stops the run, an unstamped build is only named, and nothing is built", () => {
   const repo = repository();
   const head = git(repo, 'rev-parse', 'HEAD');
