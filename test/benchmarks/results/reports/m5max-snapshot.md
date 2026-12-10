@@ -49,71 +49,52 @@ The machine is shared. The run held the batch lock (`bench.sh lock`) and began o
 
 | Measurement | PostgreSQL peak | PostgreSQL sustainable | MongoDB peak | MongoDB sustainable |
 | --- | ---: | ---: | ---: | ---: |
-| E1, uniform | 39,220.2/s at 1,024 | 39,220.2/s at 1,024, p99 47.9 ms | ≥ 28,406.1/s at 4,096 | 27,929.6/s at 1,024, p99 74.8 ms |
-| E1, Zipf | 18,299.3/s at 256 | 18,299.3/s at 256, p99 34.6 ms | 15,803.6/s at 1,024 | 14,561.2/s at 256, p99 41.0 ms |
-| E1, one hot account | 10,971.7/s at 256 | 10,971.7/s at 256, p99 134.1 ms | 9,835.4/s at 256 | 9,835.4/s at 256, p99 65.0 ms |
-| E3, uniform | 9,109.9/s at 1,024 | 8,888.0/s at 256, p99 58.9 ms | 9,145.7/s at 1,024 | 6,442.0/s at 256, p99 78.3 ms |
+| E1, uniform | 40,240.4/s at 1,024 | 40,240.4/s at 1,024, p99 44.0 ms | ≥ 28,764.4/s at 4,096 | 27,726.5/s at 1,024, p99 91.1 ms |
+| E1, Zipf | 18,145.0/s at 1,024 | 18,069.0/s at 256, p99 31.7 ms | 15,722.9/s at 1,024 | 14,539.0/s at 256, p99 40.4 ms |
+| E1, one hot account | 11,124.2/s at 256 | 11,124.2/s at 256, p99 69.1 ms | 10,332.7/s at 256 | 10,332.7/s at 256, p99 59.1 ms |
+| E3, uniform | 9,023.6/s at 1,024 | 8,946.7/s at 256, p99 53.2 ms | 9,143.4/s at 1,024 | 6,496.1/s at 256, p99 78.3 ms |
 
-- **PostgreSQL's uniform E1 peaked at 1,024 clients** (39,220.2/s, p99 47.9 ms), which is also its sustainable throughput. Its 4,096-client step answered 37,432.3/s at p99 228.4 ms, past the 200 ms line, and the `e1-top` rerun 37,600.2/s at p99 215.0 ms.
-- **MongoDB's uniform E1 rose to 4,096 clients** (28,406.1/s, p99 331.8 ms; sustainable 27,929.6/s at 1,024, p99 74.8 ms). In `e1-top`, 4,096 clients again answered 27,652.5/s and 8,192 clients 18,385.3/s with 0.2% failed, a fall: 4,096 clients is the peak, though `e1-sweep` alone shows it as its last step (`≥`).
-- **MongoDB runs with its allocator variable set.** On the same server build, a controlled A B B A run measured its uniform E1 at 1,024 clients at 29,109.7–29,359.9/s with `GLIBC_TUNABLES=glibc.pthread.rseq=1` and 11,367.6–11,370.1/s with the image's own `rseq=0` ([MongoDB 8.0's allocator](../../../../documentation/docs/en/operate/mongodb.md#mongodb-8-0-s-allocator)). The other MongoDB sweeps were not measured both ways.
-- **Both stores sustain E3 up to 256 clients:** PostgreSQL at 8,888.0/s (p99 58.9 ms) and MongoDB at 6,442.0/s (p99 78.3 ms). At 1,024 clients both answer more with no error: PostgreSQL 9,109.9/s (p99 729.1 ms), MongoDB 9,145.7/s (p99 297.0 ms).
-- **Contended keys peak lower.** With Zipf keys PostgreSQL peaked at 256 clients (18,299.3/s) and answered nearly the same at 1,024 (18,209.8/s, p99 346.1 ms); MongoDB peaked at 1,024 clients (15,803.6/s, p99 409.6 ms), still rising when its 4,096-client step failed. One hot account peaked at 256 clients on both: PostgreSQL 10,971.7/s (p99 134.1 ms) and MongoDB 9,835.4/s (p99 65.0 ms); at 1,024 clients they answered 9,334.1/s and 9,145.9/s. None was generator-bound.
+- Each peak is the best closed-loop step with at most 1% failed; each sustainable figure the best step whose p99 stays within 200 ms with no error. **≥** marks a peak at the sweep's last step, still rising.
+- **MongoDB runs with its allocator variable set** (`GLIBC_TUNABLES=glibc.pthread.rseq=1`, as the deployment manifest runs it). On the image as shipped the same server's uniform E1 ran about 11,400/s at 1,024 clients ([#8681](https://github.com/Ahoo-Wang/Wow/issues/8681)).
 
 ### E1 to its limit
 
-| Sweep | Peak | Why it stopped | The steps past the peak |
+| Sweep | Peak | Failed more than 1% | The steps past the peak |
 | --- | ---: | --- | --- |
-| PostgreSQL, uniform | 39,220.2/s at 1,024 | 8,192 clients failed 3.4% | 4,096: 37,432.3/s; 4,096 again: 37,600.2/s; 8,192: 20,884.9/s answered (22,255 × 429) |
-| PostgreSQL, Zipf | 18,299.3/s at 256 | 4,096 clients failed 14.7% | 1,024: 18,209.8/s; 4,096: 22,811.0/s answered (118,158 × 429) |
-| PostgreSQL, one hot account | 10,971.7/s at 256 | 4,096 clients failed 47.7% | 1,024: 9,334.1/s; 4,096: 20,710.3/s answered (566,876 × 429) |
-| MongoDB, uniform | 28,406.1/s at 4,096 | 8,192 clients fell, 35.3% under 4,096 | 4,096 again: 27,652.5/s; 8,192: 18,385.3/s answered (1,052 × 429, 0.2%) |
-| MongoDB, Zipf | 15,803.6/s at 1,024 | 4,096 clients failed 14.6% | 4,096: 18,201.0/s answered (93,598 × 429) |
-| MongoDB, one hot account | 9,835.4/s at 256 | 4,096 clients failed 47.3% | 1,024: 9,145.9/s; 4,096: 18,741.9/s answered (503,703 × 429) |
+| PostgreSQL, uniform | 40,240.4/s at 1,024 | 8,192: 3.5% (22,753 × 429 wow.command.busy) (e1-top) | 4,096: 38,691.8/s, p99 210.9 ms; 4,096 (e1-top): 38,808.4/s, p99 189.4 ms; 8,192 (e1-top): 21,160.6/s, p99 487.4 ms |
+| PostgreSQL, Zipf | 18,145.0/s at 1,024 | 4,096: 14.8% (121,758 × 429 wow.command.busy) | 4,096: 23,392.1/s, p99 1,613.8 ms |
+| PostgreSQL, one hot account | 11,124.2/s at 256 | 4,096: 47.1% (545,353 × 429 wow.command.busy) | 1,024: 8,917.1/s, p99 532.5 ms; 4,096: 20,422.2/s, p99 1,507.3 ms |
+| MongoDB, uniform | ≥ 28,764.4/s at 4,096 | none (e1-top) | 4,096 (e1-top): 27,597.1/s, p99 356.4 ms; 8,192 (e1-top): 18,442.9/s, p99 518.1 ms |
+| MongoDB, Zipf | 15,722.9/s at 1,024 | 4,096: 14.7% (95,420 × 429 wow.command.busy) | 4,096: 18,425.1/s, p99 1,753.1 ms |
+| MongoDB, one hot account | 10,332.7/s at 256 | 4,096: 47.1% (514,265 × 429 wow.command.busy) | 1,024: 10,270.7/s, p99 303.1 ms; 4,096: 19,223.4/s, p99 1,187.8 ms |
 
 - Every failure of a single node's E1 is the admission's 429: the node refused what its limits did not admit.
-- The noise bands stay at the 3% floor on both uniform sweeps (PostgreSQL 37,432.3/s and 37,600.2/s at 4,096, 0.4% apart; MongoDB 28,406.1/s and 27,652.5/s, 2.7% apart).
-- A step that the admission cuts back answers more than the clean steps below it with contended keys (both stores' Zipf and hot-account sweeps at 4,096 clients). That throughput is not a peak.
+- A step that the admission cuts back answers more than the clean steps below it with contended keys. That throughput is not a peak.
 
 ## Single node: E3 past its knee
 
-| Session | E3 at 1,024 | p99 at 1,024 | E3 at 4,096, answered, p99 | Failed at 4,096 |
+| Session | E3 at 1,024 | p99 at 1,024 | E3 at 4,096, answered, p99 | Failed more than 1% |
 | --- | ---: | ---: | ---: | --- |
-| PostgreSQL | 9,109.9/s | 729.1 ms | 6,889.4/s, 4,948.0 ms | 67.4%: 425,578 × 429, 2,260 × 504 |
-| MongoDB | 9,145.7/s | 297.0 ms | 6,448.7/s, 6,684.7 ms | 74.1%: 554,318 × 429, 501 × 504 |
+| PostgreSQL | 9,023.6/s | 737.3 ms | 6,593.0/s, 3,227.6 ms | 4,096: 70.3% (465,984 × 429 wow.command.busy, 2,294 × 504 wow.wait.timeout) |
+| MongoDB | 9,143.4/s | 242.7 ms | 6,664.9/s, 5,341.2 ms | 4,096: 67.4% (411,774 × 429 wow.command.busy, 1,848 × 504 wow.wait.timeout) |
 
-- Neither session failed a command at 1,024 clients or below.
-- At 4,096 clients the admission refuses about seven commands in ten at once (429), and a few hundred to a few thousand waits run out after 10 s (504).
-- The node logs (`log-digest.md`) count, in the 4,096-client step, 5,470 throttle warnings from the saga's subscriptions (`PartitionThrottle`, the downstream pushed back) on PostgreSQL and 5,954 on MongoDB; in the 1,024-client step 297 and 86.
+- At 4,096 clients the admission refuses about seven commands in ten at once (429), and a few thousand waits run out after 10 s (504).
 
 ## Three nodes on one host
 
-| Store | Measurement | Peak or result, p99 | At 4,096 clients, answered, p99 | Failed at 4,096 |
+| Store | Measurement | Peak or result, p99 | At 4,096 clients, answered, p99 | Failed more than 1% |
 | --- | --- | ---: | ---: | --- |
-| PostgreSQL | E1 sweep | 23,664.4/s at 1,024, 94.7 ms | 24,344.1/s, 471.0 ms | 8.5%: 67,421 × 429 |
-| PostgreSQL | E3 sweep | 7,904.7/s at 1,024, 356.4 ms | 6,673.9/s, 5,013.5 ms | 7.6%: 16,314 × 429, 227 × 504 |
-| PostgreSQL | E1, 1,024 clients, 60 s | 22,035.0/s, 108.0 ms | | |
-| PostgreSQL | E3, 1,024 clients, 60 s | 6,475.4/s, 774.1 ms | | |
-| MongoDB | E1 sweep | 18,382.3/s at 1,024, 130.6 ms | 19,133.7/s, 671.7 ms | 8.6%: 54,296 × 429 |
-| MongoDB | E3 sweep | 6,216.8/s at 1,024, 458.8 ms | 5,473.6/s, 6,127.6 ms | 5.5%: 7,182 × 429, 2,286 × 504 |
-| MongoDB | E1, 1,024 clients, 60 s | 17,688.3/s, 169.0 ms | | |
-| MongoDB | E3, 1,024 clients, 60 s | 5,880.7/s, 557.1 ms | | |
+| PostgreSQL | E1 sweep | 23,721.9/s at 1,024, 95.7 ms | 24,509.8/s, 471.0 ms | 4,096: 8.5% (68,176 × 429 wow.command.busy) |
+| PostgreSQL | E3 sweep | 8,003.1/s at 1,024, 333.8 ms | 6,810.3/s, 2,687.0 ms | 4,096: 6.2% (10,473 × 429 wow.command.busy, 3,030 × 504 wow.wait.timeout) |
+| PostgreSQL | E1, 1,024 clients, 60 s | 22,140.0/s, 106.0 ms | | |
+| PostgreSQL | E3, 1,024 clients, 60 s | 6,528.3/s, 774.1 ms | | |
+| MongoDB | E1 sweep | 18,831.4/s at 1,024, 127.0 ms | 19,416.1/s, 622.6 ms | 4,096: 8.7% (55,854 × 429 wow.command.busy) |
+| MongoDB | E3 sweep | 6,186.8/s at 1,024, 471.0 ms | 5,696.9/s, 7,405.6 ms | 4,096: 4.0% (5,383 × 429 wow.command.busy, 1,672 × 504 wow.wait.timeout) |
+| MongoDB | E1, 1,024 clients, 60 s | 19,199.3/s, 127.5 ms | | |
+| MongoDB | E3, 1,024 clients, 60 s | 6,488.6/s, 466.9 ms | | |
 
-- No command failed at 1,024 clients or below in either cluster, and all four sweeps peaked at 1,024 clients.
-- The sweep's 1,024 step and the fixed 60 s run at 1,024 differ by 4% (MongoDB E1) to 22% (PostgreSQL E3) within one session.
 - The three nodes share the host with the stores and the load generator; the cluster's numbers are this host's, not a deployment's. They are not a measure of what a cluster gains over one node.
-
-### The nodes' warnings
-
-From each session's `log-digest.md` (the node logs are not committed):
-
-- **Throttle warnings.** The saga's subscriptions throttled partitions whose downstream pushed back, in E3's 1,024- and 4,096-client steps on every session: 55,937 lines across PostgreSQL's three nodes in its 4,096 step (28 in 1,024), and 31,288 on MongoDB's (13 in 1,024). On a single PostgreSQL node the transport sink's subscription throttled too, 1,470 lines in the Zipf sweep's 4,096-client step.
-- **The query store's admission.** A single PostgreSQL node logged once that the query store ran as many queries as it allows and refused some (`wow.query.busy`), in the Zipf sweep's 4,096-client step.
-- **The internal channel.** The signal sender dropped one wait signal on each cluster in E3's 4,096-client step; in both cases the wait was already over before the signal was sent.
-- **A snapshot's load.** One node of the MongoDB cluster logged once, in E3's 4,096-client step, that loading an account's snapshot gave no answer within 2 s and that it replayed the account's log instead (`KernelSnapshots`). No other session logged one.
-- **TCP_NODELAY.** Lines in which Netty could not set `TCP_NODELAY` on a connection being accepted (`SocketException: Invalid argument`): 2 on the single MongoDB node, in its uniform E1 sweep's 256-client step. No command failed in that step.
-- **Connection resets** (`FluxReceive`, "observed post termination") as the load generator closes its connections at a step's end, on both single-node sessions (7 lines on PostgreSQL, 71 on MongoDB).
-- **Startup.** Each node logs the anonymous caller warning and the single-broker command topic replication factor warning once.
+- Each session's `log-digest.md` counts the nodes' warnings by kind and step (the node logs are not committed).
 
 ## The diagnostic re-runs
 
