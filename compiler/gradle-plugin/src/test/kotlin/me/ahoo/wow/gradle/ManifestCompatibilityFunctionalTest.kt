@@ -263,7 +263,7 @@ class ManifestCompatibilityFunctionalTest {
     }
 
     @Test
-    @Suppress("LongMethod") // End-to-end Gradle TestKit fixture for #8486 and #8482.
+    @Suppress("LongMethod") // End-to-end Gradle TestKit fixture for #8486, #8482 and #8837.
     fun `the gate should guard event field tombstones and scheduled command readability across majors`() {
         write("settings.gradle.kts", """rootProject.name = "shop"""")
         write(
@@ -403,6 +403,26 @@ class ManifestCompatibilityFunctionalTest {
             "leave the service's own stored history unreadable, which no version allows",
             "contexts[shop].aggregates[order].commands[CancelOrder].schema.ticketId",
             "pending timers holding shop.order.CancelOrder",
+        )
+
+        // #8837: a field removed from the scheduled CancelOrder keeps its name in the baseline (storedCommands)...
+        val event = "val orderId: String, val count: String? = null"
+        writeOrder("val reason: String, val note: String? = null", event, revision = 2, includeUpgrade = true)
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        build.writeText(build.readText().replace("""version = "4.0.0"""", """version = "5.0.0""""))
+        writeOrder("val reason: String", event, revision = 2, includeUpgrade = true)
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        baseline.readText().assert().contains("\"storedCommands\"", "\"shop.order.CancelOrder\"")
+
+        // ...so it cannot come back at another type, even on a new major: the timers stored before hold a string.
+        build.writeText(build.readText().replace("""version = "5.0.0"""", """version = "6.0.0""""))
+        writeOrder("val reason: String, val note: Int? = null", event, revision = 2, includeUpgrade = true)
+        runner("check").buildAndFail().output.assert().contains(
+            "leave the service's own stored history unreadable, which no version allows",
+            "contexts[shop].aggregates[order].commands[CancelOrder].schema.note",
+            "field 'note' was previously removed from CancelOrder, so timers stored before its removal",
         )
     }
 }
