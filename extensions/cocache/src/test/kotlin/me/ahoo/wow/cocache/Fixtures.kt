@@ -24,7 +24,9 @@ import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
+import tools.jackson.databind.node.ObjectNode
 
 /** A generated view, as an api module holds one: of the aggregate `shop.order`. */
 @StateView("shop.order")
@@ -37,17 +39,56 @@ data class OtherOrderView(val item: String)
 val ORDER = AggregateType("shop", "order")
 
 /** The node's queries, as the owner answers them: [snapshots] for every tenant. */
-fun queryApiOf(snapshots: TenantSnapshotQueries<OrderView>): TenantQueryApi = mockk {
+fun queryApiOf(snapshots: TenantSnapshotQueries<ObjectNode>, type: AggregateType = ORDER): TenantQueryApi = mockk {
     every { tenant(any()) } answers {
-        mockk<SubscriptionQueries> { every { snapshots(OrderView::class.java) } returns snapshots }
+        mockk<SubscriptionQueries> { every { snapshots(type) } returns snapshots }
     }
 }
 
-fun stateOf(id: String, version: Int, item: String, deleted: Boolean = false, tenantId: String = "t"): Snapshot<OrderView> =
-    Snapshot.of(ORDER.ref(tenantId, id), version, Scope.NONE, emptyMap(), deleted, null, 0, 0, OrderView(item))
+fun stateOf(
+    id: String,
+    version: Int,
+    item: String,
+    deleted: Boolean = false,
+    tenantId: String = "t",
+): Snapshot<ObjectNode> = Snapshot.of(
+    ORDER.ref(tenantId, id),
+    version,
+    Scope.NONE,
+    emptyMap(),
+    deleted,
+    null,
+    0,
+    0,
+    WowJson.mapper.valueToTree<ObjectNode>(OrderView(item)),
+)
 
-fun snapshotOf(id: String, version: Int, item: String, deleted: Boolean = false, tenantId: String = "t"): Snapshot<OrderView> =
-    Snapshot.of(ORDER.ref(tenantId, id), version, Scope.NONE, emptyMap(), deleted, null, 0, 0, OrderView(item))
+fun rawStateOf(
+    id: String,
+    version: Int,
+    json: String,
+    type: AggregateType = ORDER,
+    deleted: Boolean = false,
+    tenantId: String = "t",
+): Snapshot<ObjectNode> = Snapshot.of(
+    type.ref(tenantId, id),
+    version,
+    Scope.NONE,
+    emptyMap(),
+    deleted,
+    null,
+    0,
+    0,
+    WowJson.mapper.readTree(json) as ObjectNode,
+)
+
+fun snapshotOf(
+    id: String,
+    version: Int,
+    item: String,
+    deleted: Boolean = false,
+    tenantId: String = "t",
+): Snapshot<ObjectNode> = stateOf(id, version, item, deleted, tenantId)
 
 /** A node's CoCache runtime on [backend]: nodes that share a backend share the cache, as they share Redis. */
 fun runtimeOn(backend: InMemoryBackend): CacheRuntime = CacheRuntime.builder().backend(backend).build()
@@ -151,7 +192,8 @@ fun customerManifest(secretMask: Map<String, Any?> = emptyMap()): me.ahoo.wow.ma
 fun recordOf(
     ref: me.ahoo.wow.api.aggregate.AggregateRef,
     version: Int,
-    state: String?
+    state: String?,
+    schemaFingerprint: String = "f",
 ): me.ahoo.wow.spi.state.StateEventRecord =
     me.ahoo.wow.spi.state.StateEventRecord.of(
         ref = ref,
@@ -164,7 +206,11 @@ fun recordOf(
             me.ahoo.wow.spi.state.StateEventPayload.of("Changed", 1, me.ahoo.wow.spi.json.WowJson.mapper.readTree("{}"))
         ),
         state = state?.let {
-            me.ahoo.wow.spi.state.PublishedState.of(version, "f", me.ahoo.wow.spi.json.WowJson.mapper.readTree(it))
+            me.ahoo.wow.spi.state.PublishedState.of(
+                version,
+                schemaFingerprint,
+                me.ahoo.wow.spi.json.WowJson.mapper.readTree(it),
+            )
         },
         deleted = state == null,
     )

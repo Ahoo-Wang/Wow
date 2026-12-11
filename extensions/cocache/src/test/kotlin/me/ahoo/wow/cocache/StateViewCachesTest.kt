@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.cocache
 
+import com.fasterxml.jackson.annotation.JsonEnumDefaultValue
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import io.mockk.coEvery
@@ -27,6 +28,7 @@ import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.memory.InMemoryBackend
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
@@ -42,6 +44,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.query.MemoryQueries
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 
 /**
  * The state view caches on CoCache's memory backend, an owner and a reader on two nodes: the owner's writes at their
@@ -51,7 +54,7 @@ class StateViewCachesTest {
     private val backend = InMemoryBackend()
     private val owner = runtimeOn(backend)
     private val reader = runtimeOn(backend)
-    private val snapshots = mockk<TenantSnapshotQueries<OrderView>>()
+    private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
     private val api = queryApiOf(snapshots)
     private val readers = StateViewCaches(CoCacheFactory(reader)) { api }
     private val owners = StateViewCaches(CoCacheFactory(owner)) { api }
@@ -322,5 +325,116 @@ class StateViewCachesTest {
         val codec = StateViewCodec(BasketView::class.java)
         codec.decode("""{"lines":["pear","apple"]}""".toByteArray()).lines.assert().containsExactly("apple", "pear")
         codec.viewOf(WowJson.mapper.readTree("""{"lines":["pen"],"total":1}""")).lines.assert().containsExactly("pen")
+    }
+
+    /** A 10.1 view of `shop.order` with an additive optional field unknown to 10.0's [OrderView]. */
+    @StateView("shop.order")
+    data class OrderViewV11(val item: String, val quantity: Int? = null, val couponCode: String? = null)
+
+    @Test
+    fun `a 10_0 miss filling from a 10_1 owner preserves 10_1 fields in the shared cache for 10_1 readers`() =
+        runBlocking<Unit> {
+            coEvery { snapshots.state("o-1") } returns rawStateOf(
+                "o-1",
+                5,
+                """{"item":"book","quantity":2,"couponCode":"SAVE10"}""",
+            )
+            // 10.0 reader misses and fills the shared cache from the 10.1 owner.
+            readers.of<OrderView>().get(key).assert().isEqualTo(OrderView("book", 2))
+            // A 10.1 reader on another node hits the same shared cache at version 5 with zero field loss and zero
+            // additional reads of the owner.
+            runtimeOn(backend).use { reader11 ->
+                val v11 = StateViewCaches(CoCacheFactory(reader11)) { api }.of<OrderViewV11>()
+                v11.get(key).assert().isEqualTo(OrderViewV11("book", 2, "SAVE10"))
+            }
+            coVerify(exactly = 1) { snapshots.state("o-1") }
+        }
+
+    @Test
+    fun `a 10_0 batch miss filling from a 10_1 owner preserves 10_1 fields in the shared cache`() = runBlocking<Unit> {
+        val secondKey = StateKey("t", "o-2")
+        every { snapshots.list(any()) } returns flowOf(
+            rawStateOf("o-1", 5, """{"item":"book","couponCode":"SAVE10"}"""),
+            rawStateOf("o-2", 3, """{"item":"pen","couponCode":"VIP20"}"""),
+        )
+        readers.of<OrderView>().getAll(listOf(key, secondKey)).assert().isEqualTo(
+            mapOf(key to OrderView("book"), secondKey to OrderView("pen")),
+        )
+        runtimeOn(backend).use { reader11 ->
+            val v11 = StateViewCaches(CoCacheFactory(reader11)) { api }.of<OrderViewV11>()
+            v11.getAll(listOf(key, secondKey)).assert().isEqualTo(
+                mapOf(
+                    key to OrderViewV11("book", couponCode = "SAVE10"),
+                    secondKey to OrderViewV11("pen", couponCode = "VIP20"),
+                ),
+            )
+        }
+        coVerify(exactly = 0) { snapshots.state(any<String>()) }
+    }
+
+    /** A domain enum on 10.0 declaring a default fallback for constants added in 10.1. */
+    enum class OrderStatusV10 {
+        CREATED,
+        PAID,
+
+        @JsonEnumDefaultValue
+        UNKNOWN,
+    }
+
+    /** The same domain enum on 10.1 with an added constant. */
+    enum class OrderStatusV11 {
+        CREATED,
+        PAID,
+        PARTIALLY_REFUNDED,
+
+        @JsonEnumDefaultValue
+        UNKNOWN,
+    }
+
+    @StateView("shop.order")
+    data class DefaultEnumOrderViewV10(val item: String, val status: OrderStatusV10)
+
+    @StateView("shop.order")
+    data class DefaultEnumOrderViewV11(val item: String, val status: OrderStatusV11)
+
+    @Test
+    fun `an unknown domain enum with JsonEnumDefaultValue degrades gracefully while preserving the raw value in cache`() =
+        runBlocking<Unit> {
+            coEvery { snapshots.state("o-1") } returns rawStateOf(
+                "o-1",
+                7,
+                """{"item":"book","status":"PARTIALLY_REFUNDED"}""",
+            )
+            // Direct codec check: unknown constant maps to @JsonEnumDefaultValue, known constants unchanged.
+            val codec = StateViewCodec(DefaultEnumOrderViewV10::class.java)
+            codec.decode("""{"item":"book","status":"PARTIALLY_REFUNDED"}""".toByteArray()).assert()
+                .isEqualTo(DefaultEnumOrderViewV10("book", OrderStatusV10.UNKNOWN))
+            codec.decode("""{"item":"book","status":"PAID"}""".toByteArray()).assert()
+                .isEqualTo(DefaultEnumOrderViewV10("book", OrderStatusV10.PAID))
+
+            // 10.0 reader misses and fills the shared cache; it degrades to UNKNOWN locally.
+            runtimeOn(backend).use { reader10 ->
+                StateViewCaches(CoCacheFactory(reader10)) { api }.of<DefaultEnumOrderViewV10>().get(key)
+                    .assert().isEqualTo(DefaultEnumOrderViewV10("book", OrderStatusV10.UNKNOWN))
+            }
+            // 10.1 reader hits the shared cache and still sees the exact PARTIALLY_REFUNDED value, with no owner read.
+            runtimeOn(backend).use { reader11 ->
+                StateViewCaches(CoCacheFactory(reader11)) { api }.of<DefaultEnumOrderViewV11>().get(key)
+                    .assert().isEqualTo(DefaultEnumOrderViewV11("book", OrderStatusV11.PARTIALLY_REFUNDED))
+            }
+            coVerify(exactly = 1) { snapshots.state("o-1") }
+        }
+
+    @Test
+    fun `public specOf remains usable and RawStateCodec rejects empty or null payloads`() = runBlocking<Unit> {
+        coEvery { snapshots.state("o-1") } returns stateOf("o-1", 2, "notebook")
+        val spec = StateViewCaches.specOf(OrderView::class.java) { api }
+        val typedCache = CoCacheFactory(reader).create(spec).suspending()
+        typedCache.get(key).assert().isEqualTo(OrderView("notebook"))
+        assertThrownBy<IllegalArgumentException> { RawStateCodec.decode(ByteArray(0)) }
+        assertThrownBy<IllegalArgumentException> { RawStateCodec.decode("null".toByteArray()) }
+        RawStateCodec.toString().assert().isEqualTo("RawStateCodec")
+        val loader = StateViewLoader(AggregateType("shop", "order")) { api }
+        loader.toString().assert().isEqualTo("StateViewLoader(shop.order)")
     }
 }

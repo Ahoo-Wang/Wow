@@ -16,6 +16,7 @@ package me.ahoo.wow.cocache
 import me.ahoo.cocache.api.SuspendingVersionedCache
 import me.ahoo.cocache.api.VersionedPut
 import me.ahoo.wow.cocache.api.StateKey
+import tools.jackson.databind.JsonNode
 import java.time.Duration
 
 /**
@@ -28,12 +29,19 @@ import java.time.Duration
  * Each write lives for [ttl] when given, else for the cache's lifetime (its `ttl`), the tombstone too.
  */
 class StateViewWriter<V : Any> internal constructor(
-    private val cache: SuspendingVersionedCache<StateKey, V>,
+    private val cache: SuspendingVersionedCache<StateKey, JsonNode>,
+    private val codec: StateViewCodec<V>,
     private val ttl: Duration?,
 ) {
     /** Writes [view] under [key] at [version]: true when written, false when the cache holds that version or a later. */
-    suspend fun write(key: StateKey, view: V, version: Int): Boolean =
-        cache.putIfNewer(key, view, version.toLong(), ttl) == VersionedPut.Written
+    suspend fun write(key: StateKey, view: V, version: Int): Boolean = writeRaw(key, codec.treeOf(view), version)
+
+    /**
+     * Writes the already-masked JSON [state] directly under [key] at [version] without round-tripping through [V]:
+     * true when written, false when the cache holds that version or a later.
+     */
+    internal suspend fun writeRaw(key: StateKey, state: JsonNode, version: Int): Boolean =
+        cache.putIfNewer(key, state, version.toLong(), ttl) == VersionedPut.Written
 
     /** Writes the tombstone of [key], deleted at [version]: true when written, false when the cache holds a later one. */
     suspend fun delete(key: StateKey, version: Int): Boolean =
