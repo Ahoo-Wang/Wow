@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -279,6 +280,57 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         innerLedger.parked(intakeId, ref).assert().isNull()
         requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
         items.decided.assert().containsExactly("c-0", "c-r", "c-r", "c-s")
+    }
+
+    @Test
+    fun `a retry's advance past an unrecorded command leaves a parking another writer made meanwhile (#8834)`():
+        Unit = runBlocking {
+        val ledger = stockBackends.backends(STOCK).ledger
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours))
+        }
+        val node = stockNode("stock-retry", options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { ledger.parked(intakeId, ref) != null }
+        restock("c-s")
+        eventually { handled(node) == 3L }
+        val parked = ledger.parked(intakeId, ref)!!
+
+        // While the retry decides c-r again (rejected, unrecorded), another writer parks the aggregate anew.
+        items.failCommand = null
+        items.onDecide = { cmd ->
+            if (cmd.id == "c-r") {
+                val seen = ledger.parked(intakeId, ref)!!
+                ledger.amend(
+                    intakeId,
+                    ref,
+                    ParkedAmendment.Restate(
+                        seen.revision,
+                        "parked anew",
+                        seen.failedAt + 1,
+                        seen.retries,
+                        seen.lastRetryAt,
+                        seen.retrySpec,
+                        seen.recoverable,
+                    ),
+                ).assert().isNotNull()
+            }
+        }
+
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.PARKED)
+
+        // Neither the advance past c-r nor the resolve wrote over it: parked from c-r's offset, as that writer left it.
+        ledger.parked(intakeId, ref)!!.let {
+            it.fromPosition.assert().isEqualTo(parked.fromPosition)
+            it.failedAt.assert().isEqualTo(parked.failedAt + 1)
+            it.reason.assert().isEqualTo("parked anew")
+        }
     }
 
     @Test

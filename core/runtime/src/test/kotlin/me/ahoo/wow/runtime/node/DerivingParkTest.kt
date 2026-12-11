@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.subscribe.CommandReceipt
@@ -60,6 +61,7 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -211,6 +213,56 @@ class DerivingParkTest {
             val secondOrder = rejected(source = ORDER.ref(TENANT, "o-quiet"), commandId = "c-quiet")
             quiet.park(secondOrder, UnhandledReceiptRejectionException(SALES, secondOrder)).assert().isTrue()
             ledger.isParked(subId, secondOrder.executionId.ref).assert().isTrue()
+        }
+
+    @Test
+    fun `DerivingPark should park a standing entry anew at a later failure time, unless a copy or skip-only`(): Unit =
+        runBlocking {
+            val backends = InMemoryBackends(partitions = 4)
+            val node = startedSalesNode(backends)
+            // A fixed clock: the rejections come in the failure time of the standing entry.
+            val clock = TestClock()
+            val notices = CopyOnWriteArrayList<ParkedNotice>()
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 1.seconds)),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier { notices += it },
+            )
+            val ledger = backends.backends(SALES).ledger
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val first = rejected()
+            val ref = first.executionId.ref
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            val parked = ledger.parked(subId, ref)!!
+            ledger.amend(subId, ref, ParkedAmendment.Request(LedgerRequest.RETRY, parked.failedAt))
+
+            // The command derived again, rejected again, read at another position: the parking is made anew, later.
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
+            val anew = ledger.parked(subId, ref)!!
+            anew.failedAt.assert().isEqualTo(parked.failedAt + 1)
+            anew.fromVersion.assert().isEqualTo(1)
+            anew.retries.assert().isEqualTo(0)
+            anew.request.assert().isEqualTo(LedgerRequest.RETRY)
+
+            // A later version's rejection finds it parked from an earlier one: parked anew from there.
+            val later = rejected(version = 2, commandId = "c-2")
+            parker.park(later, UnhandledReceiptRejectionException(SALES, later), LogPosition(0, 3)).assert().isTrue()
+            ledger.parked(subId, ref)!!.let {
+                it.fromVersion.assert().isEqualTo(1)
+                it.failedAt.assert().isEqualTo(parked.failedAt + 2)
+            }
+
+            // A copy, read again where it was answered, changes nothing; nor does any rejection of a skip-only entry.
+            val before = ledger.parked(subId, ref)!!
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
+            ledger.parked(subId, ref).assert().isEqualTo(before)
+            ledger.repark(before.copyWith(skipOnly = true)).assert().isTrue()
+            val skipOnly = ledger.parked(subId, ref)!!
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 4)).assert().isTrue()
+            ledger.parked(subId, ref).assert().isEqualTo(skipOnly)
+            notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
         }
 
     @Test
