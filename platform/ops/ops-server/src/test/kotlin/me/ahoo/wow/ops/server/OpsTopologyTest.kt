@@ -91,10 +91,15 @@ class OpsTopologyTest {
             ops.post(QUERY_PATH, LIST_ALL, Who.OPERATOR).assertOk()
 
             // Roleless, stranger and outsider callers are denied read access; unauthenticated gets 401.
-            listOf(Who.ROLELESS, Who.STRANGER, Who.OUTSIDER).forEach { reader ->
-                ops.post(QUERY_PATH, LIST_ALL, reader).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-                ops.get("/ops/topology/eshop-ordering/state", reader).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            listOf(Who.ROLELESS, Who.STRANGER).forEach { reader ->
+                val queryDenied = ops.post(QUERY_PATH, LIST_ALL, reader).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+                queryDenied.json["detail"].asString().assert().contains("ops.topology").doesNotContain("parked entry")
+                val stateDenied = ops.get("/ops/topology/eshop-ordering/state", reader)
+                    .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+                stateDenied.json["detail"].asString().assert().contains("ops.topology").doesNotContain("parked entry")
             }
+            ops.post(QUERY_PATH, LIST_ALL, Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            ops.get("/ops/topology/eshop-ordering/state", Who.OUTSIDER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
             ops.post(QUERY_PATH, LIST_ALL, Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
 
             // Viewer may not remove a topology; operator may.
