@@ -181,8 +181,8 @@ class KernelStateReadsTest {
             registry,
             mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(FirstStreamLost(log)), snapshots)),
         )
-        runCatching { lost.latest(cart) }.exceptionOrNull()
-            .assert().isInstanceOf(IllegalStateException::class.java)
+        // Without version 1 the history is not contiguous, so the state read answers null rather than folding [2, 3].
+        lost.latest(cart).assert().isNull()
         // A verified snapshot at version 2 keeps the first commit: stream 1 is not needed.
         snapshots.save(
             EventCodec().snapshotOf(

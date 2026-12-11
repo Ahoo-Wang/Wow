@@ -310,7 +310,7 @@ class AccessWalking(
         val started = time.markNow()
         val streams = history(log)
         val replay = {
-            kernel.replayed(model, ref, streams)?.let {
+            kernel.replay(model, ref, streams)?.let {
                 AccessValues.ofStream(kernel.accessOf(model, it.state), it.scope) to it
             }
         }

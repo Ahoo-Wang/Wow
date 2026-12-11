@@ -138,7 +138,9 @@ internal class StateSourcing(
             // The first stream must be the snapshot's own: else the snapshot is beyond the log or of another history,
             // and nothing is folded.
             .takeWhile { stream ->
-                if (current != null) {
+                val base = current
+                if (base != null) {
+                    checkContiguous(base, stream)
                     stream.commitTime <= committedBy
                 } else {
                     first = stream
@@ -185,8 +187,9 @@ internal class StateSourcing(
     ): CachedState = streams.fold(initial) { current, stream -> evolve(model, current, stream) }
 
     /**
-     * Evolves [initial] with [streams] of [ref] as they are read, never holding them, as the other
-     * [replay] does; [ReplayLimitExceededException] before folding a stream past [maxReplay].
+     * Evolves [initial] with [streams] of [ref] as they are read, never holding them, as the other [replay] does,
+     * stopping before the first stream committed after [committedBy] (epoch milliseconds) once its version contiguity
+     * is verified; [ReplayLimitExceededException] before folding a stream past [maxReplay].
      */
     internal suspend fun <S : Any> replay(
         model: AggregateModel<S>,
@@ -194,10 +197,20 @@ internal class StateSourcing(
         initial: CachedState,
         streams: Flow<EventStreamRecord>,
         maxReplay: Int,
+        committedBy: Long = Long.MAX_VALUE,
     ): CachedState {
         var current = initial
         var replayed = 0
-        streams.collect { stream ->
+        val selected = if (committedBy == Long.MAX_VALUE) {
+            streams
+        } else {
+            streams.takeWhile { stream ->
+                checkContiguous(current, stream)
+                stream.commitTime <= committedBy
+            }
+        }
+        selected.collect { stream ->
+            checkContiguous(current, stream)
             if (++replayed > maxReplay) {
                 throw ReplayLimitExceededException(ref, maxReplay)
             }
@@ -217,6 +230,7 @@ internal class StateSourcing(
         current: CachedState,
         stream: EventStreamRecord,
     ): CachedState {
+        checkContiguous(current, stream)
         @Suppress("UNCHECKED_CAST") // The state is built by this model, or read as its state type.
         var state = current.state as S
         var metadata = current.metadata
@@ -269,7 +283,25 @@ internal class StateSourcing(
                 stream.scope == snapshot.scope &&
                 stream.operator == snapshot.operator
     }
+
+    /** Enforces the `EventLog` contract that each folded stream's version is exactly one more than the state before it. */
+    private fun checkContiguous(current: CachedState, stream: EventStreamRecord) {
+        if (stream.version != current.version + 1) {
+            throw NonContiguousHistoryException(stream.ref, current.version + 1, stream.version)
+        }
+    }
 }
+
+/**
+ * The log of [ref] handed out a stream of version [actual] where [expected] was next, breaking the `EventLog` contract
+ * of contiguous versions from 1. Extends [IllegalStateException] so command execution refuses before deciding with a
+ * message naming the aggregate and both versions, while state reads catch it, log a warning, and answer nothing.
+ */
+internal class NonContiguousHistoryException(
+    val ref: AggregateRef,
+    val expected: Int,
+    val actual: Int,
+) : IllegalStateException("The history of $ref is not contiguous: expected version $expected, got $actual.")
 
 // The kernel's category, which the moved log lines keep.
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

@@ -139,14 +139,17 @@ internal enum class KernelPhrase {
     TIMED_OUT_AFTER,
     MS,
     SCHEDULE,
+    HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION,
+    GOT,
 }
 
 /**
  * The kernel's own failures, described from their fields: an event the kernel cannot read ([UnreadableEventException],
  * by its name and revision; what it could not read is its cause's), an attempt past its timeout
- * ([HandlerTimeoutException]), and a stored schedule's rule this node cannot step through
- * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text). A name a
- * description does not take (too long, or holding a character a name does not) is left out, the rest kept.
+ * ([HandlerTimeoutException]), a stored schedule's rule this node cannot step through
+ * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text), and a log history
+ * whose stream versions are not contiguous ([NonContiguousHistoryException], by its expected and actual versions). A
+ * name a description does not take (too long, or holding a character a name does not) is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -170,6 +173,13 @@ internal object KernelDescriptions : FailureDescriber {
             phrase(failure.part),
             phrase(KernelPhrase.NOT_READABLE),
         ).let { FailureDescription.of(*it.toTypedArray()) }
+
+        is NonContiguousHistoryException -> FailureDescription.of(
+            phrase(KernelPhrase.HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION),
+            code(failure.expected.toLong()),
+            phrase(KernelPhrase.GOT),
+            code(failure.actual.toLong()),
+        )
 
         else -> null
     }
