@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.server
 import org.springframework.boot.context.properties.ConfigurationProperties
 import java.net.URI
 import java.net.URISyntaxException
+import java.time.Duration
 
 /**
  * Runtime console settings, `wow.console.*`: how the console served by this server connects to the view store service.
@@ -33,6 +34,8 @@ class ConsoleProperties(
         var basePath: String = "",
         /** Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. */
         var upstreamUrl: String = "",
+        /** Maximum time the server-side relay waits for an upstream view store response; must be positive. */
+        var timeout: Duration = DEFAULT_TIMEOUT,
     ) {
         /**
          * Validated and normalized browser path prefix: empty or starting with `/` with trailing slashes removed, never
@@ -84,10 +87,17 @@ class ConsoleProperties(
             return trimmed.trimEnd('/')
         }
 
-        /** Validates [basePath] and [upstreamUrl], failing fast at startup on invalid values. */
+        /** Validates [basePath], [upstreamUrl], and [timeout], failing fast at startup on invalid values. */
         fun validate() {
             normalizedBasePath()
             normalizedUpstreamUrl()
+            require(!timeout.isZero && !timeout.isNegative) {
+                "Invalid $PREFIX.view-store.timeout '$timeout': must be positive."
+            }
+        }
+
+        companion object {
+            val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(15)
         }
     }
 

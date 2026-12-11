@@ -16,22 +16,29 @@ package me.ahoo.wow.analytics.catalog.server
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.spi.json.WowJson
+import org.springframework.core.io.buffer.DataBuffer
+import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
 import org.springframework.http.MediaType
-import org.springframework.web.reactive.function.client.ClientResponse
+import org.springframework.http.ResponseEntity
+import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RequestPredicates
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
+import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.util.concurrent.TimeoutException
 
 /** Runtime configuration served to the browser at `GET /console-config.json`. Never exposes `upstreamUrl`. */
 internal data class ConsoleConfigResponse(
@@ -74,7 +81,7 @@ internal object ConsoleViewStoreRoutes {
         if (!viewStore.enabled || upstreamUrl == null) {
             return configRoute
         }
-        val relay = ViewStoreRelay(upstreamUrl, webClient)
+        val relay = ViewStoreRelay(upstreamUrl, webClient, viewStore.timeout)
         val relayRoute = RouterFunctions.route(
             RequestPredicates.path(VIEW_STORE_PATH).or(RequestPredicates.path("$VIEW_STORE_PATH/**")),
             relay::forward,
@@ -85,11 +92,13 @@ internal object ConsoleViewStoreRoutes {
 
 /**
  * Relays `/view-store/...` requests to an internal view store service while forwarding caller and Wow headers,
- * stripping hop-by-hop headers, and answering unreachable upstreams with `502 Bad Gateway` `application/problem+json`.
+ * stripping hop-by-hop headers, streaming upstream responses without buffering them in memory, bounding upstream
+ * calls in time, and answering unreachable or timed-out upstreams with `502 Bad Gateway` `application/problem+json`.
  */
 internal class ViewStoreRelay(
     private val upstreamUrl: String,
     private val webClient: WebClient,
+    private val timeout: Duration = ConsoleProperties.ViewStore.DEFAULT_TIMEOUT,
 ) {
     private val upstreamBaseUri: URI = URI.create(upstreamUrl)
     private val expectedPathPrefix: String =
@@ -104,20 +113,15 @@ internal class ViewStoreRelay(
             .method(method)
             .uri(targetUri)
             .headers { copyRequestHeaders(request.headers().asHttpHeaders(), it) }
-        val exchange = if (method == HttpMethod.GET || method == HttpMethod.HEAD || method == HttpMethod.OPTIONS) {
-            spec.exchangeToMono(::toServerResponse)
-        } else {
-            request.bodyToMono(ByteArray::class.java)
-                .defaultIfEmpty(EMPTY_BODY)
-                .flatMap { body ->
-                    val withBody = if (body.isNotEmpty()) spec.bodyValue(body) else spec
-                    withBody.exchangeToMono(::toServerResponse)
-                }
+        if (method == HttpMethod.GET || method == HttpMethod.HEAD || method == HttpMethod.OPTIONS) {
+            return sendUpstream(spec, method, rawPath)
         }
-        return exchange.onErrorResume { failure ->
-            logger.warn(failure) { "View store relay failed for ${request.method()} $rawPath" }
-            problemResponse(HttpStatus.BAD_GATEWAY, "The view store service is unreachable.")
-        }
+        return request.bodyToMono(ByteArray::class.java)
+            .defaultIfEmpty(EMPTY_BODY)
+            .flatMap { body ->
+                val withBody = if (body.isNotEmpty()) spec.bodyValue(body) else spec
+                sendUpstream(withBody, method, rawPath)
+            }
     }
 
     internal fun resolveTargetUri(rawPath: String, rawQuery: String?): URI? {
@@ -133,17 +137,63 @@ internal class ViewStoreRelay(
         return targetUri.takeIf { contained }
     }
 
-    private fun toServerResponse(upstream: ClientResponse): Mono<ServerResponse> {
-        val status = upstream.statusCode()
-        val upstreamHeaders = upstream.headers().asHttpHeaders()
-        return upstream.bodyToMono(ByteArray::class.java)
-            .defaultIfEmpty(EMPTY_BODY)
-            .flatMap { body ->
-                val builder = ServerResponse.status(status)
-                    .headers { copyResponseHeaders(upstreamHeaders, it) }
-                if (body.isEmpty()) builder.build() else builder.bodyValue(body)
+    private fun sendUpstream(
+        spec: WebClient.RequestHeadersSpec<*>,
+        method: HttpMethod,
+        rawPath: String,
+    ): Mono<ServerResponse> {
+        val deadlineNanos = System.nanoTime() + timeout.toNanos()
+        val remaining: () -> Mono<Long> = {
+            val leftNanos = deadlineNanos - System.nanoTime()
+            if (leftNanos <= 0L) {
+                Mono.error(TimeoutException("The view store service timed out."))
+            } else {
+                Mono.delay(Duration.ofNanos(leftNanos))
+            }
+        }
+        return spec.retrieve()
+            .onStatus({ true }) { Mono.empty() }
+            .toEntityFlux(DataBuffer::class.java)
+            .timeout(Mono.defer(remaining))
+            .flatMap { upstream -> toServerResponse(method, rawPath, upstream, remaining) }
+            .onErrorResume { failure ->
+                logger.warn(failure) { "View store relay failed for $method $rawPath" }
+                val detail = if (failure is TimeoutException) {
+                    "The view store service timed out."
+                } else {
+                    "The view store service is unreachable."
+                }
+                problemResponse(HttpStatus.BAD_GATEWAY, detail)
             }
     }
+
+    private fun toServerResponse(
+        method: HttpMethod,
+        rawPath: String,
+        upstream: ResponseEntity<Flux<DataBuffer>>,
+        remaining: () -> Mono<Long>,
+    ): Mono<ServerResponse> {
+        val status = upstream.statusCode
+        val builder = ServerResponse.status(status)
+            .headers { copyResponseHeaders(upstream.headers, it) }
+        val body = upstream.body
+        if (body == null || hasNoResponseBody(method, status)) {
+            return (body?.doOnNext(DataBufferUtils::release)?.then()?.timeout(Mono.defer(remaining)) ?: Mono.empty())
+                .then(builder.build())
+        }
+        val bounded = body
+            .timeout(Mono.defer(remaining)) { Mono.defer(remaining) }
+            .doOnError { failure ->
+                logger.warn(failure) { "View store relay stream failed for $method $rawPath" }
+            }
+            .doOnDiscard(DataBuffer::class.java, DataBufferUtils::release)
+        return builder.body(BodyInserters.fromDataBuffers(bounded))
+    }
+
+    private fun hasNoResponseBody(method: HttpMethod, status: HttpStatusCode): Boolean =
+        method == HttpMethod.HEAD ||
+            status.isSameCodeAs(HttpStatus.NO_CONTENT) ||
+            status.isSameCodeAs(HttpStatus.NOT_MODIFIED)
 
     private fun problemResponse(status: HttpStatus, detail: String): Mono<ServerResponse> {
         val problem = Problem.ofStatus(status, detail)
