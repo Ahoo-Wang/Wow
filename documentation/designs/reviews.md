@@ -1,6 +1,6 @@
 # Wow 10 审查台账
 
-日期：2026-12-06（初稿 2026-10-19）。状态：持续维护（一项处理完即删去）。上位文档：[进度](progress.md)。
+日期：2026-12-11（初稿 2026-10-19）。状态：持续维护（一项处理完即删去）。上位文档：[进度](progress.md)。
 
 本文是审查发现的唯一记录，只留仍未处理的事项；已修复、定为不改、放弃，或已转入[路线图](roadmap.md) §6 的发现均已删去，明细见 git 历史（历次压缩前基线：`2c08f318ea`、`795370fc11`）。
 
@@ -22,7 +22,7 @@
 | X-78 | P3 | 迁移演练 kind 一臂 | 经 NodePort 连接重置时 9.x 快照保存失败；检查已改为计数说明（#5437） | 查 kind 哪一跳重置连接 | 待查 |
 | X-81 | P3 | 基准：节点停机慢 | `bench.sh down` 后偶有节点滞留约 71 s 与下一会话重叠 | harness 等节点真正退出；查停机慢因 | 待定 |
 | X-82 | P3 | 基准：压测端在途上限 | 开环压测端单目标 2,000 在途上限溢出记为 `generator-overload` | 本机测开环上限时提高上限或多进程，报告区分两端饱和 | 待定 |
-| X-88 | P2 | 过大的类与文件（~600 行守则） | 改动不得让超线文件继续增长。**在案例外**：`QueryViolation.kt`、视图引擎 `useRecordTable.ts` / `viewEngine.ts` / `EChart.tsx` / `DashboardGrid.tsx` / `dashboardRuntime.ts` / `tokens.ts` / `viewRuntime.ts` / `AnalysisTable.tsx` / `useAnalysisEditor.ts` / `cartesianPlan.ts` / `tokens*.css`、测试 `ManifestTreeTest` / `SchemaCompatibilityTest` / `SubscriptionManifestTest` / `WowContractSourcesFunctionalTest` | **再改前先拆清单**：`Kernel.kt`（632L）、`QueryResolver.kt`（689L）、`NodeHealth.kt`（603L）、`ContextAssembly.kt`（602L）、`HostStoresTest.kt`（610L）、`HttpCommandClientTest.kt`（746L）、`AccessWalkBench.kt`（673L）、`ViewStoreHostSpec.kt`（991L） | 进行中 |
+| X-88 | P2 | 过大的类与文件（~600 行守则） | 改动不得让超线文件继续增长。**在案例外**：`QueryViolation.kt`、视图引擎 `useRecordTable.ts` / `viewEngine.ts` / `EChart.tsx` / `DashboardGrid.tsx` / `dashboardRuntime.ts` / `tokens.ts` / `viewRuntime.ts` / `AnalysisTable.tsx` / `useAnalysisEditor.ts` / `cartesianPlan.ts` / `tokens*.css`、测试 `ManifestTreeTest` / `SchemaCompatibilityTest` / `SubscriptionManifestTest` / `WowContractSourcesFunctionalTest` | **再改前先拆清单**（行数为 2026-12-11 的）：`Kernel.kt`（676L）、`QueryResolver.kt`（694L）、`ContextAssembly.kt`（605L）、`HostStoresTest.kt`（619L）、`HttpCommandClientTest.kt`（738L）、`AccessWalkBench.kt`（673L）、`ViewStoreHostSpec.kt`（991L）、`MappingCheckTest.kt`（628L，#7889）。本清单未列全：同日仓库里超过 600 行的 `.kt` 文件共 91 个（`src/main` 下 42 个），尚未逐个定为例外或待拆 | 进行中 |
 | X-90 | P3 | 未送达的「已解决」记录 | 发送失败的解决记录仅留内存重发，节点重启即忘，待运维侧操作答 `NOT_PARKED` 才收敛 | 与 #5561 评估运维侧对账，不在节点侧做持久化发件箱 | 已登记 |
 | X-91 | P3 | 旧补丁迟发时的 npm dist-tag | 旧补丁晚于更高补丁首次发布或发布计划并发算错标签 | 再现时在 `release-plan.mjs` 按 #5603 同一规则处理 | 已登记 |
 | X-93 | P3 | MongoDB 集成测试读偏好 | 测试副本集走直连，主节点读偏好（#5641）仅有单元测试 | 给集成测试非直连副本集地址补存储级测试 | 已登记 |

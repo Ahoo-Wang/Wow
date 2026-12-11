@@ -25,7 +25,7 @@ Wow 10 是 Wow 的一次整体重新设计：从第一性原理推出理想的�
 | [安全性统一讨论](2026-10-26-security-review-design.md) | 威胁模型：资产、参与者与五条边界，原则 P1～P6，网关与服务的分工（D295）、内部受信（D298）、低维护成本（D299），问题 SQ0～SQ8 的决定与理由 | 已实施 |
 | [配置面定稿](2026-10-26-config-surface-design.md) | 配置键的命名规则 K1～K9、未知键的检查、自动推导、规则的放行清单（由测试守住）、CQ1～CQ5 的理由（D303） | 已实施 |
 | [数据权限](2026-11-02-data-permission-design.md) | D390 的设计：要求 R1～R8，访问属性（`@Access`）与访问策略取代标签与 ABAC，读写的生效位置，历史跟随当前属性（盖章与窗口），9.x 迁移，考虑过但不采用的方案 | 已实施 |
-| [契约类型的形状](2026-12-04-contract-shapes-design.md) | D504 的设计：受支持的形状表、裁判 `WrittenModel`、KSP 保守近似、`manifest.schema.json` 封闭方言与 PR 顺序 | 实施中 |
+| [契约类型的形状](2026-12-04-contract-shapes-design.md) | D504 的设计：受支持的形状表、裁判 `WrittenModel`、KSP 保守近似、`manifest.schema.json` 封闭方言与 PR 顺序 | 已实施 |
 
 阅读顺序：00 → 决策台账 → 路线图；接手推进先读[进度](progress.md)与仓库根的 `AGENTS.md`（Working Method）；实现某一部分时再读对应的 01～08。
 
