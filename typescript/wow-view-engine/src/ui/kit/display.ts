@@ -33,6 +33,7 @@ import {
   type MetricFunction,
 } from '../../analysis/index.js';
 import { recordValue } from '../../record/index.js';
+import type { CsvCell } from '../../record/export.js';
 import type { ReferenceLabelReader } from '../../runtime/referenceLabels.js';
 import { datePartValue } from './datePart.js';
 import { formatNumber } from './numbers.js';
@@ -447,23 +448,44 @@ export function cellText(
   messages: MessageFormatters,
   context: DisplayContext,
 ): string {
-  if (value === null || value === undefined) return '';
+  return readCell(value, field, messages, context).text;
+}
+
+function readCell(
+  value: unknown,
+  field: DisplayField,
+  messages: MessageFormatters,
+  context: DisplayContext,
+): CsvCell {
+  const cell = (text: string, numeric = false): CsvCell => ({
+    value,
+    text,
+    numeric,
+  });
+  if (value === null || value === undefined) return cell('');
   const held = heldReading(value, field, messages, context);
   if (held)
-    return 'text' in held ? held.text : labelsOf(held.elements, messages);
+    return cell('text' in held ? held.text : labelsOf(held.elements, messages));
   const badges = badgeEntries(value, field, context.say);
-  if (badges) return labelsOf(badges, messages);
+  if (badges) return cell(labelsOf(badges, messages));
   // A list of plain values, one reading each: an enum's labels, a list of
   // dates each in the surface's zone — never `["a","b"]`.
   if (Array.isArray(value))
-    return value
-      .map(item => cellText(item, field, messages, context))
-      .join(messages.label('label.filter.join'));
+    return cell(
+      value
+        .map(item => cellText(item, field, messages, context))
+        .join(messages.label('label.filter.join')),
+    );
   const shown = displayValue(value, field, context);
-  if (shown !== undefined) return shown;
+  if (shown !== undefined) return cell(shown);
   if (typeof value === 'number' || typeof value === 'bigint')
-    return formatNumber(value, field.numberFormat, context.locale);
-  return valueText(value, messages, field.numberFormat, context.locale);
+    return cell(formatNumber(value, field.numberFormat, context.locale), true);
+  return cell(
+    valueText(value, messages, field.numberFormat, context.locale),
+    typeof value === 'string' &&
+      field.numberFormat !== undefined &&
+      isExactNumberText(value),
+  );
 }
 
 /**
@@ -581,15 +603,30 @@ export function csvCellText(
   messages: MessageFormatters,
   context: DisplayContext,
 ): string {
+  return csvCell(value, field, messages, context).text;
+}
+
+/** One CSV cell with whether its text is the number's own reading (`CsvCell.numeric`). */
+export function csvCell(
+  value: unknown,
+  field: DisplayField,
+  messages: MessageFormatters,
+  context: DisplayContext,
+): CsvCell {
   // A reference id is a name in the file as on screen, a number id too.
   const named = referenceText(value, field, context);
-  if (named !== undefined) return named;
+  if (named !== undefined) return { value, text: named, numeric: false };
   // Written raw unless the author's own format decides how it reads.
   if (!(field.numberFormat && !field.numeric)) {
     if (typeof value === 'number')
-      return Number.isFinite(value) ? String(value) : '';
-    if (typeof value === 'bigint') return String(value);
-    if (isExactNumberText(value)) return value;
+      return {
+        value,
+        text: Number.isFinite(value) ? String(value) : '',
+        numeric: true,
+      };
+    if (typeof value === 'bigint')
+      return { value, text: String(value), numeric: true };
+    if (isExactNumberText(value)) return { value, text: value, numeric: true };
   }
-  return cellText(value, field, messages, context);
+  return readCell(value, field, messages, context);
 }

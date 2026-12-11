@@ -44,7 +44,7 @@ import {
 } from '../kit/MessagesProvider.js';
 import { CSV_TYPE, neutralizesFormulas } from '../record/exportOffer.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
-import { analysisCellText } from './tableColumns.js';
+import { analysisCsvCell } from './tableColumns.js';
 
 /** An analysis result as the file that takes it away holds it. */
 interface AnalysisFile {
@@ -86,9 +86,9 @@ export function analysisFile(
     ...view.columns.filter(column => column.role === 'group'),
     ...view.columns.filter(column => column.role === 'metric'),
   ];
-  // Each cell keeps the value it was read from beside its text, because the
-  // writer's formula rule asks whether it was a number (`CsvOptions`): a
-  // negative sum reads 「-$12.00」 and is still no formula.
+  // Each cell carries whether its text is the number's own reading
+  // (`CsvCell.numeric`), so a negative sum reading 「-$12.00」 stays as
+  // written while a label resolved for a numeric id or code is neutralized.
   //
   // Money the source's semantics format (`numeric`) is written as the number
   // it is, its currency in a column of its own beside it — the one it is
@@ -99,24 +99,23 @@ export function analysisFile(
     columns.flatMap(column => {
       const value = analysisCellValue(row, column.alias);
       const currency = rowCurrency(row, column);
-      const cell: CsvCell = {
-        value,
-        text:
-          column.numeric === undefined
-            ? analysisCellText(value, column, messages, display, row)
-            : typeof value === 'number'
-              ? Number.isFinite(value)
-                ? String(value)
-                : ''
-              : // No amount where the records mix currencies: the column
-                // beside it says so, and this one stays a column of numbers.
-                currency?.type === 'mixed'
-                ? ''
-                : analysisCellText(value, column, messages, display, row),
-      };
+      const cell: CsvCell =
+        column.numeric === undefined
+          ? analysisCsvCell(value, column, messages, display, row)
+          : typeof value === 'number'
+            ? {
+                value,
+                text: Number.isFinite(value) ? String(value) : '',
+                numeric: true,
+              }
+            : // No amount where the records mix currencies: the column
+              // beside it says so, and this one stays a column of numbers.
+              currency?.type === 'mixed'
+              ? { value, text: '', numeric: false }
+              : analysisCsvCell(value, column, messages, display, row);
       if (column.numeric?.type !== 'money') return [cell];
       const code = currencyCsvText(column.numeric, currency, messages);
-      return [cell, { value: code, text: code }];
+      return [cell, { value: code, text: code, numeric: false }];
     });
   const cells = view.rows.map(read);
   if (view.totals) {
@@ -125,7 +124,7 @@ export function analysisFile(
     // is said in — there is always one: no dimension, no totals row.
     if (columns[0]?.role === 'group') {
       const total = messages.label('label.summary.total');
-      totals[0] = { value: total, text: total };
+      totals[0] = { value: total, text: total, numeric: false };
     }
     cells.push(totals);
   }

@@ -66,6 +66,31 @@ const FORMULA_START = /^[=+\-@\t\r]/;
  */
 const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+/**
+ * A signed ASCII mixed cell reference (`+A$1`, `-AA$10`, `+XFD$1048576`,
+ * `-US$12`, `+A$1%`) — valid live formulas in Excel, Calc and Sheets that
+ * would otherwise match a region-prefixed currency pattern. Legitimate
+ * formatted currencies with a decimal or grouping separator (`-US$12.00`,
+ * `-CA$1,204.50`) do not match because a `.` or `,` follows the digits.
+ */
+const CELL_REF_START = /^[+-][A-Za-z]{1,3}\$\d+(?![.,\d])/;
+
+/**
+ * A signed formatted number — currency, grouped digits, percentage, compact
+ * suffix, scientific notation or unit — and nothing a spreadsheet evaluates
+ * as a formula.
+ *
+ * Only consulted when the cell's text is a number's own reading (or came from
+ * a `number` / `bigint` via `serializeCsv`) and starts with `+` or `-`: a
+ * formatted number never starts with `=`, `@`, a tab or a carriage return,
+ * never starts with a mixed cell reference (`CELL_REF_START`), and never
+ * carries a formula operator, cell reference, percent/currency division
+ * (`+1%/a`, `+1$/x`) or function call (`+1+1`, `-2*3`,
+ * `+cmd|' /C calc'!A0`, `-SUM(A1)`, `-$A$1`, `+A1`).
+ */
+const FORMATTED_NUMBER =
+  /^[+-](?:(?:\p{L}{0,3}\p{Sc}|[%‰])[ \u00A0\u202F]?|\p{L}{1,4}[ \u00A0\u202F])?(?:\p{Nd}+(?:[.,\u00A0\u202F\u2019\u066B\u066C]\p{Nd}+)*|[.,]\p{Nd}+)(?:[eE\u0415][+-]?\p{Nd}+)?(?:[ \u00A0\u202F]?(?:[%‰]|(?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*)(?:[ \u00A0\u202F](?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*))*))?$/u;
+
 /** How a CSV is written. */
 export interface CsvOptions {
   /**
@@ -81,10 +106,11 @@ export interface CsvOptions {
    * labels included, since a definition names them.
    *
    * Two kinds of cell are left alone, because a spreadsheet reads them as a
-   * number and never as a formula: one whose value was a number (a negative
-   * amount, however its field formats it — `-1,204.50`, `-$12.00`), and one
-   * whose text is a plain number (`-12.5` held by a text field). Prefixing
-   * either would only make the file differ from the screen.
+   * number and never as a formula: one whose text is a formatted reading of
+   * a number (a negative amount such as `-1,204.50` or `-$12.00`, never a
+   * formula looked up for a numeric id or code), and one whose text is a
+   * plain number (`-12.5` held by a text field). Prefixing either would only
+   * make the file differ from the screen.
    *
    * Turn it off only where the file never reaches a spreadsheet — a
    * pipeline that reads the CSV back as data and wants the text as stored.
@@ -94,10 +120,20 @@ export interface CsvOptions {
 
 /** One cell of a file: the value it was read from, and the text it reads as. */
 export interface CsvCell {
-  /** What the row held; only its type is looked at: a number is never a formula. */
+  /** What the row held; used as a fallback when `numeric` is omitted. */
   value: unknown;
   /** The text written, before any escaping. */
   text: string;
+  /**
+   * Whether `text` is a number's own formatted reading rather than text
+   * looked up from data or options (such as a reference's display name or an
+   * enum's option label for a numeric code).
+   *
+   * When omitted (`serializeCsv`), a `number` or `bigint` `value` is still
+   * checked against `FORMATTED_NUMBER` so a formula text is never exempted by
+   * type alone.
+   */
+  numeric?: boolean;
 }
 
 /**
@@ -155,16 +191,25 @@ export function writeCsv(
  * have written, so it is coerced rather than trusted: `null` written into
  * the file as the word `null` is a value the table never showed.
  */
-function csvField({ value, text }: CsvCell, neutralize: boolean): string {
-  let written = typeof text === 'string' ? text : String(text ?? '');
-  if (neutralize && evaluable(value, written)) written = `'${written}`;
+function csvField(cell: CsvCell, neutralize: boolean): string {
+  let written =
+    typeof cell.text === 'string' ? cell.text : String(cell.text ?? '');
+  if (neutralize && evaluable(cell, written)) written = `'${written}`;
   return MUST_QUOTE.test(written)
     ? `"${written.split('"').join('""')}"`
     : written;
 }
 
 /** Whether a spreadsheet opening this cell could evaluate it (`CsvOptions`). */
-function evaluable(value: unknown, text: string): boolean {
-  if (typeof value === 'number' || typeof value === 'bigint') return false;
-  return FORMULA_START.test(text) && !PLAIN_NUMBER.test(text);
+function evaluable(cell: CsvCell, text: string): boolean {
+  if (!FORMULA_START.test(text)) return false;
+  if (PLAIN_NUMBER.test(text)) return false;
+  const fromNumber =
+    cell.numeric ??
+    (typeof cell.value === 'number' || typeof cell.value === 'bigint');
+  return !(
+    fromNumber &&
+    !CELL_REF_START.test(text) &&
+    FORMATTED_NUMBER.test(text)
+  );
 }
