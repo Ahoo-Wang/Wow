@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.clickhouse.sink
 
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest.Companion.client
@@ -41,8 +40,8 @@ class ClickHouseSinkMaterializedViewTest {
         ClickHouseSinkOptions(db, ddl = ddl),
     )
 
-    private fun refusal(ddl: Ddl, db: String = database): String? =
-        runCatching { runBlocking { sinks(ddl, db).sinkOf("shop", "order").write(listOf(recordOf())) } }
+    private suspend fun refusal(ddl: Ddl, db: String = database): String? =
+        runCatching { sinks(ddl, db).sinkOf("shop", "order").write(listOf(recordOf())) }
             .exceptionOrNull()?.message
 
     private fun count(table: String, db: String = database): Long =

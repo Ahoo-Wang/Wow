@@ -83,7 +83,7 @@ data class ClickHouseMaterializedView(
         internal fun parseTarget(database: String, createTableQuery: String): String? {
             val cursor = SqlCursor(createTableQuery)
             if (!cursor.consumeHeader() || !cursor.skipOptionalClauses(database)) return null
-            if (!cursor.consumeKeyword("TO") || cursor.consumeKeyword("INNER")) return null
+            if (!cursor.consumeKeyword("TO") || cursor.isInnerTarget()) return null
             val (targetDatabase, targetTable) = cursor.readQualifiedName(database) ?: return null
             return "${ClickHouseSql.identifier(targetDatabase)}.${ClickHouseSql.identifier(targetTable)}"
         }
@@ -209,14 +209,37 @@ data class ClickHouseMaterializedView(
         private class SqlCursor(private val text: String) {
             private var pos: Int = 0
 
-            fun consumeHeader(): Boolean =
-                consumeKeyword("CREATE") && consumeKeyword("MATERIALIZED") && consumeKeyword("VIEW")
+            fun consumeHeader(): Boolean = consumeKeywords("CREATE", "MATERIALIZED", "VIEW")
 
             fun skipOptionalClauses(database: String): Boolean {
-                if (consumeKeyword("IF") && (!consumeKeyword("NOT") || !consumeKeyword("EXISTS"))) return false
+                consumeKeywords("IF", "NOT", "EXISTS")
                 if (readQualifiedName(database) == null) return false
                 if (consumeKeyword("UUID") && !skipStringLiteral()) return false
                 if (consumeKeyword("ON") && (!consumeKeyword("CLUSTER") || !skipClusterName())) return false
+                return true
+            }
+
+            /**
+             * Whether the `TO` clause starts ClickHouse's `TO INNER ...` form rather than an unquoted database named
+             * `inner` (`TO inner.<table>`).
+             */
+            fun isInnerTarget(): Boolean {
+                val mark = pos
+                if (!consumeKeyword("INNER")) return false
+                skipWhitespace()
+                val qualified = pos < text.length && text[pos] == '.'
+                pos = mark
+                return !qualified
+            }
+
+            private fun consumeKeywords(vararg keywords: String): Boolean {
+                val mark = pos
+                for (keyword in keywords) {
+                    if (!consumeKeyword(keyword)) {
+                        pos = mark
+                        return false
+                    }
+                }
                 return true
             }
 

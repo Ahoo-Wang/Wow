@@ -31,7 +31,9 @@ import java.io.StringReader
  *
  * Both sides are flattened to dotted `index.*` keys and string values so nested JSON
  * (`{"index":{"mapping":{"ignore_malformed":"true"}}}`), dotted keys (`"index.mapping.ignore_malformed": true`),
- * and unprefixed keys (`"mapping.ignore_malformed": true`) compare alike.
+ * and unprefixed keys (`"mapping.ignore_malformed": true`) compare alike. Because `GET /<alias>` reads index settings
+ * with `include_defaults=false` by default, any setting declared in a layout's definition must be non-default or
+ * explicitly set on the index.
  */
 internal object ElasticsearchSettingsShape {
     private val MAPPER: JsonpMapper = JacksonJsonpMapper()

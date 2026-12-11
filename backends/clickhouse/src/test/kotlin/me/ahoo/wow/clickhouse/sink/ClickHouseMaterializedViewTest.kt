@@ -55,6 +55,19 @@ class ClickHouseMaterializedViewTest {
             "default",
             "CREATE MATERIALIZED VIEW default.mv TO `a``b`.dst AS SELECT id FROM default.src",
         ).assert().isEqualTo("`a\\`b`.`dst`")
+
+        // Unquoted ASCII keyword database names (`if`, `inner`) that ClickHouse prints without backticks.
+        ClickHouseMaterializedView.parseTarget(
+            "if",
+            "CREATE MATERIALIZED VIEW if.shop_order_state_mv TO if.shop_order_state (`id` String) " +
+                "AS (SELECT id FROM if.shop_order_state_events) COMMENT 'wow-sink-format:1'",
+        ).assert().isEqualTo("`if`.`shop_order_state`")
+
+        ClickHouseMaterializedView.parseTarget(
+            "inner",
+            "CREATE MATERIALIZED VIEW inner.shop_order_state_mv TO inner.shop_order_state (`id` String) " +
+                "AS (SELECT id FROM inner.shop_order_state_events) COMMENT 'wow-sink-format:1'",
+        ).assert().isEqualTo("`inner`.`shop_order_state`")
     }
 
     @Test
