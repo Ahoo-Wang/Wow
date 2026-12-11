@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck.containers
 
 import org.testcontainers.clickhouse.ClickHouseContainer
+import org.testcontainers.containers.ContainerLaunchException
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.elasticsearch.ElasticsearchContainer
 import org.testcontainers.kafka.ConfluentKafkaContainer
@@ -78,7 +79,13 @@ object WowContainers {
     /** A single-node replica set, not started; connect through its `replicaSetUrl`. */
     fun newMongo(): MongoDBContainer = MongoDBContainer(MONGO_IMAGE).withReplicaSet()
 
-    fun newKafka(): ConfluentKafkaContainer = ConfluentKafkaContainer(KAFKA_IMAGE)
+    /**
+     * A single-node KRaft Kafka broker, not started. Retries startup because Testcontainers' starter-script copy can
+     * race with its wait loop and exit with code 126 (#8533), and attaches captured container logs to the thrown
+     * [ContainerLaunchException] when all attempts fail.
+     */
+    fun newKafka(): ConfluentKafkaContainer =
+        RetryingConfluentKafkaContainer(KAFKA_IMAGE).withStartupAttempts(KAFKA_STARTUP_ATTEMPTS)
 
     fun newClickHouse(): ClickHouseContainer = ClickHouseContainer(DockerImageName.parse(CLICKHOUSE_IMAGE))
 
@@ -94,4 +101,56 @@ object WowContainers {
     const val MONGO_URL = "wow-test.mongo.url"
 
     private const val ELASTICSEARCH_PORT = 9200
+    private const val KAFKA_STARTUP_ATTEMPTS = 3
+    private const val MAX_CAPTURED_LOG_CHARS = 16_384
+
+    internal fun formatFailedStartupLogs(
+        attemptLogs: List<String>,
+        maxCharsPerAttempt: Int = MAX_CAPTURED_LOG_CHARS,
+    ): String {
+        val nonEmpty = attemptLogs.mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+        if (nonEmpty.isEmpty()) return ""
+        return nonEmpty.mapIndexed { index, raw ->
+            val truncated =
+                if (raw.length > maxCharsPerAttempt) {
+                    "...(truncated)\n${raw.takeLast(maxCharsPerAttempt)}"
+                } else {
+                    raw
+                }
+            "Kafka container logs (attempt ${index + 1}):\n$truncated"
+        }.joinToString("\n\n")
+    }
+
+    private class RetryingConfluentKafkaContainer(image: String) : ConfluentKafkaContainer(image) {
+        @Volatile
+        private var starting: Boolean = false
+        private val failedAttemptLogs = mutableListOf<String>()
+
+        override fun start() {
+            failedAttemptLogs.clear()
+            starting = true
+            try {
+                super.start()
+            } catch (e: RuntimeException) {
+                val formattedLogs = formatFailedStartupLogs(failedAttemptLogs)
+                if (formattedLogs.isNotEmpty()) {
+                    logger().error("Kafka container failed to start after retries;\n{}", formattedLogs)
+                    throw ContainerLaunchException("${e.message}\n$formattedLogs", e)
+                }
+                throw e
+            } finally {
+                starting = false
+                failedAttemptLogs.clear()
+            }
+        }
+
+        override fun stop() {
+            if (starting && containerId != null) {
+                runCatching { logs }.getOrNull()?.trim()?.takeIf(String::isNotEmpty)?.let { captured ->
+                    failedAttemptLogs.add(captured)
+                }
+            }
+            super.stop()
+        }
+    }
 }

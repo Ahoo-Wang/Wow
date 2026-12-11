@@ -102,7 +102,7 @@
       "commitMessageTopic": "GitHub Actions"
     },
     {
-      "description": "The container images a workflow job pulls stay named by digest, and the digest moves with its tag in one reviewed pull request a week, `container images`, on the Monday the npm group runs (#8474): the workflows' services and containers, the compose files, the manifests and kustomize overrides the end-to-end and drill clusters apply, and the images named after a `# renovate: datasource=docker` comment. Only Docker Hub gives Renovate a release time, so an image of another registry (GHCR, Elastic's, registry.k8s.io) moves without one rather than waiting for a time that never comes. Not among them: the Dockerfiles, which the dockerfile manager keeps as before; the Testcontainers images of the Kotlin tests (#8513); the images inside Calico's manifest (#8514).",
+      "description": "The container images a workflow job pulls stay named by digest, and the digest moves with its tag in one reviewed pull request a week, `container images`, on the Monday the npm group runs (#8474): the workflows' services and containers, the compose files, the manifests and kustomize overrides the end-to-end and drill clusters apply, and the images named after a `# renovate: datasource=docker` comment. Only Docker Hub gives Renovate a release time, so an image of another registry (GHCR, Elastic's, registry.k8s.io) moves without one rather than waiting for a time that never comes. Not among them: the Dockerfiles, which keep their own weekly group below (#8528); the Testcontainers images of the Kotlin tests (#8513); the images inside Calico's manifest (#8514).",
       "matchDatasources": [
         "docker"
       ],
@@ -116,6 +116,22 @@
       "pinDigests": true,
       "groupName": "container images",
       "commitMessageTopic": "container images",
+      "schedule": [
+        "on monday"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "The Dockerfiles' base images (Dragonwell on Aliyun's registry, and busybox) keep their digests pinned and move in one reviewed weekly pull request (`dockerfile base images`, on Monday). Only Docker Hub gives Renovate a release time, so `timestamp-optional` lets non-Docker Hub images like Aliyun's Dragonwell move instead of staying pending forever (#8528), while Docker Hub images still honor `minimumReleaseAge`.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "pinDigests": true,
+      "groupName": "dockerfile base images",
+      "commitMessageTopic": "Dockerfile base images",
       "schedule": [
         "on monday"
       ],

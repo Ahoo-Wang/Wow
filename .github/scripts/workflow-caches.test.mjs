@@ -37,7 +37,79 @@ const CACHE_EXCEPTIONS = Object.fromEntries(
 );
 
 /**
- * The actions a job under the no-cache rule may use, by name and never by
+ * Held jobs allowed to inherit a workflow-level `WOW_GRADLE_CACHE_*` variable
+ * because they run no Gradle at all (#8481). Each is still held to every
+ * action-cache rule above, and must neither run Gradle nor set the variable in
+ * its own job or step `env:`.
+ */
+const WORKFLOW_GRADLE_CACHE_ENV_EXCEPTIONS = {
+  'ci.yml:coverage':
+    'inherits ci.yml top-level WOW_GRADLE_CACHE_URL, but runs no Gradle (downloads coverage artifacts and uploads them to Codecov)',
+};
+
+/** Environment variables that switch on Gradle's remote build cache (settings.gradle.kts). */
+const CACHE_ENV_KEY = /^WOW_GRADLE_CACHE_[A-Z0-9_]*$/;
+const CACHE_ENV_INLINE = /\bWOW_GRADLE_CACHE_[A-Z0-9_]*\s*=/;
+
+/**
+ * Env keys set in `env:` blocks at `indent` (0 for workflow header, 4 for job,
+ * 8 for step, including `- env:` on a step's first line). Flow-style `env:`
+ * entries are returned verbatim as keys if any match or flagged as flow.
+ */
+function envKeysAt(text, indent) {
+  const clean = text.replace(/^[ \t]*#.*\n?/gm, '');
+  const keys = [];
+  const lead = indent === 8 ? `^(?: {8})?` : `^ {${indent}}`;
+  const re = new RegExp(
+    `${lead}env:[ \\t]*(?:([^\\n#]+)|\\n((?: {${indent + 2},}.*\\n?)+))`,
+    'gm',
+  );
+  for (const [, flow, block] of clean.matchAll(re)) {
+    if (flow && flow.trim()) {
+      for (const match of flow.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*:/g))
+        keys.push(match[1]);
+      if (!/[A-Za-z_][A-Za-z0-9_]*\s*:/.test(flow)) keys.push(flow.trim());
+    }
+    if (block) {
+      const entry = new RegExp(`^ {${indent + 2}}([\\w-]+):`, 'gm');
+      for (const [, key] of block.matchAll(entry)) keys.push(key);
+    }
+  }
+  return keys;
+}
+
+/**
+ * Cache-enabling environment variable violations for a job: checks the
+ * workflow's top-level `env:` (before `jobs:`), the job's own `env:`, every
+ * step's `env:`, and inline assignments / `$GITHUB_ENV` exports in the job.
+ */
+function cacheEnvViolations(
+  workflowText,
+  jobBody,
+  steps,
+  { allowWorkflowEnv = false } = {},
+) {
+  const violations = [];
+  const jobsIndex = workflowText.indexOf('\njobs:\n');
+  const header =
+    jobsIndex >= 0 ? workflowText.slice(0, jobsIndex) : workflowText;
+  if (!allowWorkflowEnv) {
+    for (const key of envKeysAt(header, 0))
+      if (CACHE_ENV_KEY.test(key)) violations.push(`workflow env ${key}`);
+  }
+  for (const key of envKeysAt(jobBody, 4))
+    if (CACHE_ENV_KEY.test(key)) violations.push(`job env ${key}`);
+  for (const step of steps) {
+    for (const key of envKeysAt(step, 8))
+      if (CACHE_ENV_KEY.test(key)) violations.push(`step env ${key}`);
+  }
+  const cleanBody = jobBody.replace(/^[ \t]*#.*\n?/gm, '');
+  if (CACHE_ENV_INLINE.test(cleanBody))
+    violations.push('inline WOW_GRADLE_CACHE_* assignment');
+  return violations;
+}
+
+/** The actions a job under the no-cache rule may use, by name and never by
  * pinned SHA (Renovate bumps the SHAs every week and its pull requests merge
  * untouched), each with the inputs that govern its caching: the value an
  * input must have, or `null` for one it must not set. An action not listed
@@ -197,11 +269,31 @@ test('a job that holds a secret or can write, or builds what one publishes, rest
   // An exception names a job the rule covers.
   for (const name of Object.keys(CACHE_EXCEPTIONS))
     assert.ok(held.includes(name), `${name}: a stale exception`);
+  for (const name of Object.keys(WORKFLOW_GRADLE_CACHE_ENV_EXCEPTIONS))
+    assert.ok(held.includes(name), `${name}: a stale workflow-env exception`);
   for (const where of held.filter(name => !(name in CACHE_EXCEPTIONS))) {
     const [file, name] = where.split(':');
+    const workflowText = readFileSync(
+      join(ROOT, '.github/workflows', file),
+      'utf8',
+    );
     const { body, steps } = workflowJobs(file)[name];
     // The docker layer cache is the same cache service.
     assert.doesNotMatch(body, /type=gha/, where);
+    // No remote Gradle build cache through environment variables (#8481).
+    const allowWorkflowEnv = where in WORKFLOW_GRADLE_CACHE_ENV_EXCEPTIONS;
+    if (allowWorkflowEnv) {
+      assert.doesNotMatch(
+        body,
+        /gradle\/actions\/(?:setup-gradle|dependency-submission)|\.\/gradlew/,
+        `${where}: listed as running no Gradle in WORKFLOW_GRADLE_CACHE_ENV_EXCEPTIONS`,
+      );
+    }
+    assert.deepEqual(
+      cacheEnvViolations(workflowText, body, steps, { allowWorkflowEnv }),
+      [],
+      `${where}: sets WOW_GRADLE_CACHE_* in a held job`,
+    );
     for (const step of steps) {
       const used = stepAction(step);
       if (!used) continue;
@@ -223,4 +315,81 @@ test('a job that holds a secret or can write, or builds what one publishes, rest
         );
     }
   }
+});
+
+test('cacheEnvViolations catches WOW_GRADLE_CACHE_* in workflow, job, step env and inline assignments (#8481)', () => {
+  const cleanWorkflow = `name: Release\nenv:\n  CI: true\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n`;
+  const cleanJob = `    runs-on: ubuntu-latest\n    env:\n      FOO: bar\n    steps:\n      - name: Run\n        env:\n          BAR: baz\n        run: ./gradlew build\n`;
+  const cleanSteps = cleanJob.split(/^ {6}- /m).slice(1);
+  assert.deepEqual(cacheEnvViolations(cleanWorkflow, cleanJob, cleanSteps), []);
+
+  // Commented-out lines do not trigger false positives.
+  const commentedWorkflow = `name: Release\nenv:\n  # WOW_GRADLE_CACHE_URL: https://cache.example\n  CI: true\njobs:\n  deploy:\n`;
+  assert.deepEqual(
+    cacheEnvViolations(commentedWorkflow, cleanJob, cleanSteps),
+    [],
+  );
+
+  // Workflow-level env:
+  const wfWithCache = `name: Release\nenv:\n  WOW_GRADLE_CACHE_URL: \${{ vars.WOW_GRADLE_CACHE_URL }}\njobs:\n  deploy:\n`;
+  assert.deepEqual(cacheEnvViolations(wfWithCache, cleanJob, cleanSteps), [
+    'workflow env WOW_GRADLE_CACHE_URL',
+  ]);
+  assert.deepEqual(
+    cacheEnvViolations(wfWithCache, cleanJob, cleanSteps, {
+      allowWorkflowEnv: true,
+    }),
+    [],
+  );
+
+  // Job-level env: (including push/credentials)
+  const jobWithCache = `    runs-on: ubuntu-latest\n    env:\n      WOW_GRADLE_CACHE_URL: https://cache.example\n      WOW_GRADLE_CACHE_PUSH: 'true'\n    steps:\n      - run: ./gradlew build\n`;
+  assert.deepEqual(
+    cacheEnvViolations(
+      cleanWorkflow,
+      jobWithCache,
+      jobWithCache.split(/^ {6}- /m).slice(1),
+    ),
+    ['job env WOW_GRADLE_CACHE_URL', 'job env WOW_GRADLE_CACHE_PUSH'],
+  );
+
+  // Step-level env: (standard, first-line `- env:`, and flow-style)
+  const stepWithCache = `    runs-on: ubuntu-latest\n    steps:\n      - name: Build\n        env:\n          WOW_GRADLE_CACHE_USER: ci\n          WOW_GRADLE_CACHE_PASSWORD: \${{ secrets.CACHE_PASS }}\n        run: ./gradlew build\n`;
+  assert.deepEqual(
+    cacheEnvViolations(
+      cleanWorkflow,
+      stepWithCache,
+      stepWithCache.split(/^ {6}- /m).slice(1),
+    ),
+    ['step env WOW_GRADLE_CACHE_USER', 'step env WOW_GRADLE_CACHE_PASSWORD'],
+  );
+  const firstLineStepEnv = `    runs-on: ubuntu-latest\n    steps:\n      - env:\n          WOW_GRADLE_CACHE_URL: https://cache.example\n        run: ./gradlew build\n`;
+  assert.deepEqual(
+    cacheEnvViolations(
+      cleanWorkflow,
+      firstLineStepEnv,
+      firstLineStepEnv.split(/^ {6}- /m).slice(1),
+    ),
+    ['step env WOW_GRADLE_CACHE_URL'],
+  );
+  const flowEnvJob = `    runs-on: ubuntu-latest\n    env: { WOW_GRADLE_CACHE_URL: 'https://cache.example' }\n    steps:\n      - run: ./gradlew build\n`;
+  assert.deepEqual(
+    cacheEnvViolations(
+      cleanWorkflow,
+      flowEnvJob,
+      flowEnvJob.split(/^ {6}- /m).slice(1),
+    ),
+    ['job env WOW_GRADLE_CACHE_URL'],
+  );
+
+  // Inline / GITHUB_ENV assignment in run:
+  const inlineJob = `    runs-on: ubuntu-latest\n    steps:\n      - run: echo "WOW_GRADLE_CACHE_URL=https://cache.example" >> "$GITHUB_ENV"\n`;
+  assert.deepEqual(
+    cacheEnvViolations(
+      cleanWorkflow,
+      inlineJob,
+      inlineJob.split(/^ {6}- /m).slice(1),
+    ),
+    ['inline WOW_GRADLE_CACHE_* assignment'],
+  );
 });

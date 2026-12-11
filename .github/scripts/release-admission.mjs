@@ -19,12 +19,15 @@ import {
 // 1. The commit is on main or on a maintenance branch (release-x.y), so a tag
 //    cannot ship a commit that no pull request brought in. The 9.x line
 //    releases from v9, with its own copy of this script.
-// 2. Every workflow in REQUIRED has a successful full run on exactly this
-//    commit, and its gate job passed in it. Only manual dispatch runs count:
-//    a dispatch run has no base to diff against, so its scope job turns every
-//    job on, whereas a push run tests only what that push changed. When the
-//    commit has no dispatch run yet, admission dispatches one on the release
-//    tag and waits for it.
+// 2. Every workflow in REQUIRED has a completed full run on exactly this
+//    commit, and its gate job (plus every JVM test job for ci.yml) passed in
+//    it. Only manual dispatch runs count: a dispatch run has no base to diff
+//    against, so its scope job turns every job on, whereas a push run tests
+//    only what that push changed. Evaluating the gate and required jobs
+//    directly (rather than the run's overall conclusion) keeps advisory jobs
+//    outside ci-gate, such as coverage-trend, from blocking a release (#8814).
+//    When the commit has no dispatch run yet, admission dispatches one on the
+//    release tag and waits for it.
 // 3. Breaking changes ship only in x.Y.0: when any commit since the previous
 //    v* tag is a breaking conventional commit, or its pull request carries the
 //    `breaking-change` label, the release must be x.Y.0. The label catches
@@ -34,8 +37,10 @@ import {
 //    reviewer adds it by hand to a break the author did not mark.
 // 4. An x.Y.0 release names every breaking change in its notes: each
 //    breaking pull request's `#number` appears in the body of the GitHub
-//    release of the tag (outside HTML comments), so none is left out of
-//    "Breaking". Only the commits on main itself count (first parent), not
+//    release of the tag (published or draft, outside HTML comments), so none
+//    is left out of "Breaking" and a GA release can stay a draft until
+//    release-notes publishes it after admission and all checks pass (#8814).
+//    Only the commits on main itself count (first parent), not
 //    history imported through a merge. A commit is tied to its pull request
 //    by the `(#N)` a squash merge appends to the subject: a rebase merge, or
 //    a subject whose `(#N)` was edited away, is caught only by its own `!` or
@@ -157,6 +162,33 @@ export async function fetchBreakingPullRequests(
   );
 }
 
+/**
+ * Reads the release notes body for `tag` from a published GitHub release, or
+ * falls back to a draft release targeting `tag` (#8814). Returns `undefined`
+ * when neither exists.
+ */
+export async function fetchReleaseNotes(
+  repo,
+  tag,
+  { json = fetchJson, pages = fetchPages } = {},
+) {
+  try {
+    return (await json(`repos/${repo}/releases/tags/${tag}`)).body ?? '';
+  } catch (error) {
+    if (!/\b404\b|Not Found/.test(`${error?.stderr ?? error?.message ?? ''}`))
+      throw error;
+  }
+  const releases = (await pages(`repos/${repo}/releases?per_page=100`)).flat();
+  const match = releases
+    .filter(release => release.tag_name === tag)
+    .sort(
+      (a, b) =>
+        Number(Boolean(a.draft)) - Number(Boolean(b.draft)) ||
+        (b.id ?? 0) - (a.id ?? 0),
+    )[0];
+  return match ? (match.body ?? '') : undefined;
+}
+
 /** Remote branches a release commit may come from. */
 const RELEASE_BRANCH = /^origin\/(?:main|release-\d+\.\d+)$/;
 
@@ -175,28 +207,47 @@ export function latestRun(runs, sha) {
     .sort((a, b) => b.id - a.id)[0];
 }
 
-export function requireSuccessfulRun(
-  run,
-  sha,
-  workflow = REQUIRED[0].workflow,
-) {
+export function requireCompletedRun(run, sha, workflow = REQUIRED[0].workflow) {
   assert.ok(
-    run && run.status === 'completed' && run.conclusion === 'success',
-    `${workflow}: the latest workflow_dispatch run for ${sha} must complete successfully` +
+    run && run.status === 'completed',
+    `${workflow}: the latest workflow_dispatch run for ${sha} must complete` +
       (run
-        ? ` (run ${run.html_url ?? run.id} is ${run.conclusion ?? run.status}; re-run its failed jobs, then re-run this release)`
+        ? ` (run ${run.html_url ?? run.id} is ${run.conclusion ?? run.status})`
         : ''),
   );
 }
 
-export function requireSuccessfulJob(jobs, name = REQUIRED[0].gate) {
+export function requireSuccessfulJob(jobs, name = REQUIRED[0].gate, run) {
   const latest = jobs
     .filter(job => job.name === name)
     .sort((a, b) => b.id - a.id)[0];
+  const hint = run
+    ? ` (run ${run.html_url ?? run.id}; re-run its failed jobs, then re-run this release)`
+    : '';
   assert.ok(
     latest && latest.status === 'completed' && latest.conclusion === 'success',
-    `${name}: must pass in that run`,
+    `${name}: must pass in that run${hint}`,
   );
+}
+
+/**
+ * Admits a workflow_dispatch run by checking that the run completed and that
+ * its gate job and every required job passed, without failing on advisory jobs
+ * outside the gate (such as ci.yml's coverage-trend, #8814).
+ */
+export function requireAdmittedRun(
+  run,
+  jobs,
+  {
+    sha,
+    workflow = REQUIRED[0].workflow,
+    gate = REQUIRED[0].gate,
+    requiredJobs = [],
+  } = {},
+) {
+  requireCompletedRun(run, sha, workflow);
+  requireSuccessfulJob(jobs, gate, run);
+  for (const name of requiredJobs) requireSuccessfulJob(jobs, name, run);
 }
 
 /** The JDKs a full ci.yml run tests the JVM on: 25, as Wow runs (D368), and 21, the floor (D29). */
@@ -305,7 +356,7 @@ export function requireBreakingChangesInNotes(version, breaking, notes) {
   const missing = missingFromNotes(breaking, notes ?? '');
   assert.ok(
     notes !== undefined || breaking.length === 0,
-    `${version}: ${breaking.length} breaking change(s) since the previous release, and the tag has no GitHub release with notes; create it from typescript/RELEASE_NOTES_TEMPLATE.md first`,
+    `${version}: ${breaking.length} breaking change(s) since the previous release, and the tag has no GitHub release with notes; create a draft GitHub release from typescript/RELEASE_NOTES_TEMPLATE.md first`,
   );
   assert.ok(
     missing.length === 0,
@@ -430,22 +481,28 @@ if (
   }
   for (const { workflow, gate } of REQUIRED) {
     const run = runs.get(workflow);
-    requireSuccessfulRun(run, sha, workflow);
+    requireCompletedRun(run, sha, workflow);
     const jobs = (
       await pages(
         `repos/${repo}/actions/runs/${run.id}/jobs?per_page=${JOBS_PER_PAGE}`,
       )
     ).flatMap(page => page.jobs);
-    requireSuccessfulJob(jobs, gate);
-    console.log(`${workflow}: run ${run.id} and ${gate} passed for ${sha}`);
-    if (workflow === 'ci.yml') {
-      // The release's test gate: the preflight runs no tests of its own.
-      const tests = jvmTestJobs(
-        readFileSync('.github/workflows/ci.yml', 'utf8'),
-      );
-      for (const name of tests) requireSuccessfulJob(jobs, name);
+    // The release's test gate: the preflight runs no tests of its own.
+    const requiredJobs =
+      workflow === 'ci.yml'
+        ? jvmTestJobs(readFileSync('.github/workflows/ci.yml', 'utf8'))
+        : [];
+    requireAdmittedRun(run, jobs, { sha, workflow, gate, requiredJobs });
+    const advisory =
+      run.conclusion === 'success'
+        ? ''
+        : ` (run conclusion was ${run.conclusion}; advisory jobs outside ${gate} do not block release)`;
+    console.log(
+      `${workflow}: run ${run.id} and ${gate} passed for ${sha}${advisory}`,
+    );
+    if (requiredJobs.length > 0) {
       console.log(
-        `${workflow}: run ${run.id} ran and passed its ${tests.length} JVM test jobs (${tests.join(', ')})`,
+        `${workflow}: run ${run.id} ran and passed its ${requiredJobs.length} JVM test jobs (${requiredJobs.join(', ')})`,
       );
     }
   }
@@ -480,13 +537,10 @@ if (
     );
     if (parseVersion(version).prerelease === undefined) {
       const tag = ref.slice('refs/tags/'.length);
-      let notes;
-      try {
-        notes = (await fetchJson(`repos/${repo}/releases/tags/${tag}`)).body;
-      } catch (error) {
-        if (!/\b404\b|Not Found/.test(`${error.stderr ?? error.message}`))
-          throw error;
-      }
+      const notes = await fetchReleaseNotes(repo, tag, {
+        json: fetchJson,
+        pages,
+      });
       const onMain = commitsSince(previous, { firstParent: true }).filter(
         commit => isBreakingCommit(commit, labelled),
       );
