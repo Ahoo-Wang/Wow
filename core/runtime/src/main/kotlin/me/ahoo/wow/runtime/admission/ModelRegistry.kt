@@ -15,15 +15,28 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.kernel.AggregateModel
 
-/** The aggregate models a node serves, found by their [AggregateType] (step 1). */
+/**
+ * The aggregate models a node serves, found by their [AggregateType] (step 1).
+ *
+ * Refuses two models of the same [AggregateType] and, within one context, two models whose aggregate names fold to
+ * one storage part ([NameRules.storageClashes]), so they never share tables, collections or indices.
+ */
 @InternalWowApi
 class ModelRegistry(models: Collection<AggregateModel<*>>) {
     private val byType: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
     init {
         require(byType.size == models.size) { "Two models share an aggregate type." }
+        models.groupBy { it.type.context }.forEach { (context, contextModels) ->
+            NameRules.storageClashes(contextModels.map { it.type.name }).firstOrNull()?.let { (name, other) ->
+                throw IllegalArgumentException(
+                    "The aggregate $context.$name ${NameRules.storageClashProblem(name, "$context.$other")}.",
+                )
+            }
+        }
     }
 
     /** The models, one per aggregate type. */

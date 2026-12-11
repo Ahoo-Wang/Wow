@@ -100,9 +100,11 @@ class OwnSourcedHopsTest {
     fun `the command's own hop should not name the node's own sourced subscription, a hop after a saga may`() {
         val cart = AggregateType(SHOP, "cart")
         // The shop node's runtime runs its cart saga on its log.
-        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+        val runtime = object : SubscriptionDirectory {
             override fun kindOf(context: String, subscription: String): FunctionKind? =
                 FunctionKind.SAGA.takeIf { context == SHOP && subscription == "CartSaga.onCart" }
+
+            override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
         }
         val withSaga = shop(
             listOf(
@@ -154,11 +156,13 @@ class OwnSourcedHopsTest {
     @Test
     fun `a sourced hop after a saga is refused at node and peer when the saga does not derive its source context (#8054)`() {
         val cart = AggregateType(SHOP, "cart")
-        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+        val runtime = object : SubscriptionDirectory {
             override fun kindOf(context: String, subscription: String): FunctionKind? =
                 FunctionKind.SAGA.takeIf {
                     context == SHOP && subscription in setOf("LocalOnlySaga.onCart", "InventorySaga.onCart", "OpenSaga.onCart")
                 }
+
+            override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
         }
         val withSagas = shop(
             listOf(
@@ -199,9 +203,11 @@ class OwnSourcedHopsTest {
     @Test
     fun `a root hop naming an OnCommitted receipt handler is refused at node, peer and ReceiptHops (#8054)`() {
         val cart = AggregateType(SHOP, "cart")
-        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+        val runtime = object : SubscriptionDirectory {
             override fun kindOf(context: String, subscription: String): FunctionKind? =
                 FunctionKind.SAGA.takeIf { context == SHOP && subscription == "OrderSaga.onCart" }
+
+            override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
         }
         val withReceipts = shop(
             listOf(

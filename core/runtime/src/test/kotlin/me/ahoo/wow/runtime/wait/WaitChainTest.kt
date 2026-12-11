@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -107,7 +108,12 @@ class WaitChainTest {
     fun `a snapshot hop of derived commands is checked only for its subscription`() {
         // After a saga the derived commands' aggregate type is not known at admission.
         val ordersOnly = object : SubscriptionDirectory by directory {
-            override fun covers(subscription: String, type: AggregateType): Boolean = type == ORDER
+            override fun covers(subscription: String, type: AggregateType): Boolean =
+                if (subscription == SystemSubscriptions.SNAPSHOT || subscription == SystemSubscriptions.QUERYABLE) {
+                    type == ORDER
+                } else {
+                    directory.covers(subscription, type)
+                }
         }
         val chain = WaitChain.of(
             WaitPlan.of(Hop.handled("order.saga"), Hop.snapshot()),
@@ -116,6 +122,36 @@ class WaitChainTest {
             4,
         )
         (chain as WaitChain).hops.assert().containsExactly(Hop.handled("order.saga", "shop"), Hop.snapshot("shop"))
+    }
+
+    @Test
+    fun `a root handled hop in the command's context is refused when its subscription does not cover the aggregate`() {
+        val stock = AggregateType("shop", "stock")
+        val filtered = object : SubscriptionDirectory by directory {
+            override fun covers(subscription: String, type: AggregateType): Boolean =
+                if (subscription == "order.projector") type == ORDER else directory.covers(subscription, type)
+        }
+        (WaitChain.of(WaitPlan.of(Hop.handled("order.projector")), stock, filtered, 4) as WaitChain.Invalid)
+            .reason.assert().isEqualTo("Hop handled(shop/order.projector) does not handle commits of shop.stock.")
+        (
+            WaitChain.of(
+                WaitPlan.of(Hop.committed(), Hop.handled("order.projector")),
+                stock,
+                filtered,
+                4,
+            ) as WaitChain.Invalid
+            ).reason.assert().contains("does not handle commits of shop.stock")
+        // Covered aggregate and post-saga hops are accepted.
+        (WaitChain.of(WaitPlan.of(Hop.handled("order.projector")), ORDER, filtered, 4) as WaitChain)
+            .hops.assert().containsExactly(Hop.handled("order.projector", "shop"))
+        (
+            WaitChain.of(
+                WaitPlan.of(Hop.handled("order.saga"), Hop.handled("order.projector")),
+                stock,
+                filtered,
+                4,
+            ) as WaitChain
+            ).hops.assert().containsExactly(Hop.handled("order.saga", "shop"), Hop.handled("order.projector", "shop"))
     }
 
     @Test
