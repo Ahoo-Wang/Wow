@@ -16,6 +16,7 @@ package me.ahoo.wow.kernel
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -26,6 +27,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -33,14 +35,16 @@ import java.util.UUID
 import kotlin.time.Duration
 
 /**
- * How an attempt takes, gives up, confirms and releases keys of [store]: pending for [ttl] by a hold of its own
+ * How an attempt takes, finds, gives up, confirms and releases keys of [store]: pending for [ttl] by a hold of its own
  * ([Holds]), and never from another owner's expired pending reservation whose attempts may have committed. The store
- * reports such a reservation ([ReserveOutcome.Expired]); its holds name their requests, and [log] says whether one of
- * them committed a stream that reserved the key. One did: the key is that fact's, renewed for it from exactly that
- * reservation ([ReservationStore.takeOver]) until the `reservation` subscription confirms it, and refused to this
- * attempt. None did: the key is taken over from exactly that reservation. Either way a reservation that changed in
- * between (confirmed, released, renewed) is never overwritten: the key is reserved again. The lookups are paid on that
- * path only: a free key, or the owner's own, costs the one reserve it always did.
+ * reports such a reservation ([ReserveOutcome.Expired], [ReservationLookup.Expired]); its holds name their requests,
+ * and [log] says whether one of them committed a stream that reserved the key. One did: the key is that fact's,
+ * renewed for it from exactly that reservation ([ReservationStore.takeOver]) until the `reservation` subscription
+ * confirms it, and refused to another owner's reserve (and answered to [find], #8490). None did: a reserve takes the
+ * key over from exactly that reservation; [find] answers null without changing [store] or voiding any request. Either
+ * way a reservation that changed in between (confirmed, released, renewed) is never overwritten: the operation tries
+ * again. The lookups are paid on that path only: a free key, a live key, or the owner's own costs the one store call
+ * it always did.
  *
  * A key is taken over only once no hold's request can commit after it: each hold's request is voided first
  * ([EventLog.voidRequest]), and an append of it still in flight then meets the void and commits nothing (#8491). A
@@ -53,11 +57,12 @@ import kotlin.time.Duration
  * an attempt of the owner voided while the key stays the owner's: its retry is answered as voided, and sent again
  * under a new request id.
  */
-internal class KeyReservations(
+@InternalWowApi
+class KeyReservations(
     private val store: ReservationStore,
     private val log: EventLog,
-    private val ttl: Duration,
-    private val observer: Observer,
+    private val ttl: Duration = KernelOptions.DEFAULT_RESERVATION_TTL,
+    private val observer: Observer = Observer.NONE,
 ) {
     /**
      * Reserves [key] in [scope] for [owner]'s [attempt]: the reservation [owner] now holds, or null when the key
@@ -95,6 +100,32 @@ internal class KeyReservations(
             }
         }
         throw StorageBusyException("Taking over a key in $scope for $owner kept racing other writers.")
+    }
+
+    /**
+     * Finds who holds [key] in [scope]: a live reservation directly from [store], or an expired pending one whose
+     * hold's request committed a stream with [key] in [log], renewed for its owner from exactly that reservation
+     * ([ReservationStore.takeOver]) until the `reservation` subscription confirms it (#8490). An expired pending
+     * reservation none of whose holds committed answers null without changing [store] or voiding any request.
+     *
+     * Live and absent keys pay the one lookup in [store] alone. A renewal whose reservation changed in between looks
+     * up again, [TAKEOVER_ATTEMPTS] times at most before it fails as a busy store.
+     */
+    suspend fun find(scope: ReservationScope, key: String): Reservation? {
+        repeat(TAKEOVER_ATTEMPTS) {
+            when (val found = store.lookup(scope, key)) {
+                is ReservationLookup.Live -> return found.reservation
+                is ReservationLookup.Expired -> {
+                    val expired = found.by
+                    val reservationKey = ReservationKey(scope.namespace, key, scope.isSystem)
+                    val committed = committedWith(expired, reservationKey, log::findByRequestId) ?: return null
+                    store.takeOver(scope, key, expired.owner, committed, ttl, expired)?.let { return it }
+                }
+                // Absent, or a case added later: no reservation holds the key.
+                else -> return null
+            }
+        }
+        throw StorageBusyException("Finding a key in $scope kept racing other writers.")
     }
 
     /**

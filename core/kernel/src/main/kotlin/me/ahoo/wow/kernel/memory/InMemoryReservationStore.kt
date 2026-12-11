@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -153,6 +154,11 @@ class InMemoryReservationStore(private val clock: Clock = Clock.systemUTC()) : R
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = lock.withLock {
         reservations[scope to key]?.takeIf { it.isLive(clock.millis()) }
+    }
+
+    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = lock.withLock {
+        val held = reservations[scope to key] ?: return@withLock ReservationLookup.Absent
+        if (held.isLive(clock.millis())) ReservationLookup.Live(held) else ReservationLookup.Expired(held)
     }
 
     /** These holds with [hold]: in its attempt's place, with the later of its expiries, or last. */

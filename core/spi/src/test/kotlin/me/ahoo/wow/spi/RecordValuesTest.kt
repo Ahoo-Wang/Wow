@@ -42,7 +42,9 @@ import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
@@ -343,6 +345,67 @@ class RecordValuesTest {
             { ParkedAmendment.Restate.of(1, "r", 2L, 3, null, null, Recoverable.UNKNOWN) },
             ParkedAmendment.Restate.of(1, "r", 2L, 3, 4L, null, Recoverable.UNKNOWN),
         )
+    }
+
+    @Test
+    fun `reservation lookup outcomes are values and the store default delegates to find`() {
+        valueSemantics(
+            { ReservationLookup.Live.of(reservation()) },
+            ReservationLookup.Live.of(reservation("d@e.f")),
+        )
+        valueSemantics(
+            { ReservationLookup.Expired.of(reservation()) },
+            ReservationLookup.Expired.of(reservation("d@e.f")),
+        )
+        val confirmed = reservation().copyWith(expiresAt = null, holds = emptyList())
+        assertThrownBy<IllegalArgumentException> { ReservationLookup.Expired.of(confirmed) }
+        val live = reservation()
+        val minimal = object : ReservationStore {
+            override suspend fun reserve(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                attempt: ReservationAttempt,
+                ttl: kotlin.time.Duration,
+            ): ReserveOutcome = error("unused")
+
+            override suspend fun takeOver(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                attempt: ReservationAttempt,
+                ttl: kotlin.time.Duration,
+                expired: Reservation,
+            ): Reservation? = error("unused")
+
+            override suspend fun abandon(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                attempt: ReservationAttempt,
+            ): Boolean = error("unused")
+
+            override suspend fun confirm(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                version: Int,
+            ): ConfirmOutcome = error("unused")
+
+            override suspend fun release(
+                scope: ReservationScope,
+                key: String,
+                owner: me.ahoo.wow.api.aggregate.AggregateRef,
+                version: Int,
+            ): Boolean = error("unused")
+
+            override suspend fun find(scope: ReservationScope, key: String): Reservation? =
+                live.takeIf { it.key == key }
+        }
+        kotlinx.coroutines.runBlocking {
+            minimal.lookup(live.scope, live.key).assert().isEqualTo(ReservationLookup.Live.of(live))
+            minimal.lookup(live.scope, "missing").assert().isEqualTo(ReservationLookup.Absent)
+        }
     }
 
     private fun valueSemantics(make: () -> Any, other: Any) {

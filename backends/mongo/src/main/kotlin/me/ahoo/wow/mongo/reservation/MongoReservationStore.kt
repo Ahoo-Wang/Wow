@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -361,6 +362,14 @@ class MongoReservationStore(
                 Filters.or(Filters.eq(EXPIRES_AT, null), Filters.gt(EXPIRES_AT, clock.millis())),
             ),
         ).first()?.let { reservationOf(scope, key, it) }
+    }
+
+    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = dispatcher.mongo {
+        val now = clock.millis()
+        val held = reservationsOf(scope.type).find(keyFilter(scope, key)).first()
+            ?.let { reservationOf(scope, key, it) }
+            ?: return@mongo ReservationLookup.Absent
+        if (held.isLive(now)) ReservationLookup.Live(held) else ReservationLookup.Expired(held)
     }
 
     /**

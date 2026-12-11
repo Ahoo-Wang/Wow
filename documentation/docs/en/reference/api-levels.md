@@ -183,6 +183,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.read.TenantQueryApi` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationAttempt` | class | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationHold` | class | `wow-spi` |
+| `me.ahoo.wow.spi.reservation.ReservationLookup` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationScope` | class | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.Reservation` | class | `wow-spi` |

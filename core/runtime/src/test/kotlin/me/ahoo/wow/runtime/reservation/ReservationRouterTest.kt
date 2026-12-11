@@ -20,9 +20,14 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.minutes
 
 /** Each type's reservations in its log group's store (decision D307). */
@@ -83,8 +88,33 @@ class ReservationRouterTest {
             assertThrownBy<IllegalStateException> {
                 runBlocking { router.find(ReservationScope.of(ORDER, "t", "number"), "n-1") }
             }
-            router.find(ReservationScope.of(INVOICE, "t", "number"), "n-1").assert().isNull()
+            val invoiceScope = ReservationScope.of(INVOICE, "t", "number")
+            router.find(invoiceScope, "n-1").assert().isNull()
+            router.lookup(invoiceScope, "n-1").assert().isEqualTo(ReservationLookup.Absent)
         }
+
+    @Test
+    fun `lookup routes live, expired and absent reservations to the scope type's store`(): Unit = runBlocking {
+        var now = 1_700_000_000_000L
+        val clock = object : Clock() {
+            override fun millis(): Long = now
+            override fun instant(): Instant = Instant.ofEpochMilli(now)
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId): Clock = this
+        }
+        val clockedInvoices = InMemoryReservationStore(clock)
+        val router = ReservationRouter.of(default, mapOf(INVOICE to clockedInvoices))!!
+        val invoice = ReservationScope.of(INVOICE, "t", "number")
+        val i1 = INVOICE.ref("t", "i-1")
+        router.lookup(invoice, "n-1").assert().isEqualTo(ReservationLookup.Absent)
+        val held = (
+            router.reserve(invoice, "n-1", i1, ReservationAttempt.of("h", "r-h", 1), 1.minutes)
+                as ReserveOutcome.Reserved
+            ).reservation
+        router.lookup(invoice, "n-1").assert().isEqualTo(ReservationLookup.Live.of(held))
+        now += 1.minutes.inWholeMilliseconds
+        router.lookup(invoice, "n-1").assert().isEqualTo(ReservationLookup.Expired.of(held))
+    }
 
     private companion object {
         val ORDER = AggregateType("sales", "order")

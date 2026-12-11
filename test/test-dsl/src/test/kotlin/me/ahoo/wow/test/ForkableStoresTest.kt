@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.timer.Timer
@@ -78,7 +79,10 @@ class ForkableStoresTest {
         reservations.confirm(scope, "released", owner, 1)
         reservations.release(scope, "released", owner, 2).assert().isTrue()
         val held = reservations.find(scope, "held")!!
+        reservations.lookup(scope, "held").assert().isEqualTo(ReservationLookup.Live.of(held))
+        reservations.lookup(scope, "abandoned").assert().isEqualTo(ReservationLookup.Absent)
         Thread.sleep(2)
+        reservations.lookup(scope, "brief").assert().isEqualTo(ReservationLookup.Expired.of(brief.reservation))
         reservations.takeOver(scope, "brief", other, h2, 1.hours, brief.reservation)!!.owner.assert().isEqualTo(other)
         val copy = ForkableReservationStore(reservations.writes)
         copy.find(scope, "held").assert().isEqualTo(held)

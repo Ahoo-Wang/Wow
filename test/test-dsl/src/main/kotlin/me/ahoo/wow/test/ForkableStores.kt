@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -152,6 +153,8 @@ internal class ForkableReservationStore(writes: List<ReservationWrite> = emptyLi
         write { it.release(scope, key, owner, version) }
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = store.find(scope, key)
+
+    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = store.lookup(scope, key)
 
     /** The store's clock: the time a write is replayed at, the system's otherwise. */
     private inner class ReplayClock : Clock() {

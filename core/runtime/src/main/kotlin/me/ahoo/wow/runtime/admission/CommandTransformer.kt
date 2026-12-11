@@ -18,8 +18,12 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.KeyReservations
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import kotlin.time.Duration
 
 /**
  * Turns the commands of one [input] type into the command that runs: one command into one command,
@@ -166,7 +170,8 @@ class CommandTarget @InternalWowApi constructor(
 /**
  * The built-in transformer that finds a command's aggregate by a reserved key: the type, the body and
  * the headers stay as they are, and a request that names no aggregate is sent to the one of [aggregate] holding the
- * [key] of its input in [namespace] of [reservations], such as changing a password by user name. A request that names
+ * [key] of its input in [namespace] of [reservations] (checked against [log] when a pending reservation expired before
+ * the `reservation` subscription confirmed it, #8490), such as changing a password by user name. A request that names
  * an aggregate keeps it; one whose key no aggregate of [aggregate] holds names none, which the gateway refuses as
  * `wow.aggregate.not-found`.
  *
@@ -178,10 +183,14 @@ internal class ReservationTargetResolver(
     override val input: CommandType,
     private val aggregate: AggregateType,
     private val namespace: String,
-    private val reservations: ReservationStore,
+    reservations: ReservationStore,
+    log: EventLog,
     private val tenancy: ReservationTenancy = ReservationTenancy.TENANT,
+    ttl: Duration = KernelOptions.DEFAULT_RESERVATION_TTL,
     private val key: (CommandInput) -> String?,
 ) : CommandTransformer {
+    private val keys = KeyReservations(reservations, log, ttl)
+
     init {
         require(namespace.isNotBlank()) { "A reservation namespace is not blank." }
     }
@@ -189,7 +198,7 @@ internal class ReservationTargetResolver(
     override suspend fun transform(input: CommandInput): CommandTarget {
         val id = input.aggregateId ?: key(input)?.let { key ->
             val tenantId = if (tenancy == ReservationTenancy.SYSTEM) ReservationScope.SYSTEM_TENANT else input.tenantId
-            reservations.find(ReservationScope(aggregate, tenantId, namespace), key)?.owner
+            keys.find(ReservationScope(aggregate, tenantId, namespace), key)?.owner
                 ?.takeIf { it.type == aggregate && it.tenantId == input.tenantId }?.id
         }
         return CommandTarget(input.type, input.body, id, input.headers)
