@@ -6,7 +6,7 @@ outline: deep
 
 # V10 中的 9.x 能力
 
-迁移之前，用这一页查清你的服务用到的每项 9.x 能力会怎样。每一行说明这项能力的去向：
+迁移之前，用这一页查清你的服务用到的每项 9.x 能力会怎样。迁移路径与迁移工具的当前成熟度见[从 9.x 迁移](./)。每一行说明这项能力的去向：
 
 - **保留**：V10 有它。
 - **替代**：V10 用另一种方式提供它。说明一栏写明怎样提供；`wow-migrate` Skill 会改写用到它的代码。
@@ -18,7 +18,7 @@ outline: deep
 | 9.x 能力 | V10 中 | 说明 |
 | --- | --- | --- |
 | 命令网关：发送、等待、执行 | 保留 | 基于协程；结果以命令结果的 flow 到达。 |
-| Reactor 形态的命令网关 | 放弃 | 在协程里调用网关，或者在 Java 里通过客户端的 `CompletableFuture` 门面调用。处理函数仍可以返回 `Mono` 或 `Flux`。 |
+| Reactor 形态的命令网关 | 10.x | 10.0 不提供，视需求决定是否在后续 10.x 提供。在协程里调用网关（或用 `.asFlux()` 转换结果流），或者在 Java 里通过客户端的 `CompletableFuture` 门面调用。处理函数仍可以返回 `Mono` 或 `Flux`。 |
 | 等待阶段 `SENT`、`PROCESSED`、`SNAPSHOT`、`PROJECTED`、`EVENT_HANDLED`、`SAGA_HANDLED` | 替代 | 三个阶段 `accepted`、`committed` 和 `handled(subscription)`，默认 `snapshot`，在线上都是小写。见[等待结果](../concepts/waits)。 |
 | 等待链尾部请求头（`Command-Wait-Tail-*`） | 替代 | 多跳的 `Wow-Wait` 计划。 |
 | 跨上下文等待 | 保留 | 信号直接发往发起节点。 |
@@ -36,6 +36,7 @@ outline: deep
 | 从请求头复制的请求事实 | 保留 | 一份配置的请求头列表，加上已认证的应用、远程地址和 User-Agent。 |
 | 命令的操作人 | 保留 | 每次提交都会记录。 |
 | 全局和按聚合的 ID 生成、CosId | 保留 | 决定函数也能通过决定作用域使用。 |
+| `GET /wow/id/global` | 放弃 | 已移除：V10 中没有使用者，且无需向任意已认证调用方开放全局 ID 生成端点。在服务内通过 `DecideScope.ids` 或 `GlobalIdGenerator` 生成 ID。 |
 | 命令批处理 | 替代 | 分区属主批量提交。 |
 | 额外的命令结果（`CommandResultAccessor`） | 替代 | 决定函数通过决定作用域返回额外结果；它们不存储，所以重复请求拿不到。 |
 | 跨聚合的唯一键（`PrepareKey`、`@PreparableKey`） | 替代 | 通过决定作用域使用预留键，存在日志旁边；数据工具导入 9.x 已确认的键。 |
@@ -64,7 +65,7 @@ outline: deep
 | 从状态推出标签（`StateAggregateTagsExtractor`） | 替代 | 访问属性：状态的 `@Access` 成员（[声明访问属性](../guide/ownership#declare-access-attributes)）。 |
 | 打标签（`ApplyResourceTags`） | 替代 | 聚合自己的一条领域命令和一个领域事件，设置状态的访问属性；数据迁移把 9.x 的标签映射到它们（[标签与基于属性的访问](./source#tags-and-attribute-based-access)）。 |
 | 生命周期命令：删除、恢复、转移所有者或空间 | 保留 | — |
-| `@EntityObject`、`@ValueObject`、`@Order` | 放弃 | — |
+| `@EntityObject`、`@ValueObject`、`@Order`、`Identifier` | 放弃 | — |
 | `@OnError` | 放弃 | 从决定函数返回拒绝，需要记录这次拒绝时带上事件；把补偿放进 Saga 的 `@OnRejected` 处理函数。 |
 | 用 Java 写的领域模型 | 保留 | 编译器读取 Java 源码。面向 Java 的测试 API 计划在 10.x 提供。 |
 | 注入命令函数的领域服务 | 保留 | 通过生成的模型工厂绑定一次。 |
@@ -163,7 +164,7 @@ outline: deep
 | --- | --- | --- |
 | `wow-metadata.json` 与 `/wow/metadata` | 替代 | Manifest 与 `GET /wow/manifest`。见[一份契约](../concepts/contract)。 |
 | JSON Schema 生成 | 替代 | 在构建期依据 Jackson 自己对类的看法生成 schema。 |
-| 注册自定义 Jackson 模块 | 放弃 | Wow 的 JSON 注册一组固定的模块，所以线上形式不依赖宿主。[JSON 中的值](../reference/json-values)给出它为每个平台值类写出的形式。 |
+| 注册自定义 Jackson 模块 | 放弃 | Wow 的 JSON 注册一组固定的模块，所以线上形式不依赖宿主；[JSON 中的值](../reference/json-values)给出它为每个平台值类写出的形式。对于自定义值类型，可在类或属性上标注 `@JsonSerialize` / `@JsonDeserialize`（或 `@JsonValue`）并在 `wow { schemaOverrides }` 中声明其线上形状（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)），或将其建模为普通数据类或 record（例如用金额加币种配合 `@QueryMoney` 替代 Joda Money）。 |
 | OpenAPI 文档 | 保留 | 从 Manifest 推出；也有对应的 Gradle 任务。 |
 | springdoc 集成 | 保留 | — |
 | 错误体（`ErrorInfo`） | 替代 | 带错误码的 `application/problem+json`（RFC 9457）。 |
@@ -241,6 +242,6 @@ outline: deep
 | --- | --- | --- |
 | MongoDB 事件存储：导入、追尾、比对、快照 | 保留 | 见[迁移数据](./data)。 |
 | Redis 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
-| Elasticsearch 事件存储 | 放弃 | 先在 9.x 中迁到 MongoDB。 |
+| Elasticsearch 事件存储 | 10.x | 在 10.0 中先于 9.x 侧迁到 MongoDB；`migrate-data` 直接读取 9.x Elasticsearch 事件存储延后至 10.x。 |
 | `PrepareKey` 的键 | 保留 | 作为已确认的预留导入。 |
 | 未解决的补偿执行 | 保留 | 作为停放的聚合导入。 |

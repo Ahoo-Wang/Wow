@@ -39,7 +39,7 @@ description: Wow 的术语，每条一句定义，附英文原词和解释它的
 | Dataset | 数据集 | 在发布的数据之上定义、由 ClickHouse 提供的宽表，是第三个查询模型。见[读模型](../concepts/read-models#three-query-models)。 |
 | Decide | 决定 | 给定当前状态和一条命令，决定发生哪些事件、什么都不发生，或者拒绝这条命令的函数。见[决定与演化](../concepts/programming-model#decide-then-evolve)。 |
 | Decide scope | 决定作用域 | 一次决定的上下文，决定函数通过它预留键、登记补偿、定时命令和返回额外结果。见[决定与演化](../concepts/programming-model#what-decide-can-reach)。 |
-| Decider DSL | Decider DSL | 用 Kotlin 代码而不是注解来写聚合模型的方式；它编译成同一个模型。 |
+| Decider DSL | Decider DSL | `wow-kernel` 中不经 KSP 用 Kotlin 代码构造 `AggregateModel` 的 DSL（`aggregate(...)`），用于内核嵌入和单元测试；服务领域使用注解，以便编译器生成绑定代码和 Manifest。 |
 | Decision | 决定结果 | 决定函数返回的值：事件、无变化或拒绝。 |
 | Declared service | 声明的服务 | 发往内部端口的请求在 `Wow-Service` 请求头里指明的服务，即调用方的 `wow.service`。它是声明，不是凭据：边界是网络。见[身份](../concepts/identity#the-internal-port)。 |
 | Derived command | 派生命令 | Saga 在处理一次提交时发出的命令；它的请求 ID 由那次提交推出，所以只提交一次。 |

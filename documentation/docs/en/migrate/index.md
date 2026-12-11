@@ -28,6 +28,10 @@ These tools migrate from Wow 9.x only. Aggregates from another system are import
 
 ## The way across
 
+::: info Current maturity of the migration tools
+`migrate-data` and the blue-green cut-over path are covered by automated tests and rehearsal suites, while the `wow-migrate` Skill is still under evaluation across real 9.x domains and no full production 9.x project has completed an end-to-end cut-over to 10.0 yet. Plan for manual review of the Skill's source rewrites, rehearse `migrate-data` against a copy of your 9.x MongoDB event store, and sign off on every snapshot comparison difference before scheduling a production cut-over.
+:::
+
 Migration happens once, in one place, and leaves nothing behind. V10 itself contains no 9.x code: 9.x type names, annotations, configuration keys, routes and storage formats exist only in the migration tools.
 
 **The recommended path is offline, the whole estate in one window.** The estate is every 9.x service tied to the one you migrate by events, commands, calls or api jars:

@@ -178,12 +178,17 @@ fun `a Java rejection should carry the code of a Java field`() = aggregateSpec(m
 
 ## What Java cannot do yet
 
-Some of the API is made of Kotlin `suspend` functions, which Java cannot call:
+Java command and sourcing methods are plain synchronous methods (add `@Blocking` when a Java handler performs blocking I/O so the runtime runs it on a virtual thread). Parts of the API rely on Kotlin `suspend` functions, `Flow`, or Kotlin inline value classes (`kotlin.time.Duration`), which Java cannot call directly:
 
 | Kotlin only | In Java instead |
 | --- | --- |
-| `DecideScope.reserve` | Write the aggregate that reserves unique keys in Kotlin |
-| `SagaContext.call`, a synchronous call to another context | Derive the command: return it, and the command topic delivers it |
-| The test DSL | Write the tests in Kotlin |
+| `ScheduleRule.after(kotlin.time.Duration)` (name-mangled on the JVM) | Call `ScheduleRule.After.of(long millis)`; `ScheduleRule.at(Instant)`, `ScheduleRule.At.of(long)` and `ScheduleRule.Cron.of(...)` are also directly callable from Java |
+| `DecideScope.reserve` (`suspend`) | Write the aggregate that reserves unique keys in Kotlin (in the same mixed module) |
+| `DecideScope.onAppendFailure` and `DecideScope.afterAppend` (`suspend` lambdas) | Write that aggregate in Kotlin, or move post-commit reactions to a `@Reactor` or `@Saga` |
+| `QueryApi` inside a decide function or subscription handler (`suspend` / `Flow`) | Add `wow-client` and wrap it with `JavaQueryApi.of(queries)` (marking a blocking Java handler `@Blocking`), or write that handler in Kotlin |
+| `SagaContext.call`, a synchronous call to another context (`suspend`) | Derive the command: return it, and the command topic delivers it |
+| The test DSL (`wow-test`) | Write the tests in Kotlin |
 
-Application code in Java calls the command and query clients through their Java facades, `JavaCommandClient` and `JavaQueryApi`, whose calls are blocking or return a `CompletableFuture` ([Call Other Services](./calling-services#from-java)).
+Application code in Java calls the command and query clients through their Java facades in `wow-client`, `JavaCommandClient` and `JavaQueryApi`, whose calls are blocking or return a `CompletableFuture` ([Call Other Services](./calling-services#from-java)).
+
+In 10.0, Wow's minor-version source compatibility promise covers Kotlin sources ([API Levels](../reference/api-levels)); Java sources are outside that promise in 10.0, though public factories that gain defaulted parameters in a minor release add `@JvmOverloads` where practical.

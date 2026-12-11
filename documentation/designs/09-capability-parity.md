@@ -11,9 +11,9 @@
 | 类 | 数量 |
 |---|---|
 | A 已有 | 73 |
-| B 替代 | 49 |
+| B 替代 | 50 |
 | C 放弃 | 26 |
-| D 推迟或 10.x | 12 |
+| D 推迟或 10.x | 11 |
 | 合计 | 160 |
 
 ## 2. 命令侧
@@ -30,7 +30,7 @@
 | 跨上下文等待 | 经总线 | A | 6.6（D34、D65） |
 | SSE 推送结果 | `wow-webflux` | A | `edge/http/.../Streams.kt` |
 | 请求 ID 幂等 | `RequestIdChecker` | A | `EventLog.findByRequestId`（D46、D55、D162、D191） |
-| L1 布隆过滤器 | `BloomFilterIdempotencyChecker` | D | D46 可选，未做 |
+| L1 布隆过滤器 | `BloomFilterIdempotencyChecker` | B | 每个缓存的聚合维护最近已提交请求的精确集合（`wow.state-cache.recent-requests`，D261、D278），其余查 L2；L1 布隆过滤器不做（D46） |
 | 命令重写 | `CommandBuilderRewriter` | B | `CommandTransformer`（`runtime/admission/CommandTransformer.kt`，D182，#4388）；Skill 覆盖 |
 | 挂载命令 | `@AggregateRoot(commands=)` | B | `@MountedCommand`（`api/.../annotation/MountedCommand.kt`，D182）、`@Unaddressed`（D210）；Skill 覆盖 |
 | 命令校验 | `CommandValidator`、Jakarta | B | 准入端口 `CommandValidator` + `JakartaCommandValidator`（`edge/http/.../command/`，D106）；Skill 覆盖 |

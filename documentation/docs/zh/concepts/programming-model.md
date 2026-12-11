@@ -73,9 +73,9 @@ after 钩子在命令函数之后、在同一个状态上运行，可以往同�
 
 ## 两种写法 {#two-ways-to-write-it}
 
-同一个模型可以在类上用注解写，也可以用 Kotlin 的 Decider DSL 写。两者编译成同一个聚合模型：一张命令函数表、一张演化函数表、身份规则、创建语义和守卫。用注解时，编译器在构建期生成绑定代码；运行时不扫描，也不经反射调用。
+服务的领域模型在 Kotlin 或 Java 类上用注解来写。编译器在构建期同时读取 Kotlin 和 Java 源码，生成运行时绑定代码（`ModelProvider`）与 Manifest 片段，供宿主、HTTP 路由、OpenAPI、生成的客户端和兼容性检查使用；运行时不扫描，也不经反射调用。
 
-Java 代码使用同样的注解，编译器既读 Kotlin 源码也读 Java 源码。
+面向内核级嵌入与单元测试（`aggregateSpec`），`wow-kernel` 也提供了 Kotlin 的 Decider DSL（`aggregate(...)` / `AggregateModelBuilder`），无需 KSP 即可用代码构造同一个 `AggregateModel`。如果要在完整的 Wow 服务中对外提供用 DSL 构造的模型，需要手写 `ModelProvider` 和 Manifest 片段，因此服务领域统一使用注解写法。
 
 ## 函数怎样被调用 {#how-a-function-is-called}
 
@@ -95,7 +95,7 @@ Java 代码使用同样的注解，编译器既读 Kotlin 源码也读 Java 源�
 
 日志永久保存，而事件类会变。所以读取旧事件是模型的正常部分：
 
-- 事件的身份是它的**名字** `context.aggregate.EventName`，而不是它的类。重命名或移动类不影响历史；旧名字作为别名仍然可读。
+- 事件的身份是它的**名字** `context.aggregate.EventName`（默认取类的简单名，或由 `@Name` 指定），而不是它的包名或全限定类名。把类移动到另一个包不影响历史；重命名类时，只要用 `@Name` 保留原来的存储名也不影响历史，曾用存储名则可通过 `@Alias` 继续读取。
 - 事件声明一个**修订号**。结构变化时，你写一个从上一个修订号到下一个修订号的升级函数，编译器检查从修订号 1 到当前修订号的链条没有缺口。
 - 已经没有类的事件类型，在它的聚合上声明为**退役**。读取时跳过它：重放忽略它，订阅越过它。
 

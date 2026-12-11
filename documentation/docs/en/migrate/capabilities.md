@@ -6,7 +6,7 @@ outline: deep
 
 # 9.x Capabilities in V10
 
-Use this page to find out, before you migrate, what happens to each 9.x capability your service uses. Each row says where the capability went:
+Use this page to find out, before you migrate, what happens to each 9.x capability your service uses. See [Migrating from 9.x](./) for the migration path and the current maturity of the migration tools. Each row says where the capability went:
 
 - **Kept**: V10 has it.
 - **Replaced**: V10 provides it another way. The note says how; the `wow-migrate` Skill rewrites code that uses it.
@@ -18,7 +18,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | 9.x capability | In V10 | Notes |
 | --- | --- | --- |
 | Command gateway: send, wait, execute | Kept | Coroutine-based; results arrive as a flow of command results. |
-| Reactor-shaped command gateway | Dropped | Call the gateway from coroutines, or from Java through the client's `CompletableFuture` facade. Handlers may still return `Mono` or `Flux`. |
+| Reactor-shaped command gateway | 10.x | Not in 10.0; planned only if needed. Call the gateway from coroutines (or convert the flow with `.asFlux()`), or from Java through the client's `CompletableFuture` facade. Handlers may still return `Mono` or `Flux`. |
 | Wait stages `SENT`, `PROCESSED`, `SNAPSHOT`, `PROJECTED`, `EVENT_HANDLED`, `SAGA_HANDLED` | Replaced | Three stages, `accepted`, `committed` and `handled(subscription)`, with `snapshot` as the default, all lowercase on the wire. See [Waiting for outcomes](../concepts/waits). |
 | Wait chain tail headers (`Command-Wait-Tail-*`) | Replaced | A multi-hop `Wow-Wait` plan. |
 | Waiting across contexts | Kept | Signals go straight to the originating node. |
@@ -36,6 +36,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Request facts copied from headers | Kept | A configured list of headers, plus the authenticated application, the remote address and the user agent. |
 | Operator of a command | Kept | Recorded with every commit. |
 | Global and per-aggregate id generation, CosId | Kept | Also available to decide through the decide scope. |
+| `GET /wow/id/global` | Dropped | Removed: no V10 component uses it, and exposing an endpoint that lets any authenticated caller mint global ids is unnecessary. Generate ids in the service through `DecideScope.ids` or `GlobalIdGenerator`. |
 | Command batching | Replaced | The partition owner commits in batches. |
 | Extra command results (`CommandResultAccessor`) | Replaced | Decide returns extra results through the decide scope; they are not stored, so a duplicate does not get them. |
 | Unique keys across aggregates (`PrepareKey`, `@PreparableKey`) | Replaced | Reserved keys through the decide scope, stored beside the log; the data tool imports the confirmed 9.x keys. |
@@ -64,7 +65,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Tags derived from state (`StateAggregateTagsExtractor`) | Replaced | Access attributes: `@Access` members of the state ([Declare access attributes](../guide/ownership#declare-access-attributes)). |
 | Applying tags (`ApplyResourceTags`) | Replaced | A domain command and event of the aggregate's own that set access attributes of the state; the data migration maps 9.x's tags to them ([Tags and attribute-based access](./source#tags-and-attribute-based-access)). |
 | Lifecycle commands: delete, restore, transfer owner or space | Kept | — |
-| `@EntityObject`, `@ValueObject`, `@Order` | Dropped | — |
+| `@EntityObject`, `@ValueObject`, `@Order`, `Identifier` | Dropped | — |
 | `@OnError` | Dropped | Return a rejection from decide, with events when the refusal is to be recorded; put compensation in a saga's `@OnRejected` handler. |
 | Domain models written in Java | Kept | The compiler reads Java sources. A Java-friendly test API is planned for 10.x. |
 | Domain services injected into command functions | Kept | Bound once, through the generated model factory. |
@@ -163,7 +164,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | --- | --- | --- |
 | `wow-metadata.json` and `/wow/metadata` | Replaced | The Manifest and `GET /wow/manifest`. See [One contract](../concepts/contract). |
 | JSON Schema generation | Replaced | Schemas generated at build time from Jackson's own view of the classes. |
-| Registering custom Jackson modules | Dropped | Wow's JSON registers a fixed set of modules, so the wire form does not depend on the host. [JSON Values](../reference/json-values) gives the form it writes for each platform value class. |
+| Registering custom Jackson modules | Dropped | Wow's JSON registers a fixed set of modules, so the wire form does not depend on the host; [JSON Values](../reference/json-values) gives the form it writes for each platform value class. For a custom value type, annotate the class or property with `@JsonSerialize` / `@JsonDeserialize` (or `@JsonValue`) and declare its wire shape in `wow { schemaOverrides }` ([A type written by a custom serializer](../guide/manifest#a-type-written-by-a-custom-serializer)), or model it as a plain data class or record (such as amount and currency with `@QueryMoney` instead of Joda Money). |
 | OpenAPI document | Kept | Derived from the Manifest; also a Gradle task. |
 | springdoc integration | Kept | — |
 | Error bodies (`ErrorInfo`) | Replaced | `application/problem+json` (RFC 9457) with the error code. |
@@ -241,6 +242,6 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | --- | --- | --- |
 | MongoDB event store: import, follow, compare, snapshots | Kept | See [Migrate the data](./data). |
 | Redis event store | Dropped | Move it to MongoDB in 9.x first. |
-| Elasticsearch event store | Dropped | Move it to MongoDB in 9.x first. |
+| Elasticsearch event store | 10.x | In 10.0, move it to MongoDB in 9.x first; reading a 9.x Elasticsearch event store directly in `migrate-data` is deferred to 10.x. |
 | `PrepareKey` keys | Kept | Imported as confirmed reservations. |
 | Unresolved compensation executions | Kept | Imported as parked aggregates. |

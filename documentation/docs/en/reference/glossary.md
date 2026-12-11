@@ -39,7 +39,7 @@ Each term has one meaning across these pages. The second column is the term the 
 | Dataset | 数据集 | A wide table defined over published data and served from ClickHouse, the third query model. See [Read models](../concepts/read-models#three-query-models). |
 | Decide | 决定 | The function that, given the current state and a command, decides which events happen, or that nothing happens, or rejects the command. See [Deciding and evolving](../concepts/programming-model#decide-then-evolve). |
 | Decide scope | 决定作用域 | The context of one decision, through which decide reserves keys, registers compensations, schedules commands and returns extra results. See [Deciding and evolving](../concepts/programming-model#what-decide-can-reach). |
-| Decider DSL | Decider DSL | The Kotlin way of writing an aggregate model as code instead of annotations; it compiles to the same model. |
+| Decider DSL | Decider DSL | The Kotlin DSL in `wow-kernel` (`aggregate(...)`) for building an `AggregateModel` in code without KSP, intended for kernel embedding and unit tests; service domains use annotations so the compiler generates bindings and the Manifest. |
 | Decision | 决定结果 | The value decide returns: events, no change, or a rejection. |
 | Declared service | 声明的服务 | The service a request to the internal port names in its `Wow-Service` header, the caller's `wow.service`. A statement, not a credential: the network is the boundary. See [Identity](../concepts/identity#the-internal-port). |
 | Derived command | 派生命令 | A command a saga sends while handling a commit; its request id is derived from that commit, so it commits once. |
