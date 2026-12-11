@@ -178,12 +178,17 @@ fun `a Java rejection should carry the code of a Java field`() = aggregateSpec(m
 
 ## Java 目前还做不到的事 {#what-java-cannot-do-yet}
 
-API 中有一部分是 Kotlin 的 `suspend` 函数，Java 无法调用：
+Java 的命令函数和溯源函数都是普通的同步方法（Java 处理函数做阻塞 I/O 时加上 `@Blocking`，让运行时在虚拟线程上执行它）。API 中有一部分依赖 Kotlin 的 `suspend` 函数、`Flow` 或 Kotlin 内联值类（`kotlin.time.Duration`），Java 无法直接调用：
 
 | 只在 Kotlin 中 | 在 Java 中改为 |
 | --- | --- |
-| `DecideScope.reserve` | 用 Kotlin 编写预留唯一键的聚合 |
-| `SagaContext.call`，对另一个上下文的同步调用 | 派生命令：返回它，由命令主题投递 |
-| 测试 DSL | 用 Kotlin 编写测试 |
+| `ScheduleRule.after(kotlin.time.Duration)`（在 JVM 上方法名会被修饰） | 调用 `ScheduleRule.After.of(long millis)`；`ScheduleRule.at(Instant)`、`ScheduleRule.At.of(long)` 与 `ScheduleRule.Cron.of(...)` 也可以直接在 Java 中调用 |
+| `DecideScope.reserve`（`suspend`） | 在同一个混合模块中，用 Kotlin 编写预留唯一键的聚合 |
+| `DecideScope.onAppendFailure` 与 `DecideScope.afterAppend`（接收 `suspend` lambda） | 用 Kotlin 编写该聚合，或把提交后的副作用移到 `@Reactor` 或 `@Saga` 中 |
+| 决定函数或订阅处理函数中的 `QueryApi`（`suspend` / `Flow`） | 引入 `wow-client` 并用 `JavaQueryApi.of(queries)` 包装（调用阻塞方法时在处理函数上标 `@Blocking`），或用 Kotlin 编写该处理函数 |
+| `SagaContext.call`，对另一个上下文的同步调用（`suspend`） | 派生命令：返回它，由命令主题投递 |
+| 测试 DSL（`wow-test`） | 用 Kotlin 编写测试 |
 
-Java 写的应用代码通过命令客户端和查询客户端的 Java 门面 `JavaCommandClient` 和 `JavaQueryApi` 调用它们，调用是阻塞的，或者返回 `CompletableFuture`（[调用其他服务](./calling-services#from-java)）。
+Java 写的应用代码通过 `wow-client` 中的命令客户端和查询客户端 Java 门面 `JavaCommandClient` 和 `JavaQueryApi` 调用它们，调用是阻塞的，或者返回 `CompletableFuture`（[调用其他服务](./calling-services#from-java)）。
+
+在 10.0 中，Wow 的次版本源码兼容性承诺覆盖 Kotlin 源码（[API 级别](../reference/api-levels)）；Java 源码在 10.0 中不在该源码兼容承诺范围内，不过公开工厂方法在次版本新增带默认值的参数时，会在可行处补充 `@JvmOverloads`。

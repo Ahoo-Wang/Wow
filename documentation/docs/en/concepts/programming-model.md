@@ -73,9 +73,9 @@ The price of mutable state is that nothing at run time stops decide from changin
 
 ## Two ways to write it
 
-The same model can be written with annotations on classes or with the Decider DSL in Kotlin. Both compile to the same aggregate model: a table of command functions, a table of evolve functions, identity rules, creation rules and guards. With annotations, the compiler generates the binding code at build time; at run time nothing is scanned and nothing is called by reflection.
+A service's domain model is written with annotations on Kotlin or Java classes. At build time the compiler reads both Kotlin and Java sources and generates the binding code (`ModelProvider`) and the Manifest fragment that the host, HTTP routes, OpenAPI, generated clients and compatibility checks rely on; at run time nothing is scanned and nothing is called by reflection.
 
-Java code uses the same annotations. The compiler reads Java sources as well as Kotlin ones.
+For kernel-level embedding and unit tests (`aggregateSpec`), `wow-kernel` also provides the Kotlin Decider DSL (`aggregate(...)` / `AggregateModelBuilder`), which constructs the same `AggregateModel` in code without running KSP. Serving a DSL-built model in a full Wow service would require writing a `ModelProvider` and a Manifest fragment by hand, so service domains use annotations.
 
 ## How a function is called
 
@@ -95,7 +95,7 @@ The kernel itself suspends only at real I/O. When the state is cached and decide
 
 The log is kept forever, while event classes change. Reading old events is therefore a normal part of the model:
 
-- An event's identity is its **name**, `context.aggregate.EventName`, not its class. Renaming or moving a class does not affect history. A former name stays readable as an alias.
+- An event's identity is its **name**, `context.aggregate.EventName` (the class's simple name by default, or the name given by `@Name`), not its package or class path. Moving a class to another package does not affect history, and renaming a class does not affect history while `@Name` keeps its stored name; a former stored name stays readable through `@Alias`.
 - An event declares a **revision**. When its structure changes, you write an upgrade function from the previous revision to the next, and the compiler checks that the chain from revision 1 to the current one has no gap.
 - An event type that no longer has a class is declared **retired** on its aggregate. Reading skips it: replay ignores it, and subscriptions move past it.
 
