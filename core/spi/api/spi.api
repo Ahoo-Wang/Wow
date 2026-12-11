@@ -1332,6 +1332,42 @@ public final class me/ahoo/wow/spi/reservation/ReservationKey$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/reservation/ReservationKey$Companion;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lme/ahoo/wow/spi/reservation/ReservationKey;
 }
 
+public abstract interface class me/ahoo/wow/spi/reservation/ReservationLookup {
+}
+
+public final class me/ahoo/wow/spi/reservation/ReservationLookup$Absent : me/ahoo/wow/spi/reservation/ReservationLookup {
+	public static final field INSTANCE Lme/ahoo/wow/spi/reservation/ReservationLookup$Absent;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/reservation/ReservationLookup$Expired : me/ahoo/wow/spi/reservation/ReservationLookup {
+	public static final field Companion Lme/ahoo/wow/spi/reservation/ReservationLookup$Expired$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBy ()Lme/ahoo/wow/spi/reservation/Reservation;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/spi/reservation/Reservation;)Lme/ahoo/wow/spi/reservation/ReservationLookup$Expired;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/reservation/ReservationLookup$Expired$Companion {
+	public final fun of (Lme/ahoo/wow/spi/reservation/Reservation;)Lme/ahoo/wow/spi/reservation/ReservationLookup$Expired;
+}
+
+public final class me/ahoo/wow/spi/reservation/ReservationLookup$Live : me/ahoo/wow/spi/reservation/ReservationLookup {
+	public static final field Companion Lme/ahoo/wow/spi/reservation/ReservationLookup$Live$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReservation ()Lme/ahoo/wow/spi/reservation/Reservation;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/spi/reservation/Reservation;)Lme/ahoo/wow/spi/reservation/ReservationLookup$Live;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/reservation/ReservationLookup$Live$Companion {
+	public final fun of (Lme/ahoo/wow/spi/reservation/Reservation;)Lme/ahoo/wow/spi/reservation/ReservationLookup$Live;
+}
+
 public final class me/ahoo/wow/spi/reservation/ReservationScope {
 	public static final field Companion Lme/ahoo/wow/spi/reservation/ReservationScope$Companion;
 	public static final field SYSTEM_TENANT Ljava/lang/String;
@@ -1358,6 +1394,7 @@ public abstract interface class me/ahoo/wow/spi/reservation/ReservationStore {
 	public abstract fun abandon (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun confirm (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun find (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun lookup (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun release (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun reserve-myKFqkg (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun takeOver-TUY-ock (Lme/ahoo/wow/spi/reservation/ReservationScope;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/spi/reservation/ReservationAttempt;JLme/ahoo/wow/spi/reservation/Reservation;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

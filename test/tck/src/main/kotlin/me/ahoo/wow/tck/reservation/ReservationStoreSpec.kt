@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -74,6 +75,25 @@ abstract class ReservationStoreSpec {
         store.find(scope, "bob").assert().isNull()
         clock.advance(TTL)
         store.find(scope, "alice").assert().isNull()
+    }
+
+    @Test
+    fun `a lookup distinguishes absent, live and expired pending reservations`(): Unit = runBlocking {
+        store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Absent)
+        val reserved = store.reserve(scope, "alice", user1, H1, TTL).reserved()
+        store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Live.of(reserved))
+        clock.advance(TTL)
+        store.find(scope, "alice").assert().isNull()
+        store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Expired.of(reserved))
+        store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+        val confirmed = Reservation(scope, "alice", user1, null, version = 1)
+        clock.advance(LONG_AFTER)
+        store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Live.of(confirmed))
+        store.release(scope, "alice", user1, 2).assert().isTrue()
+        store.lookup(scope, "alice").assert().isEqualTo(ReservationLookup.Absent)
+        store.reserve(scope, "bob", user1, H1, TTL)
+        store.abandon(scope, "bob", user1, H1).assert().isTrue()
+        store.lookup(scope, "bob").assert().isEqualTo(ReservationLookup.Absent)
     }
 
     @Test

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.KeyReservations
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -189,6 +190,30 @@ class MongoReservationExpiryTest {
         }
         log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
     }
+
+    @Test
+    fun `a committed fact's key reads as held through KeyReservations after its pending reservation expired`(): Unit =
+        runBlocking {
+            val keys = KeyReservations(reservations, log, TTL)
+            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            clock.advance(TTL)
+            reservations.find(scope, "ahoo").assert().isNull()
+
+            keys.find(scope, "ahoo")?.owner.assert().isEqualTo(user("u-1"))
+            keptBy("u-1", "ahoo")
+
+            log.next = true
+            register("u-2", "bob").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            clock.advance(TTL)
+            reservations.find(scope, "bob").assert().isNull()
+            keys.find(scope, "bob")?.owner.assert().isEqualTo(user("u-2"))
+
+            log.next = false
+            register("u-3", "ghost", request = "r-ghost").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            clock.advance(TTL)
+            keys.find(scope, "ghost").assert().isNull()
+            log.findByRequestId(user("u-3"), "r-ghost").assert().isNull()
+        }
 
     private companion object {
         const val NAMES = "user.name"

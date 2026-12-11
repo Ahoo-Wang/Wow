@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -222,6 +223,22 @@ class PostgresReservationStore(
         connection.prepareStatement(tablesOf(connection, scope.type).find).use { query ->
             query.setLong(query.setKey(1, scope, key), clock.millis())
             query.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
+        }
+    }
+
+    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup = jdbc { connection ->
+        val now = clock.millis()
+        connection.prepareStatement(tablesOf(connection, scope.type).held).use { query ->
+            query.setKey(1, scope, key)
+            query.executeQuery().use { rows ->
+                if (!rows.next()) return@use ReservationLookup.Absent
+                val reservation = reservationOf(scope, key, rows)
+                if (reservation.isLive(now)) {
+                    ReservationLookup.Live(reservation)
+                } else {
+                    ReservationLookup.Expired(reservation)
+                }
+            }
         }
     }
 

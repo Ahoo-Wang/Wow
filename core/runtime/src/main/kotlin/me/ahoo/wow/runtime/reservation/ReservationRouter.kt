@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationLookup
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -68,6 +69,9 @@ internal class ReservationRouter(
         storeOf(scope.type).release(scope, key, owner, version)
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = storeOf(scope.type).find(scope, key)
+
+    override suspend fun lookup(scope: ReservationScope, key: String): ReservationLookup =
+        storeOf(scope.type).lookup(scope, key)
 
     override fun toString(): String = "ReservationRouter(default=$default, groups=$groups)"
 

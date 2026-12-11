@@ -183,6 +183,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spi.read.TenantQueryApi` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationAttempt` | class | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationHold` | class | `wow-spi` |
+| `me.ahoo.wow.spi.reservation.ReservationLookup` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationStore` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.ReservationScope` | class | `wow-spi` |
 | `me.ahoo.wow.spi.reservation.Reservation` | class | `wow-spi` |

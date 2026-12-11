@@ -103,11 +103,12 @@ class CommandTransformerTest {
         evolve<LedgerOpened> { }
     }
 
+    private val log = InMemoryEventLog(partitions = 2)
     private val reservations = InMemoryReservationStore()
     private val waits = WaitRegistry()
     private val origin = Origin("shop", "node-1")
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(InMemoryEventLog(partitions = 2), reservations = reservations)),
+        Executor(Kernel(log, reservations = reservations)),
         waits,
         SubscriptionDirectory.NONE,
         LocalSignalSender(origin.node, waits),
@@ -122,7 +123,7 @@ class CommandTransformerTest {
     private val note = account.findMountedCommandType("$TYPE.Note")!!
 
     /** Changes a password by user name: the type stays, the aggregate is the user name's holder. */
-    private val byUsername = ReservationTargetResolver(changePassword, TYPE, USERNAMES, reservations) { input ->
+    private val byUsername = ReservationTargetResolver(changePassword, TYPE, USERNAMES, reservations, log) { input ->
         (input.body as ChangePassword).username
     }
 
@@ -542,7 +543,7 @@ class CommandTransformerTest {
             { CommandTarget(register, Register("x"), " ") },
             { CommandTarget(register, Register("x"), null, mapOf("Wow-Scope" to "owner=\"bob\"")) },
             { CommandTarget(register, Register("x"), null, mapOf("wow.transformed-from" to "forged")) },
-            { ReservationTargetResolver(register, TYPE, " ", reservations) { null } },
+            { ReservationTargetResolver(register, TYPE, " ", reservations, log) { null } },
             { TransformedFrom(" ") },
             { TransformedFrom("a.b.C", " ") },
         ).forEach { make ->
@@ -585,6 +586,7 @@ class CommandTransformerTest {
             TYPE,
             USERNAMES,
             reservations,
+            log,
             ReservationTenancy.SYSTEM
         ) {
             (it.body as ChangePassword).username
