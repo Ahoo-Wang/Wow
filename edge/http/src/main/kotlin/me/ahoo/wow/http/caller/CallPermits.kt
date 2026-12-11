@@ -47,7 +47,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * write a dash or a dot, so `WOW_CALLERS_ORDERINGSERVICE_COMMANDS_0` writes `orderingservice`'s entries, which would
  * otherwise leave `ordering-service` calling every domain command (#7515). An entry that lists nothing restricts no one,
  * so it is no misspelt allow-list. A service with entries of its own takes its own, an empty one included, as two
- * services really named so do.
+ * services really named so do; when `wow.callers` holds two or more entries sharing one [bindingForm], a startup
+ * warning names them so an operator notices an environment variable landing beside a bracketed entry (#7651).
  */
 @InternalWowApi
 class CallPermits @JvmOverloads constructor(
@@ -72,6 +73,21 @@ class CallPermits @JvmOverloads constructor(
         (entries.filterValues { it.lists }.keys + this.reads.filterValues { it.isNotEmpty() }.keys)
             .groupBy(::bindingForm)
             .mapValues { (_, names) -> Spelling(names) }
+
+    init {
+        (entries.keys + this.reads.keys)
+            .groupBy(::bindingForm)
+            .values
+            .filter { it.size > 1 }
+            .forEach { names ->
+                val sorted = names.sorted()
+                logger.warn {
+                    "wow.callers lists $sorted, which share one name as Spring's binding compares names " +
+                        "(letters in any case and digits): each is treated as a service of its own, and an " +
+                        "environment variable reaches only the unbracketed entry."
+                }
+            }
+    }
 
     /**
      * Why [service] may not [act] [what] at all, when it has no entries of its own and some that list commands or

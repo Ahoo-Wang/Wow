@@ -34,6 +34,7 @@ import org.springframework.web.server.MissingRequestValueException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebInputException
 import reactor.netty.channel.AbortedException
+import tools.jackson.databind.DatabindException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -303,18 +304,41 @@ class FailureProblems(
 
         /**
          * What [failure] could not read: the parameter (a query parameter, a header, a path variable) by its name, or
-         * the body ([BODY]) a codec could not read, on an annotated route (`@RequestBody`) or a functional one; null
-         * when Spring names neither.
+         * the body a codec could not read — the Jackson member path ([databindPathOf], #8049) when a
+         * [DatabindException] in the cause chain names one, else [BODY] — on an annotated route (`@RequestBody`) or a
+         * functional one; null when Spring names neither.
          */
         private fun inputOf(failure: ServerWebInputException): String? {
             if (failure is MissingRequestValueException) return failure.name
             val parameter = failure.methodParameter
             return when {
                 parameter != null && !parameter.hasParameterAnnotation(RequestBody::class.java) -> parameter.parameterName
-                parameter != null || causesOf(failure).any { it is CodecException } -> BODY
+                parameter != null || causesOf(failure).any { it is CodecException } ->
+                    databindPathOf(failure) ?: BODY
                 else -> null
             }
         }
+
+        /**
+         * The member path of the first Jackson [DatabindException] in [failure]'s cause chain that carries usable
+         * segments, formatted in `wow.request.invalid`'s notation (`orderItems[0].deliveryTime.deliveryCycle.end`,
+         * `[0].count`); null when none does.
+         */
+        private fun databindPathOf(failure: Throwable): String? =
+            causesOf(failure).filterIsInstance<DatabindException>().firstNotNullOfOrNull(::pathOf)
+
+        private fun pathOf(failure: DatabindException): String? = buildString {
+            failure.path.forEach { reference ->
+                val name = reference.propertyName
+                when {
+                    !name.isNullOrBlank() -> {
+                        if (isNotEmpty()) append('.')
+                        append(name)
+                    }
+                    reference.index >= 0 -> append('[').append(reference.index).append(']')
+                }
+            }
+        }.takeIf { it.isNotEmpty() }
     }
 }
 

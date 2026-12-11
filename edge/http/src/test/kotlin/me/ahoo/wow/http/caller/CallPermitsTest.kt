@@ -238,6 +238,62 @@ class CallPermitsTest {
     }
 
     @Test
+    fun `a startup warning names entries that share one binding form, and leaves each as a service of its own`() {
+        val emptyAndListed = warnings {
+            val permits = CallPermits(
+                mapOf("ordering-service" to emptyList(), "orderingservice" to listOf("Checkout")),
+            )
+            permits.allows(service("ordering-service"), "AddItem").assert().isTrue()
+            permits.allows(service("orderingservice"), "Checkout").assert().isTrue()
+            permits.allows(service("orderingservice"), "AddItem").assert().isFalse()
+        }
+        emptyAndListed.assert().hasSize(1)
+        emptyAndListed.single().assert()
+            .contains("[ordering-service, orderingservice]", "service of its own", "unbracketed")
+
+        val bothListed = warnings {
+            val permits = CallPermits(
+                mapOf("frontend" to listOf("Checkout"), "front-end" to listOf("AddItem")),
+            )
+            permits.allows(service("front-end"), "AddItem").assert().isTrue()
+            permits.allows(service("front-end"), "Checkout").assert().isFalse()
+            permits.allows(service("frontend"), "Checkout").assert().isTrue()
+            permits.allows(service("frontend"), "AddItem").assert().isFalse()
+        }
+        bothListed.assert().hasSize(1)
+        bothListed.single().assert()
+            .contains("[front-end, frontend]", "service of its own", "unbracketed")
+
+        val splitAcrossCommandsAndReads = warnings {
+            CallPermits(
+                mapOf("basket-service" to listOf("AddItem")),
+                mapOf("basketservice" to listOf("shop.cart.events")),
+            )
+        }
+        splitAcrossCommandsAndReads.assert().hasSize(1)
+        splitAcrossCommandsAndReads.single().assert().contains("[basket-service, basketservice]")
+
+        val twoGroups = warnings {
+            CallPermits(
+                mapOf(
+                    "ordering-service" to emptyList(),
+                    "orderingservice" to listOf("Checkout"),
+                    "front-end" to listOf("AddItem"),
+                    "frontend" to listOf("Checkout"),
+                ),
+            )
+        }
+        twoGroups.assert().hasSize(2)
+
+        warnings {
+            CallPermits(
+                mapOf("ordering-service" to listOf("Checkout"), "billing-service" to listOf("Pay")),
+                mapOf("ordering-service" to listOf("shop.order.snapshot")),
+            )
+        }.assert().isEmpty()
+    }
+
+    @Test
     fun `a blank entry is refused`() {
         assertThrownBy<IllegalArgumentException> { CallPermits(mapOf("basket-service" to listOf(" "))) }
     }

@@ -13,12 +13,17 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -112,5 +117,42 @@ class CallerEntriesTest {
         permits.calls("orderingservice", "AddItem").assert().isFalse()
         permits.calls("orderingservice", "Checkout").assert().isTrue()
         permits.calls("Ordering-Service", "AddItem").assert().isFalse()
+    }
+
+    private fun warnings(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(CallPermits::class.java.name) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    @Test
+    fun `a bracketed entry beside a variable sharing its binding form warns at startup`() {
+        lateinit var permits: CallPermits
+        val warned = warnings {
+            permits = permitsOf("wow:\n  callers:\n    \"[ordering-service]\": {}\n")
+        }
+        warned.assert().hasSize(1)
+        warned.single().assert().contains("[ordering-service, orderingservice]", "unbracketed")
+        permits.calls("ordering-service", "AddItem").assert().isTrue()
+        permits.calls("orderingservice", "Checkout").assert().isTrue()
+        permits.calls("orderingservice", "AddItem").assert().isFalse()
+    }
+
+    @Test
+    fun `distinct caller entries log no binding-form collision warning`() {
+        val warned = warnings {
+            permitsOf(
+                "wow:\n  callers:\n    ordering-service:\n      commands: [Checkout]\n" +
+                    "    billing-service:\n      commands: [Pay]\n",
+                emptyMap(),
+            )
+        }
+        warned.assert().isEmpty()
     }
 }

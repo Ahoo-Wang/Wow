@@ -316,6 +316,8 @@ The internal port carries forwarded commands, wait signals, synchronous calls an
          commands: [Checkout]
    ```
 
+   When `wow.callers` holds two or more entries that share one binding name (such as `ordering-service` and `orderingservice`), the node logs a startup warning naming them, because each is treated as a service of its own and an environment variable reaches only the unbracketed entry.
+
 The eShop's ordering service puts it together. Its basket service calls one command synchronously, and nothing else; its inventory and payment services signal waits that crossed into them, which needs no entry:
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/main/resources/application.yaml#internal-port -->

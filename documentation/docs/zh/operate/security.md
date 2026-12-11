@@ -316,6 +316,8 @@ routes:
          commands: [Checkout]
    ```
 
+   当 `wow.callers` 中有两个或多个条目共用同一个绑定名（例如 `ordering-service` 和 `orderingservice`）时，节点会在启动时记录一条警告并点名这些条目，因为每个条目都被当作各自独立的服务，而环境变量只会落到不带方括号的那个条目上。
+
 eShop 的 ordering 服务把这些组合在一起。它的 basket 服务同步调用一条命令，别的都不调用；它的 inventory 和 payment 服务为跨进它们的等待发信号，这不需要配置项：
 
 <!-- sample: examples/eshop/ordering/ordering-server/src/main/resources/application.yaml#internal-port -->
