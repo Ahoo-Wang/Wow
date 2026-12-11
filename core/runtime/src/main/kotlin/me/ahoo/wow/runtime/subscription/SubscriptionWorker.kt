@@ -224,7 +224,9 @@ internal class SubscriptionWorker(
     private val holds = LaneHolds(saves, this, { watermark }, saveSoon)
 
     /** Set by [abandon] under the monitor: the work not started is dropped, and the lanes are being cancelled. */
-    private var abandoned = false
+    @Volatile
+    var abandoned = false
+        private set
 
     /** The sequence of the last entry taken. */
     @Volatile

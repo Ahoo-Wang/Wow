@@ -19,8 +19,8 @@
  *
  * It loads no HTTP code: no Fetcher, no decorators, no `reflect-metadata`,
  * and none of the global stream patches `@ahoo-wang/fetcher-eventstream`
- * installs. An application that only builds queries — and sends them through
- * a client of its own — imports this. The root entry exports all of it too.
+ * installs. Import the query DSL from this entry — the root entry exports
+ * the HTTP clients, wire types, problems and wait plans, not the DSL.
  */
 export * from './dsl/filter/index.js';
 export * from './dsl/aggregation/index.js';

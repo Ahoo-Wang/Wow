@@ -11,10 +11,10 @@ The service decides who the caller is from those credentials: its tenant, its ow
 
 ## CoSec
 
-[CoSec](https://github.com/Ahoo-Wang/CoSec) is the authorization framework a Wow service authenticates with ([Secure a Deployment](../operate/security)). `@ahoo-wang/cosec-fetcher`, CoSec 8's client, configures a Fetcher for it. It is released with CoSec at CoSec's version, and until CoSec 8.0 is released its `latest` tag is a placeholder: install the tag of the CoSec release you run (`@beta` for an 8.0.0 beta) or an exact version.
+[CoSec](https://github.com/Ahoo-Wang/CoSec) is the authorization framework a Wow service authenticates with ([Secure a Deployment](../operate/security)). `@ahoo-wang/cosec-fetcher`, CoSec 8's client, configures a Fetcher for it. It is released with CoSec at CoSec's version:
 
 ```bash
-pnpm add @ahoo-wang/cosec-fetcher@beta @ahoo-wang/fetcher-eventbus @ahoo-wang/fetcher-storage
+pnpm add @ahoo-wang/cosec-fetcher @ahoo-wang/fetcher-eventbus @ahoo-wang/fetcher-storage
 ```
 
 ```ts

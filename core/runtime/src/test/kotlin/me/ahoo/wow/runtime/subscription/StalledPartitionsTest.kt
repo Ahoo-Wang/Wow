@@ -15,21 +15,32 @@ package me.ahoo.wow.runtime.subscription
 
 import ch.qos.logback.classic.Level
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.kernel.HandlerRetry
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -51,11 +62,16 @@ class StalledPartitionsTest {
         logged.close()
     }
 
-    private fun runtime(subscriptions: List<Subscription>, options: SubscriptionOptions) = SubscriptionRuntime(
+    private fun runtime(
+        subscriptions: List<Subscription>,
+        options: SubscriptionOptions,
+        checkpoints: CheckpointStore = RecordingCheckpoints(),
+        ledger: FailureLedger = InMemoryFailureLedger(),
+    ) = SubscriptionRuntime(
         testGroup("group"),
         log,
-        RecordingCheckpoints(),
-        InMemoryFailureLedger(),
+        checkpoints,
+        ledger,
         subscriptions,
         options,
         Clock.systemUTC(),
@@ -184,6 +200,166 @@ class StalledPartitionsTest {
         }
         SubscriptionOptions().stalledAfter.assert().isEqualTo(1.minutes)
         SubscriptionOptions().stalledAfterOf(SubscriptionId("shop", "x")).assert().isEqualTo(1.minutes)
+    }
+
+    @Test
+    fun `a scan during a stop after lanes are cancelled should not log recovery`(): Unit = runBlocking {
+        assertScanDuringHaltDoesNotLogRecovery(stopOnePartition = false)
+    }
+
+    @Test
+    fun `a scan during a partition hand-off after lanes are cancelled should not log recovery`(): Unit = runBlocking {
+        assertScanDuringHaltDoesNotLogRecovery(stopOnePartition = true)
+    }
+
+    @Test
+    fun `a partition re-acquired before the next scan should forget its earlier stall without logging recovery`(): Unit =
+        runBlocking {
+            val attempts = AtomicInteger()
+            val firstEntered = CompletableDeferred<Unit>()
+            val secondHandled = CompletableDeferred<Unit>()
+            val hungThenQuick = Subscription(
+                "hung",
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry.of(timeout = "0"),
+            ) {
+                if (attempts.incrementAndGet() == 1) {
+                    firstEntered.complete(Unit)
+                    released.await()
+                } else {
+                    secondHandled.complete(Unit)
+                }
+            }
+            val ledger = ScanTrackingLedger()
+            val runtime = runtime(
+                listOf(hungThenQuick),
+                testOptions(stopTimeout = 50.milliseconds).copyWith(
+                    parked = ParkedRetryOptions(scanInterval = 20.milliseconds),
+                    stalledAfter = 100.milliseconds,
+                ),
+                ledger = ledger,
+            )
+            appender.append("x")
+            runtime.start(setOf(0, 1))
+            try {
+                withTimeout(WITHIN) { firstEntered.await() }
+                eventually { logged.messages.count { "has been handling" in it } == 1 }
+                val partition = runtime.stalled().single().partition
+                // Hold the parked scan before it runs stalls.report, swap the partition's worker, then let the scan run.
+                ledger.holdNextScan()
+                withTimeout(WITHIN) { ledger.scanHeld.await() }
+                runtime.stopPartition(partition)
+                runtime.startPartition(partition)
+                withTimeout(WITHIN) { secondHandled.await() }
+                val before = ledger.scans.get()
+                ledger.resumeScan()
+                // Wait for the scan after the held one so the held scan's stalls.report has completed.
+                eventually { ledger.scans.get() >= before + 1 }
+            } finally {
+                ledger.resumeScan()
+                runtime.stop()
+            }
+            logged.messages.filter { "no longer stalled" in it }.assert().isEmpty()
+        }
+
+    /**
+     * Holds a stop or partition hand-off in `checkpoints.saveAll` — strictly after `lanesJob.cancelAndJoin()` has
+     * cancelled the hung attempt and before the parked scan stops or the worker leaves `run.workers` — and waits for a
+     * full parked scan (`stalls.report`) to run in that window (#8807).
+     */
+    private suspend fun assertScanDuringHaltDoesNotLogRecovery(stopOnePartition: Boolean) {
+        val quickDone = CompletableDeferred<Unit>()
+        val quick = Subscription("quick", SubscriptionFilter("shop")) { quickDone.complete(Unit) }
+        val hungEntered = CompletableDeferred<Unit>()
+        val inSave = CompletableDeferred<Unit>()
+        val allowSave = CompletableDeferred<Unit>()
+        val delegate = InMemoryCheckpointStore()
+        val checkpoints = object : CheckpointStore by delegate {
+            override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
+                if (checkpoints.any { it.position > 0 }) {
+                    inSave.complete(Unit)
+                    allowSave.await()
+                }
+                delegate.saveAll(group, checkpoints)
+            }
+        }
+        val ledger = ScanTrackingLedger()
+        val runtime = runtime(
+            listOf(hung("hung", hungEntered), quick),
+            testOptions(checkpointInterval = 1.hours, stopTimeout = 50.milliseconds).copyWith(
+                parked = ParkedRetryOptions(scanInterval = 20.milliseconds),
+                stalledAfter = 100.milliseconds,
+            ),
+            checkpoints = checkpoints,
+            ledger = ledger,
+        )
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        try {
+            withTimeout(WITHIN) {
+                quickDone.await()
+                hungEntered.await()
+            }
+            eventually { logged.messages.count { "has been handling" in it } == 1 }
+            val partition = runtime.stalled().single().partition
+            coroutineScope {
+                val job = launch {
+                    if (stopOnePartition) {
+                        runtime.stopPartition(partition)
+                    } else {
+                        runtime.stop()
+                    }
+                }
+                try {
+                    withTimeout(WITHIN) { inSave.await() }
+                    val before = ledger.scans.get()
+                    // Two scan starts after inSave guarantee one complete scan (including stalls.report) ran while held.
+                    eventually { ledger.scans.get() >= before + 2 }
+                } finally {
+                    allowSave.complete(Unit)
+                }
+                job.join()
+            }
+        } finally {
+            allowSave.complete(Unit)
+            runtime.stop()
+        }
+        logged.messages.filter { "no longer stalled" in it }.assert().isEmpty()
+    }
+
+    /** A [FailureLedger] that counts parked scans of `"hung"` and can hold the next scan on a gate. */
+    private class ScanTrackingLedger(
+        private val delegate: FailureLedger = InMemoryFailureLedger(),
+    ) : FailureLedger by delegate {
+        val scans = AtomicInteger()
+        private val hold = AtomicBoolean(false)
+        val scanHeld = CompletableDeferred<Unit>()
+        private val resume = CompletableDeferred<Unit>()
+
+        fun holdNextScan() {
+            hold.set(true)
+        }
+
+        fun resumeScan() {
+            resume.complete(Unit)
+        }
+
+        override suspend fun due(
+            subscription: SubscriptionId,
+            partitions: Collection<Int>,
+            now: Long,
+            after: AggregateRef?,
+            limit: Int,
+        ): List<ParkedAggregate> {
+            if (subscription.name == "hung" && now != ParkedAggregate.NEVER) {
+                scans.incrementAndGet()
+                if (hold.compareAndSet(true, false)) {
+                    scanHeld.complete(Unit)
+                    resume.await()
+                }
+            }
+            return delegate.due(subscription, partitions, now, after, limit)
+        }
     }
 
     private companion object {

@@ -25,11 +25,11 @@ Add the module, the starter of your registry, and the Spring Cloud BOM of the tr
 dependencies {
     implementation(platform("org.springframework.cloud:spring-cloud-dependencies:2026.0.0"))
     implementation("me.ahoo.wow:wow-spring-cloud")
-    implementation("me.ahoo.cosky:cosky-spring-boot-starter:8.0.0")
+    implementation("me.ahoo.cosky:cosky-spring-boot-starter:8.0.1")
 }
 ```
 
-The applications talk to the CoSky server, which keeps the registry on Redis: [CoSky's deployment guide](https://cosky.ahoo.me/guide/deployment) says how to run it. CoSky 8.0.0 is a release; Wow 10 is still a pre-release.
+The applications talk to the CoSky server, which keeps the registry on Redis: [CoSky's deployment guide](https://cosky.ahoo.me/guide/deployment) says how to run it. CoSky 8.0.1 is a release; Wow 10 is still a pre-release.
 
 Each node of a service with the module registers its internal address as soon as Spring Cloud registers the instance. A node that still finds its peers another way logs, once at startup, how to switch.
 

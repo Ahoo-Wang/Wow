@@ -25,11 +25,11 @@ outline: deep
 dependencies {
     implementation(platform("org.springframework.cloud:spring-cloud-dependencies:2026.0.0"))
     implementation("me.ahoo.wow:wow-spring-cloud")
-    implementation("me.ahoo.cosky:cosky-spring-boot-starter:8.0.0")
+    implementation("me.ahoo.cosky:cosky-spring-boot-starter:8.0.1")
 }
 ```
 
-应用与 CoSky 服务器通信，服务器把注册信息存在 Redis 上：如何运行它见 [CoSky 的部署指南](https://cosky.ahoo.me/zh/guide/deployment)。CoSky 8.0.0 已正式发布；Wow 10 仍是预发布版本。
+应用与 CoSky 服务器通信，服务器把注册信息存在 Redis 上：如何运行它见 [CoSky 的部署指南](https://cosky.ahoo.me/zh/guide/deployment)。CoSky 8.0.1 已正式发布；Wow 10 仍是预发布版本。
 
 带本模块的服务，其每个节点在 Spring Cloud 登记实例时就写入自己的内部地址。仍用别的方式找对端的节点，会在启动时记一条日志，说明如何切换。
 
