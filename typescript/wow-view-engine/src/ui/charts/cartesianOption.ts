@@ -28,6 +28,7 @@ import {
   derivedSeries,
   extremeIndexes,
   extremeMarks,
+  ongoingLabelText,
   ongoingSeries,
   referenceSeries,
 } from './cartesianMarks.js';
@@ -262,17 +263,20 @@ export function optionOf(
   // the derived lines (`cartesianMarks`).
   const references = referenceSeries(plan, theme, axisIndex);
   const ongoing = ongoingSeries(plan, theme, axisIndex);
+  const ongoingLabel = ongoingLabelText(plan);
   const derived = derivedSeries(plan, theme, axisIndex);
 
-  // The widest value label past a mark's end is the room the value side
-  // keeps on a chart lying on its side.
+  // The widest value label (or ongoing-band caption) past a mark's end is
+  // the room the value side keeps on a chart lying on its side.
   const widestLabel = Math.max(
     0,
     // Measured at the chart's text size, a step over the label's: the room
     // keeps a little to spare.
-    ...[...plan.outerTexts, ...carriedTexts(plan)].map(text =>
-      measureText(text, theme.text.family, theme.text.size),
-    ),
+    ...[
+      ...plan.outerTexts,
+      ...carriedTexts(plan),
+      ...(horizontal && ongoingLabel ? [ongoingLabel] : []),
+    ].map(text => measureText(text, theme.text.family, theme.text.size)),
   );
 
   return {
@@ -295,12 +299,13 @@ export function optionOf(
       right: horizontal
         ? Math.max(16, Math.ceil(widestLabel) + LABEL_DISTANCE + 4)
         : 16,
-      // A line of text over the tallest mark: a value label, or the word by
-      // the highest point.
+      // A line of text over the tallest mark: a value label, the word by
+      // the highest point, or the ongoing-band caption outside the top edge.
       top:
         !horizontal &&
         (plan.outerTexts.some(text => text !== '') ||
-          plan.series.some(entry => plan.extremesOf(entry) !== undefined))
+          plan.series.some(entry => plan.extremesOf(entry) !== undefined) ||
+          (ongoingLabel !== undefined && ongoingLabel !== ''))
           ? 24
           : 16,
       // Under the plot, room for the zoom's slider where there is one.

@@ -20,6 +20,7 @@ import {
   carriedTexts,
   extremePoints,
   extremeWords,
+  ongoingLabelText,
   referenceCaptions,
 } from './cartesianMarks.js';
 import { CHART_FALLBACK, type ChartTheme } from './theme.js';
@@ -392,6 +393,12 @@ export function cartesianFit(
     ...captions.series,
   ];
   const wrote = outer !== 'none' && outerTexts.some(text => text !== '');
+  const ongoingLabel = ongoingLabelText(plan);
+  const hasOngoingLabel = ongoingLabel !== undefined && ongoingLabel !== '';
+  const horizontalRightTexts = [
+    ...(wrote ? outerTexts : []),
+    ...(hasOngoingLabel ? [ongoingLabel] : []),
+  ];
 
   // An axis title stays within its side of the plot: along the axis when
   // it is turned, over half the plot when it is set flat at the head.
@@ -413,26 +420,32 @@ export function cartesianFit(
       ? {
           xAxis: valueNames,
           grid: {
-            right: wrote
-              ? Math.max(
-                  16,
-                  Math.ceil(Math.max(0, ...outerTexts.map(measure))) +
-                    LABEL_DISTANCE +
-                    4,
-                )
-              : 16,
+            right:
+              horizontalRightTexts.length > 0
+                ? Math.max(
+                    16,
+                    Math.ceil(
+                      Math.max(0, ...horizontalRightTexts.map(measure)),
+                    ) +
+                      LABEL_DISTANCE +
+                      4,
+                  )
+                : 16,
           },
         }
       : {
           yAxis: valueNames,
           grid: {
-            // A line of text over the tallest mark for a value label or the
-            // highest point's word, as the option keeps before the fit.
+            // A line of text over the tallest mark for a value label, the
+            // highest point's word, or the ongoing-band caption outside the top edge.
             top:
               wrote && outer === 'upright'
                 ? Math.ceil(widestOuter) + LABEL_DISTANCE + 8
                 : wrote ||
-                    series.some(entry => plan.extremesOf(entry) !== undefined)
+                    series.some(
+                      entry => plan.extremesOf(entry) !== undefined,
+                    ) ||
+                    hasOngoingLabel
                   ? 24
                   : 16,
             right: captions.right,

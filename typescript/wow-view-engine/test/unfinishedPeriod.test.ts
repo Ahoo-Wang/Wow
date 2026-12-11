@@ -23,7 +23,9 @@ import {
   type ThemeRiverData,
 } from '../src/index.js';
 import { shapeChart } from '../src/analysis/chart.js';
+import { cartesianFit } from '../src/ui/charts/cartesianFit.js';
 import { cartesianOption } from '../src/ui/charts/cartesianOption.js';
+import { cartesianPlan } from '../src/ui/charts/cartesianPlan.js';
 import { markWords } from '../src/ui/charts/markWords.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
@@ -157,11 +159,74 @@ describe('the period under way at the end of a time axis', () => {
     expect(bands[0]!.markArea.data).toEqual([
       [{ xAxis: '9月', name: '进行中' }, { xAxis: '9月' }],
     ]);
+    expect(bands[0]!.markArea.label.position).toBe('top');
+    expect(bands[0]!.markArea.label.distance).toBe(5);
     const html = option.tooltip.formatter([{ dataIndex: 2 }]) as string;
     expect(html).toContain('9月（进行中）');
     expect(option.tooltip.formatter([{ dataIndex: 1 }])).not.toContain(
       '进行中',
     );
+  });
+
+  it('places the ongoing-band caption outside the plot edge with headroom even when value labels are off', () => {
+    const unlabeledBar: AnalysisViewConfig['chart'] = {
+      ...BAR,
+      labels: false,
+    };
+    const data = shapeChart(monthly(unlabeledBar), ROWS, undefined, {
+      timeZone: 'UTC',
+      now: NOW,
+    }) as CartesianData;
+    const context = {
+      spec: monthly(unlabeledBar).chart,
+      label: (_alias: string | undefined, value: unknown) => name(value),
+      column: (alias: string | undefined) => alias,
+      locale: 'zh-CN',
+      animate: false,
+      pickable: false,
+      words: markWords(catalogue(zhCN)),
+    };
+    const uprightOption = cartesianOption(data, context, THEME) as Loose;
+    const uprightBand = (uprightOption.series as Loose[]).find(
+      entry => entry.markArea !== undefined,
+    )!;
+    expect(uprightBand.markArea.label.position).toBe('top');
+    expect(uprightBand.markArea.label.distance).toBe(5);
+    expect(uprightOption.grid.top).toBe(24);
+    const uprightFit = cartesianFit(
+      cartesianPlan(data, context),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(uprightFit.grid.top).toBe(24);
+
+    const horizontalBar: AnalysisViewConfig['chart'] = {
+      ...unlabeledBar,
+      cartesian: { ...BAR.cartesian!, orientation: 'horizontal' },
+    };
+    const horizontalContext = {
+      ...context,
+      spec: monthly(horizontalBar).chart,
+    };
+    const horizontalOption = cartesianOption(
+      data,
+      horizontalContext,
+      THEME,
+    ) as Loose;
+    const horizontalBand = (horizontalOption.series as Loose[]).find(
+      entry => entry.markArea !== undefined,
+    )!;
+    expect(horizontalBand.markArea.label.position).toBe('right');
+    expect(horizontalBand.markArea.label.distance).toBe(5);
+    expect(horizontalOption.grid.right).toBeGreaterThan(16);
+    const horizontalFit = cartesianFit(
+      cartesianPlan(data, horizontalContext),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(horizontalFit.grid.right).toBe(39);
   });
 
   /**
