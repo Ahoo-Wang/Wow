@@ -226,6 +226,8 @@ class QueryPropertiesTest {
                 var kind: Kind = Kind.Plain
                 var at: java.time.Instant = java.time.Instant.EPOCH
                 var due: javax.xml.datatype.Duration? = null
+                // Jackson 3's own class, no tree and not one that serializes itself: no application's bean.
+                var release: tools.jackson.core.Version = tools.jackson.core.Version.unknownVersion()
                 fun onSourcing(event: Stocked) = Unit
             }
             """.trimIndent(),
@@ -242,6 +244,7 @@ class QueryPropertiesTest {
                 "STATE__KIND" to "state.kind",
                 "STATE__AT" to "state.at",
                 "STATE__DUE" to "state.due",
+                "STATE__RELEASE" to "state.release",
             ),
         )
     }

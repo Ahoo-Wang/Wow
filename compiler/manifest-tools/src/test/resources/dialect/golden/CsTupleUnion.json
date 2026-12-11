@@ -1,0 +1,47 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "piece" : {
+        "anyOf" : [ {
+          "type" : "array",
+          "prefixItems" : [ {
+            "type" : "string",
+            "const" : "CsPawn"
+          }, {
+            "type" : "object",
+            "properties" : {
+              "file" : {
+                "type" : "integer",
+                "format" : "int32"
+              }
+            },
+            "required" : [ "file" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPawn"
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPawn"
+        }, {
+          "type" : "array",
+          "prefixItems" : [ {
+            "type" : "string",
+            "const" : "CsRook"
+          }, {
+            "type" : "object",
+            "properties" : {
+              "rank" : {
+                "type" : "integer",
+                "format" : "int32"
+              }
+            },
+            "required" : [ "rank" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsRook"
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsRook"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPiece"
+      }
+    },
+    "required" : [ "piece" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsTupleUnion"
+  }
+}

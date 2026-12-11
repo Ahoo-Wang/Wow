@@ -88,7 +88,8 @@ internal enum class AnnotationPlace {
  * leaf. A plain bean is
  *
  * - a class or a plain interface, not an abstract, sealed or value class, an enumeration, an object or an annotation,
- *   of the application (not `kotlin.`, `java.`, `javax.`) and not one of [WOW_WRITTEN];
+ *   of the application (not `kotlin.`, `java.`, `javax.`, nor Jackson 3's `tools.jackson.`: [UNWALKED_PACKAGES]) and
+ *   not one of [WOW_WRITTEN];
  * - with no supertype Jackson writes otherwise than as a bean ([LEAF_SUPERTYPES]: a container, a map, text, a number,
  *   a date, a Jackson tree, a class that serializes itself, ...), decided by the type relation and not by a package
  *   (#7940, a map's subclass of #7871);
@@ -110,6 +111,9 @@ internal object QueryBeans {
 
     private val PLATFORM_PACKAGES = JacksonLeafTypes.PLATFORM_PACKAGES
 
+    /** The packages a path never continues into ([JacksonLeafTypes.UNWALKED_PACKAGES]). */
+    private val UNWALKED_PACKAGES = JacksonLeafTypes.UNWALKED_PACKAGES
+
     /**
      * Whether a path continues into [type], named [qualified]: a plain bean. The files its answer is read from, the
      * class's, its supertypes' and its bundles', are added to [origins].
@@ -120,7 +124,7 @@ internal object QueryBeans {
         leaves: QueryLeaves,
         origins: MutableSet<KSFile>,
     ): Boolean {
-        if (PLATFORM_PACKAGES.any { qualified.startsWith(it) } || qualified in WOW_WRITTEN) return false
+        if (UNWALKED_PACKAGES.any { qualified.startsWith(it) } || qualified in WOW_WRITTEN) return false
         val hierarchy = type.selfAndSupertypes().toList()
         hierarchy.mapNotNull { it.containingFile }.forEach(origins::add)
         return plainKind(type) && !leaves.named(type) && !type.jsonListsAlternatives() &&

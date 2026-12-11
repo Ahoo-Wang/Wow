@@ -30,10 +30,16 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import com.fasterxml.jackson.annotation.JsonView
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
+import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.JacksonSerializable
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.jsontype.TypeSerializer
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
 import java.util.Optional
 import java.util.OptionalDouble
 import java.util.OptionalInt
@@ -144,6 +150,16 @@ data class CsSquare(val side: Int) : CsShape
 
 class CsSealedUnion(val shape: CsShape)
 
+/** A union the writer describes as tuples: a sealed type whose type id and value are written as `[id, value]`. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+sealed interface CsPiece
+
+data class CsPawn(val file: Int) : CsPiece
+
+data class CsRook(val rank: Int) : CsPiece
+
+class CsTupleUnion(val piece: CsPiece)
+
 class CsUnwrapped(@JsonUnwrapped(prefix = "p_") val inner: CsBean, val own: String)
 
 @JsonAppend(attrs = [JsonAppend.Attr("version")])
@@ -157,6 +173,22 @@ class CsOpenObject(val a: String) {
 }
 
 class CsTree(val node: JsonNode)
+
+/**
+ * An application's tree: a path never enters Jackson's own classes by their package, so the compiler's tree rows decide
+ * only for a class like this one, which also serializes itself.
+ */
+class CsOwnTree : ObjectNode(JsonNodeFactory.instance)
+
+/** A class that writes itself and is no tree: a value of its own, by the compiler's row and by the judge. */
+class CsSelfWritten : JacksonSerializable.Base() {
+    override fun serialize(gen: JsonGenerator, context: SerializationContext) {
+        gen.writeString("self")
+    }
+
+    override fun serializeWithType(gen: JsonGenerator, context: SerializationContext, typeSer: TypeSerializer) =
+        serialize(gen, context)
+}
 
 class CsWritten(@JsonValue val code: String)
 

@@ -68,7 +68,7 @@ class SchemaDialectSitesTest {
         SchemaCompatibility.ALTERNATIVES.assert().containsExactly("anyOf", "oneOf")
         SensitiveLeaves.ALTERNATIVES.assert().containsExactly("anyOf", "oneOf")
         UnmaskableSensitives.ALTERNATIVES.assert().containsExactly("anyOf", "oneOf")
-        QueryIndexes.UNIONS.assert().containsExactly("anyOf", "oneOf", "allOf")
+        QueryIndexes.AT_PATH.assert().containsExactly("prefixItems", "allOf", "anyOf", "oneOf")
         QueryAliasPlaces.AT_PATH.assert().containsExactly("prefixItems", "allOf", "anyOf", "oneOf")
     }
 }
