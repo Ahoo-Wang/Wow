@@ -27,7 +27,12 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import java.sql.Connection
+import java.sql.PreparedStatement
+import java.util.concurrent.ConcurrentLinkedQueue
+import javax.sql.DataSource
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -129,6 +134,50 @@ class PostgresAppendTimeoutTest : PostgresLogFixtures() {
             pool.connection.use(::settingsOf).assert().isEqualTo(before)
         }
     }
+
+    @Test
+    fun `an append leaves no warning on its statement, alone or in a group`(): Unit = runBlocking {
+        // SET LOCAL outside a transaction block draws a warning a statement, which the server also logs (#8735).
+        val warnings = ConcurrentLinkedQueue<String>()
+        val log = PostgresEventLog(warning(PostgresFixture.dataSource, warnings), context, 1).also {
+            it.createSchema()
+            it.createTable(type.name)
+        }
+        log.append(stream("alone", 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.appendAll((1..3).map { Append.of(stream("grouped-$it", 1)) }).forEach {
+            it.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+        warnings.toList().assert().isEmpty()
+    }
+
+    /** [source] whose prepared statements, as each is closed, add the warnings they hold to [warnings]. */
+    private fun warning(source: DataSource, warnings: ConcurrentLinkedQueue<String>): DataSource =
+        proxy(source) { connection ->
+            if (connection !is Connection) return@proxy connection
+            proxy(connection) { prepared ->
+                if (prepared !is PreparedStatement) return@proxy prepared
+                proxy(prepared, before = { method, statement ->
+                    if (method == "close") {
+                        generateSequence((statement as PreparedStatement).warnings) { it.nextWarning }
+                            .forEach { warnings += it.message.orEmpty() }
+                    }
+                })
+            }
+        }
+
+    /** [target] behind a proxy of its interfaces: [wrap] each result, [before] each call. */
+    private inline fun <reified T : Any> proxy(
+        target: T,
+        noinline before: (String, T) -> Unit = { _, _ -> },
+        noinline wrap: (Any?) -> Any? = { it },
+    ): T = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(T::class.java)) { _, method, args ->
+        before(method.name, target)
+        try {
+            wrap(method.invoke(target, *(args ?: emptyArray())))
+        } catch (failure: InvocationTargetException) {
+            throw failure.targetException
+        }
+    } as T
 
     private fun settingsOf(connection: Connection): List<Any> =
         listOf("statement_timeout", "lock_timeout").map { name ->

@@ -30,11 +30,13 @@ import java.util.concurrent.TimeUnit
  * - **The client** waits what is left for each reply (the connection's network timeout), at least the server's bound and
  *   [PostgresTimeouts]' margin, so that the server gives up first. It never loosens the timeout the connection was lent
  *   with: an `operation-timeout`, or a pool's `socketTimeout`, below that ends the wait first, the append unknown.
- * - **The server** is told what is left with each insert, in the same message ([prefixed]): `SET LOCAL
- *   statement_timeout` and `lock_timeout`, in the implicit transaction of the autocommitted statement, so they end with
- *   it. A statement the server cancels at the bound (`57014`, `55P03`) rolled back and committed nothing
- *   ([cancelledFirst]). The bound is whole seconds, rounded down, at least one: a few statement texts, which pgjdbc
- *   keeps prepared, rather than one for each millisecond left.
+ * - **The server** is told what is left with each insert, in the same message ([prefixed]): one
+ *   `SELECT set_config('statement_timeout', …, true), set_config('lock_timeout', …, true)`, local to the implicit
+ *   transaction of the autocommitted statement, so they end with it. Not `SET LOCAL`: outside a transaction block the
+ *   server answers each with a warning, which it also writes to its own log, two lines an insert (#8735). A statement
+ *   the server cancels at the bound (`57014`, `55P03`) rolled back and committed nothing ([cancelledFirst]). The bound
+ *   is whole seconds, rounded down, at least one: a few statement texts, which pgjdbc keeps prepared, rather than one
+ *   for each millisecond left, and each text is kept ([prefixedText]) rather than built for every insert.
  *
  * Not covered: a commit's wait for its WAL flush or a synchronous standby, which no `statement_timeout` ends; the
  * client's network timeout ends it, and the append is answered unknown.
@@ -79,8 +81,7 @@ internal class PostgresAppendDeadline(val millis: Long) {
     /** [sql], an insert of the append, after the server's bound of what is left now ([PREFIX_STATEMENTS] statements). */
     fun prefixed(sql: String): String {
         inserts++
-        val server = serverMillis(left())
-        return "SET LOCAL statement_timeout = $server; SET LOCAL lock_timeout = $server; $sql"
+        return prefixedText(sql, serverMillis(left()))
     }
 
     /**
@@ -101,7 +102,34 @@ internal class PostgresAppendDeadline(val millis: Long) {
 
     internal companion object {
         /** How many statements [prefixed] puts before the insert: each answers a result of its own first. */
-        const val PREFIX_STATEMENTS = 2
+        const val PREFIX_STATEMENTS = 1
+
+        /** How many insert texts [prefixedText] keeps, the most recently used: a group's text varies with its shape. */
+        internal const val KEPT = 256
+
+        /** An insert text after one bound, [server] milliseconds. */
+        private class Prefixed(val server: Long, val text: String)
+
+        /** The prefixed texts kept, the last bound of each insert text, by access order, at most [KEPT]. */
+        private val kept = object : LinkedHashMap<String, Prefixed>(KEPT, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Prefixed>): Boolean =
+                size > KEPT
+        }
+
+        private const val LOAD_FACTOR = 0.75f
+
+        /**
+         * [sql] after the server's bound of [server] milliseconds: the text kept for the same [sql] and bound, built and
+         * kept otherwise. Both settings are local (`set_config`'s `is_local`), so they end with the statement's implicit
+         * transaction, and a `SELECT` draws no warning where a `SET LOCAL` outside a transaction block does.
+         */
+        fun prefixedText(sql: String, server: Long): String = synchronized(kept) {
+            kept[sql]?.takeIf { it.server == server }?.text
+                ?: (
+                    "SELECT set_config('statement_timeout', '$server', true), " +
+                        "set_config('lock_timeout', '$server', true); $sql"
+                    ).also { kept[sql] = Prefixed(server, it) }
+        }
 
         /** How much earlier than the client the server gives up, as [PostgresTimeouts.serverMillis] has it. */
         private const val MARGIN_MILLIS = 1_000L
