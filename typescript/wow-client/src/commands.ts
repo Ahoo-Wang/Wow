@@ -509,10 +509,24 @@ export class CommandClient {
     accept?: string,
   ): Promise<{ answer: Answer; bound: AnswerBound }> {
     const bound = new AnswerBound(boundOf(plan, this.options), request.signal);
+    let declared: RoutingCommand;
+    try {
+      declared = await this.commandOf(request, bound.signal);
+    } catch (error) {
+      bound.clear();
+      if (
+        bound.passed &&
+        !(error instanceof TypeError) &&
+        !(error instanceof WowProblemError)
+      ) {
+        throw manifestBoundError(bound.ms, error);
+      }
+      throw error;
+    }
     let prepared: PreparedCall;
     try {
-      const declared = await this.commandOf(request, bound.signal);
       if (bound.abandoned) throw request.signal?.reason;
+      if (bound.passed) throw manifestBoundError(bound.ms, bound.signal.reason);
       const idProperty = declared.idProperty;
       const route = routeOf(
         request,
@@ -543,9 +557,6 @@ export class CommandClient {
       });
     } catch (error) {
       bound.clear();
-      if (bound.passed) {
-        throw manifestBoundError(bound.ms, error);
-      }
       throw error;
     }
     try {

@@ -458,7 +458,7 @@ export async function toWowProblemError(
   const problem = await readProblem(response);
   const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
   return new WowProblemError(problem, {
-    cause: sanitizeCause(error),
+    cause: error,
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   });
 }

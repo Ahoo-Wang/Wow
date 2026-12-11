@@ -528,4 +528,69 @@ describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
     expect(innerProblem).toBeInstanceOf(WowProblemError);
     expect('exchange' in (innerProblem.cause as object)).toBe(false);
   });
+
+  it('rejects without sending when AnswerBound expires right as commandOf resolves, and keeps pre-send TypeError intact', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { requests } = stubFetch(() => jsonResponse(commandResultOf(REF)));
+      const commands = new CommandClient(
+        { fetcher: testFetcher() },
+        { manifest: TEST_MANIFEST },
+      );
+
+      // Bound expires before the post-commandOf continuation runs: nothing is sent,
+      // and the failure is a Manifest/pre-send bound error rather than wow.command.unknown.
+      const raced = commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          timeout: 1_000,
+          requestId: 'req-raced-bound',
+        })
+        .catch((error: unknown) => error);
+      vi.advanceTimersByTime(6_000);
+      const racedFailure = (await raced) as Error;
+      expect(racedFailure).toBeInstanceOf(Error);
+      expect(racedFailure).not.toBeInstanceOf(WowProblemError);
+      expect(racedFailure.message).toContain(
+        "The service's Manifest (GET /wow/manifest) could not be read within 6000 ms.",
+      );
+      expect(requestIdOf(racedFailure)).toBe('req-raced-bound');
+      expect(requests).toHaveLength(0);
+
+      // A TypeError from commandOf (unknown command) is never rewritten into manifestBoundError even if the bound expired.
+      const unknownCmd = commands
+        .wait({
+          command: 'c.a.NoSuchCommand',
+          aggregateId: '1',
+          timeout: 1_000,
+          requestId: 'req-unknown-cmd',
+        })
+        .catch((error: unknown) => error);
+      vi.advanceTimersByTime(6_000);
+      const unknownCmdFailure = await unknownCmd;
+      expect(unknownCmdFailure).toBeInstanceOf(TypeError);
+      expect(String(unknownCmdFailure)).toContain(
+        'The Manifest lists no command NoSuchCommand',
+      );
+      expect(requestIdOf(unknownCmdFailure)).toBe('req-unknown-cmd');
+
+      // A TypeError from prepareCall (forbidden header) is never rewritten into manifestBoundError or wow.command.unknown.
+      const badHeaderFailure = await commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'req-bad-header',
+          headers: { 'Wow-Request-Id': 'duplicate' },
+        })
+        .catch((error: unknown) => error);
+      expect(badHeaderFailure).toBeInstanceOf(TypeError);
+      expect(String(badHeaderFailure)).toContain('requestId');
+      expect(requestIdOf(badHeaderFailure)).toBe('req-bad-header');
+      expect(requests).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

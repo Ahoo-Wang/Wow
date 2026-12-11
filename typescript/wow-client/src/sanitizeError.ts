@@ -35,7 +35,13 @@ const SENSITIVE_KEYS = [
   'config',
 ] as const;
 
-function hasSensitiveKey(value: object): boolean {
+function isSensitiveObject(value: object): boolean {
+  if (
+    value instanceof Map ||
+    (typeof Headers !== 'undefined' && value instanceof Headers)
+  ) {
+    return true;
+  }
   for (const key of SENSITIVE_KEYS) {
     if (key in value) return true;
   }
@@ -47,7 +53,9 @@ function statusOf(record: Record<string, unknown>): number | undefined {
   const response = (
     record.exchange as { response?: { status?: unknown } } | undefined
   )?.response;
-  return typeof response?.status === 'number' ? response.status : undefined;
+  if (typeof response?.status === 'number') return response.status;
+  const direct = (record.response as { status?: unknown } | undefined)?.status;
+  return typeof direct === 'number' ? direct : undefined;
 }
 
 /**
@@ -70,7 +78,7 @@ function sanitize(value: unknown, active: WeakSet<object>): unknown {
   active.add(value);
   try {
     const record = value as Record<string, unknown>;
-    const sensitive = hasSensitiveKey(value);
+    const sensitive = isSensitiveObject(value);
     const hasCause = 'cause' in value && record.cause !== undefined;
     const rawCause = hasCause ? record.cause : undefined;
     const cleanCause = hasCause ? sanitize(rawCause, active) : undefined;

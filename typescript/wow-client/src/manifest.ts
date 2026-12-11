@@ -146,8 +146,8 @@ export async function fetchManifest(
     const error = new Error(
       `The service's Manifest (GET /wow/manifest) was not answered within ${MANIFEST_TIMEOUT_MS} ms.`,
     );
-    abort.abort(error);
     rejectTimeout(error);
+    abort.abort(error);
   }, MANIFEST_TIMEOUT_MS);
   (timer as { unref?: () => void }).unref?.();
   const fetched = fetchManifestRaw(client, options, abort);
@@ -263,8 +263,8 @@ export class ManifestSource {
         if (!finish()) return;
         entry.waiters--;
         if (entry.waiters === 0 && !entry.settled) {
-          entry.cancel();
           if (this.shared === entry) this.shared = undefined;
+          entry.cancel();
         }
         reject(signal!.reason);
       };
@@ -329,8 +329,8 @@ export class ManifestSource {
         `No answer within ${MANIFEST_TIMEOUT_MS} ms.`,
       );
       if (this.shared === entry) this.shared = undefined;
-      abort.abort(timeoutError);
       rejectTimeout(timeoutError);
+      abort.abort(timeoutError);
     }, MANIFEST_TIMEOUT_MS);
     (timer as { unref?: () => void }).unref?.();
 

@@ -199,11 +199,19 @@ describe('error cause redaction (#8458)', () => {
       .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'cmd-500' })
       .catch((error: unknown) => error);
     expect(problemError).toBeInstanceOf(WowProblemError);
-    expect((problemError as WowProblemError).cause).toBeInstanceOf(Error);
-    expect((problemError as WowProblemError).cause).toMatchObject({
-      name: 'HttpStatusValidationError',
-      status: 500,
-    });
+    const problemCause = (problemError as WowProblemError).cause as Error & {
+      status?: number;
+      cause?: Error & { status?: number };
+    };
+    expect(problemCause).toBeInstanceOf(Error);
+    expect(problemCause.status).toBe(500);
+    // Fetcher 5 wraps HttpStatusValidationError in an outer ExchangeError; Fetcher 8 throws it directly.
+    if (problemCause.name === 'ExchangeError') {
+      expect(problemCause.cause?.name).toBe('HttpStatusValidationError');
+      expect(problemCause.cause?.status).toBe(500);
+    } else {
+      expect(problemCause.name).toBe('HttpStatusValidationError');
+    }
     expectNoSecretLeak(problemError);
 
     // 2. Admission rejection (422 -> CommandRejectedError wrapping WowProblemError)
@@ -457,6 +465,48 @@ describe('error cause redaction (#8458)', () => {
     };
     expect(sanitizedStatus.status).toBe(502);
     expectNoSecretLeak(sanitizedStatus);
+
+    // Preserves status from a direct response property while stripping the response object.
+    const withDirectResponse = Object.assign(new Error('upstream timeout'), {
+      response: {
+        status: 504,
+        headers: new Headers({ Authorization: `Bearer ${ACCESS_TOKEN}` }),
+      },
+    });
+    const sanitizedDirectResponse = sanitizeCause(
+      withDirectResponse,
+    ) as Error & { status?: number };
+    expect(sanitizedDirectResponse.status).toBe(504);
+    expect('response' in sanitizedDirectResponse).toBe(false);
+    expectNoSecretLeak(sanitizedDirectResponse);
+
+    // Direct Map (e.g. exchange.attributes) or Headers in cause / errors are redacted.
+    const mapCause = Object.assign(new Error('with map'), {
+      cause: new Map([
+        [
+          'cosec.token',
+          { accessToken: ACCESS_TOKEN, refreshToken: REFRESH_TOKEN },
+        ],
+      ]),
+    });
+    expectNoSecretLeak(sanitizeCause(mapCause));
+
+    const headersCause = Object.assign(new Error('with headers'), {
+      cause: new Headers({
+        Authorization: `Bearer ${ACCESS_TOKEN}`,
+        Cookie: COOKIE_SECRET,
+      }),
+    });
+    expectNoSecretLeak(sanitizeCause(headersCause));
+
+    const mixedErrors = Object.assign(new Error('mixed'), {
+      name: 'AggregateError',
+      errors: [
+        new Map([['cosec.token', REFRESH_TOKEN]]),
+        new Headers({ Authorization: `Bearer ${ACCESS_TOKEN}` }),
+      ],
+    });
+    expectNoSecretLeak(sanitizeCause(mixedErrors));
 
     // Circular cause chain does not recurse infinitely.
     const cyclic = new Error('cycle') as Error & { cause?: unknown };
