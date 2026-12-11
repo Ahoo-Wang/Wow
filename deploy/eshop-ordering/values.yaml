@@ -16,7 +16,7 @@ ports:
   internal: 9093
 # The nodes share the partitions through leases in the service's database: no ZooKeeper, no consumer group.
 replicas: 2
-# The internal port admits the pods of the platform, labelled app.kubernetes.io/part-of: eshop.
+# The internal port admits the pods of the platform, labelled wow.ahoo.me/platform: eshop.
 partOf: eshop
 config:
   # The mongo profile keeps the service's data on MongoDB, the replica set at secret.yaml's URI (deploy/mongodb), in a

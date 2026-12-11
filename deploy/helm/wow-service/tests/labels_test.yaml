@@ -36,6 +36,8 @@ tests:
           content:
             app.kubernetes.io/name: eshop-ordering-service
             app.kubernetes.io/part-of: eshop
+            wow.ahoo.me/service: eshop-ordering-service
+            wow.ahoo.me/platform: eshop
             team: analytics
       - template: templates/deployment.yaml
         equal:
@@ -81,19 +83,19 @@ tests:
           path: spec.podSelector.matchLabels
           value:
             app.kubernetes.io/name: eshop-ordering-service
-      # The internal port admits the service's own nodes and its platform's pods.
+      # The internal port admits the service's own nodes and its platform's pods by Wow's own labels, not app.kubernetes.io/*.
       - template: templates/networkpolicy.yaml
         documentIndex: 1
         equal:
           path: spec.ingress[0].from[0].podSelector.matchLabels
           value:
-            app.kubernetes.io/name: eshop-ordering-service
+            wow.ahoo.me/service: eshop-ordering-service
       - template: templates/networkpolicy.yaml
         documentIndex: 1
         equal:
           path: spec.ingress[0].from[1].podSelector.matchLabels
           value:
-            app.kubernetes.io/part-of: eshop
+            wow.ahoo.me/platform: eshop
       - template: templates/podmonitor.yaml
         equal:
           path: spec.selector.matchLabels

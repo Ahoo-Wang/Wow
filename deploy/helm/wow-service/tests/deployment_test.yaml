@@ -298,6 +298,24 @@ tests:
       - failedTemplate:
           errorPattern: "podLabels.app.kubernetes.io/part-of is a label the chart sets itself, from partOf.*set partOf instead"
 
+  - it: refuses a pod label of the Wow service label, which the internal policies read
+    template: templates/deployment.yaml
+    set:
+      podLabels:
+        wow.ahoo.me/service: other-service
+    asserts:
+      - failedTemplate:
+          errorPattern: "podLabels.wow.ahoo.me/service is a label the chart sets itself, from service.name, and the internal NetworkPolicies admit"
+
+  - it: refuses a pod label of the Wow platform label, which partOf sets, with partOf unset too
+    template: templates/deployment.yaml
+    set:
+      podLabels:
+        wow.ahoo.me/platform: eshop
+    asserts:
+      - failedTemplate:
+          errorPattern: "podLabels.wow.ahoo.me/platform is a label the chart sets itself, from partOf.*set partOf instead"
+
   - it: refuses a pod label of the chart's that no selector reads, which would be a second key of the name
     template: templates/deployment.yaml
     set:
@@ -309,7 +327,7 @@ tests:
 
   # A container another controller injects (the OpenTelemetry Operator's agent init container, an image without a USER)
   # inherits runAsNonRoot: the pod's user is what it runs as.
-  - it: runs the pod as the user and group Wow's images run as, non-root, its container dropping every capability
+  - it: runs the pod as the user and group Wow's images run as, non-root, its container read-only with a writable /tmp and dropping every capability
     template: templates/deployment.yaml
     asserts:
       - equal:
@@ -324,10 +342,124 @@ tests:
           path: spec.template.spec.containers[0].securityContext
           value:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             capabilities:
               drop:
                 - ALL
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir: {}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+
+  - it: keeps the default /tmp volume and mount beside extraVolumes and extraVolumeMounts
+    template: templates/deployment.yaml
+    set:
+      extraVolumes:
+        - name: otel
+          hostPath:
+            path: /otel
+            type: Directory
+      extraVolumeMounts:
+        - name: otel
+          mountPath: /otel
+          readOnly: true
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir: {}
+            - name: otel
+              hostPath:
+                path: /otel
+                type: Directory
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: otel
+              mountPath: /otel
+              readOnly: true
+
+  - it: does not duplicate the tmp volume when extraVolumes supplies one named tmp, and still mounts it at /tmp
+    template: templates/deployment.yaml
+    set:
+      extraVolumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                medium: Memory
+                sizeLimit: 64Mi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+
+  - it: does not duplicate /tmp or add an unused tmp volume when extraVolumeMounts mounts another volume at /tmp
+    template: templates/deployment.yaml
+    set:
+      extraVolumes:
+        - name: scratch
+          emptyDir: {}
+      extraVolumeMounts:
+        - name: scratch
+          mountPath: /tmp
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: scratch
+              emptyDir: {}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: scratch
+              mountPath: /tmp
+
+  - it: keeps the default tmp volume when extraVolumeMounts customizes the /tmp mount backed by tmp
+    template: templates/deployment.yaml
+    set:
+      extraVolumeMounts:
+        - name: tmp
+          mountPath: /tmp
+          subPath: work
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir: {}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+              subPath: work
+
+  - it: allows overriding readOnlyRootFilesystem in securityContext
+    template: templates/deployment.yaml
+    set:
+      securityContext.readOnlyRootFilesystem: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: false
 
   - it: runs the pod as the user and group a service's own image needs, the rest of the security context kept
     template: templates/deployment.yaml

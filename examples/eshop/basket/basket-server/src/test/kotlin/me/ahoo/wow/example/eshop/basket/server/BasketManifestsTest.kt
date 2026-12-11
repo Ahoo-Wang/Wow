@@ -56,6 +56,10 @@ class BasketManifestsTest {
             "containerPort: 8082",
             "containerPort: 9092",
             "app.kubernetes.io/part-of: eshop",
+            "wow.ahoo.me/service: eshop-basket-service",
+            "wow.ahoo.me/platform: eshop",
+            "readOnlyRootFilesystem: true",
+            "mountPath: /tmp",
         )
         read("configmap-eshop-basket-service-config.yaml").assert().contains(
             "OTEL_SERVICE_NAME: \"eshop-basket-service\"",
@@ -64,7 +68,7 @@ class BasketManifestsTest {
         )
         // The internal port admits the peer the build found on the class path: the ordering service.
         read("networkpolicy-eshop-basket-service-internal.yaml").assert()
-            .contains("app.kubernetes.io/name: eshop-ordering-service")
+            .contains("wow.ahoo.me/service: eshop-ordering-service")
         read("service-eshop-basket-service-cluster.yaml").assert().contains("port: 9092")
     }
 }

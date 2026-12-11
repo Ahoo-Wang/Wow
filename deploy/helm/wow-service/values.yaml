@@ -48,8 +48,8 @@ rollout:
   # A new node joins before an old one leaves; maxUnavailable is always 0.
   maxSurge: 1
 
-# app.kubernetes.io/part-of of every object and pod: the platform the service belongs to. The internal port admits the
-# pods of the same platform, in the release's namespace.
+# The platform the service belongs to: sets app.kubernetes.io/part-of and wow.ahoo.me/platform on every object and pod.
+# The internal port admits the pods of the same platform (wow.ahoo.me/platform), in the release's namespace.
 partOf: ""
 
 # Environment variables of every node, in the ConfigMap <name>-config: Spring and Wow keys in their canonical form
@@ -272,7 +272,9 @@ serviceAccount:
 
 podAnnotations: {}
 # The pods' own labels, beside the chart's. None of the chart's: app.kubernetes.io/name, which every selector selects the
-# pods by (from service.name), app.kubernetes.io/part-of (set partOf), and its others are refused, each by name.
+# pods by (from service.name), wow.ahoo.me/service (from service.name, which the internal NetworkPolicies admit the
+# service's own nodes and its peers by), app.kubernetes.io/part-of and wow.ahoo.me/platform (set partOf), and its others
+# are refused, each by name.
 podLabels: {}
 
 # The pod runs as the user and group Wow's images run as (USER 10001, deploy/*/Dockerfile). runAsNonRoot verifies the
@@ -288,8 +290,12 @@ podSecurityContext:
   seccompProfile:
     type: RuntimeDefault
 
+# The container's root filesystem is read-only; the chart mounts a writable emptyDir volume named tmp at /tmp for the
+# JVM and temporary files. Override it by declaring a volume named tmp in extraVolumes or a /tmp mount in
+# extraVolumeMounts.
 securityContext:
   allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
   runAsNonRoot: true
   capabilities:
     drop:

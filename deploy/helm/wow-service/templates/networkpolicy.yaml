@@ -34,10 +34,11 @@ spec:
 ---
 # region internal
 # The internal port: the cluster channel, the wait signals and the calls of other services. It takes no token: a node
-# names its service on each request (Wow-Service), and this policy is the boundary. It admits the service's own nodes,
-# the pods of its platform (partOf), the peers it calls (their wait signals come back to it), in their namespaces, and
-# networkPolicy.internal.from. Where the network plugin does not enforce NetworkPolicy, keep the internal port off every
-# network but the platform's.
+# names its service on each request (Wow-Service), and this policy is the boundary. It admits the service's own nodes
+# (wow.ahoo.me/service), the pods of its platform (wow.ahoo.me/platform, from partOf), the peers it calls (their wait
+# signals come back to it, admitted by wow.ahoo.me/service in their namespaces; NetworkPolicy works at L4, so an
+# admitted peer reaches the whole internal port, not the signal path alone), and networkPolicy.internal.from. Where the
+# network plugin does not enforce NetworkPolicy, keep the internal port off every network but the platform's.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -54,17 +55,17 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "wow-service.selectorLabels" . | nindent 14 }}
+              wow.ahoo.me/service: {{ $name }}
         {{- with .Values.partOf }}
         - podSelector:
             matchLabels:
-              app.kubernetes.io/part-of: {{ . }}
+              wow.ahoo.me/platform: {{ . }}
         {{- end }}
         {{- range include "wow-service.peers" . | fromJsonArray }}
         {{- if .service }}
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: {{ .service }}
+              wow.ahoo.me/service: {{ .service }}
           {{- if and .namespace (ne .namespace $.Release.Namespace) }}
           namespaceSelector:
             matchLabels:
