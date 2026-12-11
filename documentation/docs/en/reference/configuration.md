@@ -294,7 +294,7 @@ The operator's routes of the node: its parked entries and its subscriptions.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.http.ops.enabled` | `Boolean` | `false` | Serves the operator's routes on the public port: the parked entries under `/wow/ops/parked`, and the read of the node's subscriptions, `GET /wow/ops/subscriptions`. |
+| `wow.http.ops.enabled` | `Boolean` | `false` | Serves the operator's routes on the public port: the parked entries under `/wow/ops/parked`, the read of the node's subscriptions (`GET /wow/ops/subscriptions`), the drop of unplanned query indexes (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules`. |
 
 ## `wow.internal`
 

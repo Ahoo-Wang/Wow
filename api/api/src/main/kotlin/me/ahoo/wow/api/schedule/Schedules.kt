@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.schedule
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.query.annotation.QueryDuration
@@ -418,6 +419,13 @@ object Schedules {
     const val CANCEL_SCHEDULE: String = "wow.schedule.CancelSchedule"
     const val SCHEDULE_SET: String = "wow.schedule.ScheduleSet"
     const val SCHEDULE_CANCELLED: String = "wow.schedule.ScheduleCancelled"
+
+    /**
+     * The operational action an immediate manual firing of an aggregate's pending timer is authorized as: no schedule
+     * command is committed by the caller; the node claims and fires the pending timer synchronously.
+     */
+    @ExperimentalWowApi
+    const val FIRE_TIMER: String = "wow.schedule.FireTimer"
 
     /** The schedule system commands, by their names. */
     @InternalWowApi

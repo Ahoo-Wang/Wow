@@ -236,7 +236,7 @@ class CommandIntake internal constructor(
         // node marked is authorized by this node's authorizer (#7739): before its body is read.
         admission.callerRefusalOf(model, type, wire)?.let { return answer(wire, wait, at, it) }
         val received = when (val read = ClusterCodec.command(type, wire)) {
-            is WireCommand.Of -> read.command
+            is WireCommand.Of -> sanitizeDecidedAt(wire, read.command)
             // The body is the sender's mistake, refused as a port refuses it: never committed without what it gave. So
             // is a field the command or its caller refuses (#8089): never thrown to be retried and then parked.
             is WireCommand.Malformed -> return refuse(wire, wait, at, read.error)
@@ -265,6 +265,10 @@ class CommandIntake internal constructor(
     }
 
     /** Runs the `wow.ledger.*` record [wire]: its refusal is answered, unless its id is blank ([unkeyed], #8133). */
+    // A relayed caller request never carries a decision clock override.
+    private fun sanitizeDecidedAt(wire: CommandWire, command: Command<*>): Command<*> =
+        if (wire.relayed && command.decidedAt != null) command.copyWith(decidedAt = null) else command
+
     private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
         ledger.execute(wire)?.let { if (unkeyed(wire, at, it) == null) reply(wire, it, null) }
     }
@@ -436,8 +440,11 @@ class CommandIntake internal constructor(
      */
     private suspend fun awaitDue(command: Command<*>) {
         val due = command.schedule?.due ?: return
-        val now = clock.millis()
+        val now = command.decidedAt ?: clock.millis()
         if (due <= now) {
+            return
+        }
+        if (command.decidedAt != null) {
             return
         }
         val remaining = due - now

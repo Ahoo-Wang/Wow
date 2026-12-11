@@ -1726,6 +1726,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleJobs {
 	public static final field JOB_RESCHEDULED Ljava/lang/String;
 	public static final field JOB_TICKED Ljava/lang/String;
 	public static final field RESCHEDULE_JOB Ljava/lang/String;
+	public static final field RUN_JOB Ljava/lang/String;
 	public static final field TICK_JOB Ljava/lang/String;
 	public static final field TICK_KEY Ljava/lang/String;
 	public static final fun typeOf (Ljava/lang/String;)Lme/ahoo/wow/api/aggregate/AggregateType;
@@ -1835,6 +1836,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleTick$Companion {
 
 public final class me/ahoo/wow/api/schedule/Schedules {
 	public static final field CANCEL_SCHEDULE Ljava/lang/String;
+	public static final field FIRE_TIMER Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/api/schedule/Schedules;
 	public static final field SCHEDULE_CANCELLED Ljava/lang/String;
 	public static final field SCHEDULE_SET Ljava/lang/String;

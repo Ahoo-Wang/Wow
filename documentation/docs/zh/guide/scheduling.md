@@ -132,6 +132,44 @@ wow:
 
 任务也接收 HTTP 命令：`POST /<context>/schedule/{id}/wow.schedule.<command>`，命令为 `enable-job`、`reschedule-job`、`disable-job`，路径中的 id 始终是任务声明的名字（从不使用分区号或按分区派生的 ID）。对于 `SHARDED` 任务，宿主会把任务名映射到每个分区的实例，启用、改期或停用会同时作用于所有分区实例；`wow.schedule.EnableJob` 请求体只包含 `job` 和可选的 `rule`，不包含 `partition`。它们是 Wow 的系统命令，公开端口默认从不放行：服务拒绝它们（403 `wow.auth.forbidden`），除非有授权器决定它们（`CommandAuthorizer.operational { … }` 或 CoSec 的），这时由它决定。在 CoSec 下，动作是 `schedule/<job>` 上的 `<context>:wow.schedule.EnableJob`（以及其他任务命令），由策略授予运维人员（[动作名称](../operate/security#action-names)）。任务自己的命令、Saga 发出的命令以及 ops 在内部端口发送的命令不受影响。
 
+## 按需立即运行任务或定时器 {#run-on-demand}
+
+用于历史补跑、人工立即推进或对已部署服务执行接口验证时，开启 `wow.http.ops.enabled: true` 后，`/wow/ops/schedules` 下会与 `/wow/ops/parked`、`/wow/ops/subscriptions` 一同提供两个通用运维端点：
+
+- **`POST /wow/ops/schedules/run-job`**：通过任务自身的 `@OnSchedule` 处理函数立即运行一次，并同步返回生效的 `now` 以及每条派生命令的结算结果（`committed`、`unchanged`、`duplicate`、`rejected`、`failed` 或 `sent`），或未执行的原因（`no-work`、`disabled`、`in-progress`、`failed`）：
+
+  ```json
+  {
+    "context": "eshop-inventory",
+    "job": "receive-deliveries",
+    "tenantId": "(0)",
+    "aggregateIds": ["mug", "cap"],
+    "now": "2026-10-20T06:00:00Z"
+  }
+  ```
+
+  - `tenantId`（可选）将执行限定到指定租户（`TENANT` 任务默认使用调用方租户，`SYSTEM`/`SHARDED` 任务默认使用默认租户）；`aggregateIds`（可选）只发出目标聚合 ID 匹配的派生命令，并在 `filteredOut` 中回报被过滤掉的数量；`partition`（可选，仅 `SHARDED` 任务）限定单个日志分区。
+  - `now`（可选 ISO-8601 时间戳）**仅对本次调用生效**：设置 `tick.due` 并透传到本次派生的每条命令的 `scope.now`（包括跨集群节点转发的命令），不会修改节点全局时钟。
+  - 手动运行通过节点级任务实例互斥门与共享定时器存储上的原子认领与常规周期触发协同，确保手动运行与定期调度不会并发或重复处理同一份工作。
+
+- **`POST /wow/ops/schedules/fire-timer`**：立即原子认领、触发并结算聚合的待执行定时器，并同步回报结果（`executed`、`not-found` 及 `timerStatus` 如 `cancelled` / `fired`、`in-progress`、`parked` 或 `failed`）：
+
+  ```json
+  {
+    "context": "eshop-ordering",
+    "aggregate": "order",
+    "tenantId": "(0)",
+    "id": "order-1",
+    "key": "payment-grace-period",
+    "now": "2026-10-20T10:30:00Z"
+  }
+  ```
+
+  - 例如，对未支付订单立即触发 `payment-grace-period` 会直接取消订单而无需等待宽限期，并原子结算该定时器，确保常规 `TimerLoop` 不会再次触发；对已支付订单触发则返回 `status: "not-found"`、`timerStatus: "cancelled"`，不做任何变更。
+  - 指定 `now` 时，仅对该定时器触发命令的 `scope.now` 生效，不影响其他并发请求。
+
+两个路由均要求身份认证与运维授权（`schedule/<job>` 上的 `wow.schedule.RunJob` 与 `<aggregate>/<id>` 上的 `wow.schedule.FireTimer`）：缺少决定运维命令的授权器（`CommandAuthorizer.operational` 或 CoSec）时返回 `403 wow.auth.forbidden`。普通公开命令路由永远不接受外部传入的自定义时间。
+
 ## 测试 {#test-it}
 
 测试一个会定时的决定，就随聚合的事件一起期望这个定时（[测试领域代码](./testing#scheduled-commands)）。任务用 `scheduleSpec` 针对真实的任务聚合测试：启用实例，拨动时钟，用 Saga 测试的期望检查它的处理函数派生的命令：

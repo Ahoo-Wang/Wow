@@ -90,9 +90,16 @@ class SystemCommandGroupsTest {
         operational.names.assert().containsExactlyInAnyOrderElementsOf(
             ScheduleJobs.COMMANDS.keys + SnapshotRebuilds.COMMANDS.keys + Ledger.COMMANDS.keys,
         )
-        operational.actions.assert().containsExactly(Ledger.READ, QueryIndexes.DROP_UNPLANNED)
+        operational.actions.assert().containsExactlyInAnyOrder(
+            Ledger.READ,
+            QueryIndexes.DROP_UNPLANNED,
+            ScheduleJobs.RUN_JOB,
+            Schedules.FIRE_TIMER,
+        )
         (Ledger.READ in operational).assert().isTrue()
         (QueryIndexes.DROP_UNPLANNED in operational).assert().isTrue()
+        (ScheduleJobs.RUN_JOB in operational).assert().isTrue()
+        (Schedules.FIRE_TIMER in operational).assert().isTrue()
         (Ledger.RETRY_PARKED in operational).assert().isTrue()
         (ScheduleJobs.ENABLE_JOB in operational).assert().isTrue()
         (SnapshotRebuilds.REBUILD_SNAPSHOT in operational).assert().isTrue()
@@ -107,5 +114,12 @@ class SystemCommandGroupsTest {
         (QueryIndexes.DROP_UNPLANNED in SystemCommandGroups.ALL).assert().isTrue()
         SystemCommandGroups.ALL.classOf(QueryIndexes.DROP_UNPLANNED).assert().isNull()
         (QueryIndexes.DROP_UNPLANNED in SystemCommandGroups.SENT_BY_A_SAGA).assert().isFalse()
+        // So are the manual schedule trigger actions, which no saga sends.
+        (ScheduleJobs.RUN_JOB in SystemCommandGroups.ALL).assert().isTrue()
+        SystemCommandGroups.ALL.classOf(ScheduleJobs.RUN_JOB).assert().isNull()
+        (ScheduleJobs.RUN_JOB in SystemCommandGroups.SENT_BY_A_SAGA).assert().isFalse()
+        (Schedules.FIRE_TIMER in SystemCommandGroups.ALL).assert().isTrue()
+        SystemCommandGroups.ALL.classOf(Schedules.FIRE_TIMER).assert().isNull()
+        (Schedules.FIRE_TIMER in SystemCommandGroups.SENT_BY_A_SAGA).assert().isFalse()
     }
 }

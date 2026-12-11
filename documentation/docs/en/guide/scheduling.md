@@ -132,6 +132,44 @@ A job's instances are brought in line by the node that acquires their partition,
 
 Jobs also take commands over HTTP, `POST /<context>/schedule/{id}/wow.schedule.<command>`: `enable-job`, `reschedule-job`, `disable-job`, always addressed by the job's declared name (never by a partition or a shard-derived id). For a `SHARDED` job, the host maps the job name to every partition's instance so enabling, rescheduling, or disabling acts on all of them together, and `wow.schedule.EnableJob` takes only `job` and an optional `rule` — never a `partition`. They are Wow's system commands, so the public port never allows them by default: a service refuses them (403 `wow.auth.forbidden`) unless an authorizer decides them, `CommandAuthorizer.operational { … }` or CoSec's, and then it decides. Under CoSec the action is `<context>:wow.schedule.EnableJob` (and the other job commands) on `schedule/<job>`, which a policy grants to the operators ([Action names](../operate/security#action-names)). The jobs' own commands, the sagas' and the commands ops sends on the internal port are not refused.
 
+## Run a job or timer on demand {#run-on-demand}
+
+For historical backfills, manual immediate advancement, or API verification against a deployed service, `wow.http.ops.enabled: true` serves two operational endpoints under `/wow/ops/schedules` alongside `/wow/ops/parked` and `/wow/ops/subscriptions`:
+
+- **`POST /wow/ops/schedules/run-job`** runs an `@OnSchedule` job once through its own handler and synchronously reports the effective `now` and every derived command's outcome (`committed`, `unchanged`, `duplicate`, `rejected`, `failed`, or `sent`), or why nothing ran (`no-work`, `disabled`, `in-progress`, `failed`):
+
+  ```json
+  {
+    "context": "eshop-inventory",
+    "job": "receive-deliveries",
+    "tenantId": "(0)",
+    "aggregateIds": ["mug", "cap"],
+    "now": "2026-10-20T06:00:00Z"
+  }
+  ```
+
+  - `tenantId` (optional) limits execution to a tenant (defaulting to the caller's tenant for `TENANT` jobs and the default tenant for `SYSTEM`/`SHARDED` jobs); `aggregateIds` (optional) keeps only derived commands targeting those aggregate ids while counting skipped commands in `filteredOut`; `partition` (optional, `SHARDED` jobs only) targets a single log partition.
+  - `now` (optional ISO-8601 instant) applies **to that call alone**: it sets `tick.due` and propagates to `scope.now` of every derived command (including commands forwarded across cluster nodes) without modifying the node's clock.
+  - A manual run coordinates with regular ticks via both the node's per-job-instance execution gate and atomic timer claims in the shared timer store, so a manual run and a regular cron tick never execute the same work concurrently or twice.
+
+- **`POST /wow/ops/schedules/fire-timer`** immediately claims, fires, and settles an aggregate's pending schedule and reports its outcome (`executed`, `not-found` with `timerStatus` such as `cancelled` or `fired`, `in-progress`, `parked`, or `failed`):
+
+  ```json
+  {
+    "context": "eshop-ordering",
+    "aggregate": "order",
+    "tenantId": "(0)",
+    "id": "order-1",
+    "key": "payment-grace-period",
+    "now": "2026-10-20T10:30:00Z"
+  }
+  ```
+
+  - For example, firing `payment-grace-period` on an unpaid order cancels it immediately without waiting for the grace period, and settles the timer atomically so the regular timer loop will never fire it again; firing it on an already-paid order returns `status: "not-found"` with `timerStatus: "cancelled"` and changes nothing.
+  - When `now` is given, it applies to `scope.now` of the fired command alone without affecting other concurrent requests.
+
+Both routes require authentication and operational authorization (`wow.schedule.RunJob` on `schedule/<job>` and `wow.schedule.FireTimer` on `<aggregate>/<id>`): without an authorizer that decides operational commands (`CommandAuthorizer.operational` or CoSec), they answer `403 wow.auth.forbidden`. Regular public command routes never accept a caller-supplied decision time.
+
 ## Test it
 
 A test of a decision that schedules expects the schedule with the aggregate's events ([Test Domain Code](./testing#scheduled-commands)). A job is tested with `scheduleSpec`, against the real job aggregate: enable the instance, move the clock, and check the commands its handler derived, with the expectations of a saga's test:

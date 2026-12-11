@@ -147,9 +147,9 @@ internal class Batching(
         }
     }
 
-    /** A command with I/O to decide, or sent for a schedule, runs alone: it ends the batch, or is the first. */
+    /** A command with I/O to decide, sent for a schedule, or carrying an explicit decision time runs alone. */
     private fun joins(requests: RequestCheck, command: Command<*>): Boolean =
-        requests.pure && command.schedule == null
+        requests.pure && command.schedule == null && command.decidedAt == null
 
     /**
      * Caches [state] of [ref] again, as it was taken, when no member of [members] evolved it (C4: only under the

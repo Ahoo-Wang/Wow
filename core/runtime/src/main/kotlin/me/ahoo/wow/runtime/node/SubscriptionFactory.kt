@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.runtime.command.ReceiptHandler
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -63,6 +64,12 @@ fun interface SubscriptionFactory {
      * default.
      */
     fun jobs(context: String): Map<String, ScheduleJob> = emptyMap()
+
+    /**
+     * The `@OnSchedule` processor bindings of [context], used by [ScheduleOps] to run a job on demand through its own
+     * handler. None by default.
+     */
+    fun scheduleHandlers(context: String): List<ProcessorBinding<*>> = emptyList()
 
     /**
      * The aggregate types among [context]'s [models] whose state after each commit the subscriptions read:
@@ -119,6 +126,9 @@ fun interface SubscriptionFactory {
                 first.viewTypes(context, models) + other.viewTypes(context, models)
 
             override fun jobs(context: String): Map<String, ScheduleJob> = first.jobs(context) + other.jobs(context)
+
+            override fun scheduleHandlers(context: String): List<ProcessorBinding<*>> =
+                first.scheduleHandlers(context) + other.scheduleHandlers(context)
 
             override fun stateReaders(
                 context: String,

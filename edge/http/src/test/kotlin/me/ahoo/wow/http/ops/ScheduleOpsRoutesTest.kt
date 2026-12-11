@@ -1,0 +1,460 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.http.ops
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.client.toCommandRequest
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.JobScope
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.http.Answer
+import me.ahoo.wow.http.WowHttpOptions
+import me.ahoo.wow.http.answer
+import me.ahoo.wow.http.headerCallers
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
+import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.runtime.admission.CommandAction
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.CommandValidator
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.node.AdmissionPlugins
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.ServiceNodeOptions
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.timer.TimerOptions
+import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.timer.TimerStatus
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.springframework.test.web.reactive.server.WebTestClient
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+class ScheduleOpsRoutesTest {
+    private val actions = CopyOnWriteArrayList<CommandAction>()
+    private val nodes = CopyOnWriteArrayList<ServiceNode>()
+    private val orderType = AggregateType("shop", "order")
+
+    data class CreateOrder(val amount: Int)
+    class PayOrder
+    data class CancelOrder(val reason: String)
+    data class OrderCreated(val amount: Int)
+    class OrderPaid
+    data class OrderCancelled(val reason: String, val at: Long)
+    class Order {
+        var paid = false
+        var cancelledAt: Long? = null
+    }
+
+    private val model = aggregate<Order>("shop", "order") {
+        initial { Order() }
+        lifecycle()
+        decide<CreateOrder>(Creation.REQUIRED) { _, body ->
+            schedule("payment-grace-period", ScheduleRule.after(30.minutes), CancelOrder("timeout"))
+            Decision.events(OrderCreated(body.amount))
+        }
+        decide<PayOrder> { _, _ ->
+            cancelSchedule("payment-grace-period")
+            Decision.events(OrderPaid())
+        }
+        decide<CancelOrder> { state, body ->
+            if (state.paid) reject("order.paid", "Already paid.")
+            Decision.events(OrderCancelled(body.reason, now))
+        }
+        evolve<OrderCreated> {}
+        evolve<OrderPaid> { paid = true }
+        evolve<OrderCancelled> { cancelledAt = it.at }
+    }
+
+    private val manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = "order",
+                        state = StateManifest(Manifest.schemaRef("Order")),
+                        commands = listOf(
+                            CommandManifest(
+                                "CreateOrder",
+                                schema = Manifest.schemaRef("CreateOrder"),
+                                creation = Creation.REQUIRED
+                            ),
+                            CommandManifest("PayOrder", schema = Manifest.schemaRef("PayOrder")),
+                            CommandManifest("CancelOrder", schema = Manifest.schemaRef("CancelOrder")),
+                        ),
+                        events = listOf(
+                            EventManifest("OrderCreated", schema = Manifest.schemaRef("OrderCreated")),
+                            EventManifest("OrderPaid", schema = Manifest.schemaRef("OrderPaid")),
+                            EventManifest("OrderCancelled", schema = Manifest.schemaRef("OrderCancelled")),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        defs = mapOf(
+            "Order" to mapOf("type" to "object", "x-wow-class" to Order::class.java.name),
+            "CreateOrder" to mapOf("type" to "object", "x-wow-class" to CreateOrder::class.java.name),
+            "PayOrder" to mapOf("type" to "object", "x-wow-class" to PayOrder::class.java.name),
+            "CancelOrder" to mapOf("type" to "object", "x-wow-class" to CancelOrder::class.java.name),
+            "OrderCreated" to mapOf("type" to "object", "x-wow-class" to OrderCreated::class.java.name),
+            "OrderPaid" to mapOf("type" to "object", "x-wow-class" to OrderPaid::class.java.name),
+            "OrderCancelled" to mapOf("type" to "object", "x-wow-class" to OrderCancelled::class.java.name),
+        ),
+    )
+
+    private val sweepJob = ScheduleJob("sweep", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SYSTEM)
+    private val tenantJob = ScheduleJob("tenant-job", ScheduleRule.Cron("0 0 6 * * *"), JobScope.TENANT)
+
+    private val authorizer = CommandAuthorizer.operational { caller, action ->
+        actions += action
+        if (caller.subject == "mallory") Authorization.Denied("Mallory may not.") else Authorization.Allowed
+    }
+
+    @AfterEach
+    fun tearDown(): Unit = runBlocking {
+        nodes.forEach { it.stop() }
+    }
+
+    private suspend fun startNode(
+        validators: List<CommandValidator> = emptyList(),
+    ): Pair<ServiceNode, InMemoryTimerStore> {
+        val timers = InMemoryTimerStore()
+        val backends = ContextBackends(
+            log = InMemoryEventLog(partitions = 2),
+            checkpoints = InMemoryCheckpointStore(),
+            leases = InMemoryLeaseStore(),
+            ledger = InMemoryFailureLedger(),
+            snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
+            timers = timers,
+        )
+        val handlers = listOf(
+            ProcessorBinding.schedule(
+                "OrderSaga",
+                "sweep",
+                sweepJob,
+                derives = listOf(CancelOrder::class.java)
+            ) { tick, _ ->
+                listOf(CancelOrder("sweep").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
+            },
+            ProcessorBinding.schedule(
+                "OrderSaga",
+                "tenantJob",
+                tenantJob,
+                derives = listOf(CancelOrder::class.java)
+            ) { tick, _ ->
+                listOf(CancelOrder("tenant").toCommandRequest(orderType.ref(tick.tenantId, "o-1")))
+            },
+        )
+        val node = ServiceNode(
+            "shop-service",
+            "n1",
+            "n1:9090",
+            listOf(model),
+            manifest,
+            BackendFactory { backends },
+            ClusterChannel { _, _ -> error("A single node forwards nothing.") },
+            clock = Clock.fixed(Instant.parse("2026-10-01T00:00:00Z"), ZoneOffset.UTC),
+            options = ServiceNodeOptions(
+                timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 5.seconds),
+            ),
+            subscriptions = SubscriptionBindings(mapOf("shop" to handlers)),
+            admission = AdmissionPlugins(validators = validators),
+        )
+        nodes += node
+        node.start()
+        return node to timers
+    }
+
+    private suspend fun awaitUntil(condition: suspend () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) {
+                error("Condition not satisfied within timeout.")
+            }
+            delay(20.milliseconds)
+        }
+    }
+
+    private fun client(
+        node: ServiceNode,
+        authorizer: CommandAuthorizer? = this.authorizer,
+        options: WowHttpOptions = WowHttpOptions(),
+    ): WebTestClient = WebTestClient
+        .bindToRouterFunction(scheduleOpsRoutes(node.schedules, manifest, authorizer, headerCallers, options))
+        .build()
+
+    private fun WebTestClient.postOps(
+        path: String,
+        body: String? = "{}",
+        user: String? = "alice",
+        tenant: String? = null,
+        crossScope: Boolean = false,
+        contentType: String? = "application/json",
+    ): Answer = post().uri(path).headers { headers ->
+        user?.let { headers.set("X-User", it) }
+        tenant?.let { headers.set("X-Tenant", it) }
+        if (crossScope) headers.set("X-Admin", "true")
+        contentType?.let { headers.set("Content-Type", it) }
+    }.let { spec -> if (body == null) spec else spec.bodyValue(body.toByteArray()) }.answer()
+
+    @Test
+    fun `fire-timer route should authorize operationally and return structured JSON results`(): Unit = runBlocking {
+        SystemCommandGroups.OPERATIONAL.actions.assert().contains(ScheduleJobs.RUN_JOB, Schedules.FIRE_TIMER)
+        val (node, timers) = startNode()
+        val orderRef = orderType.ref(Caller.DEFAULT_TENANT, "o-1")
+        node.context("shop").coordinator.execute(
+            model,
+            Command(
+                "c1",
+                "r1",
+                orderRef,
+                CreateOrder(50),
+                operator = Operator("admin", Caller.DEFAULT_TENANT),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+        awaitUntil { timers.find(orderRef, "payment-grace-period")?.status == TimerStatus.PENDING }
+
+        val web = client(node)
+        val customNow = "2026-10-20T06:00:00Z"
+        val fired = web.postOps(
+            "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}",
+            """{"context":"shop","aggregate":"order","tenantId":"${Caller.DEFAULT_TENANT}","id":"o-1","key":"payment-grace-period","now":"$customNow"}""",
+            tenant = Caller.DEFAULT_TENANT,
+        )
+        fired.status.assert().isEqualTo(200)
+        fired.body!!["status"].asString().assert().isEqualTo("executed")
+        fired.body!!["timerStatus"].asString().assert().isEqualTo("fired")
+        fired.body!!["now"].asString().assert().isEqualTo(customNow)
+        fired.body!!["commands"][0]["status"].asString().assert().isEqualTo("committed")
+        fired.body!!["commands"][0]["version"].asInt().assert().isEqualTo(2)
+
+        val fireAction = actions.last()
+        fireAction.type.name.assert().isEqualTo(Schedules.FIRE_TIMER)
+        fireAction.isOperational.assert().isTrue()
+        fireAction.ref.assert().isEqualTo(orderRef)
+
+        val again = web.postOps(
+            "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}",
+            """{"context":"shop","aggregate":"order","id":"o-1","key":"payment-grace-period"}""",
+            tenant = Caller.DEFAULT_TENANT,
+        )
+        again.status.assert().isEqualTo(200)
+        again.body!!["status"].asString().assert().isEqualTo("not-found")
+        again.body!!["timerStatus"].asString().assert().isEqualTo("fired")
+    }
+
+    @Test
+    fun `run-job route should authorize operationally and return structured JSON results`(): Unit = runBlocking {
+        val (node, _) = startNode()
+        val orderRef = orderType.ref(Caller.DEFAULT_TENANT, "o-1")
+        node.context("shop").coordinator.execute(
+            model,
+            Command(
+                "c1",
+                "r1",
+                orderRef,
+                CreateOrder(50),
+                operator = Operator("admin", Caller.DEFAULT_TENANT),
+                wait = WaitPlan.COMMITTED,
+            ),
+        )
+        val web = client(node)
+        val customNow = "2026-10-20T06:00:00Z"
+        val run = web.postOps(
+            "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}",
+            """{"context":"shop","job":"sweep","tenantId":"${Caller.DEFAULT_TENANT}","aggregateIds":["o-1"],"now":"$customNow"}""",
+            tenant = Caller.DEFAULT_TENANT,
+        )
+        run.status.assert().isEqualTo(200)
+        run.body!!["status"].asString().assert().describedAs(run.body.toString()).isEqualTo("executed")
+        run.body!!["now"].asString().assert().isEqualTo(customNow)
+        run.body!!["filteredOut"].asInt().assert().isEqualTo(0)
+        run.body!!["commands"][0]["status"].asString().assert().isEqualTo("committed")
+
+        val runAction = actions.last()
+        runAction.type.name.assert().isEqualTo(ScheduleJobs.RUN_JOB)
+        runAction.isOperational.assert().isTrue()
+        runAction.ref.assert().isEqualTo(ScheduleJobs.typeOf("shop").ref(Caller.DEFAULT_TENANT, "sweep"))
+
+        val disabled = web.postOps(
+            "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}",
+            """{"context":"shop","job":"tenant-job"}""",
+            tenant = "t-other",
+        )
+        disabled.status.assert().isEqualTo(200)
+        disabled.body!!["status"].asString().assert().isEqualTo("disabled")
+    }
+
+    @Test
+    fun `routes should enforce authentication, operational authorization, and tenant isolation`(): Unit = runBlocking {
+        val (node, _) = startNode()
+        val web = client(node)
+        val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+        val firePath = "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}"
+
+        web.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = null).status.assert().isEqualTo(401)
+        web.postOps(
+            firePath,
+            """{"context":"shop","aggregate":"order","id":"o-1","key":"k"}""",
+            user = null,
+        ).status.assert().isEqualTo(401)
+
+        client(node, authorizer = null)
+            .postOps(runPath, """{"context":"shop","job":"sweep"}""")
+            .status.assert().isEqualTo(403)
+        client(node, authorizer = CommandAuthorizer { _, _ -> Authorization.Allowed })
+            .postOps(firePath, """{"context":"shop","aggregate":"order","id":"o-1","key":"k"}""")
+            .status.assert().isEqualTo(403)
+
+        web.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = "mallory").status.assert().isEqualTo(403)
+        web.postOps(
+            firePath,
+            """{"context":"shop","aggregate":"order","id":"o-1","key":"k"}""",
+            user = "mallory",
+        ).status.assert().isEqualTo(403)
+
+        web.postOps(
+            runPath,
+            """{"context":"shop","job":"sweep","tenantId":"other"}""",
+            tenant = "t1",
+        ).status.assert().isEqualTo(403)
+        web.postOps(
+            firePath,
+            """{"context":"shop","aggregate":"order","tenantId":"other","id":"o-1","key":"k"}""",
+            tenant = "t1",
+        ).status.assert().isEqualTo(404)
+
+        web.postOps(
+            runPath,
+            """{"context":"shop","job":"sweep","tenantId":"other"}""",
+            tenant = "t1",
+            crossScope = true,
+        ).status.assert().isEqualTo(200)
+    }
+
+    @Test
+    fun `routes should enforce strict input validation and reject unknown targets`(): Unit = runBlocking {
+        val (node, _) = startNode()
+        val web = client(node)
+        val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+        val firePath = "${OpsPaths.SCHEDULES}/${OpsPaths.FIRE_TIMER}"
+
+        web.postOps(
+            "$runPath?now=2026-10-20T00:00:00Z",
+            """{"context":"shop","job":"sweep"}""",
+        ).status.assert().isEqualTo(400)
+        web.postOps(runPath, """{"context":"shop","job":"sweep"}""", contentType = null).status.assert().isEqualTo(415)
+
+        listOf(
+            null,
+            "",
+            "{}",
+            "[]",
+            "{",
+            """{"context":"shop","job":""}""",
+            """{"context":"shop","job":1}""",
+            """{"context":"shop","job":"sweep","now":"not-an-instant"}""",
+            """{"context":"shop","job":"sweep","now":12345}""",
+            """{"context":"shop","job":"sweep","aggregateIds":[]}""",
+            """{"context":"shop","job":"sweep","aggregateIds":[""]}""",
+            """{"context":"shop","job":"sweep","aggregateIds":[123]}""",
+            """{"context":"shop","job":"sweep","aggregateIds":"o-1"}""",
+            """{"context":"shop","job":"sweep","partition":-1}""",
+            """{"context":"shop","job":"sweep","partition":9999999999999}""",
+            """{"context":"shop","job":"sweep","partition":"0"}""",
+            """{"context":"shop","job":"sweep","partition":0}""",
+        ).forEach { invalid ->
+            val answer = web.postOps(runPath, invalid)
+            answer.status.assert().describedAs("run-job body: $invalid").isEqualTo(400)
+            answer.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+
+        web.postOps(runPath, """{"context":"unknown","job":"sweep"}""").status.assert().isEqualTo(404)
+        web.postOps(runPath, """{"context":"shop","job":"missing"}""").status.assert().isEqualTo(404)
+        web.postOps(
+            firePath,
+            """{"context":"shop","aggregate":"missing","id":"1","key":"k"}""",
+        ).status.assert().isEqualTo(404)
+    }
+
+    @Test
+    fun `routes should accept explicit null optionals, default route wiring, and serialize error violations`(): Unit =
+        runBlocking {
+            val validator = CommandValidator { command ->
+                if (command.body is CancelOrder) {
+                    listOf(Violation("reason", "not.allowed", "Cancellation blocked by policy"))
+                } else {
+                    emptyList()
+                }
+            }
+            val (node, _) = startNode(validators = listOf(validator))
+            val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+
+            // Default scheduleOpsRoutes(ops, manifest) uses CallerResolver.ANONYMOUS and denies with 403 without an authorizer.
+            val defaultWeb = WebTestClient.bindToRouterFunction(scheduleOpsRoutes(node.schedules, manifest)).build()
+            defaultWeb.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = null)
+                .status.assert().isEqualTo(403)
+
+            // Explicit JSON nulls for optional fields are treated as absent, and validation violations serialize.
+            val web = client(node)
+            val answer = web.postOps(
+                runPath,
+                """{"context":"shop","job":"sweep","tenantId":null,"aggregateIds":null,"partition":null,"now":null}""",
+                tenant = Caller.DEFAULT_TENANT,
+            )
+            answer.status.assert().isEqualTo(200)
+            answer.body!!["status"].asString().assert().isEqualTo("executed")
+            val command = answer.body!!["commands"][0]
+            command["status"].asString().assert().isEqualTo("rejected")
+            command["error"]["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            command["error"]["violations"].size().assert().isEqualTo(1)
+            command["error"]["violations"][0]["path"].asString().assert().isEqualTo("reason")
+        }
+}

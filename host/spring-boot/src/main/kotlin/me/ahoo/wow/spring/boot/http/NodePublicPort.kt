@@ -25,6 +25,7 @@ import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.ops.queryIndexRoutes
+import me.ahoo.wow.http.ops.scheduleOpsRoutes
 import me.ahoo.wow.http.problem.GlobalErrors
 import me.ahoo.wow.http.problem.LingeringClose
 import me.ahoo.wow.http.problem.ReadTimeouts
@@ -321,6 +322,24 @@ internal class NodePublicPort {
         val served = drops.ifAvailable ?: return RouterFunction { Mono.empty() }
         val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
         return queryIndexRoutes(served, manifest, authorizer, callers, options)
+    }
+
+    /**
+     * The operator's routes for immediately triggering `@OnSchedule` jobs and aggregate pending timers, when
+     * `wow.http.ops.enabled`: authenticated and authorized as the parked entries' routes are.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.http.ops", name = ["enabled"], havingValue = "true")
+    @InternalWowApi
+    fun wowScheduleOpsRouterFunction(
+        manifest: Manifest,
+        node: ServiceNode,
+        callers: CallerResolver,
+        options: WowHttpOptions,
+        authorizers: ObjectProvider<CommandAuthorizer>,
+    ): RouterFunction<ServerResponse> {
+        val authorizer = authorizers.orderedStream().toList().takeIf { it.isNotEmpty() }?.let(CommandAuthorizer::allOf)
+        return scheduleOpsRoutes(node.schedules, manifest, authorizer, callers, options)
     }
 
     internal companion object {

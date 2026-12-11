@@ -33,6 +33,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.api.read.RowQueries.aggregate` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.datasets` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.RowQueries` | fun | `wow-api` |
+| `me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB` | val | `wow-api` |
+| `me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER` | val | `wow-api` |
 | `me.ahoo.wow.api.query.AggregationExpression` | interface | `wow-query-api` |
 | `me.ahoo.wow.api.query.DateDiffUnit` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.fields` | val | `wow-query-api` |

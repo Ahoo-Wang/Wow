@@ -459,6 +459,17 @@ internal class NodeAssembly(
         } + topicSubscriptions.values.map { ParkedOps.Scope.of(it, options.subscription.parked) }
     }
 
+    /**
+     * Manual operational triggers for `@OnSchedule` jobs and aggregate pending timers on this node.
+     */
+    val schedules: ScheduleOps = ScheduleOps(
+        contexts = { contexts },
+        handlers = subscriptions::scheduleHandlers,
+        jobOptions = options.schedules,
+        clock = clock,
+        classification = classification,
+    )
+
     /** The aggregates the access walks and the snapshot rewrites of [context] parked in [group]'s ledger. */
     private fun skipScopes(context: ContextNode, group: LogGroupNode): List<ParkedOps.Scope> = listOfNotNull(
         context.accessWalking?.let { walking -> walking.skips?.let { ParkedOps.Scope.of(group, it, walking::retry) } },

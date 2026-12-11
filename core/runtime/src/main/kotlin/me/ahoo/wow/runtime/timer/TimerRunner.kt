@@ -31,17 +31,23 @@ import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.cluster.PartitionWork
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.node.CommandOutcomeStatus
+import me.ahoo.wow.runtime.node.TimerTriggerResult
+import me.ahoo.wow.runtime.node.TriggerStatus
+import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
+import java.time.Instant
 import java.util.TreeSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -152,6 +158,309 @@ class TimerRunner(
     override suspend fun stop() {
         parts.keys.toList().forEach { stopPartition(it) }
         loop.unregister(this)
+    }
+
+    /**
+     * Immediately claims, fires, and settles the pending timer of [owner] under [key] synchronously, returning the
+     * full execution outcome. Uses the same conditional [TimerStore.settle] claim and local partition tracking as the
+     * firing loop so [TimerLoop] never fires the same slot concurrently or again.
+     */
+    @Suppress("TooGenericExceptionCaught") // Non-fatal failures release the claim and report FAILED to the caller.
+    internal suspend fun fireNow(owner: AggregateRef, key: String, now: Instant? = null): TimerTriggerResult {
+        val realNow = loop.clock.millis()
+        val effectiveInstant = now ?: Instant.ofEpochMilli(realNow)
+        val loaded = store.find(owner, key) ?: return TimerTriggerResult(
+            status = TriggerStatus.NOT_FOUND,
+            owner = owner,
+            key = key,
+            now = effectiveInstant,
+            reason = "No schedule '$key' exists for $owner.",
+        )
+        notPendingResult(owner, key, effectiveInstant, loaded, realNow)?.let { return it }
+        val probe = probeNextSlot(loaded, realNow).getOrElse { failure ->
+            return TimerTriggerResult(
+                status = TriggerStatus.FAILED,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = loaded.id,
+                timerStatus = loaded.status,
+                reason = "The rule of schedule '$key' on $owner cannot be read: ${classification.reasonOf(failure)}",
+            )
+        }
+        val part = parts[loaded.partition]
+        if (part != null && !reserveLocal(part, loaded.id)) {
+            return TimerTriggerResult(
+                status = TriggerStatus.IN_PROGRESS,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = loaded.id,
+                timerStatus = TimerStatus.FIRING,
+                reason = "The schedule '$key' of $owner is currently firing.",
+            )
+        }
+        return executeClaimedFire(owner, key, loaded, probe, part, now, realNow, effectiveInstant)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun probeNextSlot(loaded: Timer, realNow: Long): Result<Timer?> = try {
+        Result.success(ScheduleSlots.afterFired(loaded, realNow))
+    } catch (failure: Throwable) {
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        Result.failure(failure)
+    }
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    private suspend fun executeClaimedFire(
+        owner: AggregateRef,
+        key: String,
+        loaded: Timer,
+        probe: Timer?,
+        part: Part?,
+        now: Instant?,
+        realNow: Long,
+        effectiveInstant: Instant,
+    ): TimerTriggerResult {
+        var claimed: Timer? = null
+        val restored = restoredPending(loaded)
+        try {
+            val claim = loaded.copyWith(
+                status = TimerStatus.FIRING,
+                dueAt = realNow + options.claimTtl.inWholeMilliseconds,
+            )
+            if (!store.settle(listOf(TimerChange(loaded, claim))).single()) {
+                return raceLostResult(owner, key, effectiveInstant, store.find(owner, key), realNow)
+            }
+            claimed = claim
+            val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow)
+            if (firedResult.failed != null) {
+                store.settle(listOf(TimerChange(claim, restored)))
+                claimed = null
+                offer(restored)
+                return TimerTriggerResult(
+                    status = TriggerStatus.FAILED,
+                    owner = owner,
+                    key = key,
+                    now = effectiveInstant,
+                    timerId = loaded.id,
+                    timerStatus = restored.status,
+                    commands = listOf(firedResult.command),
+                    reason = firedResult.command.error?.message ?: classification.reasonOf(firedResult.failed),
+                )
+            }
+            val next = fired(claim, checkNotNull(firedResult.outcome).value, loop.clock.millis(), probe)
+            store.settle(listOf(TimerChange(claim, next)))
+            claimed = null
+            offer(next)
+            return TimerTriggerResult(
+                status = TriggerStatus.EXECUTED,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = loaded.id,
+                timerStatus = next.status,
+                commands = listOf(firedResult.command),
+            )
+        } catch (cancelled: CancellationException) {
+            claimed?.let { runCatching { store.settle(listOf(TimerChange(it, restored))) } }
+            throw cancelled
+        } catch (failure: Exception) {
+            claimed?.let { runCatching { store.settle(listOf(TimerChange(it, restored))) } }
+            return TimerTriggerResult(
+                status = TriggerStatus.FAILED,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = loaded.id,
+                timerStatus = restored.status,
+                reason = classification.reasonOf(failure),
+            )
+        } finally {
+            part?.sending?.remove(loaded.id)
+        }
+    }
+
+    /**
+     * Atomically claims a pending [key] timer of [owner] for the duration of a manual `@OnSchedule` job run, so
+     * [TimerLoop] on any node cannot fire a regular tick for the same job instance concurrently.
+     */
+    internal suspend fun claimForManualJob(owner: AggregateRef, key: String, realNow: Long): ManualTimerClaim {
+        val loaded = store.find(owner, key) ?: return ManualTimerClaim.None
+        if (loaded.status == TimerStatus.FIRING && loaded.dueAt > realNow) {
+            return ManualTimerClaim.InProgress
+        }
+        if (loaded.status != TimerStatus.PENDING && loaded.status != TimerStatus.FIRING) {
+            return ManualTimerClaim.None
+        }
+        val part = parts[loaded.partition]
+        if (part != null && !reserveLocal(part, loaded.id)) {
+            return ManualTimerClaim.InProgress
+        }
+        val claim = loaded.copyWith(
+            status = TimerStatus.FIRING,
+            dueAt = realNow + options.claimTtl.inWholeMilliseconds,
+        )
+        var won = false
+        try {
+            won = store.settle(listOf(TimerChange(loaded, claim))).single()
+        } finally {
+            if (!won) {
+                part?.sending?.remove(loaded.id)
+            }
+        }
+        if (!won) {
+            return ManualTimerClaim.InProgress
+        }
+        return ManualTimerClaim.Held(loaded, claim, part)
+    }
+
+    /**
+     * Releases a [claim] taken by [claimForManualJob]: when [advance] is true (a full manual run covering a slot that
+     * was already due), advances the recurring timer to its next slot so [TimerLoop] does not re-run the same slot;
+     * otherwise restores the timer to PENDING as loaded.
+     */
+    internal suspend fun releaseManualJob(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long) {
+        try {
+            val next = if (advance) {
+                runCatching { ScheduleSlots.afterFired(claim.claimed, realNow) }.getOrNull()
+                    ?.copyWith(outcome = TimerOutcomes.COMMITTED)
+                    ?: restoredPending(claim.loaded)
+            } else {
+                restoredPending(claim.loaded)
+            }
+            store.settle(listOf(TimerChange(claim.claimed, next)))
+            offer(next)
+        } finally {
+            claim.part?.sending?.remove(claim.loaded.id)
+        }
+    }
+
+    private fun reserveLocal(part: Part, timerId: String): Boolean = synchronized(part) {
+        if (!part.sending.add(timerId)) {
+            return false
+        }
+        part.wheel.removeIf { it.id == timerId }
+        true
+    }
+
+    private fun restoredPending(loaded: Timer): Timer = if (loaded.status == TimerStatus.PENDING) {
+        loaded
+    } else {
+        loaded.copyWith(
+            status = TimerStatus.PENDING,
+            dueAt = loaded.slotDueAt,
+        )
+    }
+
+    private fun notPendingResult(
+        owner: AggregateRef,
+        key: String,
+        effectiveInstant: Instant,
+        loaded: Timer,
+        realNow: Long,
+    ): TimerTriggerResult? = when (loaded.status) {
+        TimerStatus.CANCELLED -> TimerTriggerResult(
+            status = TriggerStatus.NOT_FOUND,
+            owner = owner,
+            key = key,
+            now = effectiveInstant,
+            timerId = loaded.id,
+            timerStatus = loaded.status,
+            reason = "The schedule '$key' of $owner is already cancelled.",
+        )
+
+        TimerStatus.FIRED -> TimerTriggerResult(
+            status = TriggerStatus.NOT_FOUND,
+            owner = owner,
+            key = key,
+            now = effectiveInstant,
+            timerId = loaded.id,
+            timerStatus = loaded.status,
+            reason = "The schedule '$key' of $owner has already fired.",
+        )
+
+        TimerStatus.PARKED -> TimerTriggerResult(
+            status = TriggerStatus.PARKED,
+            owner = owner,
+            key = key,
+            now = effectiveInstant,
+            timerId = loaded.id,
+            timerStatus = loaded.status,
+            reason = "The schedule '$key' of $owner is parked (${loaded.outcome.orEmpty()}); retry or skip it under /wow/ops/parked.",
+        )
+
+        TimerStatus.FIRING -> if (loaded.dueAt > realNow) {
+            TimerTriggerResult(
+                status = TriggerStatus.IN_PROGRESS,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                timerId = loaded.id,
+                timerStatus = loaded.status,
+                reason = "The schedule '$key' of $owner is currently firing.",
+            )
+        } else {
+            null
+        }
+
+        TimerStatus.PENDING -> null
+    }
+
+    private fun raceLostResult(
+        owner: AggregateRef,
+        key: String,
+        effectiveInstant: Instant,
+        current: Timer?,
+        realNow: Long,
+    ): TimerTriggerResult {
+        if (current == null) {
+            return TimerTriggerResult(
+                status = TriggerStatus.NOT_FOUND,
+                owner = owner,
+                key = key,
+                now = effectiveInstant,
+                reason = "No schedule '$key' exists for $owner.",
+            )
+        }
+        return notPendingResult(owner, key, effectiveInstant, current, realNow) ?: TimerTriggerResult(
+            status = TriggerStatus.IN_PROGRESS,
+            owner = owner,
+            key = key,
+            now = effectiveInstant,
+            timerId = current.id,
+            timerStatus = current.status,
+            reason = "The schedule '$key' of $owner changed concurrently before it could be claimed.",
+        )
+    }
+
+    private suspend fun fireDetailed(timer: Timer, effectiveNow: Long?, realNow: Long): TimerFireResult {
+        val detailed = firer as? DetailedTimerFirer
+        if (detailed != null) {
+            return detailed.fireDetailed(timer, effectiveNow, realNow)
+        }
+        val outcome = firer.fire(timer)
+        val observed = ObservedOutcome.entries.firstOrNull { it.value == outcome } ?: ObservedOutcome.COMMITTED
+        val status = when (observed) {
+            ObservedOutcome.REJECTED -> CommandOutcomeStatus.REJECTED
+            ObservedOutcome.DUPLICATE -> CommandOutcomeStatus.DUPLICATE
+            ObservedOutcome.UNCHANGED -> CommandOutcomeStatus.UNCHANGED
+            ObservedOutcome.SENT -> CommandOutcomeStatus.SENT
+            else -> CommandOutcomeStatus.COMMITTED
+        }
+        return TimerFireResult(
+            outcome = observed,
+            command = TriggeredCommand(timer.requestId, timer.commandType, timer.target, status),
+        )
+    }
+
+    /** Claim state of a job instance's tick timer during a manual `@OnSchedule` run. */
+    internal sealed interface ManualTimerClaim {
+        data object None : ManualTimerClaim
+        data object InProgress : ManualTimerClaim
+        class Held(val loaded: Timer, val claimed: Timer, val part: Part?) : ManualTimerClaim
     }
 
     /**
@@ -532,7 +841,7 @@ class TimerRunner(
     }
 
     /** One partition's timers: those loaded and not sent yet ([wheel]), and those being sent or written ([sending]). */
-    private inner class Part(val partition: Int) {
+    internal inner class Part(val partition: Int) {
         val job = SupervisorJob(loop.scope.coroutineContext[Job])
         val scope = CoroutineScope(loop.scope.coroutineContext + job)
         val wheel = TreeSet(DUE_ORDER)
@@ -589,3 +898,18 @@ class TimerRunner(
 fun interface TimerFirer {
     suspend fun fire(timer: Timer): String
 }
+
+/**
+ * Extended [TimerFirer] returning full [TimerFireResult] details and accepting an optional single-call decision time
+ * override for manual operational timer triggers.
+ */
+internal interface DetailedTimerFirer : TimerFirer {
+    suspend fun fireDetailed(timer: Timer, effectiveNow: Long? = null, realNow: Long): TimerFireResult
+}
+
+/** Result of firing a single timer synchronously through [DetailedTimerFirer]. */
+internal class TimerFireResult(
+    val outcome: ObservedOutcome? = null,
+    val command: TriggeredCommand,
+    val failed: Throwable? = null,
+)

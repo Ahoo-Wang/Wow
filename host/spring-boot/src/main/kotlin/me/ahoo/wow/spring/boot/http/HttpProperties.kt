@@ -136,8 +136,9 @@ class HttpProperties {
     @InternalWowApi
     class HttpOps {
         /**
-         * Serves the operator's routes on the public port: the parked entries under `/wow/ops/parked`, and the read
-         * of the node's subscriptions, `GET /wow/ops/subscriptions`.
+         * Serves the operator's routes on the public port: the parked entries under `/wow/ops/parked`, the read
+         * of the node's subscriptions (`GET /wow/ops/subscriptions`), the drop of unplanned query indexes
+         * (`POST /wow/ops/query-indexes/drop-unplanned`), and immediate schedule triggers under `/wow/ops/schedules`.
          */
         var enabled: Boolean = false
     }

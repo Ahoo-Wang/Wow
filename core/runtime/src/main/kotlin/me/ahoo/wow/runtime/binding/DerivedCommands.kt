@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
 import me.ahoo.wow.runtime.admission.CreationIds
@@ -35,6 +36,8 @@ import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.CommandSender
+import me.ahoo.wow.runtime.node.CommandOutcomeStatus
+import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
@@ -98,6 +101,8 @@ internal class DerivedCommands(
     private val sender: CommandSender? = null,
     /** The context's admission ([me.ahoo.wow.runtime.node.ContextNode.admission]): the tenant, validation and id. */
     private val admission: ServiceCommandAdmission,
+    /** Optional per-invocation decision clock override propagated to every executed derived command. */
+    private val decidedAt: Long? = null,
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val contexts: Set<String> = models.mapTo(HashSet()) { it.type.context }
@@ -118,7 +123,7 @@ internal class DerivedCommands(
         replyTo: (Command<*>) -> ReplyTo? = { null },
     ): Executed {
         // The kernel derives each command in its chain: it carries the causation of the commit it answers.
-        val derived = commands
+        val derived = commands.map(::withDecidedAt)
         val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
         val outcomes = arrayOfNulls<Outcome>(derived.size)
         coroutineScope {
@@ -150,21 +155,145 @@ internal class DerivedCommands(
     }
 
     /**
+     * Executes [commands] for a manual ops trigger, recording every command's full outcome (including technical
+     * failures instead of throwing) so the caller receives a complete report of every derived command.
+     */
+    suspend fun executeDetailed(
+        commands: List<Command<*>>,
+        acting: String,
+        replyTo: (Command<*>) -> ReplyTo? = { null },
+    ): DetailedExecuted {
+        val derived = commands.map(::withDecidedAt)
+        val (local, remote) = derived.indices.partition { models[derived[it].ref.type] != null }
+        val results = arrayOfNulls<DetailedOutcome>(derived.size)
+        coroutineScope {
+            if (remote.isNotEmpty()) {
+                launch {
+                    val remoteCommands = remote.map { derived[it] }
+                    val failure = runCatching { send(remoteCommands, acting, null, replyTo) }.exceptionOrNull()
+                    remote.forEach { index ->
+                        val command = derived[index]
+                        val type = sender?.let { runCatching { it.typeOf(command) }.getOrNull() }
+                            ?: "${command.ref.type}.${command.body.javaClass.simpleName}"
+                        results[index] = if (failure == null) {
+                            DetailedOutcome(
+                                TriggeredCommand(command.id, type, command.ref, CommandOutcomeStatus.SENT),
+                            )
+                        } else {
+                            DetailedOutcome(
+                                TriggeredCommand(
+                                    command.id,
+                                    type,
+                                    command.ref,
+                                    CommandOutcomeStatus.FAILED,
+                                    error = ErrorInfo(
+                                        FrameworkCodes.COMMAND_FAILED,
+                                        failure.message ?: "Failed to send cross-context command.",
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            val targets = Semaphore(MAX_CONCURRENT_TARGETS)
+            local.groupBy {
+                admission.targetOf(derived[it], acting)?.takeIf { ref -> ref.isAssigned } ?: it
+            }.values.forEach { indices ->
+                launch {
+                    targets.withPermit {
+                        indices.forEach { results[it] = executeHereDetailed(derived[it], acting) }
+                    }
+                }
+            }
+        }
+        val settled = results.map { checkNotNull(it) }
+        return DetailedExecuted(
+            commands = settled.map { it.reported },
+            rejected = settled.mapNotNull { it.rejected },
+            committed = settled.mapNotNull { it.committed },
+        )
+    }
+
+    private suspend fun executeHereDetailed(derived: Command<*>, acting: String): DetailedOutcome {
+        val model = models.getValue(derived.ref.type)
+        val commandType = model.commandType(derived.body.javaClass).name
+        val (command, settlement) = admitAndForward(model, derived, acting, wait = null) { refused ->
+            val rejection = Rejection(refused.code, refused.message)
+            return DetailedOutcome(
+                TriggeredCommand(derived.id, commandType, derived.ref, CommandOutcomeStatus.REJECTED, error = refused),
+                rejected = Rejected(derived, rejection, commandType, violations = refused.violations),
+            )
+        }
+        if (settlement.failed) {
+            val error = settlement.committed.error
+                ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, "Command failed with status ${settlement.committed.status}.")
+            return DetailedOutcome(
+                TriggeredCommand(
+                    command.id,
+                    commandType,
+                    settlement.committed.ref,
+                    CommandOutcomeStatus.FAILED,
+                    error = error,
+                ),
+            )
+        }
+        settlement.rejection?.let { rejection ->
+            return DetailedOutcome(
+                TriggeredCommand(
+                    command.id,
+                    commandType,
+                    settlement.committed.ref,
+                    CommandOutcomeStatus.REJECTED,
+                    version = settlement.committed.version,
+                    error = settlement.committed.error ?: rejection.toError(),
+                ),
+                rejected = Rejected(command, rejection, commandType, settlement.committed.version),
+            )
+        }
+        val status = when {
+            settlement.committed.duplicate -> CommandOutcomeStatus.DUPLICATE
+            settlement.outcome is CommandOutcome.Unchanged -> CommandOutcomeStatus.UNCHANGED
+            else -> CommandOutcomeStatus.COMMITTED
+        }
+        return DetailedOutcome(
+            TriggeredCommand(
+                command.id,
+                commandType,
+                settlement.committed.ref,
+                status,
+                version = settlement.committed.version,
+            ),
+            committed = Committed(command, commandType, settlement.committed),
+        )
+    }
+
+    private fun withDecidedAt(command: Command<*>): Command<*> =
+        if (decidedAt != null && command.decidedAt == null) command.copyWith(decidedAt = decidedAt) else command
+
+    private class DetailedOutcome(
+        val reported: TriggeredCommand,
+        val rejected: Rejected? = null,
+        val committed: Committed? = null,
+    )
+
+    internal data class DetailedExecuted(
+        val commands: List<TriggeredCommand>,
+        val rejected: List<Rejected>,
+        val committed: List<Committed>,
+    )
+
+    /**
      * Executes [derived], a command of the saga's own context derived for the [acting] tenant, through its partition's
      * owner.
      */
     private suspend fun executeHere(derived: Command<*>, acting: String, wait: WaitContext?): Outcome {
         val model = models.getValue(derived.ref.type)
-        val refusedBy = { refused: ErrorInfo ->
+        val (command, settlement) = admitAndForward(model, derived, acting, wait) { refused ->
             val type = model.commandType(derived.body.javaClass).name
             val rejection = Rejection(refused.code, refused.message)
-            Outcome(derived.id, rejected = Rejected(derived, rejection, type, violations = refused.violations))
+            return Outcome(derived.id, rejected = Rejected(derived, rejection, type, violations = refused.violations))
         }
-        admission.refusalOf(model, derived, acting)?.let { return refusedBy(it) }
-        // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
-        val command = admission.assign(model, derived, acting)
-            ?: return refusedBy(CreationIds.voided(derived.requestId))
-        val settlement = coordinator.forward(model, command, wait)
         failureOf(command, settlement)?.let { throw it }
         val commandType = model.commandType(command.body.javaClass).name
         settlement.rejection?.let { rejection ->
@@ -174,6 +303,19 @@ internal class DerivedCommands(
             )
         }
         return Outcome(command.id, committed = Committed(command, commandType, settlement.committed))
+    }
+
+    private suspend inline fun admitAndForward(
+        model: AggregateModel<*>,
+        derived: Command<*>,
+        acting: String,
+        wait: WaitContext?,
+        onRefused: (ErrorInfo) -> Nothing,
+    ): Pair<Command<*>, Settlement> {
+        admission.refusalOf(model, derived, acting)?.let(onRefused)
+        // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
+        val command = admission.assign(model, derived, acting) ?: onRefused(CreationIds.voided(derived.requestId))
+        return command to coordinator.forward(model, command, wait)
     }
 
     /** What executing one command came to: its id, and its rejection or its commit of this context. */
