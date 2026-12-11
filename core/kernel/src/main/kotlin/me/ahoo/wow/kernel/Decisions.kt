@@ -62,7 +62,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
         body: Any,
         deciding: DecidingCommand,
     ): Decision {
-        val decision = decide(decider, scope, state, body, deciding)
+        val decision = decide(model, decider, scope, state, body, deciding)
         val decided = when (decision) {
             is Decision.Events -> decision.events
             Decision.NoOp -> emptyList()
@@ -82,7 +82,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
         }
         val domain = ArrayList<Any>(decided)
         for (hook in afters) {
-            val hooked = after(hook, scope, state, body, deciding)
+            val hooked = after(model, hook, scope, state, body, deciding)
             if (hooked is AfterResult.Refused) {
                 rejectedWith(model, body, hooked.rejected.events, hook.produces, "after hook")
                 return hooked.rejected
@@ -196,6 +196,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
 
     /** The decision of [decider], a thrown refusal answered as a returned one ([ThrownRejections]). */
     private suspend fun <S : Any> decide(
+        model: AggregateModel<S>,
         decider: DecideFunction<S>,
         scope: DecideScope,
         state: S,
@@ -214,12 +215,18 @@ internal class Decisions(private val blocking: CoroutineContext) {
         throw cancellationOf(cancelled, body, "decide function")
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
         DecideTimeoutException.of(thrown, body.javaClass, "decide function")?.let { throw it }
-        ThrownRejections.rejectionOf(thrown)?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
+        val handler = when (decider) {
+            is DecideFunction.Sync -> decider.decide
+            is DecideFunction.Suspending -> decider.decide
+        }
+        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType)
+            ?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
             ?: throw thrown
     }
 
     /** The events of the after hook [after], or its refusal, thrown as a decide function's is ([ThrownRejections]). */
     private suspend fun <S : Any> after(
+        model: AggregateModel<S>,
         after: AfterFunction<S>,
         scope: DecideScope,
         state: S,
@@ -240,7 +247,11 @@ internal class Decisions(private val blocking: CoroutineContext) {
         throw cancellationOf(cancelled, body, "after hook")
     } catch (@Suppress("TooGenericExceptionCaught") thrown: Exception) {
         DecideTimeoutException.of(thrown, body.javaClass, "after hook")?.let { throw it }
-        ThrownRejections.rejectionOf(thrown)
+        val handler = when (after) {
+            is AfterFunction.Sync -> after.after
+            is AfterFunction.Suspending -> after.after
+        }
+        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType)
             ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
             ?: throw thrown
     }

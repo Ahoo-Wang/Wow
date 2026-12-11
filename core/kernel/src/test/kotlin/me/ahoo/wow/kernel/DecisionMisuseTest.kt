@@ -33,8 +33,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Wow's checks of its own API's use that a decide function or an after hook runs into (#7507): each is the code's
- * mistake, a [Misuse], so the command fails and commits nothing, where a plain `require` or `error` would be answered
- * as the caller's refusal (`wow.command.invalid`, `wow.command.refused`; [ThrownRejections]). The generated code calls
+ * mistake, a [Misuse], so the command fails and commits nothing, where a domain's own `require` would be answered
+ * as the caller's refusal (`wow.command.invalid`; [ThrownRejections]). The generated code calls
  * [decisionOf] and [eventsOf] inside the decision.
  */
 class DecisionMisuseTest {

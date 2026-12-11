@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.api.lifecycle.AggregateRestored
@@ -49,15 +50,39 @@ internal object LifecycleOverride {
                 decider.creation,
                 decider.onDeleted,
                 decider.produces,
-            ) { state, body -> checked(type, command, decider.decide(this, state, body)) }
+                CheckedSync(type, command, decider.decide),
+            )
 
             is DecideFunction.Suspending -> DecideFunction.Suspending(
                 decider.creation,
                 decider.blocking,
                 decider.onDeleted,
                 decider.produces,
-            ) { state, body -> checked(type, command, decider.decide(this, state, body)) }
+                CheckedSuspending(type, command, decider.decide),
+            )
         }
+
+    private class CheckedSync<S : Any>(
+        private val type: AggregateType,
+        private val command: Class<*>,
+        private val delegate: DecideScope.(S, Any) -> Decision,
+    ) : (DecideScope, S, Any) -> Decision, OriginCarrier {
+        override val originClass: Class<*> get() = ThrownRejections.originClassOf(delegate)
+
+        override fun invoke(scope: DecideScope, state: S, body: Any): Decision =
+            checked(type, command, delegate.invoke(scope, state, body))
+    }
+
+    private class CheckedSuspending<S : Any>(
+        private val type: AggregateType,
+        private val command: Class<*>,
+        private val delegate: suspend DecideScope.(S, Any) -> Decision,
+    ) : suspend (DecideScope, S, Any) -> Decision, OriginCarrier {
+        override val originClass: Class<*> get() = ThrownRejections.originClassOf(delegate)
+
+        override suspend fun invoke(scope: DecideScope, state: S, body: Any): Decision =
+            checked(type, command, delegate.invoke(scope, state, body))
+    }
 
     /**
      * [decision], unless it decides a lifecycle event other than [command]'s own: a bug of the model, which fails the

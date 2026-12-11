@@ -24,14 +24,20 @@ package me.ahoo.wow.kernel
 internal class PortFailureException(port: String, cause: Throwable) :
     RuntimeException("The $port failed while deciding: $cause", cause)
 
+/** Whether [failure] from a kernel port is wrapped in [PortFailureException] (refusals and plain `IllegalStateException`). */
+internal fun isWrappedPortFailure(failure: Throwable): Boolean =
+    ThrownRejections.isRefusal(failure) || failure.javaClass == IllegalStateException::class.java
+
 /**
- * [block], a call of the kernel's [port] under a decide function, whose failures a refusal would be taken for are a
- * [PortFailureException]; every other failure, and a cancellation, goes through as it is.
+ * [block], a call of the kernel's [port] under a decide function, whose failures a refusal would be taken for (or a
+ * plain `IllegalStateException` of a closed client) are a [PortFailureException]; every other failure, and a
+ * cancellation, goes through as it is.
  */
-@Suppress("TooGenericExceptionCaught") // Only what the refusal mapping would take is wrapped; the rest is rethrown.
+// Only what the refusal mapping or a plain ISE would take is wrapped; the rest is rethrown.
+@Suppress("TooGenericExceptionCaught")
 internal inline fun <T> guarded(port: String, block: () -> T): T = try {
     block()
 } catch (failure: Exception) {
-    // A cancellation is never a refusal ([ThrownRejections.isRefusal]): it is rethrown as it is.
-    throw if (ThrownRejections.isRefusal(failure)) PortFailureException(port, failure) else failure
+    // A cancellation is never wrapped ([isWrappedPortFailure]): it is rethrown as it is.
+    throw if (isWrappedPortFailure(failure)) PortFailureException(port, failure) else failure
 }
