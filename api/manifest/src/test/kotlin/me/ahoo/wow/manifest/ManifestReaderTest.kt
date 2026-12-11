@@ -149,9 +149,75 @@ class ManifestReaderTest {
             tree + ("contexts" to listOf(context + ("aggregates" to aggregates)))
         }
         assertThrows<IllegalArgumentException> { ManifestTree.read(tree) {} }.message.assert().isEqualTo(
-            "manifest.contexts[0].aggregates[2].name: the aggregate shop.cart is listed twice, first at " +
-                "manifest.contexts[0].aggregates[0].",
+            "manifest.contexts[0].aggregates[2].name: the aggregate shop.cart is listed twice (sample.CartState), " +
+                "first at manifest.contexts[0].aggregates[0] (sample.CartState).",
         )
+    }
+
+    @Test
+    fun `an aggregate listed twice names both conflicting state classes when x-wow-class is in defs`() {
+        val tree = mapOf(
+            "format" to Manifest.FORMAT,
+            "contexts" to listOf(
+                mapOf(
+                    "name" to "shop",
+                    "aggregates" to listOf(
+                        mapOf("name" to "cart", "state" to mapOf("schema" to "#/\$defs/shop.cart.First")),
+                        mapOf("name" to "cart", "state" to mapOf("schema" to "#/\$defs/shop.cart.Second")),
+                    ),
+                ),
+            ),
+            "\$defs" to mapOf(
+                "shop.cart.First" to mapOf("type" to "object", "x-wow-class" to "com.example.shop.FirstCartState"),
+                "shop.cart.Second" to mapOf("type" to "object", "x-wow-class" to "com.example.shop.SecondCartState"),
+            ),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(tree, ManifestTree.REFUSE) }.message.assert()
+            .isEqualTo(
+                "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice " +
+                    "(com.example.shop.SecondCartState), first at manifest.contexts[0].aggregates[0] " +
+                    "(com.example.shop.FirstCartState).",
+            )
+    }
+
+    @Test
+    fun `an aggregate listed twice falls back cleanly when state schema is absent or not a defs ref`() {
+        val noState = mapOf(
+            "format" to Manifest.FORMAT,
+            "contexts" to listOf(
+                mapOf(
+                    "name" to "shop",
+                    "aggregates" to listOf(
+                        mapOf("name" to "cart"),
+                        mapOf("name" to "cart", "state" to mapOf("schema" to "raw.Cart")),
+                    ),
+                ),
+            ),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(noState, ManifestTree.REFUSE) }.message.assert()
+            .isEqualTo(
+                "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice (raw.Cart), " +
+                    "first at manifest.contexts[0].aggregates[0].",
+            )
+
+        val missingSchema = mapOf(
+            "format" to Manifest.FORMAT,
+            "contexts" to listOf(
+                mapOf(
+                    "name" to "shop",
+                    "aggregates" to listOf(
+                        mapOf("name" to "cart", "state" to emptyMap<String, Any>()),
+                        mapOf("name" to "cart", "state" to emptyMap<String, Any>()),
+                    ),
+                ),
+            ),
+        )
+        assertThrows<IllegalArgumentException> { ManifestTree.read(missingSchema, ManifestTree.REFUSE) }
+            .message.assert()
+            .isEqualTo(
+                "manifest.contexts[0].aggregates[1].name: the aggregate shop.cart is listed twice, " +
+                    "first at manifest.contexts[0].aggregates[0].",
+            )
     }
 
     @Test

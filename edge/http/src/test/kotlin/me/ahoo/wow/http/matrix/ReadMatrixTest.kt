@@ -48,15 +48,6 @@ class ReadMatrixTest {
 
     private companion object {
         /** The cells that answer otherwise on `main`, each with the issue that holds it. */
-        val KNOWN: List<KnownDifference<ReadAnswer>> = listOf(
-            // The test DSL's routeCall does not admit its call as a node's service route does: it reads where its
-            // caller may not name (#8495).
-            KnownDifference(
-                TargetRows.ELSEWHERE_WITHOUT_REACH.key,
-                ReadColumn.TEST_DSL_ROUTE_CALL.key,
-                8495,
-                ReadAnswer.Allowed("other", "bob", null),
-            ),
-        )
+        val KNOWN: List<KnownDifference<ReadAnswer>> = emptyList()
     }
 }

@@ -15,6 +15,7 @@ The job: the applications that call a 9.x service keep working against its V10 s
 | `@ahoo-wang/fetcher-react` Wow hooks, or a 9.x `@ahoo-wang/wow-react` | `@ahoo-wang/wow-react` of the V10 version: `use*Query({ query, execute })` over a generated client's method; no hook takes a route |
 | `@ahoo-wang/fetcher-viewer` | `@ahoo-wang/wow-view-engine` with a definition and a host, rebuilt, not renamed ($wow-view-definition, $wow-view-host) |
 | The 9.x view store (`/view-store/tenant/{tenantId}/owner/{ownerId}/…`) | `@ahoo-wang/wow-view-store`'s `WowViewStore` on the V10 view store service ($wow-view-host) |
+| `@ahoo-wang/fetcher-cosec` (CoSec 6/7) | `@ahoo-wang/cosec-fetcher` (and `@ahoo-wang/cosec-react` for React, CoSec 8), installed with `@ahoo-wang/fetcher-eventbus` and `@ahoo-wang/fetcher-storage`; no `CoSec-App-Id` header (the app comes from the token's `aud` or gateway route) |
 
 Keep every Wow package on one V10 minor (`~` or exact).
 

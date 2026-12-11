@@ -26,9 +26,12 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.kernel.CommandCalls
@@ -95,7 +98,7 @@ fun routeCall(
 private class TestRouteCall(
     override val caller: Caller,
     givenTarget: TargetScope?,
-    tenants: TenantPolicy,
+    private val tenants: TenantPolicy,
     private val givenQueries: QueryApi?,
     private val givenCommands: CommandClient?,
     override val requestId: String,
@@ -111,12 +114,15 @@ private class TestRouteCall(
     override val scope: Scope = target?.scope ?: caller.scope
 
     override val queries: Queries
-        get() = RouteCallQueries.of(
-            checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
-            caller,
-            caller.copyWith(tenantId = tenantId, scope = scope),
-            target,
-        )
+        get() {
+            admitTarget()
+            return RouteCallQueries.of(
+                checkNotNull(givenQueries) { "The route call has no queries: give routeCall(queries = ...)." },
+                caller,
+                caller.copyWith(tenantId = tenantId, scope = scope),
+                target,
+            )
+        }
     override val commands: CommandClient
         get() = RouteCallCommands.of(
             checkNotNull(givenCommands) {
@@ -125,6 +131,27 @@ private class TestRouteCall(
             caller,
             target,
         )
+
+    /**
+     * Admits [target] for [caller] as a service route does (`QueryTargets.acting`): only a cross-scope caller or a
+     * target reserved by [tenants] may act outside the caller's own scope.
+     */
+    private fun admitTarget() {
+        val named = target ?: return
+        if (!caller.crossScope && !tenants.reserves(caller, named)) {
+            throw WowProblemException(
+                code = FrameworkCodes.AUTH_FORBIDDEN,
+                status = FORBIDDEN_STATUS,
+                retry = RetryAdvice.NONE,
+                retryAfter = null,
+                message = TenantPolicy.CANNOT_ACT_ELSEWHERE,
+            )
+        }
+    }
+
+    private companion object {
+        private const val FORBIDDEN_STATUS = 403
+    }
 }
 
 /**

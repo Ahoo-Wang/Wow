@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
+import me.ahoo.wow.spi.peer.PeerTargets
 import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.AutoConfigurations
@@ -29,6 +30,10 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.cloud.client.discovery.simple.reactive.SimpleReactiveDiscoveryClientAutoConfiguration
 import org.springframework.cloud.commons.util.UtilAutoConfiguration
 import org.springframework.context.ApplicationListener
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.ConditionContext
+import org.springframework.context.annotation.Configuration
+import org.springframework.core.type.AnnotatedTypeMetadata
 import java.net.URI
 
 /**
@@ -94,5 +99,71 @@ class WowSpringCloudAutoConfigurationTest {
                 context.getBeansOfType(PeerDiscovery::class.java).assert().isEmpty()
                 context.getBeansOfType(WowRegistrationMetadata::class.java).assert().isEmpty()
             }
+    }
+
+    @Test
+    fun `the extension discovery bean should yield to an application SpringCloudPeerDiscovery bean`() {
+        val custom = SpringCloudPeerDiscovery { null }
+        runner
+            .withBean("customSpringCloudPeerDiscovery", SpringCloudPeerDiscovery::class.java, { custom })
+            .run { context ->
+                context.startupFailure.assert().isNull()
+                val discoveries = context.getBeansOfType(PeerDiscovery::class.java)
+                discoveries.values.single().assert().isSameAs(custom)
+            }
+    }
+
+    @Test
+    fun `the extension discovery bean should yield to an application bean named wowSpringCloudPeerDiscovery`() {
+        runner
+            .withUserConfiguration(NamedReplacementConfiguration::class.java)
+            .run { context ->
+                context.startupFailure.assert().isNull()
+                val discoveries = context.getBeansOfType(PeerDiscovery::class.java)
+                discoveries.keys.assert().containsExactly("wowSpringCloudPeerDiscovery")
+                discoveries.values.single().assert().isNotInstanceOf(SpringCloudPeerDiscovery::class.java)
+                context.getBeansOfType(SpringCloudPeerDiscovery::class.java).assert().isEmpty()
+            }
+    }
+
+    @Test
+    fun `an unrelated PeerDiscovery bean should not suppress the extension SpringCloudPeerDiscovery bean`() {
+        runner
+            .withUserConfiguration(OtherPeerDiscoveryConfiguration::class.java)
+            .run { context ->
+                context.startupFailure.assert().isNull()
+                val discoveries = context.getBeansOfType(PeerDiscovery::class.java)
+                discoveries.values.map { it.type }.assert()
+                    .containsExactlyInAnyOrder(SpringCloudPeerDiscovery.TYPE, "consul")
+            }
+    }
+
+    @Test
+    fun `NoSpringCloudPeerDiscovery should match when beanFactory is absent`() {
+        val context = mockk<ConditionContext> { every { beanFactory } returns null }
+        val metadata = mockk<AnnotatedTypeMetadata>()
+        WowSpringCloudAutoConfiguration.NoSpringCloudPeerDiscovery().matches(context, metadata).assert().isTrue()
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    private class NamedReplacementConfiguration {
+        @Bean
+        fun wowSpringCloudPeerDiscovery(): PeerDiscovery = object : PeerDiscovery {
+            override val type: String = SpringCloudPeerDiscovery.TYPE
+            override fun open(config: PeerDiscoveryConfig): PeerTargets = object : PeerTargets {
+                override suspend fun targetsOf(service: String, context: String): List<URI> = emptyList()
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    private class OtherPeerDiscoveryConfiguration {
+        @Bean
+        fun consulPeerDiscovery(): PeerDiscovery = object : PeerDiscovery {
+            override val type: String = "consul"
+            override fun open(config: PeerDiscoveryConfig): PeerTargets = object : PeerTargets {
+                override suspend fun targetsOf(service: String, context: String): List<URI> = emptyList()
+            }
+        }
     }
 }

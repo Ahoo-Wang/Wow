@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.DecideTimeoutException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
+import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.runtime.CommandWithdrawnException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
@@ -128,13 +129,29 @@ internal class LocalExecution(
     /**
      * The settlement of [command], whose handling failed with [failure] having committed nothing: a decision that did
      * not finish in time ([DecideTimeoutException]) is [ResultCodes.DECIDE_TIMEOUT], with its message, logged as a
-     * warning (#8484); any other is [ResultCodes.FAILED], logged with its cause and answered without it.
+     * warning (#8484); an unreadable historical event ([UnreadableEventException]) is [ResultCodes.FAILED], naming the
+     * event, its revision, its stream version and the missing upgrade rather than blaming the decide function; any
+     * other is [ResultCodes.FAILED], logged with its cause and answered without it.
      */
     private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
         val result = reachedResult(command, function, hop, clock.millis())
         if (failure is DecideTimeoutException) {
             logger.warn { "Command ${command.id} on ${command.ref} failed: ${failure.message}" }
             return Settlement(result.failed(ResultCodes.DECIDE_TIMEOUT, failure.message!!), cause = failure)
+        }
+        if (failure is UnreadableEventException) {
+            logger.error(failure) {
+                "Command ${command.id} on ${command.ref} failed while loading state: ${failure.message}"
+            }
+            return Settlement(
+                result.failed(
+                    ResultCodes.FAILED,
+                    "The aggregate state could not be rebuilt because stored event '${failure.name}' at " +
+                        "revision ${failure.revision} (version ${failure.version}) could not be read; " +
+                        "add an @Upgrade for this revision or check the event schema. The command committed nothing.",
+                ),
+                cause = failure,
+            )
         }
         logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
         return Settlement(

@@ -510,7 +510,7 @@ class ContractShapesStep4Test {
         kindProblems.any { it.contains("Jackson tree is described with bean properties") }.assert().isTrue()
         kindProblems.any { it.contains("written as a scalar/enum, but schema describes an object") }.assert().isTrue()
 
-        // 5. WrittenSchemaParity.require throws with #7812 diagnostic message and skips class-level override.
+        // 5. WrittenSchemaParity.require throws a diagnostic message without internal issue ids and skips overrides.
         assertThrows<IllegalStateException> {
             WrittenSchemaParity.require(
                 roots = mapOf(S4State::class.java.name to S4State::class.java),
@@ -518,7 +518,9 @@ class ContractShapesStep4Test {
                 declared = emptySet(),
                 models = models,
             )
-        }.message.orEmpty().assert().contains("#7812")
+        }.message.orEmpty().assert()
+            .contains("Generated schemas disagree with what Wow's JSON writes")
+            .doesNotContain("#7812")
 
         WrittenSchemaParity.require(
             roots = mapOf(S4State::class.java.name to S4State::class.java),

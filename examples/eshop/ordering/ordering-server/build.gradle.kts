@@ -1,7 +1,7 @@
 description = "Wow eShop: the ordering service on the Spring Boot host"
 
 // An application: `./gradlew :eshop-ordering-server:run --args='--spring.profiles.active=kafka'` starts it on the
-// memory backend with Kafka on localhost (examples/eshop/README.md). Never published (decision D159): the root build
+// memory backend with Kafka on localhost (examples/eshop/README.md). Never published: the root build
 // keeps the eShop out of publishing.
 plugins {
     application
@@ -12,22 +12,22 @@ application {
     mainClass.set("me.ahoo.wow.example.eshop.ordering.server.OrderingServerKt")
 }
 
-// The service module (decision D363 ①): `me.ahoo.wow.service` merges the service's Manifest from its class path,
-// writes its OpenAPI document and gates `check` on manifest/baseline.json (decision D76).
-// The inventory's contract comes in the jar of :eshop-inventory-api, which the domain depends on (decision D234): the
+// The service module: `me.ahoo.wow.service` merges the service's Manifest from its class path,
+// writes its OpenAPI document and gates `check` on manifest/baseline.json.
+// The inventory's contract comes in the jar of :eshop-inventory-api, which the domain depends on: the
 // order-process saga sends the inventory's commands, and the stock-confirmation saga reads its stock stream.
 dependencies {
     implementation(project(":eshop-ordering-domain"))
     implementation("me.ahoo.wow:wow-spring-boot")
     // Swagger UI over the service's routes (/swagger-ui.html): the host merges Wow's document into springdoc's.
     implementation("org.springdoc:springdoc-openapi-starter-webflux-ui")
-    // A Bean Validation provider: the host checks each command's constraints with it (decision D106).
+    // A Bean Validation provider: the host checks each command's constraints with it.
     implementation("org.springframework.boot:spring-boot-starter-validation")
     // Actuator's health endpoint, which the host gives the node's readiness and liveness (review R3.5-3): the
     // deployment's probes read /actuator/health/readiness and /actuator/health/liveness.
     implementation("org.springframework.boot:spring-boot-health")
     implementation("org.springframework.boot:spring-boot-actuator-autoconfigure")
-    // Traces and metrics on the node's seams (decision D174), through the OpenTelemetry Java agent when the
+    // Traces and metrics on the node's seams, through the OpenTelemetry Java agent when the
     // deployment attaches one (deploy/eshop-*: the OpenTelemetry Operator's annotation), a no-op otherwise.
     implementation("me.ahoo.wow:wow-observability")
     // The `kafka` profile: the basket's orders arrive on wow.eshop-ordering.commands, the inventory's commands and the
@@ -35,9 +35,9 @@ dependencies {
     implementation("me.ahoo.wow:wow-kafka")
     // The `postgres` profile: the host runs on PostgreSQL when the application gives it a DataSource.
     implementation("me.ahoo.wow:wow-postgres")
-    // The pool the host makes of `spring.datasource.*` in the postgres profile (decision D310).
+    // The pool the host makes of `spring.datasource.*` in the postgres profile.
     runtimeOnly("com.zaxxer:HikariCP")
-    // The `mongo` profile: the host runs on MongoDB when the Mongo URI is set (decision D318).
+    // The `mongo` profile: the host runs on MongoDB when the Mongo URI is set.
     implementation("me.ahoo.wow:wow-mongo")
     // The `cosec` profile, behind the CoSec gateway: CoSec's gateway mode reads the principal the gateway verified
     // from its CoSec-Identity header, and wow-cosec's resolver makes it the caller.
@@ -62,8 +62,8 @@ dependencies {
     // CoSec's statement, for a test of the `cosec` profile, that only the gateway reaches it (IdentityHeader).
     testImplementation(libs.cosec.testkit)
     // The integration tests run the service in their JVM on PostgreSQL and ClickHouse in containers, its command
-    // topics in its JVM: the snapshot queries and the sales dataset (decision D204); and behind the CoSec gateway as
-    // deployed, its commands across contexts on Kafka in a container (#6972).
+    // topics in its JVM: the snapshot queries and the sales dataset; and behind the CoSec gateway as
+    // deployed, its commands across contexts on Kafka in a container.
     integrationTestImplementation("org.testcontainers:testcontainers-postgresql")
     integrationTestImplementation("org.testcontainers:testcontainers-clickhouse")
     integrationTestImplementation("org.testcontainers:testcontainers-kafka")

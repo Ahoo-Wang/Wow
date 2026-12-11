@@ -2,7 +2,7 @@ description = "Wow eShop: the catalog service on the Spring Boot host"
 
 // An application: `./gradlew :eshop-catalog-server:run` starts it on the memory backend, and
 // `./gradlew :eshop-catalog-server:run --args='--spring.profiles.active=postgres'` on PostgreSQL
-// (examples/eshop/README.md). Never published (decision D159): the root build keeps the eShop out of publishing.
+// (examples/eshop/README.md). Never published: the root build keeps the eShop out of publishing.
 plugins {
     application
     id("me.ahoo.wow.service")
@@ -12,8 +12,8 @@ application {
     mainClass.set("me.ahoo.wow.example.eshop.catalog.server.CatalogServerKt")
 }
 
-// The service module (decision D363 ①): `me.ahoo.wow.service` merges the service's Manifest from its class path,
-// writes its OpenAPI document and gates `check` on manifest/baseline.json (decision D76).
+// The service module: `me.ahoo.wow.service` merges the service's Manifest from its class path,
+// writes its OpenAPI document and gates `check` on manifest/baseline.json.
 // region dependencies
 dependencies {
     implementation(project(":eshop-catalog-domain"))

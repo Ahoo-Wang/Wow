@@ -275,6 +275,8 @@ class UnwrittenReadsTest {
             UnwrittenReads.Writer.WOW_JSON,
             WrittenModels()
         ).assert().isEmpty()
-        refusal(fragment(command = Delegated::class.java, event = Delegated::class.java)).assert().contains("#7959")
+        refusal(fragment(command = Delegated::class.java, event = Delegated::class.java)).assert()
+            .contains("Payloads whose JSON Wow's state/command mappers write cannot be read back")
+            .doesNotContain("#7959")
     }
 }

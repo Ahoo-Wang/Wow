@@ -30,7 +30,7 @@ eshop:
     payment-grace-period: 30m
 # CoSec runs behind the CoSec gateway alone (the `cosec` profile below); without it, a node in a development profile
 # (`dev`, which `./gradlew run` adds) takes its callers from the Wow-* identity headers (the host's development callers),
-# its internal port on the loopback interface alone, and any other node does not start (decision D301).
+# its internal port on the loopback interface alone, and any other node does not start.
 wow.cosec.mode: disabled
 # CoCache shares the orders on Redis in the `redis` profile below alone: without it, the node runs no cache and checks
 # no Redis health.
@@ -39,7 +39,7 @@ cocache:
 management.health.redis.enabled: false
 ---
 # region mongo
-# MongoDB, a replica set: the host creates the client from the URI (decision D318) and keeps the service's data in a
+# MongoDB, a replica set: the host creates the client from the URI and keeps the service's data in a
 # database of its own.
 spring:
   config:

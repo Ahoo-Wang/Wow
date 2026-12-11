@@ -13,53 +13,41 @@
 
 package me.ahoo.wow.spring.boot.http
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.spi.peer.PeerDiscovery
 
 /**
- * Two or more peer discoveries of one [type] from one [source], the classpath or the application's beans, which
- * [PeerDiscoveries.load] found ([found], in order): the one of the type it keeps is [used], the last of all sources,
- * as a provider of another source takes no part (a bean taking the place of the classpath's).
+ * Two or more peer discoveries of one normalized [type] from one [source], the classpath or the application's beans,
+ * which [PeerDiscoveries.load] found ([found], in order): a provider of another source takes no part (a bean taking
+ * the place of the classpath's).
  */
 internal class PeerDiscoveryDuplicate(
     val type: String,
     val source: String,
     val found: List<PeerDiscovery>,
-    val used: PeerDiscovery,
 ) {
-    /**
-     * What the node says of it: the type, each discovery found with its source, and the one used: the last of them,
-     * or one of another source in their place.
-     */
+    /** What the refusal says of it: the type, each discovery found with its source, and to keep one of them. */
     val message: String
-        get() = "The ${source}s ${found.map(::nameOf)} are all peer discoveries of the type $type; " +
-            if (found.any { it === used }) {
-                "${nameOf(used)} is used, the last one found. Keep one of them."
-            } else {
-                "${nameOf(used)} is used in their place."
-            }
+        get() = "The ${source}s ${found.map(::nameOf)} are all peer discoveries of the type $type: keep one of them."
 
     companion object {
-        private val logger = KotlinLogging.logger {}
-
         /**
-         * The duplicates among [providers] of [source], each type once, the one used of each from [used]. A type
-         * [used] does not hold (a provider whose type changed between two reads) is passed over: this only reports.
+         * The duplicates among [providers] of [source], each normalized type once, for types present in [used]. A type
+         * [used] does not hold (a provider whose type changed between two reads) is passed over.
          */
         fun of(
             providers: List<PeerDiscovery>,
             source: String,
             used: Map<String, PeerDiscovery>,
-        ): List<PeerDiscoveryDuplicate> = providers.groupBy { it.type }
+        ): List<PeerDiscoveryDuplicate> = providers.groupBy { PeerDiscoveries.normalizeType(it.type) }
             .filterValues { it.size > 1 }
-            .mapNotNull { (type, found) -> used[type]?.let { PeerDiscoveryDuplicate(type, source, found, it) } }
+            .mapNotNull { (type, found) -> if (type in used) PeerDiscoveryDuplicate(type, source, found) else null }
 
         /**
-         * The one place that decides what a duplicate does: a WARN for each, the node going on with the one used
-         * (#7517). A refusal, as the stores refuse two providers of one type, would throw here instead.
+         * The one place that decides what a duplicate does: refuses startup, naming each duplicate discovery and its
+         * source, as the stores and transports refuse duplicates of one type.
          */
         fun report(duplicates: List<PeerDiscoveryDuplicate>) {
-            duplicates.forEach { duplicate -> logger.warn { duplicate.message } }
+            check(duplicates.isEmpty()) { duplicates.joinToString(" ") { it.message } }
         }
 
         private fun nameOf(discovery: PeerDiscovery): String = discovery.javaClass.name

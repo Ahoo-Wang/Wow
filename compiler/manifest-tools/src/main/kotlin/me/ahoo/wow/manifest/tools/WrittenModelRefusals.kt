@@ -102,7 +102,7 @@ internal object WrittenModelRefusals {
             "wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") }."
 
     private fun roundTripProblem(problems: List<String>): String =
-        "Payloads whose JSON Wow's state/command mappers write cannot be read back (#7959): " +
+        "Payloads whose JSON Wow's state/command mappers write cannot be read back: " +
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, or add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +

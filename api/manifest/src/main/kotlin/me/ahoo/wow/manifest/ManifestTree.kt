@@ -240,14 +240,15 @@ object ManifestTree {
             "Manifest format $format is not supported; this reader reads format ${Manifest.FORMAT}."
         }
         val requires = requiresOf(root, "the Manifest")
+        val defs = root.objOrNull(DEFS)?.map.orEmpty().entries.associate { (key, value) -> key.toString() to value }
         return Manifest(
             format = format,
             requires = requires,
             service = root.objOrNull("service")?.let { ServiceInfo(it.string("name"), it.stringOrNull("version")) },
             contexts = root.objects("contexts").also { refuseRepeated(it) { name -> "the context $name" } }
-                .map(::readContext),
+                .map { readContext(it, defs) },
             errors = root.objects("errors").mapNotNull(::readError),
-            defs = root.objOrNull(DEFS)?.map.orEmpty().entries.associate { (key, value) -> key.toString() to value },
+            defs = defs,
         )
     }
 
@@ -255,7 +256,7 @@ object ManifestTree {
     private fun requiresOf(node: Node, where: String): List<String> =
         node.stringsOrNull("requires").orEmpty().also { ManifestFeatures.check(where, it) }
 
-    private fun readContext(node: Node): ContextManifest {
+    private fun readContext(node: Node, defs: Map<String, Any?>): ContextManifest {
         val name = node.string("name").also { name ->
             ContextName.problem(name)?.let { throw IllegalArgumentException("${node.path}.name: $it") }
         }
@@ -265,7 +266,11 @@ object ManifestTree {
             description = node.stringOrNull("description"),
             // Before any is left out, so a repeated name is refused whatever this reader understands of the two.
             aggregates = node.objects("aggregates")
-                .also { refuseRepeated(it) { aggregate -> "the aggregate $name.$aggregate" } }
+                .also {
+                    refuseRepeated(it, sourceOf = { aggregate -> aggregateSource(aggregate, defs) }) { aggregate ->
+                        "the aggregate $name.$aggregate"
+                    }
+                }
                 .also { refuseStorageClashes(name, it) }
                 .mapNotNull { readAggregate(name, it) },
             subscriptions = node.objects("subscriptions").mapNotNull(::readSubscription),
@@ -303,15 +308,39 @@ object ManifestTree {
         }
     }
 
-    /** Refuses a `name` that two of [nodes] hold, naming the second, the first and the entry ([what] of the name). */
-    private fun refuseRepeated(nodes: List<Node>, what: (String) -> String) {
+    /**
+     * Refuses a `name` that two of [nodes] hold, naming the second, the first, the entry ([what] of the name), and
+     * each conflicting source ([sourceOf], e.g. an aggregate's state class or schema key) when available.
+     */
+    private fun refuseRepeated(
+        nodes: List<Node>,
+        sourceOf: (Node) -> String? = { null },
+        what: (String) -> String,
+    ) {
         val first = mutableMapOf<String, Node>()
         nodes.forEach { node ->
             val name = node.string("name")
-            first.putIfAbsent(name, node)?.let {
-                throw IllegalArgumentException("${node.path}.name: ${what(name)} is listed twice, first at ${it.path}.")
+            first.putIfAbsent(name, node)?.let { earlier ->
+                val secondSource = sourceOf(node)?.let { " ($it)" }.orEmpty()
+                val firstSource = sourceOf(earlier)?.let { " ($it)" }.orEmpty()
+                throw IllegalArgumentException(
+                    "${node.path}.name: ${what(name)} is listed twice$secondSource, " +
+                        "first at ${earlier.path}$firstSource.",
+                )
             }
         }
+    }
+
+    /**
+     * The state class (`x-wow-class` in [defs]) or schema key of an aggregate [node], so duplicate-aggregate failures
+     * name both conflicting classes or schema definitions rather than JSON paths alone.
+     */
+    private fun aggregateSource(node: Node, defs: Map<String, Any?>): String? {
+        val state = node.map["state"] as? Map<*, *> ?: return null
+        val ref = state["schema"] as? String ?: return null
+        val key = if (Manifest.isSchemaRef(ref)) Manifest.schemaKey(ref) else return ref
+        val schema = defs[key] as? Map<*, *>
+        return (schema?.get("x-wow-class") as? String) ?: key
     }
 
     /** The service route of [node], or null, told, when a parameter's location is unknown to this reader. */
