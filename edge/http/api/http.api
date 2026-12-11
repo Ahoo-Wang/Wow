@@ -36,6 +36,7 @@ public final class me/ahoo/wow/http/ops/OpsPaths {
 	public static final field APPLY_RETRY_SPEC Ljava/lang/String;
 	public static final field DROP_UNPLANNED Ljava/lang/String;
 	public static final field ENTRY Ljava/lang/String;
+	public static final field FIRE_TIMER Ljava/lang/String;
 	public static final field INSTANCE Lme/ahoo/wow/http/ops/OpsPaths;
 	public static final field LIMIT Ljava/lang/String;
 	public static final field LIST Ljava/lang/String;
@@ -44,6 +45,8 @@ public final class me/ahoo/wow/http/ops/OpsPaths {
 	public static final field QUERY_INDEXES Ljava/lang/String;
 	public static final field READ Ljava/lang/String;
 	public static final field RETRY Ljava/lang/String;
+	public static final field RUN_JOB Ljava/lang/String;
+	public static final field SCHEDULES Ljava/lang/String;
 	public static final field SKIP Ljava/lang/String;
 	public static final field SUBSCRIPTION Ljava/lang/String;
 	public static final field SUBSCRIPTIONS Ljava/lang/String;

@@ -154,6 +154,15 @@ object OpsPaths {
     /** The drop of an aggregate type's unplanned query indexes, under [QUERY_INDEXES]. */
     const val DROP_UNPLANNED: String = "drop-unplanned"
 
+    /** The node's scheduled jobs and aggregate timers: manual immediate runs ([scheduleOpsRoutes]). */
+    const val SCHEDULES: String = "/wow/ops/schedules"
+
+    /** Runs an `@OnSchedule` job once immediately, under [SCHEDULES]. */
+    const val RUN_JOB: String = "run-job"
+
+    /** Fires an aggregate's pending timer immediately, under [SCHEDULES]. */
+    const val FIRE_TIMER: String = "fire-timer"
+
     /** A page of the entries. */
     const val LIST: String = "list"
 

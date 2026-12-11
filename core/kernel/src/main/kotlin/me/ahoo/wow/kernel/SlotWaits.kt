@@ -30,7 +30,7 @@ internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait
      * request is checked after its load, as any command's ([RequestCheck.beforeDeciding]).
      */
     suspend fun awaitSlot(command: Command<*>, due: Long, requests: RequestCheck): CommandOutcome? {
-        val now = clock()
+        val now = command.decidedAt ?: clock()
         if (now >= due) return null
         requests.lookUp()?.let { return it }
         awaitDue(command, due, now)
@@ -44,7 +44,7 @@ internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait
      */
     suspend fun awaitLate(command: Command<*>): AttemptScope? {
         val due = checkNotNull(command.schedule) { "Only a scheduled command waits for its slot late." }.due
-        awaitDue(command, due, clock())
+        awaitDue(command, due, command.decidedAt ?: clock())
         return null
     }
 
@@ -60,6 +60,12 @@ internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait
      * slot's due time.
      */
     suspend fun awaitDue(command: Command<*>, due: Long, now: Long) {
+        if (command.decidedAt != null) {
+            if (now < due) {
+                throw ScheduleNotDueException(command.ref, command.requestId, due, now)
+            }
+            return
+        }
         var time = now
         while (time < due) {
             if (due - time > maxEarlyWait.inWholeMilliseconds) {

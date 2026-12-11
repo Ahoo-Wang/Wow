@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.schedule.JobTicked
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
@@ -112,6 +113,9 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
     override fun jobs(context: String): Map<String, ScheduleJob> =
         processors[context].orEmpty().mapNotNull { handler -> handler.job?.let { handler.name to it } }.toMap()
 
+    override fun scheduleHandlers(context: String): List<ProcessorBinding<*>> =
+        processors[context].orEmpty().filter { it.job != null }
+
     override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> =
         stateReaders(context, models).values.flatMapTo(LinkedHashSet()) { it }
 
@@ -153,6 +157,10 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     // A handler of each event of a type skips a stream without one, its state undecoded.
                     if (onlyRetired(entry) || handler.skips(entry.events)) {
                         HandledEntry.NOTHING
+                    } else if (handler.job != null && entry.events.any { it is JobTicked }) {
+                        context.jobGate.withLock(entry.stream.ref) {
+                            handleSaga(handler, stateEventOf(entry, context), entry, context, derived, receipts)
+                        }
                     } else {
                         handleSaga(handler, stateEventOf(entry, context), entry, context, derived, receipts)
                     }

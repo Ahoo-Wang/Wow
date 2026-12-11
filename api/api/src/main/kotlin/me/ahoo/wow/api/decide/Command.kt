@@ -78,6 +78,13 @@ class Command<C : Any> @InternalWowApi constructor(
     val caller: Caller? = null,
     @property:InternalWowApi
     val assigned: Boolean = false,
+    /**
+     * An explicit decision timestamp (epoch milliseconds) for this single command invocation, set only by trusted
+     * internal operational triggers (never from public requests or relayed caller commands). When set, the kernel
+     * decides and commits this command at [decidedAt] instead of reading the node's clock.
+     */
+    @property:InternalWowApi
+    val decidedAt: Long? = null,
 ) {
     init {
         require(id.isNotBlank()) { "A command needs an id." }
@@ -130,6 +137,7 @@ class Command<C : Any> @InternalWowApi constructor(
         wait: WaitPlan = this.wait,
         caller: Caller? = this.caller,
         assigned: Boolean = this.assigned,
+        decidedAt: Long? = this.decidedAt,
     ): Command<C> = Command(
         id,
         requestId,
@@ -143,6 +151,7 @@ class Command<C : Any> @InternalWowApi constructor(
         wait,
         caller,
         assigned,
+        decidedAt,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -157,6 +166,6 @@ class Command<C : Any> @InternalWowApi constructor(
             "scope=$scope, headers=$headers, causation=$causation, operator=$operator, wait=$wait, assigned=$assigned)"
 
     private fun valueFields(): List<Any?> = listOf(
-        id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, wait, caller, assigned
+        id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, wait, caller, assigned, decidedAt
     )
 }

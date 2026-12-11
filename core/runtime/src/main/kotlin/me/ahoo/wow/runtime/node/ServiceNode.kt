@@ -330,6 +330,13 @@ class ServiceNode @InternalWowApi constructor(
     val parked: ParkedOps get() = assembly.parked
 
     /**
+     * Manual operational triggers for `@OnSchedule` jobs and aggregate pending timers, served on the public port when
+     * `wow.http.ops.enabled` is true.
+     */
+    @InternalWowApi
+    val schedules: ScheduleOps get() = assembly.schedules
+
+    /**
      * Publishes the node's failure ledger to the ops context when [ServiceNodeOptions.ledger] says
      * where: the entries whose partitions the node runs, through that context's command topic.
      */

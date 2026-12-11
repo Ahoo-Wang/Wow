@@ -52,6 +52,8 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.ContextCommandTypes
 import me.ahoo.wow.runtime.timer.ContextTimerFirer
+import me.ahoo.wow.runtime.timer.DetailedTimerFirer
+import me.ahoo.wow.runtime.timer.TimerFireResult
 import me.ahoo.wow.runtime.timer.TimerFirer
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.timer.TimersSubscription
@@ -593,11 +595,14 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     }
 
     /** The context's timer firer, known once its coordinator is: the runner is built before it. */
-    internal class LateFirer : TimerFirer {
+    internal class LateFirer : DetailedTimerFirer {
         @Volatile
-        lateinit var firer: TimerFirer
+        lateinit var firer: DetailedTimerFirer
 
         override suspend fun fire(timer: Timer): String = firer.fire(timer)
+
+        override suspend fun fireDetailed(timer: Timer, effectiveNow: Long?, realNow: Long): TimerFireResult =
+            firer.fireDetailed(timer, effectiveNow, realNow)
     }
 }
 

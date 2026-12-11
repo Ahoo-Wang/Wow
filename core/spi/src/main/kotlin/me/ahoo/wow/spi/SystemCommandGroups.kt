@@ -106,7 +106,7 @@ object SystemCommandGroups {
 
     /** The system actions, each authorized as a system command is: no command of theirs runs. */
     private val ACTIONS: Set<String>
-        get() = setOf(Ledger.READ, QueryIndexes.DROP_UNPLANNED)
+        get() = setOf(Ledger.READ, QueryIndexes.DROP_UNPLANNED, ScheduleJobs.RUN_JOB, Schedules.FIRE_TIMER)
 
     private fun of(vararg groups: Group, actions: Set<String> = emptySet()): SystemCommandSet =
         SystemCommandSet(groups.toSet(), actions)

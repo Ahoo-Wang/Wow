@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -102,6 +103,8 @@ class CommandWire(
     val target: TargetScope? = null,
     val relayed: Boolean = false,
     val assigned: Boolean = false,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val decidedAt: Long? = null,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is CommandWire && valueFields() == other.valueFields()
@@ -110,10 +113,10 @@ class CommandWire(
 
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandWire(" +
-        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned)"
+        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned, decidedAt=$decidedAt)"
 
     private fun valueFields(): List<Any?> =
-        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned)
+        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed, assigned, decidedAt)
 
     /** This CommandWire with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -134,6 +137,7 @@ class CommandWire(
         target: TargetScope? = this.target,
         relayed: Boolean = this.relayed,
         assigned: Boolean = this.assigned,
+        decidedAt: Long? = this.decidedAt,
     ): CommandWire = CommandWire(
         type,
         id,
@@ -151,6 +155,7 @@ class CommandWire(
         target,
         relayed,
         assigned,
+        decidedAt,
     )
 
     /**
@@ -196,6 +201,7 @@ class CommandWire(
             target: TargetScope? = null,
             relayed: Boolean = false,
             assigned: Boolean = false,
+            decidedAt: Long? = null,
         ): CommandWire = CommandWire(
             type,
             id,
@@ -213,6 +219,7 @@ class CommandWire(
             target,
             relayed,
             assigned,
+            decidedAt,
         )
     }
 }
@@ -540,6 +547,7 @@ object ClusterCodec {
             target = target,
             relayed = relayed,
             assigned = command.assigned,
+            decidedAt = command.decidedAt,
         )
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
@@ -621,6 +629,7 @@ object ClusterCodec {
             operator = wire.operator,
             caller = wire.caller?.caller(),
             assigned = wire.assigned,
+            decidedAt = wire.decidedAt,
         )
 }
 

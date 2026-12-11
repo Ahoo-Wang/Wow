@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.schedule
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -324,6 +325,13 @@ object ScheduleJobs {
     const val RESCHEDULE_JOB: String = "wow.schedule.RescheduleJob"
     const val DISABLE_JOB: String = "wow.schedule.DisableJob"
     const val TICK_JOB: String = "wow.schedule.TickJob"
+
+    /**
+     * The operational action an immediate manual run of an `@OnSchedule` job is authorized as: no command of the
+     * job aggregate is committed; the node runs the job's handler once and returns the derived commands' outcomes.
+     */
+    @ExperimentalWowApi
+    const val RUN_JOB: String = "wow.schedule.RunJob"
     const val JOB_ENABLED: String = "wow.schedule.JobEnabled"
     const val JOB_RESCHEDULED: String = "wow.schedule.JobRescheduled"
     const val JOB_DISABLED: String = "wow.schedule.JobDisabled"

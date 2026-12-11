@@ -285,7 +285,7 @@ internal class AttemptScopes(
         loaded: CachedState,
         wait: WaitContext?,
         encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
-        now: Long = clock(),
+        now: Long = command.decidedAt ?: clock(),
         occurredAt: Long? = null,
     ): AttemptScope = AttemptScope(
         command,
@@ -311,7 +311,7 @@ internal class AttemptScopes(
         encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
     ): AttemptScope? {
-        val now = clock()
+        val now = command.decidedAt ?: clock()
         val schedule = command.schedule
         return if (schedule != null && now < schedule.due) {
             null

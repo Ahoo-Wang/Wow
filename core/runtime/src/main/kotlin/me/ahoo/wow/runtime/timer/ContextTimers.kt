@@ -31,6 +31,8 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.CommandOutcomeStatus
+import me.ahoo.wow.runtime.node.TriggeredCommand
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
@@ -113,7 +115,7 @@ internal class ContextTimerFirer(
     private val admission: ServiceCommandAdmission,
     private val sender: CommandSender? = null,
     private val observer: Observer = Observer.NONE,
-) : TimerFirer {
+) : DetailedTimerFirer {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val contexts: Set<String> = models.mapTo(HashSet()) { it.type.context }
 
@@ -122,56 +124,148 @@ internal class ContextTimerFirer(
         return firing.observe { fired(timer).also { firing.outcome(it) } }.value
     }
 
+    override suspend fun fireDetailed(timer: Timer, effectiveNow: Long?, realNow: Long): TimerFireResult {
+        val firing = observer.firing(timer)
+        return firing.observe {
+            val result = firedDetailed(timer, effectiveNow, realNow)
+            result.outcome?.let(firing::outcome)
+            result
+        }
+    }
+
     private suspend fun fired(timer: Timer): ObservedOutcome {
-        val wire = CommandWire(
-            type = timer.commandType,
-            id = timer.requestId,
-            requestId = timer.requestId,
-            ref = timer.target,
-            body = ClusterCodec.mapper.readTree(timer.body),
-            headers = RequestFacts.propagatedOf(timer.headers) + timer.context.headers(),
-            scope = timer.scope,
-            causation = timer.causation,
-            operator = timer.operator,
-            // Sent for the aggregate that scheduled it: another context's intake decides its tenant from it.
-            actingTenant = timer.owner.tenantId,
-        )
-        val model = models[timer.target.type] ?: return send(wire)
+        val result = firedDetailed(timer, effectiveNow = null, realNow = null)
+        result.failed?.let { throw it }
+        return checkNotNull(result.outcome)
+    }
+
+    private suspend fun firedDetailed(timer: Timer, effectiveNow: Long?, realNow: Long?): TimerFireResult {
+        val wire = wireOf(timer, effectiveNow, realNow)
+        val model = models[timer.target.type] ?: return sendDetailed(wire)
         // The context's own stored data, read as its stored events are; another context's command meets its intake.
         val received = checkNotNull(ClusterCodec.storedCommand(model, wire)) {
             "${model.type} has no command type ${timer.commandType}, which the timer ${timer.id} sends."
         }
         // The tenant its target names counts unless it is the scheduling aggregate's.
         val acting = timer.owner.tenantId
-        val refusedBy = { error: ErrorInfo ->
-            logger.info {
-                "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which was refused before any " +
-                    "aggregate decided it: ${error.code} ${error.message} ${error.violations}"
-            }
-            ObservedOutcome.REJECTED
-        }
-        admission.refusalOf(model, received, acting)?.let { return refusedBy(it) }
+        admission.refusalOf(model, received, acting)?.let { return refusedResult(timer, wire, it) }
         val command = admission.assign(model, received, acting)
-            ?: return refusedBy(CreationIds.voided(received.requestId))
+            ?: return refusedResult(timer, wire, CreationIds.voided(received.requestId))
         val settlement = coordinator.forward(model, command, null)
+        return settledResult(timer, command, settlement)
+    }
+
+    private fun wireOf(timer: Timer, effectiveNow: Long?, realNow: Long?): CommandWire {
+        val scheduleContext = when {
+            effectiveNow != null -> timer.context.copyWith(due = effectiveNow)
+            realNow != null && realNow < timer.slotDueAt -> timer.context.copyWith(due = realNow)
+            else -> timer.context
+        }
+        return CommandWire(
+            type = timer.commandType,
+            id = timer.requestId,
+            requestId = timer.requestId,
+            ref = timer.target,
+            body = ClusterCodec.mapper.readTree(timer.body),
+            headers = RequestFacts.propagatedOf(timer.headers) + scheduleContext.headers(),
+            scope = timer.scope,
+            causation = timer.causation,
+            operator = timer.operator,
+            // Sent for the aggregate that scheduled it: another context's intake decides its tenant from it.
+            actingTenant = timer.owner.tenantId,
+            decidedAt = effectiveNow,
+        )
+    }
+
+    private fun refusedResult(timer: Timer, wire: CommandWire, error: ErrorInfo): TimerFireResult {
+        logger.info {
+            "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which was refused before any " +
+                "aggregate decided it: ${error.code} ${error.message} ${error.violations}"
+        }
+        return TimerFireResult(
+            outcome = ObservedOutcome.REJECTED,
+            command = TriggeredCommand(
+                wire.id,
+                timer.commandType,
+                wire.ref,
+                CommandOutcomeStatus.REJECTED,
+                error = error,
+            ),
+        )
+    }
+
+    private fun settledResult(timer: Timer, command: me.ahoo.wow.api.decide.Command<*>, settlement: Settlement): TimerFireResult {
         settlement.rejection?.let { rejection ->
             logger.info {
                 "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which rejected it: " +
                     "${rejection.code} ${rejection.message}"
             }
-            return ObservedOutcome.REJECTED
+            return TimerFireResult(
+                outcome = ObservedOutcome.REJECTED,
+                command = TriggeredCommand(
+                    command.id,
+                    timer.commandType,
+                    settlement.committed.ref,
+                    CommandOutcomeStatus.REJECTED,
+                    version = settlement.committed.version,
+                    error = settlement.committed.error
+                        ?: ErrorInfo(rejection.code, rejection.message, extensions = rejection.extensions),
+                ),
+            )
         }
         // A busy node is backpressure: the runner sends it again without counting an attempt.
-        settlement.busyOf(command)?.let { throw it }
+        settlement.busyOf(command)?.let { busy ->
+            return failedResult(
+                command,
+                timer,
+                settlement,
+                settlement.committed.error ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, busy.message ?: "Busy"),
+                busy,
+            )
+        }
         if (settlement.failed) {
-            throw failureOf(timer, settlement)
+            val problem = failureOf(timer, settlement)
+            return failedResult(
+                command,
+                timer,
+                settlement,
+                settlement.committed.error ?: ErrorInfo(problem.code, problem.message ?: "Command failed"),
+                problem,
+            )
         }
-        return when {
-            settlement.committed.duplicate -> ObservedOutcome.DUPLICATE
-            settlement.outcome is CommandOutcome.Unchanged -> ObservedOutcome.UNCHANGED
-            else -> ObservedOutcome.COMMITTED
+        val (observed, status) = when {
+            settlement.committed.duplicate -> ObservedOutcome.DUPLICATE to CommandOutcomeStatus.DUPLICATE
+            settlement.outcome is CommandOutcome.Unchanged -> ObservedOutcome.UNCHANGED to CommandOutcomeStatus.UNCHANGED
+            else -> ObservedOutcome.COMMITTED to CommandOutcomeStatus.COMMITTED
         }
+        return TimerFireResult(
+            outcome = observed,
+            command = TriggeredCommand(
+                command.id,
+                timer.commandType,
+                settlement.committed.ref,
+                status,
+                version = settlement.committed.version,
+            ),
+        )
     }
+
+    private fun failedResult(
+        command: me.ahoo.wow.api.decide.Command<*>,
+        timer: Timer,
+        settlement: Settlement,
+        error: ErrorInfo,
+        failure: Exception,
+    ): TimerFireResult = TimerFireResult(
+        command = TriggeredCommand(
+            command.id,
+            timer.commandType,
+            settlement.committed.ref,
+            CommandOutcomeStatus.FAILED,
+            error = error,
+        ),
+        failed = failure,
+    )
 
     private fun failureOf(timer: Timer, settlement: Settlement): WowProblemException {
         if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
@@ -190,6 +284,14 @@ internal class ContextTimerFirer(
             RetryAdvice.SAME_REQUEST,
             null,
             "The command of the timer ${timer.id} on ${timer.target} failed: ${error?.code} ${error?.message}",
+        )
+    }
+
+    private suspend fun sendDetailed(wire: CommandWire): TimerFireResult {
+        val outcome = send(wire)
+        return TimerFireResult(
+            outcome = outcome,
+            command = TriggeredCommand(wire.id, wire.type, wire.ref, CommandOutcomeStatus.SENT),
         )
     }
 

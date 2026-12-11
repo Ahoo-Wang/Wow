@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.PeerEvents
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
 import me.ahoo.wow.runtime.reservation.ReservationSubscription
+import me.ahoo.wow.runtime.schedule.JobExecutionGate
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotSubscription
 import me.ahoo.wow.runtime.state.SharedStateReader
@@ -150,6 +151,9 @@ class ContextNode internal constructor(
      */
     internal val admission: ServiceCommandAdmission =
         ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles, policies)
+
+    /** Serializes regular and manual runs of each `@OnSchedule` job instance on this node. */
+    internal val jobGate: JobExecutionGate = JobExecutionGate()
 
     /**
      * Reads the state after a commit as the state consumer [reader] of [views] ([SharedStateReader]), from the

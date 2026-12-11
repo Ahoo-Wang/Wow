@@ -33,6 +33,8 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.api.read.RowQueries.aggregate` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.datasets` | fun | `wow-api` |
 | `me.ahoo.wow.api.read.RowQueries` | fun | `wow-api` |
+| `me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB` | val | `wow-api` |
+| `me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER` | val | `wow-api` |
 | `me.ahoo.wow.api.query.AggregationExpression` | interface | `wow-query-api` |
 | `me.ahoo.wow.api.query.DateDiffUnit` | class | `wow-query-api` |
 | `me.ahoo.wow.api.query.fields` | val | `wow-query-api` |
