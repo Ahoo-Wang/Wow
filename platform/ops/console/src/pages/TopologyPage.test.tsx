@@ -383,4 +383,134 @@ describe("TopologyPage", () => {
     renderTopology([], { locale: "zh-CN" });
     expect(await screen.findByText("尚未同步任何限界上下文")).toBeVisible();
   });
+
+  it("supports toolbar navigation, search selection across all hit kinds, zoom, refresh race guard, filters, exit preview, and mobile inspector", async () => {
+    let resolveFirst!: (recs: TopologyRecord[]) => void;
+    let callCount = 0;
+    const listMock = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) return RECORDS;
+      if (callCount === 2) {
+        return await new Promise<TopologyRecord[]>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return RECORDS;
+    });
+
+    renderTopology(RECORDS, { listMock });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+
+    // Search for command, aggregate, event, processor, context, and no-matches.
+    const searchInput = screen.getByPlaceholderText(
+      "Search contexts, aggregates, commands, events, sagas...",
+    );
+    await userEvent.type(searchInput, "SubmitOrder");
+    await userEvent.click(screen.getByRole("button", { name: /SubmitOrder/ }));
+    expect(await screen.findByTestId("topology-l2-canvas")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Clear focus" })).toBeVisible();
+
+    // Clear search button resets query.
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(searchInput).toHaveValue("");
+
+    // Search aggregate, event, processor, context, and non-matching query.
+    await userEvent.type(searchInput, "order");
+    await userEvent.click(
+      screen.getByRole("button", { name: /^order\s*aggregate/i }),
+    );
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, "OrderSubmitted");
+    await userEvent.click(screen.getByRole("button", { name: /OrderSubmitted/ }));
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, "OrderSummaryProjection");
+    await userEvent.click(
+      screen.getByRole("button", { name: /OrderSummaryProjection/ }),
+    );
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, "eshop-basket");
+    await userEvent.click(
+      screen.getByRole("button", { name: /eshop-basket\s*context/i }),
+    );
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.clear(searchInput);
+    await userEvent.type(searchInput, "definitely-no-hit");
+    expect(screen.getByText("No matches")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
+
+    // Clear focus via banner button and via clicking canvas background.
+    await userEvent.click(screen.getByRole("button", { name: "Clear focus" }));
+    expect(screen.queryByRole("button", { name: "Clear focus" })).not.toBeInTheDocument();
+
+    // Switch to L2 via toolbar, switch context via pill, then back to L1.
+    await userEvent.click(screen.getByRole("button", { name: "L2 · Context Inside" }));
+    expect(await screen.findByTestId("topology-l2-canvas")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "eshop-ordering" }));
+    await userEvent.click(screen.getByRole("button", { name: "L1 · Context Map" }));
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+
+    // Select an L1 edge, then toggle off Sync Calls filter -> stale L1 edge selection clears.
+    const l1 = screen.getByTestId("topology-l1-canvas");
+    const edgeEl = l1.querySelector("svg g.cursor-pointer")!;
+    await userEvent.click(edgeEl);
+    expect(screen.getByRole("button", { name: "Clear focus" })).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    await userEvent.click(screen.getByLabelText("Sync Calls (calls)"));
+    expect(screen.queryByRole("button", { name: "Clear focus" })).not.toBeInTheDocument();
+
+    // Toggle remaining filter checkboxes to exercise all protocol & detail toggles.
+    await userEvent.click(screen.getByLabelText("SAGA"));
+    await userEvent.click(screen.getByLabelText("Reactor"));
+    await userEvent.click(screen.getByLabelText("Events (Kafka)"));
+    await userEvent.click(screen.getByLabelText("Async Cmds (derives)"));
+    await userEvent.click(screen.getByLabelText("Receipts"));
+    await userEvent.click(screen.getByLabelText("Schedules"));
+    await userEvent.click(screen.getByLabelText("System commands (wow.*)"));
+
+    // Zoom in, zoom out, reset.
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByText("110%")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(screen.getByText("100%")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(screen.getByText("90%")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByText("100%")).toBeVisible();
+
+    // Mobile details toggle and close button.
+    await userEvent.click(screen.getByRole("button", { name: "Details" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close details" }));
+
+    // Manual Refresh starts pending request; resolve it and verify list called.
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    resolveFirst(RECORDS);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(listMock).toHaveBeenCalledTimes(2);
+
+    // Import malformed JSON shows import error; valid import + Exit local preview restores server view.
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const badFile = new File(["{not-json"], "broken.json", {
+      type: "application/json",
+    });
+    await userEvent.upload(fileInput, badFile);
+    expect(await screen.findByText("Could not import manifest")).toBeVisible();
+
+    const goodFile = new File(
+      [
+        JSON.stringify({
+          service: { name: "local-svc" },
+          contexts: [{ name: "local-ctx", aggregates: [], subscriptions: [], published: [] }],
+        }),
+      ],
+      "good.json",
+      { type: "application/json" },
+    );
+    await userEvent.upload(fileInput, goodFile);
+    expect(await screen.findByText("Local preview")).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Exit local preview" }),
+    );
+    expect(screen.queryByText("Local preview")).not.toBeInTheDocument();
+  });
 });

@@ -19,10 +19,14 @@ import {
   computeL1EdgePath,
   computeL2CausalHighlight,
   DEFAULT_FILTERS,
+  estimateL1CardHeight,
   fromSnapshots,
   groupCrossLinks,
   hasL2Node,
+  isProcessorVisible,
+  isProtocolVisible,
   layoutL1,
+  parseFullRef,
   parseManifestJson,
   withPlaceholderContexts,
   type TopologyRecord,
@@ -553,5 +557,193 @@ describe("topologyGraph", () => {
     expect(edge0.cx2).toBeGreaterThan(posB.x + posB.w);
     expect(edge1.cx1).toBeGreaterThan(edge0.cx1);
     expect(edge1.my).not.toBe(edge0.my);
+
+    // Cross-column right-going and left-going edges attach to opposite horizontal edges.
+    const srcPos = layout.positions.source;
+    const sinkPos = layout.positions.sink;
+    const rightEdge = computeL1EdgePath(srcPos, sinkPos, 0, 1);
+    expect(rightEdge.sameColumn).toBe(false);
+    expect(rightEdge.x1).toBe(srcPos.x + srcPos.w);
+    expect(rightEdge.x2).toBe(sinkPos.x);
+
+    const leftEdge = computeL1EdgePath(sinkPos, srcPos, 0, 1);
+    expect(leftEdge.sameColumn).toBe(false);
+    expect(leftEdge.x1).toBe(sinkPos.x);
+    expect(leftEdge.x2).toBe(srcPos.x + srcPos.w);
+
+    // Measured heights override estimates, and placeholder cards get compact height.
+    const measured = layoutL1(records, grouped, { hubA: 420 });
+    expect(measured.positions.hubA.h).toBe(420);
+    expect(
+      estimateL1CardHeight({
+        ...records[0],
+        placeholder: true,
+      }),
+    ).toBe(76);
+  });
+
+  it("handles parseFullRef, filter helpers, manifest JSON edge cases, and L2 node/causal highlight variants", () => {
+    expect(parseFullRef("")).toEqual({ context: null, aggregate: null, name: "" });
+    expect(parseFullRef("wow.lifecycle.Delete")).toEqual({
+      context: null,
+      aggregate: null,
+      name: "wow.lifecycle.Delete",
+    });
+    expect(parseFullRef("#/defs/Cmd")).toEqual({
+      context: null,
+      aggregate: null,
+      name: "#/defs/Cmd",
+    });
+    expect(parseFullRef("only.two")).toEqual({
+      context: null,
+      aggregate: null,
+      name: "only.two",
+    });
+    expect(parseFullRef("ctx.agg.nested.Cmd")).toEqual({
+      context: "ctx",
+      aggregate: "agg",
+      name: "nested.Cmd",
+    });
+
+    expect(isProcessorVisible("saga", { ...DEFAULT_FILTERS, saga: false })).toBe(false);
+    expect(isProcessorVisible("projection", { ...DEFAULT_FILTERS, projection: false })).toBe(false);
+    expect(isProcessorVisible("reactor", { ...DEFAULT_FILTERS, reactor: false })).toBe(false);
+    expect(isProtocolVisible("event", { ...DEFAULT_FILTERS, event: false })).toBe(false);
+    expect(isProtocolVisible("derive", { ...DEFAULT_FILTERS, derive: false })).toBe(false);
+    expect(isProtocolVisible("call", { ...DEFAULT_FILTERS, call: false })).toBe(false);
+    expect(isProtocolVisible("receipt", { ...DEFAULT_FILTERS, receipt: false })).toBe(false);
+    expect(isProtocolVisible("schedule", { ...DEFAULT_FILTERS, schedule: false })).toBe(false);
+
+    // Invalid manifest inputs & rich manifest shapes.
+    expect(parseManifestJson(null)).toEqual([]);
+    expect(parseManifestJson("bad")).toEqual([]);
+    const parsed = parseManifestJson({
+      contexts: [
+        null,
+        { name: "" },
+        {
+          name: "alpha",
+          description: "Alpha ctx",
+          aggregates: [
+            {
+              name: "a1",
+              description: "Agg 1",
+              commands: [
+                {
+                  name: "Mount",
+                  mounted: true,
+                  transformsTo: ["alpha.a1.Real"],
+                  routes: [{ method: "POST", path: "/mount" }],
+                },
+                {
+                  name: "Real",
+                  produces: ["RealHappened"],
+                  system: true,
+                },
+              ],
+              events: [{ name: "RealHappened", revision: 2 }],
+              queries: ["snapshot", { model: "view" }],
+              schedules: ["alpha.a1.Real"],
+              ownership: "owner",
+            },
+            {
+              name: "emptyAgg",
+              commands: [],
+              events: [],
+            },
+          ],
+          subscriptions: [
+            {
+              name: "AlphaReactor.onTick",
+              kind: "reactor",
+              function: "onTick",
+              source: { context: "beta", aggregates: [], events: [] },
+              derives: ["beta.b1.Run"],
+              calls: ["alpha.a1.Real"],
+              schedules: ["alpha.a1.Real", "beta.b1.Later"],
+              committed: ["beta.b1.Run"],
+              rejected: ["beta.b1.Run"],
+              job: { name: "j1", cron: "0 * * * * *" },
+            },
+          ],
+          published: [
+            { aggregate: "a1", topic: "t1", includeState: false },
+          ],
+        },
+        {
+          name: "beta",
+          aggregates: [
+            {
+              name: "b1",
+              commands: [{ name: "Run" }, { name: "Later" }],
+              events: [],
+            },
+          ],
+          subscriptions: [
+            {
+              name: "BetaWatcher.onAll",
+              kind: "projection",
+              processor: "BetaWatcher",
+              function: "onAll",
+              source: { context: "alpha", aggregates: ["emptyAgg"], events: [] },
+            },
+          ],
+          published: [],
+        },
+      ],
+    });
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].published[0].includeState).toBe(false);
+    expect(parsed[0].aggregates[0].queries).toEqual(["snapshot", "view"]);
+    expect(parsed[0].subscriptions[0].job?.timeZone).toBe("UTC");
+
+    const links = buildCrossContextLinks(parsed);
+    const all = withPlaceholderContexts(parsed, links);
+    expect(buildL2Model(all, links, "missing", DEFAULT_FILTERS)).toBeNull();
+
+    const modelAlpha = buildL2Model(all, links, "alpha", {
+      ...DEFAULT_FILTERS,
+      systemCmds: true,
+    })!;
+    // Mounted transform, aggregate self-schedule, handler call/schedule, and emptyAgg fallback outbound edge.
+    expect(modelAlpha.edges.some((e) => e.kind === "transform")).toBe(true);
+    expect(modelAlpha.edges.some((e) => e.loop === "bottom")).toBe(true);
+    expect(modelAlpha.edges.some((e) => e.kind === "call" && e.loop === "top")).toBe(true);
+    expect(modelAlpha.edges.some((e) => e.kind === "schedule" && e.loop === "top")).toBe(true);
+    expect(
+      modelAlpha.outbound.some((o) => o.sourceNodeIds?.includes("agg:emptyAgg")),
+    ).toBe(true);
+
+    // hasL2Node covers every prefix and unknown prefix.
+    expect(hasL2Node(modelAlpha, "cmd:a1.Mount")).toBe(true);
+    expect(hasL2Node(modelAlpha, "agg:a1")).toBe(true);
+    expect(hasL2Node(modelAlpha, "evt:a1.RealHappened")).toBe(true);
+    expect(hasL2Node(modelAlpha, "proc:AlphaReactor")).toBe(true);
+    expect(hasL2Node(modelAlpha, "hdl:AlphaReactor.onTick")).toBe(true);
+    expect(hasL2Node(modelAlpha, "in-grp:beta")).toBe(true);
+    expect(hasL2Node(modelAlpha, "out-grp:beta")).toBe(true);
+    expect(hasL2Node(modelAlpha, modelAlpha.inbound[0].id)).toBe(true);
+    expect(hasL2Node(modelAlpha, modelAlpha.outbound[0].id)).toBe(true);
+    expect(hasL2Node(modelAlpha, "unknown:xyz")).toBe(false);
+
+    // Causal highlight seeds from proc:, agg:, in-grp:, out-grp:.
+    expect(
+      computeL2CausalHighlight(modelAlpha, "proc:AlphaReactor").nodeSet.has(
+        "hdl:AlphaReactor.onTick",
+      ),
+    ).toBe(true);
+    expect(
+      computeL2CausalHighlight(modelAlpha, "agg:a1").nodeSet.has("cmd:a1.Mount"),
+    ).toBe(true);
+    expect(
+      computeL2CausalHighlight(modelAlpha, "in-grp:beta").nodeSet.has(
+        "hdl:AlphaReactor.onTick",
+      ),
+    ).toBe(true);
+    expect(
+      computeL2CausalHighlight(modelAlpha, "out-grp:beta").nodeSet.has(
+        "agg:emptyAgg",
+      ),
+    ).toBe(true);
   });
 });
