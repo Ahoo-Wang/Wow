@@ -264,6 +264,18 @@ tasks.test {
     inputs.files(fixtureExternalClasspath).withPropertyName("fixtureExternalClasspath")
         .withNormalizer(ClasspathNormalizer::class.java)
     environment("GRADLE_RO_DEP_CACHE", gradle.gradleUserHomeDir.resolve("caches").path)
+    // The fixture homes (TestKit and Tooling API) inherit the outer Gradle user home's init.d scripts (such as CI's
+    // Maven Central mirror, #8793) so offline resolution matches the repository URLs that populated
+    // GRADLE_RO_DEP_CACHE; CI action hooks (gradle-actions.*) are excluded so offline fixture builds never pull
+    // Develocity or emit build scans.
+    val outerInitScripts = fileTree(gradle.gradleUserHomeDir.resolve("init.d")) {
+        include("*.gradle", "*.gradle.kts")
+        exclude("gradle-actions.*")
+    }
+    inputs.files(outerInitScripts)
+        .withPropertyName("gradleUserHomeInitD")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .ignoreEmptyDirectories()
     // The installation a test runs a Tooling API build on, and the Gradle home of its own it runs it in
     // (WowContractSourcesFunctionalTest): a directory of this module's build, kept between runs as TestKit keeps its
     // own, removed by `clean`. Both are named in doFirst, as the paths below, so neither is an input (an absolute path
@@ -288,9 +300,19 @@ tasks.test {
         systemProperty("wow-test.fixture.processorClasspath", processorClasspath.asPath)
         systemProperty("wow-test.fixture.toolsClasspath", toolsClasspath.asPath)
         systemProperty("wow-test.gradle.home", gradleHome)
-        systemProperty("wow-test.tooling.home", toolingHome.get().asFile.path)
+        val tooling = toolingHome.get().asFile
+        systemProperty("wow-test.tooling.home", tooling.path)
         val testKit = testKitHome.get().asFile.apply { mkdirs() }
         testKit.resolve("gradle.properties").writeText("org.gradle.vfs.watch=false\n")
+        val initScripts = outerInitScripts.files
+        listOf(testKit, tooling).forEach { home ->
+            val initDir = home.resolve("init.d")
+            initDir.deleteRecursively()
+            if (initScripts.isNotEmpty()) {
+                initDir.mkdirs()
+                initScripts.forEach { script -> script.copyTo(initDir.resolve(script.name), overwrite = true) }
+            }
+        }
         systemProperty("org.gradle.testkit.dir", testKit.path)
         systemProperty("wow-test.jdk.daemon", daemonJdk.get())
         runCatching { moduleJdk.get() }.onSuccess { systemProperty("wow-test.jdk.module", it) }

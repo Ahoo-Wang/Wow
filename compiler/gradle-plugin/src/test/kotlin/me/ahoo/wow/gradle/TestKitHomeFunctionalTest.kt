@@ -20,9 +20,11 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * The TestKit builds of this module's tests run in a Gradle user home of their own, whose daemons do not watch the file
- * system. A test edits a build script a moment before its next build; a watcher's event arriving after that build
- * started let the daemon take the script as unchanged and reuse the old configuration cache entry (#6718).
+ * The TestKit and Tooling API builds of this module's tests run in Gradle user homes of their own:
+ * - TestKit daemons do not watch the file system, so a script edit a moment before the next build cannot race a
+ *   watcher event and reuse a stale configuration cache entry (#6718).
+ * - Both fixture homes inherit the outer Gradle user home's `init.d` scripts (excluding `gradle-actions.*`), so
+ *   offline builds find artifacts cached through any repository mirror the outer build applied (#8793).
  */
 class TestKitHomeFunctionalTest {
     @Test
@@ -33,5 +35,29 @@ class TestKitHomeFunctionalTest {
         File(root, "settings.gradle.kts").writeText("rootProject.name = \"home\"")
         GradleRunner.create().withProjectDir(root).withArguments("help", "--offline", "--info").build().output.assert()
             .contains("Watching the file system is configured to be disabled")
+    }
+
+    @Test
+    fun `the fixture homes should inherit the outer Gradle user home's init scripts, excluding gradle-actions`() {
+        val outerInitD = File(requireNotNull(System.getProperty("wow-test.gradle.userHome")), "init.d")
+        val expected = outerInitD.listFiles().orEmpty()
+            .filter { it.isFile && (it.name.endsWith(".gradle") || it.name.endsWith(".gradle.kts")) }
+            .filterNot { it.name.startsWith("gradle-actions.") }
+            .associate { it.name to it.readText() }
+        val homes = listOf(
+            File(requireNotNull(System.getProperty("org.gradle.testkit.dir"))),
+            File(requireNotNull(System.getProperty("wow-test.tooling.home"))),
+        )
+        homes.forEach { home ->
+            val initDir = File(home, "init.d")
+            if (expected.isEmpty()) {
+                initDir.exists().assert().describedAs(initDir.path).isFalse()
+            } else {
+                val copied = initDir.listFiles().orEmpty()
+                    .filter(File::isFile)
+                    .associate { it.name to it.readText() }
+                copied.assert().describedAs(initDir.path).isEqualTo(expected)
+            }
+        }
     }
 }
