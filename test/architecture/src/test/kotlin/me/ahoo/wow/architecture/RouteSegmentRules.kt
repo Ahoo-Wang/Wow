@@ -41,6 +41,7 @@ object RouteSegmentRules {
     /** The braces in a string of `wow-http` that are no path variable, by file and name: what each is. */
     val NOT_ROUTES: Map<Pair<String, String>, String> = mapOf(
         ("EntityTags.kt" to "DIGEST_HEX_LENGTH") to "a regular expression's quantifier",
+        ("FailureProblems.kt" to "key") to "a redacted map-key placeholder in a malformed-body violation path",
     )
 
     /** The reads of a path variable no route of Wow's own declares, by file and argument: whose variables they are. */

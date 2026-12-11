@@ -294,6 +294,21 @@ class CallPermitsTest {
     }
 
     @Test
+    fun `entries differing only by letter case share one binding form and warn at startup`() {
+        val caseOnly = warnings {
+            val permits = CallPermits(
+                mapOf("Ordering-Service" to listOf("Checkout"), "ordering-service" to listOf("AddItem")),
+            )
+            permits.allows(service("Ordering-Service"), "Checkout").assert().isTrue()
+            permits.allows(service("Ordering-Service"), "AddItem").assert().isFalse()
+            permits.allows(service("ordering-service"), "AddItem").assert().isTrue()
+            permits.allows(service("ordering-service"), "Checkout").assert().isFalse()
+        }
+        caseOnly.assert().hasSize(1)
+        caseOnly.single().assert().contains("[Ordering-Service, ordering-service]")
+    }
+
+    @Test
     fun `a blank entry is refused`() {
         assertThrownBy<IllegalArgumentException> { CallPermits(mapOf("basket-service" to listOf(" "))) }
     }

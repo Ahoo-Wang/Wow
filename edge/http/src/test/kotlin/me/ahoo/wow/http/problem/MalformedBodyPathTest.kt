@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.http.problem
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
@@ -26,13 +28,19 @@ import org.springframework.core.codec.DecodingException
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.server.ServerWebInputException
 import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonParser
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.DatabindException
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.exc.InvalidTypeIdException
+import tools.jackson.databind.exc.UnrecognizedPropertyException
+import tools.jackson.databind.exc.ValueInstantiationException
 
 /**
  * #8049: `wow.request.malformed` carries the Jackson member path (`orderItems[0].deliveryTime.deliveryCycle.end`,
- * `[0].count`) when the cause chain holds a [DatabindException] with usable path segments, without leaking input
- * values or class names, and falls back to [FailureProblems.BODY] otherwise.
+ * `[0].count`, `counts.{key}`) when the cause chain holds a [DatabindException] with usable, bounded path segments,
+ * without leaking input values, map keys or class names, and falls back to [FailureProblems.BODY] otherwise.
  */
 class MalformedBodyPathTest {
     data class DeliveryCycle(val start: Int, val end: Int)
@@ -46,6 +54,28 @@ class MalformedBodyPathTest {
     data class Counted(val count: Int)
 
     data class KeyedCounts(val counts: Map<String, Int>)
+
+    data class KeyedCycles(val orders: Map<String, DeliveryCycle>)
+
+    data class Cell(val b: Int)
+
+    data class Grid(val a: List<List<Cell>>)
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(JsonSubTypes.Type(Payment.Card::class, name = "card"))
+    sealed interface Payment {
+        data class Card(val last4: Int) : Payment
+    }
+
+    data class Checkout(val payment: Payment)
+
+    data class BoundedRange(val start: Int, val end: Int) {
+        init {
+            require(end >= start) { "secret-init-invariant: $end < $start" }
+        }
+    }
+
+    data class BoundedOrder(val range: BoundedRange)
 
     class Routes {
         @Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant")
@@ -108,26 +138,114 @@ class MalformedBodyPathTest {
     }
 
     @Test
-    fun `a map key segment is joined with a dot and never leaks the bad value`() {
-        val failure = assertThrows<DatabindException> {
+    fun `map and JsonNode keys are redacted as placeholder segments so user keys are never echoed`() {
+        val homeFailure = assertThrows<DatabindException> {
             HttpJson.mapper.readValue("""{"counts":{"home":"bad-map-value"}}""", KeyedCounts::class.java)
         }
-        problems.problemOf(bodyInput(failure, annotated = true))
-            .assertMalformedPath("counts.home", "bad-map-value", "KeyedCounts")
+        problems.problemOf(bodyInput(homeFailure, annotated = true))
+            .assertMalformedPath("counts.{key}", "home", "bad-map-value", "KeyedCounts")
+
+        val sensitiveFailure = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue(
+                """{"counts":{"tok\r\n\u0000alice@example.com":"bad"}}""",
+                KeyedCounts::class.java,
+            )
+        }
+        problems.problemOf(bodyInput(sensitiveFailure, annotated = true))
+            .assertMalformedPath("counts.{key}", "alice@example.com", "tok", "bad")
+
+        val nestedInMap = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"orders":{"secret-order-key":{"start":1}}}""", KeyedCycles::class.java)
+        }
+        problems.problemOf(bodyInput(nestedInMap, annotated = false))
+            .assertMalformedPath("orders.{key}.end", "secret-order-key")
+
+        listOf<Any>(
+            HttpJson.mapper.createObjectNode(),
+            Map::class.java,
+            JsonNode::class.java,
+        ).forEach { container ->
+            val rootData = DatabindException.from(null as JsonParser?, "bad").apply {
+                prependPath(JacksonException.Reference(container, "secret-key"))
+            }
+            problems.problemOf(bodyInput(rootData, annotated = true))
+                .assertMalformedPath("{key}", "secret-key")
+        }
     }
 
     @Test
-    fun `a root-level array formats the leading index without a leading dot`() {
+    fun `root-level and multi-dimensional arrays format indices cleanly`() {
         val listType = object : TypeReference<List<Counted>>() {}
-        val failure = assertThrows<DatabindException> {
+        val rootArray = assertThrows<DatabindException> {
             HttpJson.mapper.readValue("""[{"count":"bad-array-val"}]""", listType)
         }
-        problems.problemOf(bodyInput(failure, annotated = true))
+        problems.problemOf(bodyInput(rootArray, annotated = true))
             .assertMalformedPath("[0].count", "bad-array-val", "Counted")
+
+        val matrix = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"a":[[{"b":1},{"b":"bad-cell"}]]}""", Grid::class.java)
+        }
+        problems.problemOf(bodyInput(matrix, annotated = false))
+            .assertMalformedPath("a[0][1].b", "bad-cell", "Cell")
     }
 
     @Test
-    fun `broken JSON syntax and empty databind paths fall back to body`() {
+    fun `unrecognized properties keep bounded names and fall back to body on control characters or oversized names`() {
+        val strict = HttpJson.mapper.readerFor(Counted::class.java)
+            .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+
+        val valid = assertThrows<UnrecognizedPropertyException> {
+            strict.readValue<Counted>("""{"count":1,"unknownField":2}""")
+        }
+        problems.problemOf(bodyInput(valid, annotated = true))
+            .assertMalformedPath("unknownField", "Counted")
+
+        val maxLengthName = "a".repeat(128)
+        val atBound = assertThrows<UnrecognizedPropertyException> {
+            strict.readValue<Counted>("""{"count":1,"$maxLengthName":2}""")
+        }
+        problems.problemOf(bodyInput(atBound, annotated = true)).assertMalformedPath(maxLengthName)
+
+        val tooLongName = "a".repeat(129)
+        val oversized = assertThrows<UnrecognizedPropertyException> {
+            strict.readValue<Counted>("""{"count":1,"$tooLongName":2}""")
+        }
+        problems.problemOf(bodyInput(oversized, annotated = true))
+            .assertMalformedPath(FailureProblems.BODY, tooLongName)
+
+        listOf("""{"count":1,"bad\r\nname":2}""", """{"count":1,"bad\u0000name":2}""").forEach { json ->
+            val withControl = assertThrows<UnrecognizedPropertyException> { strict.readValue<Counted>(json) }
+            problems.problemOf(bodyInput(withControl, annotated = true))
+                .assertMalformedPath(FailureProblems.BODY, "bad", "name")
+        }
+    }
+
+    @Test
+    fun `polymorphic subtype fields and invalid type ids report their path without leaking values`() {
+        val subtypeField = assertThrows<DatabindException> {
+            HttpJson.mapper.readValue("""{"payment":{"kind":"card","last4":"bad-digits"}}""", Checkout::class.java)
+        }
+        problems.problemOf(bodyInput(subtypeField, annotated = true))
+            .assertMalformedPath("payment.last4", "bad-digits", "Card", "Payment")
+
+        val unknownType = assertThrows<InvalidTypeIdException> {
+            HttpJson.mapper.readValue("""{"payment":{"kind":"crypto-secret"}}""", Checkout::class.java)
+        }
+        problems.problemOf(bodyInput(unknownType, annotated = false))
+            .assertMalformedPath("payment", "crypto-secret", "Payment")
+    }
+
+    @Test
+    fun `init require failures report the member path without leaking the init message`() {
+        val failure = assertThrows<ValueInstantiationException> {
+            HttpJson.mapper.readValue("""{"range":{"start":10,"end":5}}""", BoundedOrder::class.java)
+        }
+        problems.problemOf(bodyInput(failure, annotated = true))
+            .assertMalformedPath("range", "secret-init-invariant", "BoundedRange", "BoundedOrder")
+    }
+
+    @Test
+    fun `broken JSON syntax, empty databind paths and oversized total paths fall back to body`() {
         val syntax = assertThrows<JacksonException> { HttpJson.mapper.readValue("{bad", Counted::class.java) }
         problems.problemOf(bodyInput(syntax, annotated = true))
             .assertMalformedPath(FailureProblems.BODY, "{bad")
@@ -135,18 +253,24 @@ class MalformedBodyPathTest {
         val rootMismatch = assertThrows<DatabindException> { HttpJson.mapper.readValue("[1]", Counted::class.java) }
         problems.problemOf(bodyInput(rootMismatch, annotated = false))
             .assertMalformedPath(FailureProblems.BODY, "Counted")
+
+        val deepArray = DatabindException.from(null as JsonParser?, "bad").apply {
+            repeat(180) { prependPath(JacksonException.Reference(null, 0)) }
+        }
+        problems.problemOf(bodyInput(deepArray, annotated = true))
+            .assertMalformedPath(FailureProblems.BODY)
     }
 
     @Test
     fun `unknown or blank databind reference segments are skipped, falling back to body when none remain`() {
-        val onlyUnknown = DatabindException.from(null as tools.jackson.core.JsonParser?, "bad").apply {
+        val onlyUnknown = DatabindException.from(null as JsonParser?, "bad").apply {
             prependPath(JacksonException.Reference(null, -1))
             prependPath(JacksonException.Reference(null, "   "))
         }
         problems.problemOf(bodyInput(onlyUnknown, annotated = true))
             .assertMalformedPath(FailureProblems.BODY)
 
-        val mixed = DatabindException.from(null as tools.jackson.core.JsonParser?, "bad").apply {
+        val mixed = DatabindException.from(null as JsonParser?, "bad").apply {
             prependPath(JacksonException.Reference(null, "count"))
             prependPath(JacksonException.Reference(null, -1))
             prependPath(JacksonException.Reference(null, 0))
