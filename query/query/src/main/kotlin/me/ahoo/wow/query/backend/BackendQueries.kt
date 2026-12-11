@@ -301,8 +301,9 @@ private fun QueryBackend.groups(
 }
 
 /**
- * The groups each PREVIOUS step reads: the query sent down with its range moved back by the step, or [current]
- * when the filter has no range to move. Admission proved every range movable.
+ * The groups each PREVIOUS step reads: the client's filter moved back by the step with every trusted admission
+ * conjunct kept unchanged on top, or [current] when shifting does not change the effective filter. Admission proved
+ * the client's range movable.
  */
 private suspend fun QueryBackend.earlierGroups(
     query: AdmittedQuery<AggregationQuery>,
@@ -311,12 +312,16 @@ private suspend fun QueryBackend.earlierGroups(
     current: List<ObjectNode>,
     budget: QueryBudget?,
 ): Map<PreviousStep, List<ObjectNode>> = steps.associateWith { step ->
-    val filter = plan.native.filter
-    val shifted = checkNotNull(step.shift(filter, query.field(step.field).temporal))
-    if (shifted == filter) {
+    val shifted = checkNotNull(step.shift(query.clientFilter, query.field(step.field).temporal))
+    if (shifted == query.clientFilter) {
         current
     } else {
-        groups(query.withQuery(plan.native.copy(filter = shifted)), plan, budget).toList()
+        val earlier = query.withClientFilter(shifted) { plan.native.copy(filter = it) }
+        if (earlier.query.filter == plan.native.filter) {
+            current
+        } else {
+            groups(earlier, plan, budget).toList()
+        }
     }
 }
 

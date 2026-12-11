@@ -46,7 +46,7 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
     fun aggregate(query: AggregationQuery): AggregationQuery {
         // What the storage cannot run at all is rejected first; the field records then assume it can.
         requireSupported(query, resolver.schema.storage)
-        val filter = resolver.filter(query.filter, At(ROOT))
+        val filter = resolver.rootFilter(query.filter)
         var scope = ROOT
         // What each element's expansion keeps besides its own filter: the events an inner element or a group reads.
         val guards = ArrayList<MutableList<FilterExpression>>()
@@ -84,7 +84,7 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
             metrics = query.metrics.map { metric(it, inner) },
         )
         PreviousStep.of(aggregation).forEach { step ->
-            requireValid(step.shift(aggregation.filter, resolver.fields[step.field]?.temporal) != null) {
+            requireValid(step.shift(resolver.clientFilter, resolver.fields[step.field]?.temporal) != null) {
                 QueryViolation.PreviousUnshiftable(step.field)
             }
         }

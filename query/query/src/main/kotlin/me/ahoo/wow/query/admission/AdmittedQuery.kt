@@ -18,10 +18,12 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.resolve.QueryResolver
 import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
@@ -53,6 +55,10 @@ class AdmittedQuery<out Q : Any> internal constructor(
      * is spent.
      */
     val timeout: Duration? = null,
+    /** The client's resolved top-level filter before trusted admission conjuncts were ANDed on top. */
+    internal val clientFilter: FilterExpression = MatchAllFilter,
+    /** The trusted conjuncts admission appended, resolved as one filter and never shifted by client transforms. */
+    private val trustedFilter: FilterExpression = MatchAllFilter,
 ) {
     /** The query model the query was admitted against. */
     val model: QueryModel
@@ -131,14 +137,29 @@ class AdmittedQuery<out Q : Any> internal constructor(
      */
     internal fun <D : Any> withQuery(
         derived: D
-    ): AdmittedQuery<D> = AdmittedQuery(derived, schema, entry, fields, timeout)
+    ): AdmittedQuery<D> = AdmittedQuery(derived, schema, entry, fields, timeout, clientFilter, trustedFilter)
+
+    /**
+     * The same admission with the client's filter replaced by [client] and the trusted admission conjuncts re-applied
+     * unchanged on top; [client] must reuse this query's resolved field nodes.
+     */
+    internal fun <D : Any> withClientFilter(
+        client: FilterExpression,
+        rebuild: (FilterExpression) -> D,
+    ): AdmittedQuery<D> {
+        val combined = QueryResolver.normalizer.simplifyAnd(listOf(client, trustedFilter))
+        return AdmittedQuery(rebuild(combined), schema, entry, fields, timeout, client, trustedFilter)
+    }
 
     /**
      * The same query under [timeout]: how admission applies its budget's timeout, and how trusted callers of
      * [QueryAdmission.Trusted] (conformance tests, tools) give one.
      */
-    fun withTimeout(timeout: Duration?): AdmittedQuery<Q> =
-        if (timeout == this.timeout) this else AdmittedQuery(query, schema, entry, fields, timeout)
+    fun withTimeout(timeout: Duration?): AdmittedQuery<Q> = if (timeout == this.timeout) {
+        this
+    } else {
+        AdmittedQuery(query, schema, entry, fields, timeout, clientFilter, trustedFilter)
+    }
 
     override fun toString(): String = "AdmittedQuery(entry=$entry, model=$model, query=$query)"
 }

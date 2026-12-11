@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.ExpressionFilter
+import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
@@ -49,6 +50,8 @@ import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
@@ -56,6 +59,7 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SearchFilter
+import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.aggregation.PreviousStep
@@ -65,7 +69,11 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.resolve.integralLong
+import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
@@ -74,6 +82,7 @@ import me.ahoo.wow.query.schema.boundSchemaFixture
 import me.ahoo.wow.query.schema.objectFixture
 import me.ahoo.wow.query.schema.scalarFixture
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
@@ -85,6 +94,7 @@ class PreviousWindowsTest {
     private val schema = boundSchemaFixture(
         objectFixture(
             "aggregateId" to scalarFixture(),
+            "deleted" to scalarFixture(QueryValueType.BOOLEAN),
             "province" to scalarFixture(),
             "amount" to scalarFixture(QueryValueType.INTEGER),
             "createdAt" to scalarFixture(QueryValueType.INTEGER, Temporal.Epoch(TimeUnit.MILLISECONDS)),
@@ -254,6 +264,201 @@ class PreviousWindowsTest {
         }
     }
 
+    @Test
+    fun `trusted scope, selection and policy date conditions stay unshifted across PREVIOUS windows`() = runTest {
+        val rowsByPeriod = listOf(
+            row("zj", JAN_2025, 100),
+            row("zj", FEB_2025, 200),
+            row("zj", JAN_2026, 120),
+            row("zj", FEB_2026, 300),
+        )
+        fun matching(filter: FilterExpression): List<ObjectNode> = rowsByPeriod.filter { row ->
+            val month = row["month"].longValue()
+            val operands = if (filter is AndFilter) filter.operands else listOf(filter)
+            operands.all { operand ->
+                when (operand) {
+                    is GreaterThanOrEqualFilter -> month >= checkNotNull(operand.value.integralLong())
+                    is LessThanFilter -> month < checkNotNull(operand.value.integralLong())
+                    is EqualFilter -> row["province"].stringValue() == operand.value
+                    MatchAllFilter -> true
+                    MatchNoneFilter -> false
+                    else -> true
+                }
+            }
+        }.map { it.deepCopy() }
+
+        val backend = RecordingBackend { query -> matching(query.filter).asFlow() }
+        val cutoff = GreaterThanOrEqualFilter(createdAt, FEB_2025)
+        val gateway = DefaultQueryGateway(
+            aggregateType = backend.aggregateType,
+            backend = backend,
+            schemaProvider = FixedQueryModelSchemaProvider(schema),
+        )
+        val caller = QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = cutoff))
+        val clientRange = AndFilter(
+            listOf(
+                GreaterThanOrEqualFilter(createdAt, JAN_2026),
+                LessThanFilter(createdAt, MAR_2026),
+            ),
+        )
+
+        val rows = gateway.aggregate(yoy(clientRange), caller).toList()
+
+        // Jan 2025 is before the trusted FEB_2025 cutoff so it must not leak into Jan 2026's YoY; Feb 2025 is allowed.
+        rows.map { it["month"].longValue() to it["yoy"].takeUnless(JsonNode::isNull)?.doubleValue() }.assert()
+            .containsExactly(JAN_2026 to null, FEB_2026 to 1.5)
+        backend.aggregations.assert().hasSize(2)
+        val earlierOperands = (backend.aggregations[1].filter as AndFilter).operands
+        earlierOperands.filterIsInstance<GreaterThanOrEqualFilter>()
+            .map { it.value.integralLong() }.assert().containsExactly(JAN_2025, FEB_2025)
+        earlierOperands.filterIsInstance<LessThanFilter>()
+            .map { it.value.integralLong() }.assert().containsExactly(MAR_2025)
+    }
+
+    @Test
+    fun `in-memory gateway enforces trusted date and tenant scopes on PREVIOUS windows end to end`() = runTest {
+        val storage = InMemoryQueryStorage()
+        fun save(id: String, tenant: String, createdAtMillis: Long, total: Int) {
+            storage.save(
+                SnapshotRecord(
+                    ref = ManifestFixtures.ORDER.ref(tenant, id),
+                    version = 1,
+                    schemaFingerprint = "test",
+                    state = """{"createdAt":${createdAtMillis / 1000},"total":$total}""",
+                    firstEventTime = createdAtMillis,
+                    lastEventTime = createdAtMillis,
+                ),
+            )
+        }
+        save("o-jan-25", "t1", JAN_2025, 100)
+        save("o-feb-25", "t1", FEB_2025, 200)
+        save("o-feb-25-other", "t2", FEB_2025, 999)
+        save("o-jan-26", "t1", JAN_2026, 120)
+        save("o-feb-26", "t1", FEB_2026, 300)
+
+        val orderSchema = ManifestFixtures.orderSchema()
+        val gateway = DefaultQueryGateway(
+            aggregateType = ManifestFixtures.ORDER,
+            backend = storage.binding(ManifestFixtures.ORDER).backend,
+            schemaProvider = FixedQueryModelSchemaProvider(orderSchema),
+        )
+        val orderCreatedAt = QueryField("state.createdAt")
+        val orderMonth = AggregationGroup.DateHistogram(orderCreatedAt, "month", AggregationDateUnit.MONTH)
+        val total = AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Field(QueryField("state.total")),
+            "total",
+        )
+        val query = AggregationQuery(
+            filter = AndFilter(
+                listOf(
+                    GreaterThanOrEqualFilter(orderCreatedAt, JAN_2026 / 1000),
+                    LessThanFilter(orderCreatedAt, MAR_2026 / 1000),
+                ),
+            ),
+            groupBy = listOf(orderMonth),
+            metrics = listOf(
+                total,
+                AggregationMetric.Derived(
+                    "prevTotal",
+                    DerivedExpression.Previous("total", "month", period = AggregationDateUnit.YEAR),
+                ),
+            ),
+        )
+        val caller = QueryCaller.IN_PROCESS.withScope(
+            QueryScope.of(
+                authenticated = AndFilter(
+                    listOf(
+                        TenantIdFilter("t1"),
+                        GreaterThanOrEqualFilter(orderCreatedAt, FEB_2025 / 1000),
+                    ),
+                ),
+            ),
+        )
+        val rows = gateway.aggregate(query, caller).toList()
+        rows.map { it["month"].longValue() to it["prevTotal"].takeUnless(JsonNode::isNull)?.doubleValue() }.assert()
+            .containsExactly(JAN_2026 to null, FEB_2026 to 200.0)
+    }
+
+    @Test
+    fun `trusted date restriction without a client range does not issue a shifted earlier query`() = runTest {
+        val cutoff = GreaterThanOrEqualFilter(createdAt, FEB_2025)
+        listOf(
+            "caller scope" to (QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = cutoff)) to emptyList<QueryPolicy>()),
+            "route selection" to (QueryCaller.IN_PROCESS.withSelection(cutoff) to emptyList<QueryPolicy>()),
+            "policy" to (QueryCaller.IN_PROCESS to listOf(QueryPolicy { _, _ -> cutoff })),
+        ).forEach { (source, setup) ->
+            val (caller, policies) = setup
+            val backend = RecordingBackend { flowOf(row("zj", FEB_2025, 200), row("zj", FEB_2026, 300)) }
+            val gateway = DefaultQueryGateway(
+                aggregateType = backend.aggregateType,
+                backend = backend,
+                schemaProvider = FixedQueryModelSchemaProvider(schema),
+                policies = policies,
+            )
+            val rows = gateway.aggregate(yoy(MatchAllFilter), caller).toList()
+            backend.aggregations.assert().describedAs(source).hasSize(1)
+            rows.last()["yoy"].doubleValue().assert().describedAs(source).isEqualTo(1.5)
+        }
+    }
+
+    @Test
+    fun `trusted OR on the histogram field is admitted and kept unshifted while client range shifts`() = runTest {
+        val backend = RecordingBackend { flowOf(row("zj", JAN_2026, 120)) }
+        val trustedOr = OrFilter(
+            listOf(GreaterThanOrEqualFilter(createdAt, FEB_2025), EqualFilter(QueryField("province"), "public")),
+        )
+        val gateway = DefaultQueryGateway(
+            aggregateType = backend.aggregateType,
+            backend = backend,
+            schemaProvider = FixedQueryModelSchemaProvider(schema),
+        )
+        val caller = QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = trustedOr))
+        gateway.aggregate(yoy(GreaterThanOrEqualFilter(createdAt, JAN_2026)), caller).toList()
+
+        backend.aggregations.assert().hasSize(2)
+        val earlier = (backend.aggregations[1].filter as AndFilter).operands
+        (earlier[0] as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(JAN_2025)
+        val preserved = earlier[1] as OrFilter
+        (preserved.operands[0] as GreaterThanOrEqualFilter).value.integralLong().assert().isEqualTo(FEB_2025)
+        (preserved.operands[1] as EqualFilter).value.assert().isEqualTo("public")
+    }
+
+    @Test
+    fun `trusted match-none policy skips the earlier query even when client range shifts`() = runTest {
+        val backend = RecordingBackend { emptyFlow() }
+        val gateway = DefaultQueryGateway(
+            aggregateType = backend.aggregateType,
+            backend = backend,
+            schemaProvider = FixedQueryModelSchemaProvider(schema),
+            policies = listOf(QueryPolicy { _, _ -> MatchNoneFilter }),
+        )
+        val rows = gateway.aggregate(
+            yoy(GreaterThanOrEqualFilter(createdAt, JAN_2026)),
+            QueryCaller.IN_PROCESS,
+        ).toList()
+        rows.assert().isEmpty()
+        backend.aggregations.assert().hasSize(1)
+        backend.aggregations.single().filter.assert().isEqualTo(MatchNoneFilter)
+    }
+
+    @Test
+    fun `unshiftable client range is still rejected when a trusted scope is present`() = runTest {
+        val backend = RecordingBackend { emptyFlow() }
+        val gateway = DefaultQueryGateway(
+            aggregateType = backend.aggregateType,
+            backend = backend,
+            schemaProvider = FixedQueryModelSchemaProvider(schema),
+        )
+        val caller = QueryCaller.IN_PROCESS.withScope(
+            QueryScope.of(authenticated = GreaterThanOrEqualFilter(createdAt, FEB_2025)),
+        )
+        val unshiftable = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), IsNullFilter(createdAt)))
+        assertThrows<QuerySchemaValidationException> {
+            gateway.aggregate(yoy(unshiftable), caller).toList()
+        }.violation.assert().isEqualTo(QueryViolation.PreviousUnshiftable(createdAt))
+    }
+
     private fun row(province: String, month: Long, gmv: Long): ObjectNode =
         WowJson.mapper.readTree("""{"province":"$province","month":$month,"gmv":$gmv}""") as ObjectNode
 
@@ -271,6 +476,15 @@ class PreviousWindowsTest {
         override suspend fun count(query: AdmittedQuery<CountQuery>): Long = 0
 
         override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
+            fun verifyResolutions(filter: FilterExpression) {
+                when (filter) {
+                    is AndFilter -> filter.operands.forEach(::verifyResolutions)
+                    is OrFilter -> filter.operands.forEach(::verifyResolutions)
+                    is FieldPredicate -> query.field(filter.field)
+                    else -> Unit
+                }
+            }
+            verifyResolutions(query.query.filter)
             aggregations += query.query
             windows += window
             emitAll(groups(query.query))
