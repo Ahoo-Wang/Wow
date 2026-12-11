@@ -77,8 +77,7 @@ class MongoShardingTest {
 
         // The log works across them: an append in each partition, each read back by its aggregate and its tail.
         val type = AggregateType(context, "order")
-        val ids = (1..PARTITIONS * 4).map { "o-$it" }
-            .distinctBy { Partitioner.partitionOf(type.ref("tenant", it), PARTITIONS) }
+        val ids = idsForAllPartitions(type)
         ids.size.assert().isEqualTo(PARTITIONS)
         ids.forEach { id ->
             log.append(stream(type, id)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -125,8 +124,7 @@ class MongoShardingTest {
                 .also { it.createSchema() }
             val type = AggregateType(context, "order")
             // An owner in each partition, so the timers are on both shards.
-            val owners = (1..PARTITIONS * 8).map { type.ref("tenant", "o-$it") }
-                .distinctBy { Partitioner.partitionOf(it, PARTITIONS) }
+            val owners = idsForAllPartitions(type).map { type.ref("tenant", it) }
             owners.size.assert().isEqualTo(PARTITIONS)
             owners.forEach { store.put(timer(it)).assert().isTrue() }
             val namespace = "${MongoLogFixture.DATABASE}.${store.collectionName("order")}"
@@ -300,8 +298,18 @@ class MongoShardingTest {
         lastEventTime = 1L,
     )
 
+    /** One aggregate id per partition of [type], probing lazily until all [PARTITIONS] are covered. */
+    private fun idsForAllPartitions(type: AggregateType): List<String> =
+        generateSequence(1) { it + 1 }
+            .take(MAX_ID_PROBE)
+            .map { "o-$it" }
+            .distinctBy { Partitioner.partitionOf(type.ref("tenant", it), PARTITIONS) }
+            .take(PARTITIONS)
+            .toList()
+
     private companion object {
         const val PARTITIONS = 8
+        const val MAX_ID_PROBE = 10_000
         const val KEYS = 32
         const val OWNERS = 4
         val TTL = 1.minutes

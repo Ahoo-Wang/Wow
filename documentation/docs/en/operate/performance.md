@@ -137,7 +137,7 @@ Limits that more nodes do not raise.
 | --- | --- | --- |
 | One aggregate | One hot account on the workstation peaked at <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,124.2/s<!-- /perf --> on PostgreSQL and <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,332.7/s<!-- /perf --> on MongoDB (build <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`1e79800e1f`<!-- /perf -->, <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->) | Spread the load over aggregates |
 | One partition with many aggregates | Not measured | Choose the partition count before the first deployment ([Nodes and partitions](./scaling#nodes-and-partitions)) |
-| The database | Its CPU per command, measured on your own machine (these pages do not give it) | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
+| The database | Its CPU per command ([unit costs](#unit-costs) gives one machine's figures; measure your own hardware and workload) | A bigger or less shared database; MongoDB sharding; another aggregate type's log on another store |
 | Connections | Not a measurement: each node's pools, plus one pool, within `max_connections` | [Size the pools](./postgresql#size-the-pools) |
 | A sink | Not measured here | Its added load on the log's database is not measured |
 | A subscription that lags | Not a rate: `wow.subscription.backlog` | A faster handler, or more nodes ([Subscriptions](./scaling#subscriptions)) |
