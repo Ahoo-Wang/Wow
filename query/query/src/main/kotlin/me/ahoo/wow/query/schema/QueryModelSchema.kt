@@ -489,6 +489,15 @@ class QueryFieldSchema internal constructor(
     val protected: Boolean
         get() = protection != null
 
+    /**
+     * Whether every leaf under this field is protected, leaving no unprotected field inside it. A mixed container
+     * (such as `events`, which carries public metadata beside sensitive event bodies) is [protected] without being
+     * purely protected, so aggregations may still expand it.
+     */
+    val purelyProtected: Boolean by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        isPurelyProtected(schema, logicalField, this)
+    }
+
     /** Whether filters and paged sorts may compare this field's raw value. */
     val comparable: Boolean
         get() = schema.definition.sensitivity.comparable(protection)
