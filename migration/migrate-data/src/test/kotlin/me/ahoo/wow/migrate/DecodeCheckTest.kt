@@ -23,6 +23,8 @@ import org.junit.jupiter.api.function.ThrowingSupplier
 import java.time.Duration
 
 class DecodeCheckTest {
+    private data class PinEvent(val pin: Int)
+
     private val order = NineXAggregate("example-service", "order")
     private val cart = NineXAggregate("example-service", "cart")
     private val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
@@ -183,7 +185,6 @@ class DecodeCheckTest {
 
     @Test
     fun `a decode failure names the path and expected type, never the event's value (#8115)`() {
-        data class PinEvent(val pin: Int)
         val secret = "12a4-secret-pin"
         val failure = runCatching {
             WowJson.mapper.readValue("""{"pin":"$secret"}""", PinEvent::class.java)
