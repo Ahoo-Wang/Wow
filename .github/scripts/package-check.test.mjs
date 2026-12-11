@@ -378,13 +378,13 @@ test("CI's and the release's package checks install the fetcher peers they did b
     ...invocations('package-deploy.yml', 'package-check.mjs'),
   ];
   // The package job's static and consumer halves (the consumer in its container, #8470), the floor job, the
-  // release's tarball and registry checks.
+  // release's tarball (consumer in its container, #8532) and registry checks.
   assert.deepEqual(runs, [
     ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'static'],
     ['--tarballs', '/tarballs', '--only', 'consumer'],
     ['--fetcher-floor'],
     ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'static'],
-    ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'consumer'],
+    ['--tarballs', '/tarballs', '--only', 'consumer'],
     ['--registry'],
   ]);
   for (const args of runs)

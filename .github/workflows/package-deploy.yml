@@ -205,29 +205,25 @@ jobs:
   # time; then imports and requires every entry, resolves the style sheets,
   # runs the bins and type-checks consumers (package-check.mjs --only
   # consumer). The install runs the install scripts of every dependency, as a
-  # user's does, so that code runs in a job with no secret that uploads
-  # nothing, on a copy of the tarballs checked against npm-pack's SHA-256
-  # before the install. What it could still reach with the run's own token is
-  # closed off where it is read: the later jobs download npm-pack's and
-  # preflight's artifacts by ID, which nothing uploaded from here can replace,
-  # and the jobs that hold a secret, and npm-pack, restore no cache.
+  # user's does, so it runs in run-unpinned.sh's container (#8532), last: on a
+  # copy of the sources without .git and the tarballs downloaded by ID, both
+  # read-only, with no environment of the runner's but npm-pack's SHA-256. No
+  # Node.js, cache or secret on the runner; nothing it does reaches the run's
+  # cache token or a file a later step runs.
   npm-check:
     needs: npm-pack
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
+    env:
+      # renovate: datasource=docker
+      NODE_IMAGE: node:24.23.0@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 24.23.0
-          package-manager-cache: false
 
       - name: Download npm packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -235,10 +231,17 @@ jobs:
           artifact-ids: ${{ needs.npm-pack.outputs.artifact-id }}
           path: ${{ runner.temp }}/npm-tarballs
 
-      - name: Check npm packages as a consumer
+      # The last step: nothing on the runner reads what the container could write.
+      - name: Check npm packages as a consumer, in a container
         env:
           NPM_TARBALL_SHA256: ${{ needs.npm-pack.outputs.sha256 }}
-        run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs" --only consumer
+        run: |
+          mkdir "$RUNNER_TEMP/unpinned"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/unpinned"
+          .github/scripts/run-unpinned.sh --image "$NODE_IMAGE" \
+            --ro "$RUNNER_TEMP/unpinned:/work" --ro "$RUNNER_TEMP/npm-tarballs:/tarballs" \
+            --env NPM_TARBALL_SHA256 \
+            -- node .github/scripts/package-check.mjs --tarballs /tarballs --only consumer
 
   # Builds, signs and checks what the Maven deploy jobs publish. It runs no
   # Node.js, installs nothing from npm and restores no cache, so no code a

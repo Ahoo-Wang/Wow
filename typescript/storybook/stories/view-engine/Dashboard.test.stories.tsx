@@ -1037,16 +1037,21 @@ export const HeadingPanelAlone: Story = {
       canvas.getByRole('heading', { level: 2, name: '华东仓 · 本月退货' }),
     ]);
     const [short, long, leveled] = headings;
-    // A heading looks as the line of text does: the level is for the outline.
-    await expect(leveled.getBoundingClientRect().height).toBe(
-      short.getBoundingClientRect().height,
-    );
+    await document.fonts?.ready;
     await expect(short).toBeVisible();
+    // A heading looks as the line of text does: the level is for the outline.
     // The short title whole; the long one cut to the same single line.
-    await expect(short.scrollWidth).toBeLessThanOrEqual(short.clientWidth + 1);
-    await expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
-    await expect(long.getBoundingClientRect().height).toBe(
-      short.getBoundingClientRect().height,
-    );
+    // Waited for, because fonts and container layout can still be settling on
+    // the first frame after mount (#8786).
+    await waitFor(() => {
+      expect(leveled.getBoundingClientRect().height).toBe(
+        short.getBoundingClientRect().height,
+      );
+      expect(short.scrollWidth).toBeLessThanOrEqual(short.clientWidth + 1);
+      expect(long.scrollWidth).toBeGreaterThan(long.clientWidth);
+      expect(long.getBoundingClientRect().height).toBe(
+        short.getBoundingClientRect().height,
+      );
+    });
   },
 };

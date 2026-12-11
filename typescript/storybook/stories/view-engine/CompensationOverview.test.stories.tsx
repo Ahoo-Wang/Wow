@@ -255,12 +255,12 @@ export const EveryPanel: Story = {
     // and only down. Waited for, because the grid learns its width from its
     // container once it is on screen and lays out at a default until then.
     const area = canvasElement.querySelector<HTMLElement>('.story-app-page')!;
-    await waitFor(() =>
-      expect(area.scrollWidth).toBeLessThanOrEqual(area.clientWidth),
-    );
-    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
-      document.documentElement.clientWidth,
-    );
+    await waitFor(() => {
+      expect(area.scrollWidth).toBeLessThanOrEqual(area.clientWidth);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
+        document.documentElement.clientWidth,
+      );
+    });
   },
 };
 
