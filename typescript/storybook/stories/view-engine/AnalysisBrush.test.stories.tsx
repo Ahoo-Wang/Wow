@@ -110,17 +110,32 @@ function tap(
     );
 }
 
-/** The follow-up menu, once it has faded in, named as asked. */
+/**
+ * The follow-up menu, open, positioned, and on screen, named as asked.
+ * Not `toBeVisible` on the popup itself: its entrance animation
+ * (`data-open:animate-in fade-in-0`) starts at `opacity: 0`, and on a slow
+ * WebKit runner the fade may not advance past frame 0 within `waitFor`'s
+ * default 1 s window even after Base UI has positioned and opened the menu
+ * (same pattern as `OpsDaily.test.stories.tsx`). Checking the positioner's
+ * inline opacity ensures Floating UI has finished positioning before any
+ * click targets an item.
+ */
 const drillMenu = (name: string) =>
-  waitFor(() => {
-    const found = document.body.querySelector<HTMLElement>(
-      '[data-slot="drill-menu"]',
-    );
-    if (!found) throw new Error('追问菜单没有弹出来');
-    expect(found).toHaveAttribute('aria-label', name);
-    expect(found).toBeVisible();
-    return found;
-  });
+  waitFor(
+    () => {
+      const found = document.body.querySelector<HTMLElement>(
+        '[data-slot="drill-menu"]',
+      );
+      if (!found) throw new Error('追问菜单没有弹出来');
+      expect(found).toHaveAttribute('aria-label', name);
+      expect(found).toHaveAttribute('data-open');
+      expect(found.parentElement?.style.opacity).not.toBe('0');
+      expect(found.checkVisibility({ visibilityProperty: true })).toBe(true);
+      expect(found.getBoundingClientRect().height).toBeGreaterThan(0);
+      return found;
+    },
+    { timeout: 5_000 },
+  );
 
 const noMenu = () =>
   waitFor(() =>
@@ -270,7 +285,9 @@ export const KeyboardPicksAStretch: Story = {
       '[data-slot="drill-span-hint"]',
     );
     await expect(shown).toHaveTextContent(zhCN['label.drill.span-hint']);
-    await expect(shown).toBeVisible();
+    await expect(shown?.checkVisibility({ visibilityProperty: true })).toBe(
+      true,
+    );
     await userEvent.keyboard('{Escape}');
     await noMenu();
     await waitFor(() => expect(rows[2]).toHaveFocus());
