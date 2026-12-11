@@ -219,7 +219,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
             is DecideFunction.Sync -> decider.decide
             is DecideFunction.Suspending -> decider.decide
         }
-        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType)
+        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
             ?.let { Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty()) }
             ?: throw thrown
     }
@@ -251,7 +251,7 @@ internal class Decisions(private val blocking: CoroutineContext) {
             is AfterFunction.Sync -> after.after
             is AfterFunction.Suspending -> after.after
         }
-        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType)
+        ThrownRejections.rejectionOf(thrown, ThrownRejections.originClassOf(handler), model.stateType, body.javaClass)
             ?.let { AfterResult.Refused(Decision.Rejected(it, (thrown as? RejectedException)?.events.orEmpty())) }
             ?: throw thrown
     }

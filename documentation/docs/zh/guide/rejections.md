@@ -19,9 +19,9 @@ outline: deep
 | 在聚合自身代码中调用 `require`、`requireNotNull` 或直接抛出 `IllegalArgumentException` | `wow.command.invalid`（400） |
 | 调用 `check`、`checkNotNull`、`error`（`IllegalStateException`），或抛出其他任何异常 | 命令以 `wow.command.failed`（500）**失败**：什么都不写，原因记入日志且不透传其消息，重试也同样失败 |
 
-只有聚合自身代码（决定函数、后置钩子或状态所在包及其子包）直接抛出的精确 `IllegalArgumentException` 才算拒绝：它们的子类（例如 `NumberFormatException` 或某个库自己的异常类）、任何 `IllegalStateException`（`check`、`checkNotNull`、`error`）以及取消都是失败。失败是程序或它的服务的缺陷，绝不是对调用方请求的回答。Wow 对自身 API 用法的检查抛出的正是这样的子类，所以函数碰上它时命令失败：返回的事件里有 null、空的 `Decision.events()`、错误码为空或属于框架的拒绝，或者 Wow 拒绝的定时值（空的键或命令类型、没有表达式或时区的 cron、早于提交的延迟）。
+只有应用领域代码（决定函数、后置钩子、状态或命令所在包及其子包，它们的共享服务包或 `.domain`/`.api` 层根包，以及组织内的共享值对象根包）直接抛出的精确 `IllegalArgumentException` 才算拒绝：它们的子类（例如 `NumberFormatException` 或某个库自己的异常类）、任何 `IllegalStateException`（`check`、`checkNotNull`、`error`）以及取消都是失败。失败是程序或它的服务的缺陷，绝不是对调用方请求的回答。Wow 对自身 API 用法的检查抛出的正是这样的子类，所以函数碰上它时命令失败：返回的事件里有 null、空的 `Decision.events()`、错误码为空或属于框架的拒绝，或者 Wow 拒绝的定时值（空的键或命令类型、没有表达式或时区的 cron、早于提交的延迟）。
 
-异常类与抛出源同时决定归类：在聚合自身包树之外抛出的 `IllegalArgumentException`——包括 JDK（`URI.create`、`UUID.fromString`）、Kotlin 标准库（`Duration.parse`）、框架或第三方库——都会让命令以 `wow.command.failed`（500）失败并记录日志，绝不会把库内部的原始消息泄漏给调用方、回执、等待者或停放原因。同样，`check`、`checkNotNull` 与 `error` 在运行时均编译为 `IllegalStateException` 且一律按失败处理，避免不可达分支（`error("unreachable")`）或内部不变量破损被误当成业务拒绝。当聚合的当前状态拒绝命令时，请用声明过的 `@ErrorCode` 显式调用 `Decision.reject` 或 `reject`。不要用 `catch (e: Exception)` 包住 `reject` 或 `require`：那会吞掉拒绝，命令照常继续。
+异常类与抛出源同时决定归类：在领域包根之外抛出的 `IllegalArgumentException`——包括 JDK（`URI.create`、`UUID.fromString`）、Kotlin 标准库（`Duration.parse`）、框架或第三方库——都会让命令以 `wow.command.failed`（500）失败并记录日志，绝不会把库内部的原始消息泄漏给调用方、回执、等待者或停放原因。同样，`check`、`checkNotNull` 与 `error` 在运行时均编译为 `IllegalStateException` 且一律按失败处理，避免不可达分支（`error("unreachable")`）或内部不变量破损被误当成业务拒绝。当聚合的当前状态拒绝命令时，请用声明过的 `@ErrorCode` 显式调用 `Decision.reject` 或 `reject`。不要用 `catch (e: Exception)` 包住 `reject` 或 `require`：那会吞掉拒绝，命令照常继续。
 
 决策函数调用另一个系统时，由它决定那次调用的失败对命令意味着什么：捕获失败，再用聚合的错误码拒绝。应用的 problem 映射器（[HTTP API](../reference/http#mapped-failures)）绝不回答命令的失败：那是命令的结果。
 
