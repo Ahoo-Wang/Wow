@@ -52,6 +52,7 @@ import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -138,6 +139,12 @@ class TopicSubscriptions internal constructor(
     private val catchUps: Semaphore? = null,
     /** The node's fatal errors: its runtime's lanes record theirs, and its scopes' handler records what escapes them. */
     private val fatals: NodeFatals = NodeFatals.NONE,
+    /**
+     * Whether the topic's partition count must be a valid Wow partition count ([Partitioner.isValidPartitions]): true
+     * for published state streams so a peer reader never silently joins a topic auto-created by the broker at
+     * `num.partitions`; false for receipts topics, which allow any partition count.
+     */
+    private val requireValidPartitions: Boolean = true,
 ) : SubscriptionPauses {
     /**
      * The subscriptions of a topic of published state events, read as [TopicEntries]; the internal constructor takes
@@ -278,21 +285,34 @@ class TopicSubscriptions internal constructor(
         state = JoinState.JOINING
         val deferred = started
         joining = root.launch {
-            val partitions = retryForever(options.readRetry, { "read the partitions of $topic" }, ::joinFailed) {
-                source.partitions(topic).also {
-                    check(it.isNotEmpty()) { "Topic $topic has no partitions yet." }
-                    check(it == it.indices.toList()) { "The partitions of $topic are not numbered from 0: $it." }
-                }
-            }
-            val incarnation = retryForever(options.readRetry, { "read the incarnation of $topic" }, ::joinFailed) {
-                source.incarnation(topic)
-            }
+            val partitions = readPartitions()
+            val incarnation = readIncarnation()
             val run = join(partitions.size, incarnation, left = null, warnEarlier = true)
             deferred.complete(run)
             logger.info { "$node reads topic $topic (${partitions.size} partitions) for ${subscriptions.size} subscriptions." }
             if (partitionRefreshInterval.isFinite()) {
                 launchLoop("partition refresh of $topic") { refresh() }
             }
+        }
+    }
+
+    private suspend fun readPartitions(): List<Int> =
+        retryForever(options.readRetry, { "read the partitions of $topic" }, ::joinFailed) {
+            source.partitions(topic).also(::requirePartitions)
+        }
+
+    private suspend fun readIncarnation(): String? =
+        retryForever(options.readRetry, { "read the incarnation of $topic" }, ::joinFailed) {
+            source.incarnation(topic)
+        }
+
+    private fun requirePartitions(partitions: List<Int>) {
+        check(partitions.isNotEmpty()) { "Topic $topic has no partitions yet." }
+        check(partitions == partitions.indices.toList()) {
+            "The partitions of $topic are not numbered from 0: $partitions."
+        }
+        if (requireValidPartitions && !Partitioner.isValidPartitions(partitions.size)) {
+            throw InvalidTopicPartitionsException(topic, partitions.size)
         }
     }
 
@@ -432,12 +452,17 @@ class TopicSubscriptions internal constructor(
                 current.ownership.stop()
                 running = null
             }
-            if (recreated) {
-                join(count, incarnation, left = current.incarnation, warnEarlier = true)
+            val (nextCount, nextIncarnation) = if (!requireValidPartitions || Partitioner.isValidPartitions(count)) {
+                count to incarnation
             } else {
-                startAddedAtBeginning(current.partitions until count, incarnation)
-                join(count, incarnation)
-                logger.info { "$node reads topic $topic over $count partitions, ${current.partitions} before." }
+                readPartitions().size to readIncarnation()
+            }
+            if (nextIncarnation != current.incarnation) {
+                join(nextCount, nextIncarnation, left = current.incarnation, warnEarlier = true)
+            } else {
+                startAddedAtBeginning(current.partitions until nextCount, nextIncarnation)
+                join(nextCount, nextIncarnation)
+                logger.info { "$node reads topic $topic over $nextCount partitions, ${current.partitions} before." }
             }
         }
     }
@@ -543,3 +568,13 @@ class TopicSubscriptions internal constructor(
         val logger = KotlinLogging.logger {}
     }
 }
+
+/**
+ * Refusal to join [topic] when its partition count ([partitions]) is not a valid Wow partition count
+ * ([Partitioner.isValidPartitions]): most likely auto-created by the broker at `num.partitions`.
+ */
+internal class InvalidTopicPartitionsException(val topic: String, val partitions: Int) : IllegalStateException(
+    "Topic $topic has $partitions partitions, which is not a valid Wow partition count " +
+        "(a power of two dividing ${Partitioner.SLOTS}): probably created by the broker's topic auto-creation " +
+        "(auto.create.topics.enable / num.partitions). Alter or recreate the topic with a valid Wow partition count.",
+)

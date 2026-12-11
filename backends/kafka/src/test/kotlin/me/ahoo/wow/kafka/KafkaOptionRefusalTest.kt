@@ -99,12 +99,22 @@ class KafkaOptionRefusalTest {
             }
             failure.key.assert().isEqualTo("wow.kafka.topics.min-insync-replicas")
         }
-        for (value in listOf("0", "-2", "not-a-number")) {
+        for (value in listOf("0", "-2")) {
             val failure = assertThrows<WowConfigurationException> {
                 KafkaTransportProvider.durability(config("topics.configs.min.insync.replicas" to value))
             }
             failure.key.assert().isEqualTo("wow.kafka.topics.configs.min.insync.replicas")
+            failure.value.assert().isEqualTo(value.toInt())
         }
+        val secret = "s3cret-credential-value"
+        val unparseable = assertThrows<WowConfigurationException> {
+            KafkaTransportProvider.durability(config("topics.configs.min.insync.replicas" to secret))
+        }
+        unparseable.key.assert().isEqualTo("wow.kafka.topics.configs.min.insync.replicas")
+        unparseable.value.assert().isNull()
+        unparseable.message.assert()
+            .contains("cannot be parsed as a positive integer; the value is not shown, as it may hold a credential.")
+            .doesNotContain(secret)
     }
 
     @Test

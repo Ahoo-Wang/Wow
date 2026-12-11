@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.source.InvalidTopicPartitionsException
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.subscription.PausedPartition
@@ -457,9 +458,13 @@ class NodeHealth(
             if (standby) {
                 details[STANDBY] = true
             }
-            subscriptions.lastJoinFailure?.let { details["lastJoinFailure"] = it::class.java.simpleName }
-            // A refusal the operator answers: its topic, its checkpoints and the ways out, as the start tells them.
-            (subscriptions.lastJoinFailure as? UnadoptedCheckpointsException)?.let { details["refusal"] = it.message }
+            subscriptions.lastJoinFailure?.let { failure ->
+                details["lastJoinFailure"] = failure::class.java.simpleName
+                // A refusal the operator answers: unadopted checkpoints, or a non-Wow partition count.
+                if (failure is UnadoptedCheckpointsException || failure is InvalidTopicPartitionsException) {
+                    details["refusal"] = failure.message
+                }
+            }
             ComponentHealth(topic, status, details)
         },
     )

@@ -112,7 +112,9 @@ class TopicDdlTest {
         runBlocking {
             topics.create(COMMANDS, PARTITIONS - 1)
             assertThrows<IllegalStateException> { runBlocking { stockNode(Ddl.VALIDATE).start() } }.message
-                .assert().contains("$COMMANDS has ${PARTITIONS - 1} partitions, not $PARTITIONS")
+                .assert()
+                .contains("$COMMANDS has ${PARTITIONS - 1} partitions, not $PARTITIONS")
+                .contains("probably created by the broker's topic auto-creation (num.partitions)")
             nodes.clear()
             topics.grow(COMMANDS, PARTITIONS)
             stockNode(Ddl.VALIDATE).also { it.start() }.isReady.assert().isTrue()
@@ -134,7 +136,9 @@ class TopicDdlTest {
     fun `auto should not alter a command topic of another partition count`(): Unit = runBlocking {
         topics.create(COMMANDS, 2)
         assertThrows<IllegalStateException> { runBlocking { stockNode(Ddl.AUTO).start() } }.message.assert()
-            .contains("$COMMANDS has 2 partitions, not $PARTITIONS").contains("never altered")
+            .contains("$COMMANDS has 2 partitions, not $PARTITIONS")
+            .contains("never altered")
+            .doesNotContain("num.partitions")
     }
 
     @Test
@@ -159,6 +163,14 @@ class TopicDdlTest {
         for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO)) {
             assertThrows<Exception> { runBlocking { salesNode(ddl).start() } }.message.assert()
                 .contains("$ORDERS has ${PARTITIONS / 2} partitions")
+                .doesNotContain("num.partitions")
+        }
+        // A non-Wow partition count (3) appends the broker auto-creation hint in both DDL and checkPublished.
+        topics.grow(ORDERS, 3)
+        for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO)) {
+            assertThrows<Exception> { runBlocking { salesNode(ddl).start() } }.message.assert()
+                .contains("$ORDERS has 3 partitions")
+                .contains("probably created by the broker's topic auto-creation (num.partitions)")
         }
         // More than the log's is taken: the added partitions stay empty.
         topics.grow(ORDERS, PARTITIONS * 2)

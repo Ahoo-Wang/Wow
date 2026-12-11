@@ -82,11 +82,12 @@ internal object NodeTopics {
             when {
                 count == null -> "${requirement.topic} does not exist (${requirement.purpose})"
                 requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions ->
-                    "${requirement.topic} has $count partitions, not ${requirement.partitions} (${requirement.purpose})"
+                    "${requirement.topic} has $count partitions, not ${requirement.partitions} " +
+                        "(${requirement.purpose})${autoCreateHint(count)}"
 
                 requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions ->
                     "${requirement.topic} has $count partitions, fewer than ${requirement.partitions} " +
-                        "(${requirement.purpose})"
+                        "(${requirement.purpose})${autoCreateHint(count)}"
 
                 else -> null
             }
@@ -124,10 +125,18 @@ internal object NodeTopics {
                 val found = if (count == 0) "does not exist" else "has $count partitions"
                 "The topic ${requirement.topic} $found (${requirement.purpose}): it must have at least " +
                     "${requirement.partitions}, as many as the context's log, each aggregate's records going to its " +
-                    "partition there. Create it so, or add partitions, before the service starts."
+                    "partition there${autoCreateHint(count)}. Create it so, or add partitions, before the service starts."
             }
         }
     }
+
+    /** Hint appended to a partition-count refusal when [count] is not a valid Wow partition count. */
+    internal fun autoCreateHint(count: Int): String =
+        if (count > 0 && !Partitioner.isValidPartitions(count)) {
+            " — probably created by the broker's topic auto-creation (num.partitions)"
+        } else {
+            ""
+        }
 
     /** The key of the topics' DDL: whether the node creates the topics it misses. */
     private const val TOPIC_DDL: String = "wow.kafka.ddl"

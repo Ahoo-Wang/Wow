@@ -88,6 +88,35 @@ class KafkaTopicAdmin(
     }
 
     /**
+     * Whether [topic] exists on the broker, checked via `describeTopics` so the broker never auto-creates it.
+     */
+    internal suspend fun exists(topic: String): Boolean = topic in partitions(setOf(topic))
+
+    /**
+     * Whether any broker in the cluster has `auto.create.topics.enable=true`. Requires `DESCRIBE_CONFIGS` on the
+     * cluster; fails as a [me.ahoo.wow.spi.transport.TransportUnavailableException] when unreachable or refused.
+     */
+    internal suspend fun autoCreateTopicsEnabled(): Boolean = runInterruptible(dispatcher) {
+        val nodes = try {
+            admin.describeCluster().nodes().get()
+        } catch (failure: ExecutionException) {
+            throw KafkaFailures.translate(failure.cause ?: failure)
+        }
+        if (nodes.isEmpty()) {
+            return@runInterruptible false
+        }
+        val resources = nodes.map { ConfigResource(ConfigResource.Type.BROKER, it.idString()) }
+        val configs = try {
+            admin.describeConfigs(resources).all().get()
+        } catch (failure: ExecutionException) {
+            throw KafkaFailures.translate(failure.cause ?: failure)
+        }
+        configs.values.any { config ->
+            config.get(AUTO_CREATE_TOPICS_ENABLE)?.value()?.trim().equals("true", ignoreCase = true)
+        }
+    }
+
+    /**
      * The id the broker gave [topic] when it was created (KIP-516), another once the topic is deleted and created again;
      * null from a broker that keeps none (the zero id). A topic the broker does not know fails, as a read of it does.
      */
@@ -186,6 +215,9 @@ class KafkaTopicAdmin(
 
         /** The topic config an `acks=all` write waits for that many replicas by. */
         const val MIN_INSYNC_REPLICAS: String = "min.insync.replicas"
+
+        /** The broker config that auto-creates missing topics on metadata requests. */
+        internal const val AUTO_CREATE_TOPICS_ENABLE: String = "auto.create.topics.enable"
 
         val DEFAULT_VISIBLE_WITHIN: Duration = 30.seconds
         private val log = LoggerFactory.getLogger(KafkaTopicAdmin::class.java)
