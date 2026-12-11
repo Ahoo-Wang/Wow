@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import java.net.URI
 
 /**
  * Domain-origin attribution for thrown `IllegalArgumentException` across Wow's `:api`, `:domain`, and shared internal
@@ -258,5 +259,65 @@ class ThrownRejectionsDomainOriginsTest {
                 commandPkg = "com.linyikj.catalog.api.sku",
             ).assert().describedAs(frame).isFalse()
         }
+    }
+
+    @Test
+    fun `common prefixes and origin filtering should never widen to TLDs, hosting roots, or excluded packages`() {
+        // Completely disjoint TLDs (null common prefix) and shared 1-segment TLD ("com")
+        ThrownRejections.matchesDomainOrigins(
+            "org.unrelated.Guard",
+            handlerPkg = "com.acme.domain.order",
+            statePkg = "com.acme.domain.order",
+            commandPkg = "org.other.api.order",
+        ).assert().isFalse()
+        ThrownRejections.matchesDomainOrigins(
+            "com.thirdparty.Guard",
+            handlerPkg = "com.acme.domain.order",
+            statePkg = "com.acme.domain.order",
+            commandPkg = "com.other.api.order",
+        ).assert().isFalse()
+
+        // Distinct orgs sharing a 2-label TLD, hosting root, or umbrella vendor must not widen to that root
+        ThrownRejections.matchesDomainOrigins(
+            "cn.com.third.Guard",
+            handlerPkg = "cn.com.acme.order",
+            statePkg = "cn.com.acme.order",
+            commandPkg = "cn.com.other.order",
+        ).assert().isFalse()
+        ThrownRejections.matchesDomainOrigins(
+            "io.github.third.Guard",
+            handlerPkg = "io.github.org1.order",
+            statePkg = "io.github.org1.order",
+            commandPkg = "io.github.org2.order",
+        ).assert().isFalse()
+        ThrownRejections.matchesDomainOrigins(
+            "com.google.common.base.Preconditions",
+            handlerPkg = "com.google.app1.order",
+            statePkg = "com.google.app1.order",
+            commandPkg = "com.google.app2.order",
+        ).assert().isFalse()
+
+        // Exact prefix nesting and layer segments at boundary positions
+        ThrownRejections.matchesDomainOrigins(
+            "com.google.myapp.sub.Helper",
+            handlerPkg = "com.google.myapp",
+            statePkg = "com.google.myapp.sub",
+            commandPkg = "com.google.myapp.domain",
+        ).assert().isTrue()
+        ThrownRejections.matchesDomainOrigins(
+            "com.domain.other.Guard",
+            handlerPkg = "com.domain.order",
+            statePkg = "com.domain.order",
+        ).assert().isTrue()
+
+        // Null, empty, and JDK/Kotlin excluded origins produce no match
+        ThrownRejections.matchesDomainOrigins("com.acme.Guard", null, null, null).assert().isFalse()
+        ThrownRejections.matchesDomainOrigins("com.acme.Guard", "", "java.lang", "kotlin.time").assert().isFalse()
+        ThrownRejections.matchesDomainOrigins("com.acme.Guard", "java.net", "", "").assert().isFalse()
+        ThrownRejections.isFromDomain(
+            IllegalArgumentException("from test"),
+            URI::class.java,
+            String::class.java,
+        ).assert().isFalse()
     }
 }
