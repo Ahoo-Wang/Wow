@@ -111,8 +111,12 @@ const KNOWN_RETRIES: ReadonlySet<string> = new Set<RetryAdvice>([
   'new-request',
 ]);
 
-function isRetryAdvice(value: string): value is RetryAdvice {
-  return KNOWN_RETRIES.has(value);
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function isRetryAdvice(value: unknown): value is RetryAdvice {
+  return typeof value === 'string' && KNOWN_RETRIES.has(value);
 }
 
 /**
@@ -129,15 +133,13 @@ function isRetryAdvice(value: string): value is RetryAdvice {
  * @param problem - The problem a request was answered with
  */
 export function retryOf(problem: Problem): RetryAdvice {
-  if (problem.retry !== undefined && isRetryAdvice(problem.retry)) {
+  if (isRetryAdvice(problem.retry)) {
     return problem.retry;
   }
-  const known =
-    problem.code === undefined
-      ? undefined
-      : FRAMEWORK_RETRIES.get(problem.code);
+  const code = stringOf(problem.code);
+  const known = code === undefined ? undefined : FRAMEWORK_RETRIES.get(code);
   if (known) return known.retry;
-  return problem.code === undefined && BARE_SAME_REQUEST.has(problem.status)
+  return code === undefined && BARE_SAME_REQUEST.has(problem.status)
     ? 'same-request'
     : 'none';
 }
@@ -152,7 +154,7 @@ const BARE_SAME_REQUEST: ReadonlySet<number> = new Set([429, 502, 503, 504]);
  */
 export function fromGateway(problem: Problem): boolean {
   return (
-    problem.code === undefined &&
+    stringOf(problem.code) === undefined &&
     (problem.status === 502 || problem.status === 504)
   );
 }
@@ -202,22 +204,27 @@ export class WowProblemError extends Error {
     problem: Problem,
     options: { retryAfterMs?: number; cause?: unknown } = {},
   ) {
+    const code = stringOf(problem.code);
+    const detail = stringOf(problem.detail);
+    const title = stringOf(problem.title);
     super(
-      problem.code
-        ? `[${problem.code}] ${problem.detail ?? problem.title}`
-        : `${problem.status} ${problem.detail ?? problem.title}`,
+      code
+        ? `[${code}] ${detail ?? title ?? ''}`
+        : `${problem.status} ${detail ?? title ?? ''}`,
     );
     this.problem = withExtensions(problem);
     this.status = problem.status;
-    if (problem.code !== undefined) this.code = problem.code;
-    this.violations = problem.violations ?? [];
+    if (code !== undefined) this.code = code;
+    this.violations = Array.isArray(problem.violations)
+      ? problem.violations
+      : [];
     if (problem.result !== undefined) this.result = problem.result;
     this.retry = retryOf(problem);
     const retryAfterMs =
       options.retryAfterMs ??
-      (problem.code === undefined
+      (code === undefined
         ? undefined
-        : FRAMEWORK_RETRIES.get(problem.code)?.retryAfterMs);
+        : FRAMEWORK_RETRIES.get(code)?.retryAfterMs);
     if (this.retry !== 'none' && retryAfterMs !== undefined) {
       this.retryAfterMs = retryAfterMs;
     }
@@ -226,7 +233,10 @@ export class WowProblemError extends Error {
 
   /** Whether the code is a framework one (`wow.*`) rather than the domain's. */
   get isFramework(): boolean {
-    return this.code?.startsWith(FRAMEWORK_ERROR_PREFIX) ?? false;
+    return (
+      typeof this.code === 'string' &&
+      this.code.startsWith(FRAMEWORK_ERROR_PREFIX)
+    );
   }
 }
 
@@ -345,10 +355,16 @@ export function requestIdOf(error: unknown): string | undefined {
 
 /** Whether `value` reads as a problem: an object with a numeric `status`. */
 export function isProblem(value: unknown): value is Problem {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  // Reject non-finite statuses and non-string type/code from foreign proxy bodies (#8438).
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { status?: unknown }).status === 'number'
+    typeof candidate.status === 'number' &&
+    Number.isFinite(candidate.status) &&
+    (candidate.type === undefined || typeof candidate.type === 'string') &&
+    (candidate.code === undefined || typeof candidate.code === 'string')
   );
 }
 
@@ -409,21 +425,40 @@ export async function readProblem(response: Response): Promise<Problem> {
   } catch {
     // Not JSON, or already read: the status is all there is.
   }
-  if (isProblem(body)) {
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    !Array.isArray(body) &&
+    typeof (body as { status?: unknown }).status === 'number' &&
+    Number.isFinite((body as { status: number }).status)
+  ) {
+    const record = body as Record<string, unknown>;
+    const rawType = stringOf(record.type);
+    const rawCode = stringOf(record.code);
     const code =
-      body.code ??
-      (body.type?.startsWith(PROBLEM_TYPE_PREFIX)
-        ? body.type.slice(PROBLEM_TYPE_PREFIX.length)
+      rawCode ??
+      (rawType?.startsWith(PROBLEM_TYPE_PREFIX)
+        ? rawType.slice(PROBLEM_TYPE_PREFIX.length)
         : undefined);
-    const problem: Problem = hasUnsupportedResultFormat(body.result)
-      ? (Object.fromEntries(
-          Object.entries(body).filter(([key]) => key !== 'result'),
-        ) as Problem)
-      : body;
+    const dropResult = hasUnsupportedResultFormat(record.result);
+    const sanitized = Object.fromEntries(
+      Object.entries(record).filter(([key, value]) => {
+        if (key === 'result' && dropResult) return false;
+        if (key === 'code' && code === undefined) return false;
+        if (
+          (key === 'detail' || key === 'retry') &&
+          typeof value !== 'string'
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    ) as unknown as Problem;
     return withExtensions({
-      ...problem,
-      type: problem.type ?? 'about:blank',
-      title: problem.title ?? response.statusText,
+      ...sanitized,
+      type: rawType ?? 'about:blank',
+      title: stringOf(record.title) ?? response.statusText,
+      status: record.status as number,
       ...(code === undefined ? {} : { code }),
     });
   }
@@ -437,6 +472,22 @@ export async function readProblem(response: Response): Promise<Problem> {
 interface ExchangeLike {
   exchange?: { response?: Response };
   cause?: unknown;
+}
+
+/**
+ * Turns a non-2xx `response` into a {@link WowProblemError}, reading its
+ * problem body and `Retry-After` header (internal).
+ */
+export async function responseToWowProblemError(
+  response: Response,
+  cause?: unknown,
+): Promise<WowProblemError> {
+  const problem = await readProblem(response);
+  const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
+  return new WowProblemError(problem, {
+    ...(cause === undefined ? {} : { cause }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  });
 }
 
 /**
@@ -455,10 +506,5 @@ export async function toWowProblemError(
   if (cause instanceof WowProblemError) return cause;
   const response = exchange?.response;
   if (!response || response.ok) return undefined;
-  const problem = await readProblem(response);
-  const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
-  return new WowProblemError(problem, {
-    cause: error,
-    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
-  });
+  return responseToWowProblemError(response, error);
 }

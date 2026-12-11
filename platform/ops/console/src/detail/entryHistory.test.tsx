@@ -307,7 +307,7 @@ describe("an entry's timeline", () => {
       "fetch",
       vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
         if (init?.signal) seen.push(init.signal);
-        return new Response(JSON.stringify([]), {
+        return new Response(JSON.stringify({ list: [], limited: false }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });

@@ -580,4 +580,68 @@ describe('the stream lifecycle', () => {
     expect(PUBLISH_INTERVAL_MS).toBeGreaterThanOrEqual(16);
     expect(renders).toBeLessThanOrEqual(Math.ceil(elapsed / 16) + 10);
   }, 60_000);
+
+  it('paces publishes by monotonic performance.now() even when the wall clock steps backward (#8438)', async () => {
+    const stream = liveStream();
+    const server = fakeServer(() => stream.response);
+    let wallClock = 1_700_000_000_000;
+    const dateNowSpy = vi
+      .spyOn(Date, 'now')
+      .mockImplementation(() => wallClock);
+    try {
+      const { result } = renderHook(() =>
+        useStreamQuery<OrderState>({
+          execute: rowsOf<OrderState>(server),
+          initialQuery: paidQuery,
+        }),
+      );
+      await waitFor(() => expect(server.requests).toHaveLength(1));
+      stream.send({ data: o1 });
+      await waitFor(() => expect(result.current.items).toEqual([o1]));
+
+      // Wall clock jumps backward by one hour; performance.now() still advances monotonically.
+      wallClock -= 3_600_000;
+      stream.send({ data: o2 });
+      await waitFor(() => expect(result.current.items).toEqual([o1, o2]), {
+        timeout: 500,
+      });
+      stream.close();
+      await waitFor(() => expect(result.current.done).toBe(true));
+    } finally {
+      dateNowSpy.mockRestore();
+    }
+  });
+
+  it('falls back safely when performance.now() is absent and still bounds publish delay (#8438)', async () => {
+    const stream = liveStream();
+    const server = fakeServer(() => stream.response);
+    let wallClock = 1_700_000_000_000;
+    const dateNowSpy = vi
+      .spyOn(Date, 'now')
+      .mockImplementation(() => wallClock);
+    vi.stubGlobal('performance', undefined);
+    try {
+      const { result } = renderHook(() =>
+        useStreamQuery<OrderState>({
+          execute: rowsOf<OrderState>(server),
+          initialQuery: paidQuery,
+        }),
+      );
+      await waitFor(() => expect(server.requests).toHaveLength(1));
+      stream.send({ data: o1 });
+      await waitFor(() => expect(result.current.items).toEqual([o1]));
+
+      // Even under the Date.now() fallback, a backward wall-clock step never delays beyond PUBLISH_INTERVAL_MS.
+      wallClock -= 3_600_000;
+      stream.send({ data: o2 });
+      await waitFor(() => expect(result.current.items).toEqual([o1, o2]), {
+        timeout: 500,
+      });
+      stream.close();
+      await waitFor(() => expect(result.current.done).toBe(true));
+    } finally {
+      vi.unstubAllGlobals();
+      dateNowSpy.mockRestore();
+    }
+  });
 });

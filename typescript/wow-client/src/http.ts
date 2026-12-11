@@ -18,7 +18,11 @@ import {
   stringifyJson,
   type TextNumbers,
 } from './exactJson.js';
-import { rememberRequestId, toWowProblemError } from './problem.js';
+import {
+  rememberRequestId,
+  responseToWowProblemError,
+  toWowProblemError,
+} from './problem.js';
 import { sanitizeCause } from './sanitizeError.js';
 
 /**
@@ -552,17 +556,24 @@ export function prepareCall(
  * errors (internal).
  */
 export async function executeCall(prepared: PreparedCall): Promise<Answer> {
+  let response: Response;
   try {
-    const response = await prepared.fetcher.fetch(prepared.url, prepared.init);
-    return new Answer(response, prepared.answerNumbers);
+    response = await prepared.fetcher.fetch(prepared.url, prepared.init);
   } catch (error) {
-    const response = (error as { exchange?: { response?: Response } })?.exchange
-      ?.response;
-    if (prepared.notModified && response?.status === 304) {
-      return new Answer(response, undefined);
+    const errorResponse = (error as { exchange?: { response?: Response } })
+      ?.exchange?.response;
+    if (prepared.notModified && errorResponse?.status === 304) {
+      return new Answer(errorResponse, undefined);
     }
     throw (await toWowProblemError(error)) ?? sanitizeCause(error);
   }
+  if (response.ok) {
+    return new Answer(response, prepared.answerNumbers);
+  }
+  if (prepared.notModified && response.status === 304) {
+    return new Answer(response, undefined);
+  }
+  throw await responseToWowProblemError(response);
 }
 
 /**

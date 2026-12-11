@@ -30,9 +30,22 @@ describe('hydrating the server markup', () => {
     const server = fakeServer(request => {
       if (request.headers.get('Accept')?.includes('text/event-stream'))
         return sse();
-      // A cursor answers a page; every other kind takes any JSON.
+      // Each query kind answers its minimal wire shape.
       const { kind } = request.body as { kind: string };
-      return json(kind === 'cursor' ? { list: [], nextCursor: null } : null);
+      switch (kind) {
+        case 'list':
+          return json({ list: [], limited: false });
+        case 'paged':
+          return json({ total: 0, exact: true, list: [] });
+        case 'cursor':
+          return json({ list: [], nextCursor: null });
+        case 'count':
+          return json({ count: 0, exact: true });
+        case 'aggregate':
+          return json({ rows: [] });
+        default:
+          return json({});
+      }
     });
     const html = renderToString(<SsrProbe fetcher={server.fetcher} />);
     const container = document.createElement('div');

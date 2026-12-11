@@ -61,7 +61,7 @@ function listServer(): FakeServer {
   return fakeServer(request =>
     request.headers.get('Accept')?.includes('text/event-stream')
       ? sse()
-      : json([]),
+      : json({ list: [], limited: false }),
   );
 }
 
@@ -72,13 +72,16 @@ function rowServer(): FakeServer {
   return fakeServer(request =>
     request.headers.get('Accept')?.includes('text/event-stream')
       ? sse({ data: PAID_ROW })
-      : json([PAID_ROW]),
+      : json({ list: [PAID_ROW], limited: false }),
   );
 }
 
-/** What a hook shows: a request hook's result, a stream hook's rows. */
+/** What a hook shows: a list hook's rows, a stream hook's rows. */
 function shown(hook: Hook): unknown {
-  return hook.items ?? hook.result;
+  return (
+    hook.items ??
+    (hook.result as { readonly list?: unknown[] } | undefined)?.list
+  );
 }
 
 interface Family {

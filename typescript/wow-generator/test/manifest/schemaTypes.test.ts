@@ -13,11 +13,18 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { analyzeManifest } from '../../src/manifest/analyze';
 import type { JsonSchema, ManifestDocument } from '../../src/manifest/document';
 import { SchemaTypes, wordsOf } from '../../src/manifest/schemaTypes';
-import { PACKAGE_ROOT } from '../support/generation';
+import {
+  BUNDLER_OPTIONS,
+  generateCold,
+  PACKAGE_ROOT,
+  removeDirectories,
+  typeCheck,
+} from '../support/generation';
+import { manifest, schema } from '../support/manifestProbes';
 
 const ref = (key: string) => ({ $ref: `#/$defs/${key}` });
 
@@ -524,5 +531,252 @@ describe('the type of a schema', () => {
         'Plain',
       ),
     ).toBe('{ a?: string; b?: number }');
+  });
+});
+
+describe('Manifest $defs walks by JSON Schema keyword position (#8727)', () => {
+  const dirs: string[] = [];
+  afterAll(() => removeDirectories(dirs));
+
+  it.each([
+    'const',
+    'enum',
+    'default',
+    'examples',
+    'example',
+    'dependentRequired',
+    'x-wow-custom',
+    '$ref',
+  ])(
+    'walks a property named %s inside properties as a subschema and collects its $ref',
+    propertyName => {
+      const commandKey = 'a.Command';
+      const command: JsonSchema = {
+        type: 'object',
+        properties: {
+          [propertyName]: ref('b.Target'),
+        },
+        required: [propertyName],
+      };
+      const types = new SchemaTypes({
+        [commandKey]: command,
+        'b.Target': {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+        },
+      });
+      expect(types.references(command)).toEqual(new Set(['b.Target']));
+      expect(types.closure([commandKey]).sort()).toEqual([
+        commandKey,
+        'b.Target',
+      ]);
+    },
+  );
+
+  it.each([
+    'patternProperties',
+    'dependentSchemas',
+    'dependencies',
+    '$defs',
+    'definitions',
+  ])(
+    'walks entries of named schema map %s even when keyed like value keywords',
+    mapKeyword => {
+      const root: JsonSchema = {
+        type: 'object',
+        [mapKeyword]: {
+          const: ref('b.FromConst'),
+          enum: ref('b.FromEnum'),
+          default: ref('b.FromDefault'),
+        },
+      };
+      const types = new SchemaTypes({});
+      expect(types.references(root)).toEqual(
+        new Set(['b.FromConst', 'b.FromEnum', 'b.FromDefault']),
+      );
+    },
+  );
+
+  it.each([
+    ['const', { $ref: '#/$defs/b.Ghost' }],
+    ['enum', [{ $ref: '#/$defs/b.Ghost' }]],
+    ['default', { $ref: '#/$defs/b.Ghost' }],
+    ['examples', [{ $ref: '#/$defs/b.Ghost' }]],
+    ['example', { $ref: '#/$defs/b.Ghost' }],
+    ['dependentRequired', { a: ['$ref'], b: { $ref: '#/$defs/b.Ghost' } }],
+    ['x-wow-meta', { $ref: '#/$defs/b.Ghost' }],
+  ] as const)(
+    'ignores $ref inside value keyword %s',
+    (keyword, literalValue) => {
+      const command: JsonSchema = {
+        type: 'object',
+        properties: { label: { type: 'string' } },
+        [keyword]: literalValue,
+      };
+      const types = new SchemaTypes({
+        'a.Command': command,
+        'b.Ghost': { type: 'object', properties: { x: { type: 'string' } } },
+      });
+      expect(types.references(command)).toEqual(new Set());
+      expect(types.closure(['a.Command'])).toEqual(['a.Command']);
+    },
+  );
+
+  it('detects read-only properties inside properties named const/enum and via their $refs', () => {
+    const types = new SchemaTypes({
+      'a.InlineConst': {
+        type: 'object',
+        properties: {
+          const: {
+            type: 'object',
+            properties: { computed: { type: 'string', readOnly: true } },
+          },
+        },
+      },
+      'a.InlineEnum': {
+        type: 'object',
+        properties: {
+          enum: {
+            type: 'object',
+            properties: { computed: { type: 'string', readOnly: true } },
+          },
+        },
+      },
+      'a.ByRef': {
+        type: 'object',
+        properties: {
+          const: ref('b.Kind'),
+          enum: ref('b.Mode'),
+        },
+        required: ['const', 'enum'],
+      },
+      'b.Kind': {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          computed: { type: 'string', readOnly: true },
+        },
+        required: ['name', 'computed'],
+      },
+      'b.Mode': {
+        type: 'object',
+        properties: { label: { type: 'string' } },
+      },
+    });
+    expect(
+      types
+        .inputsOf([
+          'a.InlineConst',
+          'a.InlineEnum',
+          'a.ByRef',
+          'b.Kind',
+          'b.Mode',
+        ])
+        .sort(),
+    ).toEqual(['a.ByRef', 'a.InlineConst', 'a.InlineEnum', 'b.Kind']);
+  });
+
+  it.each([
+    ['const', { properties: { fake: { type: 'string', readOnly: true } } }],
+    ['enum', [{ properties: { fake: { type: 'string', readOnly: true } } }]],
+    ['default', { properties: { fake: { type: 'string', readOnly: true } } }],
+    [
+      'examples',
+      [{ properties: { fake: { type: 'string', readOnly: true } } }],
+    ],
+    ['example', { properties: { fake: { type: 'string', readOnly: true } } }],
+    [
+      'dependentRequired',
+      { properties: { fake: { type: 'string', readOnly: true } } },
+    ],
+    [
+      'x-wow-sample',
+      { properties: { fake: { type: 'string', readOnly: true } } },
+    ],
+  ] as const)(
+    'does not treat readOnly inside value keyword %s as a read-only subschema',
+    (keyword, literalValue) => {
+      const types = new SchemaTypes({
+        'a.Command': {
+          type: 'object',
+          properties: { label: { type: 'string' } },
+          [keyword]: literalValue,
+        },
+      });
+      expect(types.inputsOf(['a.Command'])).toEqual([]);
+    },
+  );
+
+  it('generates referenced types and Input types end-to-end for const/enum properties without scanning value keywords', async () => {
+    const doc = manifest(
+      {
+        commands: [
+          {
+            name: 'ByRef',
+            schema: schema('a.ByRef'),
+            routes: [{ method: 'POST', path: '/probe/thing/by-ref' }],
+          },
+          {
+            name: 'WithLiteral',
+            schema: schema('a.WithLiteral'),
+            routes: [{ method: 'POST', path: '/probe/thing/with-literal' }],
+          },
+        ],
+      },
+      {
+        'a.ByRef': {
+          type: 'object',
+          properties: {
+            const: ref('b.Kind'),
+            enum: ref('b.Mode'),
+          },
+          required: ['const', 'enum'],
+        },
+        'a.WithLiteral': {
+          type: 'object',
+          properties: {
+            label: { type: 'string' },
+          },
+          default: {
+            $ref: '#/$defs/b.Ghost',
+            properties: { fake: { type: 'string', readOnly: true } },
+          },
+        },
+        'b.Kind': {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            computed: { type: 'string', readOnly: true },
+          },
+          required: ['name', 'computed'],
+        },
+        'b.Mode': {
+          type: 'object',
+          properties: { code: { type: 'string' } },
+          required: ['code'],
+        },
+        'b.Ghost': {
+          type: 'object',
+          properties: { secret: { type: 'string' } },
+        },
+      },
+    );
+    const { exitCode, output, logger, errors } = await generateCold(doc, dirs);
+    expect(exitCode).toBe(0);
+    expect(errors).toEqual([]);
+    expect(logger.warnings).toEqual([]);
+    expect(typeCheck(output, BUNDLER_OPTIONS)).toEqual([]);
+
+    const typesTs = readFileSync(join(output, 'probe', 'types.ts'), 'utf8');
+    expect(typesTs).toContain('export interface ByRef {');
+    expect(typesTs).toContain('const: Kind;');
+    expect(typesTs).toContain('enum: Mode;');
+    expect(typesTs).toContain('export interface ByRefInput {');
+    expect(typesTs).toContain('const: KindInput;');
+    expect(typesTs).toContain('export interface Kind {');
+    expect(typesTs).toContain('export interface KindInput {');
+    expect(typesTs).toContain('export interface Mode {');
+    expect(typesTs).not.toContain('Ghost');
+    expect(typesTs).not.toContain('WithLiteralInput');
   });
 });

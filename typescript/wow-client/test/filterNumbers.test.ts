@@ -52,7 +52,9 @@ async function sent(
   expression: FilterExpression<`state.${string}`>,
   type: AggregateType = ORDER,
 ): Promise<string> {
-  const { requests } = stubFetch(() => jsonResponse([]));
+  const { requests } = stubFetch(() =>
+    jsonResponse({ list: [], limited: false }),
+  );
   await new SnapshotQueryClient(type, { fetcher: testFetcher() }).list({
     filter: expression,
   });

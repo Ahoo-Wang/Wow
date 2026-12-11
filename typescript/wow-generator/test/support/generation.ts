@@ -296,7 +296,29 @@ globalThis.fetch = async (url, init) => {
     headers: Object.fromEntries(new Headers(init?.headers).entries()),
     body: init?.body ?? null,
   });
-  // A command's result carries the CommandResult wire shape; a query reads what it needs.
+  // A command's result carries the CommandResult wire shape; a query answers its kind's shape.
+  const target = String(url);
+  if (target.endsWith('/query')) {
+    if ((init?.method ?? 'GET').toUpperCase() === 'GET') {
+      return new Response(JSON.stringify({ model: 'snapshot' }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    let kind;
+    try {
+      kind = typeof init?.body === 'string' ? JSON.parse(init.body)?.kind : undefined;
+    } catch {
+      kind = undefined;
+    }
+    const queryAnswers = {
+      list: { list: [], limited: false },
+      paged: { total: 0, exact: true, list: [] },
+      cursor: { list: [], nextCursor: null },
+      single: {},
+      count: { count: 0, exact: true },
+      aggregate: { rows: [] },
+    };
+    const payload = queryAnswers[kind] ?? {};
+    return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } });
+  }
   return new Response(${JSON.stringify(COMMAND_RESULT_JSON)}, { headers: { 'Content-Type': 'application/json' } });
 };
 ${script}

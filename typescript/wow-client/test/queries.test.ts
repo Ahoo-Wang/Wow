@@ -16,17 +16,23 @@
  * descriptors and datasets.
  */
 
+import type { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { aggregation, filter, type FieldSortDescriptor } from '../src/dsl.js';
 import {
+  CommandClient,
+  CommandRejectedError,
+  CommandResultStatus,
   DatasetClient,
   EventQueryClient,
   FrameworkErrorCodes,
   SnapshotQueryClient,
+  StateClient,
   textNumbersOr,
   textNumbersBy,
   WowProblemError,
 } from '../src/index.js';
+import { commandResultOf } from '../src/testing.js';
 import {
   BASE_URL,
   jsonResponse,
@@ -127,6 +133,12 @@ describe('query clients', () => {
       switch (body?.kind) {
         case 'list':
           return jsonResponse({ list: [], limited: true });
+        case 'paged':
+          return jsonResponse({ total: 0, exact: true, list: [] });
+        case 'cursor':
+          return jsonResponse({ list: [], nextCursor: null });
+        case 'count':
+          return jsonResponse({ count: 0, exact: true });
         case 'aggregate':
           return jsonResponse({ rows: [] });
         default:
@@ -196,14 +208,26 @@ describe('query clients', () => {
   });
 
   it('queries the events model on the unified engine (decision D235)', async () => {
-    const { requests } = stubFetch(request =>
-      request.method === 'GET'
-        ? new Response(JSON.stringify({ model: 'events', version: 'v2' }), {
+    const { requests } = stubFetch(request => {
+      if (request.method === 'GET') {
+        return new Response(
+          JSON.stringify({ model: 'events', version: 'v2' }),
+          {
             status: 200,
             headers: { ETag: '"v2"', 'Content-Type': 'application/json' },
-          })
-        : jsonResponse({ count: 2, exact: true }),
-    );
+          },
+        );
+      }
+      const body = request.body as { kind?: string } | undefined;
+      switch (body?.kind) {
+        case 'cursor':
+          return jsonResponse({ list: [], nextCursor: null });
+        case 'aggregate':
+          return jsonResponse({ rows: [] });
+        default:
+          return jsonResponse({ count: 2, exact: true });
+      }
+    });
     const events = new EventQueryClient(PRODUCT, client());
     const added = filter.elementMatch(
       'events',
@@ -311,5 +335,238 @@ describe('query clients', () => {
       ['GET', `${BASE_URL}/wow/dataset`],
       ['POST', `${BASE_URL}/wow/dataset/eshop-ordering/sales/query`],
     ]);
+  });
+
+  it('rejects non-2xx responses even when the shared fetcher relaxes status checking (#8438)', async () => {
+    // A fetcher that resolves non-2xx responses instead of throwing ExchangeError.
+    const relaxedFetcher = {
+      fetch: (url: string, init?: RequestInit) =>
+        globalThis.fetch(`${BASE_URL}${url}`, init),
+    } as unknown as Fetcher;
+    const options = { fetcher: relaxedFetcher };
+
+    const products = new SnapshotQueryClient<{ name: string }, 'state.name'>(
+      PRODUCT,
+      options,
+    );
+    const states = new StateClient<{ name: string }>(PRODUCT, options);
+    const commands = new CommandClient(options, {
+      manifest: {
+        format: 1,
+        contexts: [
+          {
+            name: 'eshop-catalog',
+            aggregates: [
+              {
+                name: 'product',
+                commands: [
+                  {
+                    name: 'CreateProduct',
+                    routes: [
+                      {
+                        method: 'POST',
+                        path: '/eshop-catalog/product/create-product',
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    // 404 query.not-found -> single() returns undefined instead of the problem body.
+    stubFetch(() => problemResponse(404, FrameworkErrorCodes.QUERY_NOT_FOUND));
+    expect(
+      await products.single({ filter: filter.eq('state.name', 'missing') }),
+    ).toBeUndefined();
+
+    // 404 aggregate.not-found -> StateClient.find() returns undefined instead of the problem body.
+    stubFetch(() =>
+      problemResponse(404, FrameworkErrorCodes.AGGREGATE_NOT_FOUND),
+    );
+    expect(await states.find('p1')).toBeUndefined();
+
+    // 304 on StateClient.read(notModified: true) still succeeds as notModified.
+    stubFetch(
+      () =>
+        new Response(null, {
+          status: 304,
+          headers: { ETag: '"2-abc"' },
+        }),
+    );
+    expect(await states.read('p1', { ifNoneMatch: '2-abc' })).toEqual({
+      notModified: true,
+      version: 2,
+      etag: '2-abc',
+    });
+
+    // 503 with Retry-After -> rejects with WowProblemError carrying retryAfterMs.
+    stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:wow.storage.unavailable',
+            title: 'Storage unavailable',
+            status: 503,
+            code: 'wow.storage.unavailable',
+          }),
+          {
+            status: 503,
+            headers: {
+              'Content-Type': 'application/problem+json',
+              'Retry-After': '3',
+            },
+          },
+        ),
+    );
+    await expect(
+      products.list({ filter: filter.matchAll() }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'wow.storage.unavailable',
+      retryAfterMs: 3000,
+    });
+
+    // 422 rejected command -> rejects with CommandRejectedError rather than wow.command.unknown.
+    const rejected = commandResultOf(
+      { type: PRODUCT, tenantId: '(0)', id: 'p1' },
+      {
+        status: CommandResultStatus.REJECTED,
+        error: { code: 'price-too-low', message: 'Too low' },
+      },
+    );
+    stubFetch(
+      () =>
+        new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:price-too-low',
+            title: 'Unprocessable Content',
+            status: 422,
+            code: 'price-too-low',
+            result: rejected,
+          }),
+          {
+            status: 422,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
+        ),
+    );
+    await expect(
+      commands.wait({
+        command: 'eshop-catalog.product.CreateProduct',
+        body: { name: 'x' },
+      }),
+    ).rejects.toBeInstanceOf(CommandRejectedError);
+  });
+
+  it('rejects undecodable or wrongly shaped 2xx query answers with non-retryable wow.query.failed (#8438)', async () => {
+    const products = new SnapshotQueryClient<{ name: string }, 'state.name'>(
+      PRODUCT,
+      client(),
+    );
+    const datasets = new DatasetClient(client());
+    const query = { filter: filter.matchAll() };
+
+    const calls: [string, () => Promise<unknown>][] = [
+      ['list', () => products.list(query)],
+      ['paged', () => products.paged(query)],
+      ['cursor', () => products.cursor(query)],
+      ['single', () => products.single(query)],
+      ['count', () => products.count(query)],
+      [
+        'aggregate',
+        () => products.aggregate({ metrics: [aggregation.count('n')] }),
+      ],
+      ['describe', () => products.describe()],
+      ['dataset list', () => datasets.list()],
+    ];
+
+    for (const [name, invoke] of calls) {
+      // Literal null
+      stubFetch(() => jsonResponse(null));
+      await expect(invoke(), `${name}: null`).rejects.toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+
+      // Array instead of object
+      stubFetch(() => jsonResponse([]));
+      await expect(invoke(), `${name}: array`).rejects.toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+
+      // Invalid JSON (gateway HTML page with HTTP 200)
+      stubFetch(
+        () =>
+          new Response('<html>Login</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          }),
+      );
+      await expect(invoke(), `${name}: html`).rejects.toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+    }
+
+    // Gateway 200 wrapper for structured operations (never leaks payload values).
+    const wrapper = { status: 'ok', data: { secret: 'TOP_SECRET_VALUE' } };
+    for (const [name, invoke] of calls.filter(([op]) => op !== 'single')) {
+      stubFetch(() => jsonResponse(wrapper));
+      const error: unknown = await invoke().catch((e: unknown) => e);
+      expect(error, `${name}: wrapper`).toBeInstanceOf(WowProblemError);
+      expect(error).toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+      expect((error as WowProblemError).message).not.toContain(
+        'TOP_SECRET_VALUE',
+      );
+    }
+
+    // Wrong-type fields on each structured query result
+    const wrongShapes: [string, unknown, () => Promise<unknown>][] = [
+      ['list', { list: 'bad', limited: false }, () => products.list(query)],
+      ['list limited', { list: [], limited: 'no' }, () => products.list(query)],
+      [
+        'paged total',
+        { list: [], total: '10', exact: true },
+        () => products.paged(query),
+      ],
+      [
+        'paged exact',
+        { list: [], total: 10, exact: 'yes' },
+        () => products.paged(query),
+      ],
+      [
+        'cursor nextCursor',
+        { list: [], nextCursor: 123 },
+        () => products.cursor(query),
+      ],
+      ['count', { count: '5', exact: true }, () => products.count(query)],
+      [
+        'aggregate',
+        { rows: {} },
+        () => products.aggregate({ metrics: [aggregation.count('n')] }),
+      ],
+      ['describe', { model: 42 }, () => products.describe()],
+      ['dataset list', { datasets: 'bad' }, () => datasets.list()],
+    ];
+    for (const [label, body, invoke] of wrongShapes) {
+      stubFetch(() => jsonResponse(body));
+      await expect(invoke(), label).rejects.toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+    }
   });
 });

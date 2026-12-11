@@ -22,6 +22,50 @@ import { errorConstantName } from './names';
 import { TEXT_NUMBER_FORMATS } from './textNumbers';
 import { compound, doc, join, literal } from './typeText';
 
+/**
+ * JSON Schema keywords that hold literal JSON values, never subschemas
+ * (`src/openapi/references.ts`, `SchemaWalk.kt`, #8727).
+ */
+const SCHEMA_VALUE_KEYS: ReadonlySet<string> = new Set([
+  'const',
+  'enum',
+  'default',
+  'examples',
+  'example',
+  'dependentRequired',
+]);
+
+/**
+ * JSON Schema keywords whose object maps arbitrary names — including names
+ * spelled like `const`, `enum`, `default` or `$ref` — to subschemas
+ * (`src/openapi/references.ts`, `SchemaWalk.kt`, #8727).
+ */
+const SCHEMA_NAMED_MAP_KEYS: ReadonlySet<string> = new Set([
+  'properties',
+  'patternProperties',
+  'dependentSchemas',
+  'dependencies',
+  '$defs',
+  'definitions',
+]);
+
+function holdsSchemaValues(keyword: string): boolean {
+  return SCHEMA_VALUE_KEYS.has(keyword) || keyword.startsWith('x-wow-');
+}
+
+/**
+ * Subschema children directly below `keyword` of a schema object: none for
+ * value-holding keywords, each map entry's value for named schema maps, and
+ * `[value]` otherwise.
+ */
+function schemaChildren(keyword: string, value: unknown): unknown[] {
+  if (holdsSchemaValues(keyword)) return [];
+  if (SCHEMA_NAMED_MAP_KEYS.has(keyword) && isObject(value)) {
+    return Object.values(value);
+  }
+  return [value];
+}
+
 /** A property name a query path takes as a segment, as Kotlin's `QueryFieldNames.isSegment`. */
 const SEGMENT = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
@@ -189,11 +233,15 @@ export class SchemaTypes {
       schema.forEach(item => this.references(item, into));
     } else if (isObject(schema)) {
       for (const [member, value] of Object.entries(schema)) {
-        if (member === '$ref' && typeof value === 'string') {
-          const key = schemaKey(value);
-          if (key !== undefined) into.add(key);
-        } else if (member !== 'enum' && member !== 'const') {
-          this.references(value, into);
+        if (member === '$ref') {
+          if (typeof value === 'string') {
+            const key = schemaKey(value);
+            if (key !== undefined) into.add(key);
+          }
+        } else {
+          for (const child of schemaChildren(member, value)) {
+            this.references(child, into);
+          }
         }
       }
     }
@@ -684,6 +732,6 @@ function readOnlyWithin(schema: unknown): boolean {
   }
   return Object.entries(schema).some(
     ([member, value]) =>
-      member !== 'enum' && member !== 'const' && readOnlyWithin(value),
+      member !== '$ref' && schemaChildren(member, value).some(readOnlyWithin),
   );
 }
