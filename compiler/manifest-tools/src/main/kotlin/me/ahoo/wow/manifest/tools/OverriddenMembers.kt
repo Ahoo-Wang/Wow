@@ -51,11 +51,14 @@ internal object OverriddenMembers {
      */
     fun of(scope: MemberScope<*, *>): List<OverriddenMember> {
         val getter = KotlinMembers.getterOf(scope) ?: return emptyList()
+        val declaring = scope.declaringType.erasedType
+        val described = scope.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
         return of(
-            scope.declaringType.erasedType,
+            described,
             getter,
             (scope as? FieldScope)?.declaredName,
             KotlinMembers.nameOf(scope),
+            exclude = declaring,
         )
     }
 
@@ -66,8 +69,14 @@ internal object OverriddenMembers {
      * value class's type has the mangled `getPhone-<hash>` where the supertype has `getPhone`); in any other, a
      * getter of the same name. The supertype's field of [field]'s name joins it.
      */
-    fun of(declaring: Class<*>, getter: Method, field: String?, name: String): List<OverriddenMember> =
-        supertypes(declaring).mapNotNull { type ->
+    fun of(
+        declaring: Class<*>,
+        getter: Method,
+        field: String?,
+        name: String,
+        exclude: Class<*>? = null,
+    ): List<OverriddenMember> =
+        supertypes(declaring).filter { it != exclude }.mapNotNull { type ->
             val overridden = kotlinGetterOf(type, name) ?: getterAmong(type.declaredMethods.asList(), getter.name)
                 ?: return@mapNotNull null
             val backing = field?.let { runCatching { type.getDeclaredField(it) }.getOrNull() }

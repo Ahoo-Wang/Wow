@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
+import com.fasterxml.jackson.annotation.JsonValue
+import com.google.devtools.ksp.getDeclaredFunctions
 import com.google.devtools.ksp.getDeclaredProperties
+import com.google.devtools.ksp.isConstructor
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.ClassKind
+import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
@@ -28,10 +32,13 @@ import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.compiler.model.KotlinNames
+import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
+import me.ahoo.wow.compiler.model.symbol.allSupertypesBfs
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.annotationClass
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
-import me.ahoo.wow.compiler.model.symbol.declarations
+import me.ahoo.wow.compiler.model.symbol.declarationsIn
+import me.ahoo.wow.compiler.model.symbol.directSuperClassesAndInterfaces
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
@@ -89,7 +96,8 @@ internal data class AccessBinding(
  * `access.<name>` by every read of the state and on its published stream, and a query compares and groups it. So a
  * member that is `@Sensitive`, or overrides one that is, or is the getter Jackson joins to a `@Sensitive` property
  * ([jsonPropertiesIn]: `getPhone()` or `@JsonProperty("phone") fun mobile()` of a field `phone`), or whose
- * values are of a `@Sensitive` type (a value class or an enum, or one wrapping a `@Sensitive` property), is refused.
+ * values are of a `@Sensitive` type (a value class or an enum, including one sensitive through its `@JsonValue` member,
+ * or one wrapping a `@Sensitive` property), is refused.
  * What any other function computes from a sensitive field the compiler cannot see: deriving an attribute from one is
  * the author's to avoid.
  *
@@ -139,6 +147,22 @@ internal object AccessResolver {
         "java.util.Set",
         "java.util.Collection",
     )
+    private val VALUE_CONTAINERS = COLLECTIONS + setOf(
+        "kotlin.collections.Iterable",
+        "kotlin.collections.MutableIterable",
+        "kotlin.sequences.Sequence",
+        "java.lang.Iterable",
+        "java.util.Optional",
+        "java.util.concurrent.atomic.AtomicReference",
+        "java.util.concurrent.atomic.AtomicStampedReference",
+        "java.util.concurrent.atomic.AtomicMarkableReference",
+    )
+    private val MAPS = setOf(
+        "kotlin.collections.Map",
+        "kotlin.collections.MutableMap",
+        "java.util.Map",
+    )
+    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "jakarta.", "kotlin.", "sun.", "com.sun.", "jdk.")
     private const val RETURNS = "a String, Int, Long, Boolean or enum, a value class wrapping one, or a List, Set or " +
         "Collection of them"
     private val SOURCE: Set<Origin> = setOf(Origin.KOTLIN, Origin.JAVA)
@@ -146,13 +170,17 @@ internal object AccessResolver {
     /** The access attributes of [state], properties before functions, each in declaration order; problems to [problems]. */
     fun of(state: KSClassDeclaration, problems: MutableList<String>): List<AccessBinding> {
         // A property is an attribute by the @Access of the declaration that carries it, an override's own or its
-        // supertype's ([declarations]); its type is the property's, a supertype's `T` substituted.
+        // supertype's ([declarationsIn]); its type is the property's, a supertype's `T` substituted.
         val properties = state.getAllProperties().mapNotNull { property ->
-            property.declarations().firstOrNull { it.isAccess() }?.let { property(state, property, it, problems) }
+            property.declarationsIn(
+                state
+            ).firstOrNull { it.isAccess() }?.let { property(state, property, it, problems) }
         }
-        // A function too, by the function that carries it, its own or one it overrides ([annotatedIn]).
+        // A function too, by the function that carries it, its own or one it overrides ([declarationsIn]).
         val functions = state.getAllFunctions().mapNotNull { function ->
-            function.annotatedIn(ACCESS)?.let { function(state, function, it, problems) }
+            function.declarationsIn(
+                state
+            ).firstOrNull { it.isAccess() }?.let { function(state, function, it, problems) }
         }
         val bindings = (properties + functions).toList()
         bindings.groupBy { it.name.lowercase() }.values.filter { it.size > 1 }.forEach { same ->
@@ -176,7 +204,7 @@ internal object AccessResolver {
             "$where is private: the generated model reads it".takeIf { property.isPrivate() },
             "$where is protected: the generated model reads it from outside the state, so it is public or internal"
                 .takeIf { property.isKotlinProtected() },
-            sensitivityOf(property)?.let { "$where $it: $SENSITIVE_FIX" },
+            sensitivityOf(state, property)?.let { "$where $it: $SENSITIVE_FIX" },
             writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
@@ -229,7 +257,7 @@ internal object AccessResolver {
         val arguments = declaration.argumentsOf(Access::class, problems) ?: return null
         val name = arguments.string("name").ifEmpty { member }
         val nameProblem = AccessAttributeName.problem(name)?.let { "$where: $it; give another with @Access(\"name\")" }
-        val value = valueOf(returned)
+        val value = valueOf(returned, problems)
         val typeProblem = "$where returns ${returned.render()}, not $RETURNS".takeIf { value == null }
         val sensitiveType = value?.scalar?.sensitive?.let {
             "$where returns ${returned.render()}, whose values are @Sensitive ($it): $SENSITIVE_FIX"
@@ -271,10 +299,13 @@ internal object AccessResolver {
      * The value of an attribute of [type]: a scalar ([scalarOf]), nullable for none, or a collection of
      * non-null scalars, itself not nullable; null for any other type.
      */
-    private fun valueOf(type: KSType): Value? {
+    private fun valueOf(type: KSType, problems: MutableList<String>): Value? {
         val resolved = type.expanded()
         if (resolved.qualifiedName !in COLLECTIONS) {
-            return scalarOf(resolved)?.let { Value(it, multiple = false, nullable = resolved.isMarkedNullable) }
+            return scalarOf(
+                resolved,
+                problems
+            )?.let { Value(it, multiple = false, nullable = resolved.isMarkedNullable) }
         }
         if (resolved.isMarkedNullable) {
             return null
@@ -283,24 +314,24 @@ internal object AccessResolver {
         if (element.isMarkedNullable) {
             return null
         }
-        return scalarOf(element)?.let { Value(it, multiple = true, nullable = false) }
+        return scalarOf(element, problems)?.let { Value(it, multiple = true, nullable = false) }
     }
 
     /**
      * The scalar of [type]: a String, Int, Long or Boolean, an enum, or a value class wrapping one of those in a
      * property it does not hide ([wrappedBy]); null for another type.
      */
-    private fun scalarOf(type: KSType, wrapped: Boolean = false): Scalar? {
+    private fun scalarOf(type: KSType, problems: MutableList<String>, wrapped: Boolean = false): Scalar? {
         SCALARS[type.qualifiedName]?.let { (kotlinType, manifestType) -> return Scalar(kotlinType, manifestType) }
         val declaration = type.declaration as? KSClassDeclaration ?: return null
         if (declaration.isPrivate() || declaration.isKotlinProtected()) {
             return null
         }
         if (declaration.classKind == ClassKind.ENUM_CLASS) {
-            val sensitive = declaration.simpleName.asString().takeIf { declaration.isSensitive() }
+            val sensitive = sensitiveValueTypeOf(declaration, problems)
             return Scalar(declaration.sourceName()!!, "STRING", declaration.isModuleInternal(), sensitive = sensitive)
         }
-        return if (wrapped) null else wrappedBy(declaration)
+        return if (wrapped) null else wrappedBy(declaration, problems)
     }
 
     /**
@@ -308,7 +339,7 @@ internal object AccessResolver {
      * neither nullable nor a value class itself, in a property visible to the generated model (not private, nor
      * internal to another module); null for any other class.
      */
-    private fun wrappedBy(declaration: KSClassDeclaration): Scalar? {
+    private fun wrappedBy(declaration: KSClassDeclaration, problems: MutableList<String>): Scalar? {
         if (Modifier.VALUE !in declaration.modifiers && Modifier.INLINE !in declaration.modifiers) {
             return null
         }
@@ -320,10 +351,10 @@ internal object AccessResolver {
         val name = declaration.simpleName.asString()
         val sensitive = when {
             declaration.isSensitive() -> name
-            sensitivityOf(property) != null -> "$name.${property.simpleName.asString()}"
-            else -> null
+            else -> jsonValueSensitivityOf(declaration, problems)
+                ?: sensitivityOf(declaration, property)?.let { "$name.${property.simpleName.asString()}" }
         }
-        return scalarOf(wrapped, wrapped = true)?.let {
+        return scalarOf(wrapped, problems, wrapped = true)?.let {
             it.copy(
                 internal = it.internal || declaration.isModuleInternal(),
                 unwrap = property.simpleName.asString(),
@@ -337,18 +368,216 @@ internal object AccessResolver {
         !isPrivate() && (!isModuleInternal() || origin in SOURCE)
 
     /**
-     * What makes [property] `@Sensitive`, said after its name (`is @Sensitive`, `overrides Base.phone, which is
-     * @Sensitive`): its own annotation, on its field or its getter, or one of the members it overrides; null when
-     * none is.
+     * What makes [declaration] a sensitive value type (an enum or a value class, or any class written by a `@JsonValue`
+     * member), matching the schema generator's `QueryKeywords.sensitiveValueType` and `ValueMember`: declared on the
+     * class itself (directly or through a meta-annotation), on its `@JsonValue` member (a property, a function, or an
+     * interface getter it implements, unless disabled by `@JsonValue(false)`) or its value class property (itself or
+     * any member it overrides across all supertypes), or held by that member's value type through its containers.
      */
-    private fun sensitivityOf(property: KSPropertyDeclaration): String? =
-        said(property, property.declarations().firstOrNull { it.isSensitive() }, SENSITIVE_MARK)
+    private fun sensitiveValueTypeOf(
+        declaration: KSClassDeclaration,
+        problems: MutableList<String>,
+        within: Set<String> = emptySet(),
+    ): String? {
+        val key = declaration.qualifiedName?.asString() ?: declaration.simpleName.asString()
+        if (key in within || PLATFORM_PACKAGES.any { key.startsWith(it) }) return null
+        if (declaration.isSensitive()) return declaration.simpleName.asString()
+        val member = jsonValueMemberOf(declaration, problems) ?: valueClassPropertyOf(declaration) ?: return null
+        return memberSensitivityOf(declaration, member, problems, within + key)
+    }
+
+    /** What makes [declaration] sensitive through its `@JsonValue` member alone; null when it has none or is plain. */
+    private fun jsonValueSensitivityOf(
+        declaration: KSClassDeclaration,
+        problems: MutableList<String>,
+    ): String? {
+        val member = jsonValueMemberOf(declaration, problems) ?: return null
+        val key = declaration.qualifiedName?.asString() ?: declaration.simpleName.asString()
+        return memberSensitivityOf(declaration, member, problems, setOf(key))
+    }
+
+    private fun memberSensitivityOf(
+        owner: KSClassDeclaration,
+        member: KSDeclaration,
+        problems: MutableList<String>,
+        within: Set<String>,
+    ): String? {
+        val memberSensitive = when (member) {
+            is KSPropertyDeclaration -> member.declarationsIn(owner).any { it.isSensitive() }
+            is KSFunctionDeclaration -> member.declarationsIn(owner).any { it.isSensitive() }
+            else -> false
+        }
+        if (memberSensitive) return "${owner.simpleName.asString()}.${member.simpleName.asString()}"
+        val memberType = when (member) {
+            is KSPropertyDeclaration -> member.type.resolve()
+            is KSFunctionDeclaration -> member.returnType?.resolve()
+            else -> null
+        } ?: return null
+        val target = unwrapValueType(memberType)?.declaration as? KSClassDeclaration ?: return null
+        return sensitiveValueTypeOf(target, problems, within)
+    }
+
+    /** The single constructor property a Kotlin value class wraps; null for any other class. */
+    private fun valueClassPropertyOf(declaration: KSClassDeclaration): KSPropertyDeclaration? {
+        if (Modifier.VALUE !in declaration.modifiers && Modifier.INLINE !in declaration.modifiers) return null
+        val parameter = declaration.primaryConstructor?.parameters?.singleOrNull() ?: return null
+        return declaration.getDeclaredProperties()
+            .firstOrNull { it.simpleName.asString() == parameter.name?.asString() }
+    }
+
+    /**
+     * The `@JsonValue` member of [declaration], matching `ValueMember.writtenMemberOf`: a getter, 0-arg method, or
+     * field on [declaration] or a superclass (respecting `@JsonValue(false)` disabling a method or getter), else the
+     * nearest interface's `@JsonValue` getter or 0-arg method (resolved to [declaration]'s implementing member when
+     * present, unless disabled by `@JsonValue(false)`).
+     */
+    private fun jsonValueMemberOf(
+        declaration: KSClassDeclaration,
+        problems: MutableList<String>,
+    ): KSDeclaration? {
+        val classes = generateSequence(declaration) { owner ->
+            owner.directSuperClassesAndInterfaces().firstOrNull { it.classKind != ClassKind.INTERFACE }
+        }.toList()
+        val disabled = HashSet<String>()
+        for (owner in classes) {
+            classJsonValueMemberOf(owner, disabled, problems)?.let { return it }
+        }
+        return interfaceJsonValueMemberOf(declaration, classes, disabled, problems)
+    }
+
+    private fun classJsonValueMemberOf(
+        owner: KSClassDeclaration,
+        disabled: MutableSet<String>,
+        problems: MutableList<String>,
+    ): KSDeclaration? {
+        val properties = owner.getDeclaredProperties().filter { it.extensionReceiver == null }.toList()
+        properties.firstOrNull { property ->
+            val mark = property.getter?.jsonValueMark(problems) ?: return@firstOrNull false
+            val key = property.jvmGetterKey()
+            if (!mark) disabled += key
+            mark && key !in disabled
+        }?.let { return it }
+        owner.zeroArgFunctions().firstOrNull { function ->
+            val mark = function.jsonValueMark(problems) ?: return@firstOrNull false
+            val key = function.simpleName.asString()
+            if (!mark) disabled += key
+            mark && key !in disabled
+        }?.let { return it }
+        return properties.firstOrNull { it.jsonValueMark(problems) == true }
+    }
+
+    private fun interfaceJsonValueMemberOf(
+        declaration: KSClassDeclaration,
+        classes: List<KSClassDeclaration>,
+        disabled: Set<String>,
+        problems: MutableList<String>,
+    ): KSDeclaration? {
+        val interfaces = declaration.allSupertypesBfs().filter { it.classKind == ClassKind.INTERFACE }
+        for (iface in interfaces) {
+            val property = iface.getDeclaredProperties().firstOrNull { candidate ->
+                candidate.extensionReceiver == null &&
+                    (candidate.getter?.jsonValueMark(problems) == true || candidate.jsonValueMark(problems) == true)
+            }
+            if (property != null) {
+                val key = property.jvmGetterKey()
+                if (key in disabled) return null
+                return classes.firstNotNullOfOrNull { owner ->
+                    owner.getDeclaredProperties().firstOrNull {
+                        it.extensionReceiver == null && it.simpleName.asString() == property.simpleName.asString()
+                    } ?: owner.zeroArgFunctions().firstOrNull { it.simpleName.asString() == key }
+                } ?: property
+            }
+            val function = iface.zeroArgFunctions().firstOrNull { it.jsonValueMark(problems) == true }
+            if (function != null) {
+                val key = function.simpleName.asString()
+                if (key in disabled) return null
+                return classes.firstNotNullOfOrNull { owner ->
+                    owner.zeroArgFunctions().firstOrNull { it.simpleName.asString() == key }
+                        ?: owner.getDeclaredProperties().firstOrNull {
+                            it.extensionReceiver == null && it.jvmGetterKey() == key
+                        }
+                } ?: function
+            }
+        }
+        return null
+    }
+
+    private fun KSClassDeclaration.zeroArgFunctions(): List<KSFunctionDeclaration> =
+        getDeclaredFunctions().filter {
+            !it.isConstructor() &&
+                it.parameters.isEmpty() &&
+                it.extensionReceiver == null &&
+                Modifier.JAVA_STATIC !in it.modifiers
+        }.toList()
+
+    private fun KSAnnotated.jsonValueMark(problems: MutableList<String>): Boolean? =
+        argumentsOf(JsonValue::class, problems)?.boolean(AnnotationArguments.VALUE)
+
+    /** The JVM getter name Kotlin generates for this property (`code` -> `getCode`, `isActive` -> `isActive`). */
+    private fun KSPropertyDeclaration.jvmGetterKey(): String {
+        val name = simpleName.asString()
+        return if (name.startsWith("is") && (name.length == 2 || name[2] !in 'a'..'z')) {
+            name
+        } else {
+            "get" + name.replaceFirstChar(Char::uppercaseChar)
+        }
+    }
+
+    /**
+     * Unwraps containers (`List`, `Set`, `Collection`, `Iterable`, `Sequence`, `Map` values, `Array`, `Optional`,
+     * reference types), type aliases, and nullability to the underlying value type, cycle-guarded.
+     */
+    private fun unwrapValueType(type: KSType): KSType? {
+        var current = type.expanded()
+        val seen = HashSet<KSType>()
+        while (seen.add(current)) {
+            val qn = current.qualifiedName ?: return current
+            val next = when {
+                qn == "kotlin.Array" || qn in VALUE_CONTAINERS -> current.arguments.singleOrNull()?.type?.resolve()
+                qn in MAPS -> current.arguments.lastOrNull()?.type?.resolve()
+                else -> containerSubtypeElementOf(current)
+            } ?: return current
+            current = next.expanded()
+        }
+        return current
+    }
+
+    private fun containerSubtypeElementOf(type: KSType): KSType? {
+        if (type.declaration !is KSClassDeclaration) return null
+        val queue = ArrayDeque<KSType>()
+        val seen = HashSet<String>()
+        queue.addLast(type)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst().expanded()
+            val qn = current.qualifiedName
+            if (qn == "kotlin.collections.Collection" || qn == "java.util.Collection") {
+                return current.arguments.singleOrNull()?.type?.resolve()
+            }
+            if (qn == "kotlin.collections.Map" || qn == "java.util.Map") {
+                return current.arguments.lastOrNull()?.type?.resolve()
+            }
+            val cls = current.declaration as? KSClassDeclaration ?: continue
+            cls.superTypes.map { it.resolve().expanded() }.forEach { superType ->
+                val superKey = superType.qualifiedName ?: return@forEach
+                if (seen.add(superKey)) queue.addLast(superType)
+            }
+        }
+        return null
+    }
+
+    /**
+     * What makes [property] of [owner] `@Sensitive`, said after its name (`is @Sensitive`, `overrides Base.phone,
+     * which is @Sensitive`): its own annotation, on its field or its getter, or any of the members it overrides across
+     * all supertypes; null when none is.
+     */
+    private fun sensitivityOf(owner: KSClassDeclaration, property: KSPropertyDeclaration): String? =
+        said(property, property.declarationsIn(owner).firstOrNull { it.isSensitive() }, SENSITIVE_MARK)
 
     /**
      * What makes [function] `@Sensitive`, as [sensitivityOf] a property says it: its own annotation, a Java method's
-     * (which `@Sensitive`'s getter target allows), or the one of a function it overrides; else, when Jackson takes it
-     * as the getter of a property of [state] ([jsonPropertiesIn]: `getPin` or `@JsonProperty("pin") fun mobile()` of a
-     * field `pin`), what makes that property `@Sensitive`. Null when none is.
+     * (which `@Sensitive`'s getter target allows), or the one of any function it overrides across all supertypes; else,
+     * when Jackson takes it as the getter of a property of [state] ([jsonPropertiesIn]: `getPin` or
+     * `@JsonProperty("pin") fun mobile()` of a field `pin`), what makes that property `@Sensitive`. Null when none is.
      */
     private fun sensitivityOf(
         state: KSClassDeclaration,
@@ -356,9 +585,9 @@ internal object AccessResolver {
         problems: MutableList<String>,
     ): String? = said(
         function,
-        generateSequence(function) { it.findOverridee() as? KSFunctionDeclaration }.firstOrNull { it.isSensitive() }
+        function.declarationsIn(state).firstOrNull { it.isSensitive() }
             ?: function.jsonPropertiesIn(state, problems).firstNotNullOfOrNull { property ->
-                property.declarations().firstOrNull { it.isSensitive() }
+                property.declarationsIn(state).firstOrNull { it.isSensitive() }
             },
         SENSITIVE_MARK,
     )
