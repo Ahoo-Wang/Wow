@@ -144,6 +144,23 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 
 无论哪种，属主下一次提交该聚合时都会再次写入状态。状态视图是派生数据：缓存从属主重建，删除它不会丢失任何东西。
 
+### 恢复之后 {#after-a-restore}
+
+把属主服务的数据库恢复到更早的时间点（[恢复数据库](../../operate/backup#restore-a-database)）会让日志回退，而 Redis 以及读方的本地 L2 副本里仍可能保留着已丢失历史写入的条目。由于 `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）和 `StateViewLoader` 都只在更旧的聚合版本之上写入状态和删除墓碑：
+
+- 已丢失历史写入的条目会领先于恢复后的日志：恢复后的日志上达到或低于该缓存版本的新提交会被忽略，不会覆盖它，读方因此会继续读到已丢失的状态，直到条目到期（`wow.cocache.ttl` 或缓存的 `ttl`）或被删除。
+- 已丢失历史中的删除提交会留下更高版本的墓碑，使恢复后的日志中仍然存活的聚合被读作不存在（`null`），直到墓碑到期或被删除。
+- 普通的 `evict`（`DELETE /actuator/cocache/<cache>/<key>`）会在 Redis 中保留版本，不能解除已丢失历史留下的版本屏障；恢复后清理条目必须连同版本一并删除。
+
+作为恢复流程的一部分，清空受影响的缓存：
+
+- **只涉及少量已知聚合**：通过 CoCache 的 actuator 端点加 `?purge=true` 逐键清除（`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`，需要开启 `management.endpoint.cocache.allow-purge: true`），它会从 Redis 同时删除条目及其版本，并向所有节点的本地 L2 广播失效。
+- **全库按时间点恢复**：CoCache 的 actuator 端点只支持按单个键删除 Redis 中的条目（`DELETE /actuator/cocache/<cache>` 仅清空被调用节点自身的本地 L2，不会改动 Redis）。对已恢复服务在 `wow.cocache.publish` 中列出的每个聚合类型（以及读方经 `StateViewCache` 缓存的该服务的其他聚合类型）：
+  1. 在启动已恢复服务的节点**之前**，在 Redis 中删除该缓存对应前缀 `<keyPrefix>wow.<context>.<aggregate>:*` 下的键（按 CoCache 默认前缀即 `cocache:wow.<context>.<aggregate>:*`，若配置了 `cocache.key-prefix` 或单缓存 `key-prefix` 则用对应前缀）。在服务停止期间删除这些键会同时清除缓存视图、墓碑及其版本，避免服务的 Sink 因陈旧的版本屏障丢弃新提交，也避免节点自身的本地 L2 加载陈旧条目。
+  2. 清空所有读取该缓存的节点上的本地 L2 副本（直接删除 Redis 键不会广播失效）：重启每个正在运行的读方节点，或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>`。如果删除 Redis 键时已有节点（包括已恢复服务自身的节点）正在运行，同样需要重启它或在其上调用 `DELETE /actuator/cocache/wow.<context>.<aggregate>` 以清空本地 L2。
+
+清空之后，缓存未命中会向属主加载恢复后的状态，属主的 Sink（`wow.cocache-sink.<aggregate>`）也会照常写入新的提交。
+
 ## 受信读取
 
 缓存里是本服务身份可见的完整视图，涵盖所有租户与所有者，其 `@Sensitive` 字段与每次读取一样已被遮盖。它只供受信代码读取：Saga、消息里的名称、内部计算。不得原样返回给终端用户：用户应读取属主的路由，那里会应用用户的范围。
