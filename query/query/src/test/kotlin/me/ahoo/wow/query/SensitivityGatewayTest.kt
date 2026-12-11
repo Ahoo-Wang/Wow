@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
@@ -57,8 +58,8 @@ import org.junit.jupiter.api.assertThrows
 
 /**
  * Sensitivity end to end, from the Manifest's `x-wow-sensitive` through the gateway: every response masks both levels
- * for every caller; a DISPLAY value still compares (unless the policy turns that off), a CONFIDENTIAL one never does,
- * and neither is aggregated or cursor-sorted.
+ * for every caller; neither DISPLAY nor CONFIDENTIAL compares by default (an explicit `displayComparable = true`
+ * policy opts DISPLAY into comparison), and neither is aggregated or cursor-sorted.
  */
 class SensitivityGatewayTest {
     private suspend fun gateway(
@@ -112,16 +113,23 @@ class SensitivityGatewayTest {
     }
 
     @Test
-    fun `a DISPLAY value compares by its raw value, a CONFIDENTIAL one never`() {
+    fun `DISPLAY and CONFIDENTIAL values refuse comparison by default`() {
         runTest {
-            val (gateway, _) = gateway()
-            gateway.count(CountQuery(EqualFilter(PHONE, "13812345678")), QueryCaller.IN_PROCESS)
-                .count.assert().isEqualTo(1L)
-            gateway.list(
-                ListQuery(MatchAllFilter, sort = listOf(Sort(PHONE, Sort.Direction.DESC))),
-                QueryCaller.IN_PROCESS
-            )
-                .toList().map { it.path("aggregateId").stringValue() }.assert().containsExactly("o2", "o1")
+            val (gateway, schema) = gateway()
+            schema.field(PHONE)?.comparable.assert().isFalse()
+            schema.field(PASSWORD)?.comparable.assert().isFalse()
+            rejected(QueryErrorCodes.PROTECTED_COMPARISON) {
+                gateway.count(CountQuery(EqualFilter(PHONE, "13812345678")), QueryCaller.IN_PROCESS)
+            }
+            rejected(QueryErrorCodes.PROTECTED_COMPARISON) {
+                gateway.count(CountQuery(GreaterThanFilter(PHONE, "138")), QueryCaller.IN_PROCESS)
+            }
+            rejected(QueryErrorCodes.PROTECTED_COMPARISON) {
+                gateway.list(
+                    ListQuery(MatchAllFilter, sort = listOf(Sort(PHONE, Sort.Direction.DESC))),
+                    QueryCaller.IN_PROCESS
+                ).toList()
+            }
             rejected(QueryErrorCodes.PROTECTED_COMPARISON) {
                 gateway.count(CountQuery(EqualFilter(PASSWORD, "secret")), QueryCaller.IN_PROCESS)
             }
@@ -142,12 +150,22 @@ class SensitivityGatewayTest {
     }
 
     @Test
-    fun `the sensitivity policy can stop DISPLAY values from comparing`() {
+    fun `the sensitivity policy can opt DISPLAY values into comparison while CONFIDENTIAL still refuses`() {
         runTest {
-            val (gateway, schema) = gateway(QuerySensitivityPolicy(displayComparable = false))
-            schema.field(PHONE)?.comparable.assert().isFalse()
+            val (gateway, schema) = gateway(QuerySensitivityPolicy(displayComparable = true))
+            schema.field(PHONE)?.comparable.assert().isTrue()
+            schema.field(PASSWORD)?.comparable.assert().isFalse()
+            gateway.count(CountQuery(EqualFilter(PHONE, "13812345678")), QueryCaller.IN_PROCESS)
+                .count.assert().isEqualTo(1L)
+            gateway.count(CountQuery(GreaterThanFilter(PHONE, "13899999999")), QueryCaller.IN_PROCESS)
+                .count.assert().isEqualTo(1L)
+            gateway.list(
+                ListQuery(MatchAllFilter, sort = listOf(Sort(PHONE, Sort.Direction.DESC))),
+                QueryCaller.IN_PROCESS
+            )
+                .toList().map { it.path("aggregateId").stringValue() }.assert().containsExactly("o2", "o1")
             rejected(QueryErrorCodes.PROTECTED_COMPARISON) {
-                gateway.count(CountQuery(EqualFilter(PHONE, "13812345678")), QueryCaller.IN_PROCESS)
+                gateway.count(CountQuery(EqualFilter(PASSWORD, "secret")), QueryCaller.IN_PROCESS)
             }
         }
     }

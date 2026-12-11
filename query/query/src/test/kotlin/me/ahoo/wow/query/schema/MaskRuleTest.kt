@@ -51,9 +51,13 @@ class MaskRuleTest {
     fun `the sensitivity policy decides which levels compare`() {
         QuerySensitivityPolicy.DEFAULT.run {
             comparable(null).assert().isTrue()
+            comparable(SensitivityLevel.DISPLAY).assert().isFalse()
+            comparable(SensitivityLevel.CONFIDENTIAL).assert().isFalse()
+        }
+        QuerySensitivityPolicy(displayComparable = true).run {
+            comparable(null).assert().isTrue()
             comparable(SensitivityLevel.DISPLAY).assert().isTrue()
             comparable(SensitivityLevel.CONFIDENTIAL).assert().isFalse()
         }
-        QuerySensitivityPolicy(displayComparable = false).comparable(SensitivityLevel.DISPLAY).assert().isFalse()
     }
 }

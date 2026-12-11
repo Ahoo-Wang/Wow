@@ -96,10 +96,12 @@ internal class SchemaMasker private constructor(
                 node.forEachIndexed { index, child ->
                     (node as ArrayNode).set(index, visit(child, items))
                 }
+                if (group.foldsArray && !node.isEmpty) (node as ArrayNode).removeAll()
             }
             node.isObject -> {
                 if (rule != null) fail("Masked value must contain strings.")
                 maskObject(node as ObjectNode, group)
+                if (group.foldsMap && !node.isEmpty) (node as ObjectNode).removeAll()
             }
             rule != null -> fail("Masked value must contain strings.")
         }

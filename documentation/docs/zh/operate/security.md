@@ -437,9 +437,9 @@ spec:
 
 Wow 不在内部端口上认证服务。能访问某个服务内部端口的工作负载，可以在 `Wow-Service` 里声明任何服务名，在 `Wow-Call` 里声明服务自己的根，再用 `Wow-Reveal` 读到该服务 `DISPLAY` 值的原值。限制谁能访问内部端口，用上面的网络策略，或者用能认证工作负载的服务网格，是运维方的控制手段。
 
-`DISPLAY` 值不能离开本服务时，关掉 `wow.query.sensitivity.display-shared`。这时它不向任何对端揭示，不论对端声明自己是哪个服务，要求揭示的读取一律以 403 拒绝。它发布的每个事件流也都遮盖这些值，契约声明为揭示的也一样。它自己在进程内的揭示读取不受影响。这个控制不取决于是谁在问。同时关掉 `wow.query.sensitivity.display-comparable` 的部署，过滤条件也无法用范围条件逼近 `DISPLAY` 值，无需服务认证，就在 `DISPLAY` 值周围有了一道屏障。
+`DISPLAY` 值不能离开本服务时，关掉 `wow.query.sensitivity.display-shared`。这时它不向任何对端揭示，不论对端声明自己是哪个服务，要求揭示的读取一律以 403 拒绝。它发布的每个事件流也都遮盖这些值，契约声明为揭示的也一样。它自己在进程内的揭示读取不受影响。这个控制不取决于是谁在问。保持 `wow.query.sensitivity.display-comparable` 关闭（默认）的部署，过滤条件也无法用范围条件逼近 `DISPLAY` 值，无需服务认证，就在 `DISPLAY` 值周围有了一道屏障。
 
-遮蔽 `DISPLAY` 值是一种显示控制，不是保密：过滤条件默认就会比较它的原值。`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么，它也不是静态加密（[脱敏止步之处](../guide/queries#where-masking-stops)）。
+遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后范围条件才能逼近它。`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么，它也不是静态加密（[脱敏止步之处](../guide/queries#where-masking-stops)）。
 
 ## 限制命令主题 {#restrict-the-command-topics}
 

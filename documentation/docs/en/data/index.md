@@ -21,7 +21,7 @@ Each model describes itself. A `GET` on its query route answers its capability d
 
 ## What a caller sees
 
-A query never names its caller's scope; the service applies it. Each caller reads only the records of its own tenant, and of its own owner and space where the aggregate keeps them; a caller allowed to act across scopes names another in `Wow-Scope`. A dataset's rows carry the tenant, owner and space of their subject, so the same rules hold there. A field declared sensitive is masked in every answer, for every caller: a `DISPLAY` field can still be filtered and sorted, a `CONFIDENTIAL` one cannot ([Identity](../concepts/identity)).
+A query never names its caller's scope; the service applies it. Each caller reads only the records of its own tenant, and of its own owner and space where the aggregate keeps them; a caller allowed to act across scopes names another in `Wow-Scope`. A dataset's rows carry the tenant, owner and space of their subject, so the same rules hold there. A field declared sensitive is masked in every answer, for every caller: neither `DISPLAY` nor `CONFIDENTIAL` fields are compared by default (`wow.query.sensitivity.display-comparable: true` enables filtering and sorting on `DISPLAY`; `CONFIDENTIAL` never compares) ([Identity](../concepts/identity)).
 
 ## Where to go next
 

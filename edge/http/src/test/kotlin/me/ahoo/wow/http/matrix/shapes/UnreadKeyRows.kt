@@ -106,21 +106,21 @@ object UnreadKeyRows {
 
     private fun json(value: Any?): String = WowJson.mapper.writeValueAsString(value)
 
-    /** The control: below a key a walk reads, so every read masks the card. */
+    /** The control: below a key a walk reads, so every read folds the purely confidential map to `{}`. */
     val WALKED_KEY = passed(
         "walked-key",
         mapOf("type" to "object", "additionalProperties" to sensitive),
-        Leaf.MASKED,
+        Leaf.ABSENT,
     )
 
     /**
      * The control as a fragment the build did not write: the read side compiles it, so the start passes it and every
-     * read masks the card (#7725).
+     * read folds the purely confidential map to `{}` (#7725, #8800).
      */
     val WALKED_KEY_FRAGMENT = passed(
         "walked-key-fragment",
         mapOf("type" to "object", "additionalProperties" to sensitive),
-        Leaf.MASKED,
+        Leaf.ABSENT,
         fragment = true,
     )
 

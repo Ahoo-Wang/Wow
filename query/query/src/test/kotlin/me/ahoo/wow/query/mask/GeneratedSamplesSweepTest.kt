@@ -85,10 +85,28 @@ class GeneratedSamplesSweepTest {
     private fun leftOut(stored: JsonNode, masked: JsonNode?, path: String): List<String> = when {
         masked == null || masked.isMissingNode -> listOf(path)
         stored.nodeType != masked.nodeType -> listOf("$path (${stored.nodeType} answered ${masked.nodeType})")
+        path in FOLDED_CONFIDENTIAL_CONTAINERS -> if (masked.isEmpty) emptyList() else listOf("$path (expected empty)")
         stored is ObjectNode -> stored.properties().flatMap { (name, value) ->
             leftOut(value, masked.get(name), "$path.$name")
         }
         stored is ArrayNode -> (0 until stored.size()).flatMap { leftOut(stored[it], masked.get(it), "$path[$it]") }
         else -> emptyList()
+    }
+
+    private companion object {
+        /** Purely CONFIDENTIAL arrays/maps of `shop.plan` that intentionally fold to `[]`/`{}` (#8800). */
+        val FOLDED_CONFIDENTIAL_CONTAINERS = setOf(
+            ".boxes.box.items",
+            ".boxes.other.items",
+            ".boxes.nullable.items",
+            ".boxes.sequence",
+            ".containers.codes",
+            ".containers.byName",
+            ".containers.nested",
+            ".containers.book.entries",
+            ".containers.java.list",
+            ".containers.java.array",
+            ".containers.java.byName",
+        )
     }
 }

@@ -40,6 +40,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySensitivityPolicy
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -122,12 +123,12 @@ class EventsMaskRulesPerEventTest {
 
     private val caller = QueryCaller(Caller(tenantId = TENANT), entry = QueryEntry.HTTP)
 
-    private fun gateway(): QueryGateway {
+    private fun gateway(sensitivity: QuerySensitivityPolicy = QuerySensitivityPolicy.DEFAULT): QueryGateway {
         val binding = InMemoryEventQueryStorage({ listOf(stream) }).binding(type)
         return EventQueryGateways.create(
             type,
             binding.backend,
-            QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
+            QueryModelCompiler.of(events = EventsQuerySchemas(manifest), sensitivity = sensitivity)
                 .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
             masks = PayloadMasks(manifest),
         )
@@ -139,12 +140,16 @@ class EventsMaskRulesPerEventTest {
     }
 
     /** The ids a condition on body path [field] equal to [value] matches, or the code of its violation. */
-    private fun filtered(field: String, value: String): Any = runCatching {
+    private fun filtered(
+        field: String,
+        value: String,
+        sensitivity: QuerySensitivityPolicy = QuerySensitivityPolicy.DEFAULT,
+    ): Any = runCatching {
         runBlocking {
             val filter = """{"op":"element-match","field":"events",""" +
                 """"predicate":{"op":"eq","field":"body.$field","value":"$value"}}"""
             val list = QueryJson.mapper.readValue("""{"filter":$filter,"limit":10}""", ListQuery::class.java)
-            gateway().list(list, caller).toList().map { it["aggregateId"].asString() }
+            gateway(sensitivity).list(list, caller).toList().map { it["aggregateId"].asString() }
         }
     }.getOrElse { (it as QueryError).violations.single().code }
 
@@ -180,14 +185,21 @@ class EventsMaskRulesPerEventTest {
         registered["code"].asString().assert().isNotEqualTo("c-1")
         changed["code"].asString().assert().isNotEqualTo("c-2")
 
-        // A path some event marks DISPLAY compares raw, in every event that declares it, and is never grouped.
+        // A path some event marks DISPLAY refuses comparison by default and is never grouped; with displayComparable
+        // enabled, it compares raw in every event that declares it.
+        val comparableDisplay = QuerySensitivityPolicy(displayComparable = true)
         listOf("phone" to "13900002222", "email" to "a@x.io", "email" to "b@x.io").forEach { (field, value) ->
-            filtered(field, value).assert().describedAs("$field = $value").isEqualTo(listOf("c-1"))
+            filtered(field, value).assert().describedAs("$field = $value (default)")
+                .isEqualTo(QueryErrorCodes.PROTECTED_COMPARISON)
+            filtered(field, value, comparableDisplay).assert().describedAs("$field = $value (displayComparable)")
+                .isEqualTo(listOf("c-1"))
             grouped(field).assert().describedAs(field).isEqualTo(QueryErrorCodes.PROTECTED_AGGREGATION)
         }
         // A path some event marks CONFIDENTIAL is neither compared nor grouped, in any event.
         listOf("ssn" to "222-22", "code" to "c-1").forEach { (field, value) ->
             filtered(field, value).assert().describedAs(field).isEqualTo(QueryErrorCodes.PROTECTED_COMPARISON)
+            filtered(field, value, comparableDisplay).assert().describedAs("$field (displayComparable)")
+                .isEqualTo(QueryErrorCodes.PROTECTED_COMPARISON)
             grouped(field).assert().describedAs(field).isEqualTo(QueryErrorCodes.PROTECTED_AGGREGATION)
         }
         // Counting events as a whole stays allowed because events carries public metadata (name, revision).

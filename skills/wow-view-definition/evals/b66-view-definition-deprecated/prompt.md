@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:ade2827b4c354fc90f790a05d8fb3361575307217deb2e93adc8c65bc59778ee",
+  "version" : "sha256:cca3b5f91bb79590b6508c00bd955b2e460fcb52cb9dcbd76ca88499032b0507",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -561,14 +561,14 @@ Files from the user's project, shown inline:
     "nullable" : true,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : true
+      "comparable" : false
     },
     "project" : true,
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+      "operators" : [ ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aliases" : [ ]
@@ -968,7 +968,7 @@ Files from the user's project, shown inline:
   "dynamic" : [ ],
   "constraints" : [ {
     "type" : "null-or-empty-as-missing",
-    "fields" : [ "firstOperator", "operator", "ownerId", "spaceId", "state.buyer.level", "state.buyer.nick", "state.buyer.phone", "state.channel", "state.items.qty", "state.items.sku", "state.items.title", "state.oldStatus", "state.paidAmount", "state.paidAt", "state.warehouse" ]
+    "fields" : [ "firstOperator", "operator", "ownerId", "spaceId", "state.buyer.level", "state.buyer.nick", "state.channel", "state.items.qty", "state.items.sku", "state.items.title", "state.oldStatus", "state.paidAmount", "state.paidAt", "state.warehouse" ]
   }, {
     "type" : "array-equality"
   }, {

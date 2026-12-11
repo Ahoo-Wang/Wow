@@ -283,7 +283,7 @@ class ManifestQuerySchemaSourceTest {
             schema.field(QueryField("state.phone"))?.protection.assert().isEqualTo(SensitivityLevel.DISPLAY)
             schema.field(QueryField("state.password"))?.protection.assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
             schema.field(QueryField("state.password"))?.comparable.assert().isFalse()
-            schema.field(QueryField("state.phone"))?.comparable.assert().isTrue()
+            schema.field(QueryField("state.phone"))?.comparable.assert().isFalse()
             schema.hasIncomparableFields.assert().isTrue()
             // The shipping address is the same Address type, so its street is protected too.
             schema.field(

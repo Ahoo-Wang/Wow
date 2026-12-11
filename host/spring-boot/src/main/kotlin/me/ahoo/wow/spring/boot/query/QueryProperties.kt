@@ -215,7 +215,7 @@ class QueryProperties {
     /** What the queries may do with sensitive fields, and whether their `DISPLAY` values leave the service raw. */
     @InternalWowApi
     class Sensitivity {
-        /** Whether filters and sorts may compare a field whose sensitivity is `DISPLAY`. */
+        /** Whether filters and sorts may compare a field whose sensitivity is `DISPLAY` (off by default). */
         var displayComparable: Boolean = QuerySensitivityPolicy.DEFAULT.displayComparable
 
         /**
@@ -225,7 +225,7 @@ class QueryProperties {
          * asks is refused (403), whatever service the peer names, and every published stream masks its `DISPLAY`
          * values, a stream declared revealing included. It only tightens: on, a stream still masks them unless it is
          * declared revealing. Its own revealing reads in process are unaffected. A control that does not depend on
-         * who asks: a deployment that turns `display-comparable` off, so that no range condition approaches a
+         * who asks: a deployment that leaves `display-comparable` off, so that no range condition approaches a
          * `DISPLAY` value either, turns this off too and has a barrier that needs no service authentication.
          */
         var displayShared: Boolean = true

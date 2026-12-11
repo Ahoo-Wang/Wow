@@ -128,6 +128,6 @@ class UnreadKeysMasksTest {
         both.state(ManifestFixtures.ORDER, tree("""["a"]""")).assert().isEqualTo(tree("""["a"]"""))
         val tuple = mapOf("prefixItems" to listOf(mapOf("type" to "string")), "additionalProperties" to pan)
         PayloadMasks(own(tuple)).state(ManifestFixtures.ORDER, tree("""{"k":"4111"}""")).toString().assert()
-            .isEqualTo("""{"k":"****"}""")
+            .isEqualTo("{}")
     }
 }
