@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -75,8 +76,9 @@ class SubscriptionCheckpointTest {
     @Test
     fun `the progress sums the watermarks read here and the checkpoints of the other partitions`(): Unit =
         runBlocking {
-            val log = InMemoryEventLog(partitions = 2)
-            val appender = Appender(log)
+            val inner = InMemoryEventLog(partitions = 2)
+            val log = withHeads(inner, mapOf(1 to 7L))
+            val appender = Appender(inner)
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
                 log,
@@ -110,7 +112,7 @@ class SubscriptionCheckpointTest {
             checkpoints.save(testGroup("group"), "other", 41, 100)
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
-                InMemoryEventLog(partitions = 64),
+                withHeads(InMemoryEventLog(partitions = 64), mapOf(40 to 7L, 63 to 5L)),
                 counted,
                 ledger,
                 listOf(Subscription("progress", SubscriptionFilter("shop")) {}),
@@ -127,6 +129,14 @@ class SubscriptionCheckpointTest {
                 runtime.stop()
             }
         }
+
+    /** [delegate], reporting [heads] for partitions another node has already appended to. */
+    private fun withHeads(delegate: EventLog, heads: Map<Int, Long>): EventLog = object : EventLog by delegate {
+        override suspend fun head(partition: Int): Long? = heads[partition] ?: delegate.head(partition)
+
+        override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> =
+            partitions.associateWith { head(it) }
+    }
 
     @Test
     fun `a stream is handled once the progress in its partition is past it, the worker's here, else the checkpoint`():

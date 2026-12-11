@@ -51,6 +51,12 @@ internal class Running(
 
     /** Per partition, the subscriptions that had read it when the runtime started ([WorkerStarts.joinedSubscriptions]). */
     var joined: Map<Int, Set<String>> = emptyMap()
+
+    /**
+     * Partition heads verified when the run started, each consumed once by the first [SubscriptionRuntime.startPartition]
+     * of that partition so startup does not re-read every partition's head; later re-acquisitions read fresh.
+     */
+    val startHeads = ConcurrentHashMap<Int, Long>()
 }
 
 /**

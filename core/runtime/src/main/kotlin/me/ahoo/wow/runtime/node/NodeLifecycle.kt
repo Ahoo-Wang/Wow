@@ -174,6 +174,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 }
                 intakes[context]?.takeIf { context in running }?.let { context.intake!!.add(it.subscription) }
             }
+            if (!standby) {
+                requireCheckpointsWithinHead()
+            }
             // Ready to join: the standby decided, the schemas created, the topics prepared and checked, the
             // subscriptions registered. The gateway admits from now unless on standby (#7310): a command of a partition
             // the node does not own yet goes where any node's goes, so its own handlers are not refused while it joins.
@@ -226,6 +229,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             return@withLock activation ?: Activation(node, null, by, reason, activated = false)
         }
         try {
+            requireCheckpointsWithinHead()
             // Ready to join, as a start is: the gateway admits from now (#7413), a command of a partition the node does
             // not own yet going where any node's goes, so its own handlers are not refused as their partitions start.
             joining = true
@@ -298,6 +302,14 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         if (refused.isNotEmpty()) {
             throw UnadoptedCheckpointsException.of(refused)
         }
+    }
+
+    /**
+     * Refuses the start or activation, before the gateway opens or any context joins, when any context's log group has
+     * a registered subscription's checkpoint past its log's head (#8764).
+     */
+    private suspend fun requireCheckpointsWithinHead() {
+        contexts.values.forEach { context -> context.logGroups.forEach { it.subscriptions.checkCheckpoints() } }
     }
 
     /**

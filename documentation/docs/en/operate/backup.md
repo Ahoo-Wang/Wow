@@ -21,7 +21,7 @@ One consistent backup of each service's database, on PostgreSQL or MongoDB, take
 | The checkpoints and leases | Where each subscription stands in the log, and which node owns which partition |
 | The format records | Which format each table or collection was created with |
 
-Take them together: a backup of the log without its checkpoints restores subscriptions that do not know where they were. [PostgreSQL](./postgresql#the-tables) and [MongoDB](./mongodb#the-collections) list the tables and collections.
+Take them together: a backup of the log without its checkpoints restores subscriptions that do not know where they were, and a log restored behind its checkpoints leaves checkpoints past the log's head, which nodes refuse to start on. [PostgreSQL](./postgresql#the-tables) and [MongoDB](./mongodb#the-collections) list the tables and collections.
 
 The snapshots live in the same database, and a database backup takes them too: restored with the log, they match it, and the records of their tables with them. They are not what the backup protects, though, and a restore never needs them to be current. A snapshot table put back alone after a node found it removed stays removed, and is not a way out on its own: while it was refused, the nodes passed the type's entries over. Raise its generation instead, which fills it again from the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)).
 
@@ -54,6 +54,17 @@ When a service's database is lost:
 4. **Rebuild the read models kept outside the database.** A view or an index written from commits the restored log no longer has is ahead of it; rebuild it as above.
 
 Commits made after the backup are lost with it. Callers that sent them got a success, and other contexts may already have read them from the published streams, so a restore to an earlier point is a decision with consequences beyond the service: restore to the latest point the database offers, using its continuous archiving where it has one, and tell the owners of the contexts that read the service's streams.
+
+### When checkpoints are ahead of the log
+
+If the log is restored to an earlier point than its checkpoint store (or its partition counters are reset on an emptied log), one or more subscriptions hold a saved checkpoint past the log's head. Reading from that position would skip every new commit written below it and cause command waits to time out.
+
+A node refuses to start on that state: it logs an `ERROR` naming the subscription group, each affected subscription, partition, saved checkpoint and current log head, and stops without admitting commands.
+
+To recover, with every node of the service stopped:
+
+1. **Prefer a consistent restore**: restore the log and its checkpoints together from one consistent backup of the database, then start the nodes and rebuild external read models.
+2. **If no matching checkpoint backup exists**: delete the stale checkpoints for the affected group so subscriptions start against the restored log, start the nodes, and rebuild derived read models that may still reflect commits the restored log no longer holds.
 
 ## Test the restore
 

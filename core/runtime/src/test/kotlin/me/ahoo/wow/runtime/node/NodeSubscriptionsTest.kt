@@ -75,7 +75,7 @@ class NodeSubscriptionsTest {
             val stores = backends.backends(BANK)
             stores.checkpoints.save(RUNS_IN, "Old.onDeposit", 0, 5)
             stores.checkpoints.save(RUNS_IN, "Old.onDeposit", 3, 2)
-            stores.checkpoints.save(RUNS_IN, "wow.snapshot.rebuild", 0, 7)
+            stores.checkpoints.save(RUNS_IN, "wow.transport-sink.account", 0, 7)
             val type = AggregateType(BANK, "account")
             repeat(3) {
                 stores.ledger.park(
