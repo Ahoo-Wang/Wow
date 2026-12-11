@@ -67,6 +67,15 @@ const FORMULA_START = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /**
+ * A signed ASCII mixed cell reference (`+A$1`, `-AA$10`, `+XFD$1048576`,
+ * `-US$12`, `+A$1%`) — valid live formulas in Excel, Calc and Sheets that
+ * would otherwise match a region-prefixed currency pattern. Legitimate
+ * formatted currencies with a decimal or grouping separator (`-US$12.00`,
+ * `-CA$1,204.50`) do not match because a `.` or `,` follows the digits.
+ */
+const CELL_REF_START = /^[+-][A-Za-z]{1,3}\$\d+(?![.,\d])/;
+
+/**
  * A signed formatted number — currency, grouped digits, percentage, compact
  * suffix, scientific notation or unit — and nothing a spreadsheet evaluates
  * as a formula.
@@ -74,11 +83,13 @@ const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
  * Only consulted when the cell's text is a number's own reading (or came from
  * a `number` / `bigint` via `serializeCsv`) and starts with `+` or `-`: a
  * formatted number never starts with `=`, `@`, a tab or a carriage return,
- * and never carries a formula operator, cell reference or function call
- * (`+1+1`, `-2*3`, `+cmd|' /C calc'!A0`, `-SUM(A1)`, `-$A$1`, `+A1`).
+ * never starts with a mixed cell reference (`CELL_REF_START`), and never
+ * carries a formula operator, cell reference, percent/currency division
+ * (`+1%/a`, `+1$/x`) or function call (`+1+1`, `-2*3`,
+ * `+cmd|' /C calc'!A0`, `-SUM(A1)`, `-$A$1`, `+A1`).
  */
 const FORMATTED_NUMBER =
-  /^[+-](?:(?:\p{L}{0,3}\p{Sc}|[%‰])[ \u00A0\u202F]?|\p{L}{1,4}[ \u00A0\u202F])?(?:\p{Nd}+(?:[.,\u00A0\u202F\u2019\u066B\u066C]\p{Nd}+)*|[.,]\p{Nd}+)(?:[eE\u0415][+-]?\p{Nd}+)?(?:[ \u00A0\u202F]?[\p{L}\p{M}\p{Sc}%‰°·µ]+(?:\.|\/[\p{L}\p{M}\p{Sc}%‰°·µ]+)?(?:[ \u00A0\u202F][\p{L}\p{M}\p{Sc}%‰°·µ]+(?:\.|\/[\p{L}\p{M}\p{Sc}%‰°·µ]+)?)*)?$/u;
+  /^[+-](?:(?:\p{L}{0,3}\p{Sc}|[%‰])[ \u00A0\u202F]?|\p{L}{1,4}[ \u00A0\u202F])?(?:\p{Nd}+(?:[.,\u00A0\u202F\u2019\u066B\u066C]\p{Nd}+)*|[.,]\p{Nd}+)(?:[eE\u0415][+-]?\p{Nd}+)?(?:[ \u00A0\u202F]?(?:[%‰]|(?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*)(?:[ \u00A0\u202F](?:[\p{L}\p{M}°·µ]+(?:\.|\/[\p{L}\p{M}°·µ]+|\p{Sc})?|\p{Sc}[\p{L}\p{M}]*))*))?$/u;
 
 /** How a CSV is written. */
 export interface CsvOptions {
@@ -196,5 +207,9 @@ function evaluable(cell: CsvCell, text: string): boolean {
   const fromNumber =
     cell.numeric ??
     (typeof cell.value === 'number' || typeof cell.value === 'bigint');
-  return !(fromNumber && FORMATTED_NUMBER.test(text));
+  return !(
+    fromNumber &&
+    !CELL_REF_START.test(text) &&
+    FORMATTED_NUMBER.test(text)
+  );
 }

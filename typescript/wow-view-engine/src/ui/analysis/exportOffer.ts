@@ -86,9 +86,9 @@ export function analysisFile(
     ...view.columns.filter(column => column.role === 'group'),
     ...view.columns.filter(column => column.role === 'metric'),
   ];
-  // Each cell keeps the value it was read from beside its text, because the
-  // writer's formula rule asks whether it was a number (`CsvOptions`): a
-  // negative sum reads 「-$12.00」 and is still no formula.
+  // Each cell carries whether its text is the number's own reading
+  // (`CsvCell.numeric`), so a negative sum reading 「-$12.00」 stays as
+  // written while a label resolved for a numeric id or code is neutralized.
   //
   // Money the source's semantics format (`numeric`) is written as the number
   // it is, its currency in a column of its own beside it — the one it is
