@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
@@ -74,12 +75,23 @@ class PostgresReservationTablesTest {
         val statement: PreparedStatement = mockk(relaxed = true) {
             every { executeQuery() } returns rows
         }
+        val emptyRows: ResultSet = mockk(relaxed = true) {
+            every { next() } returns false
+        }
+        val emptyStatement: PreparedStatement = mockk(relaxed = true) {
+            every { executeQuery() } returns emptyRows
+        }
         val sqlSlot = slot<String>()
         val connection: Connection = mockk(relaxed = true) {
             every { autoCommit } returns true
             every { prepareStatement(capture(sqlSlot)) } answers {
-                capturedSql += sqlSlot.captured
-                statement
+                val sql = sqlSlot.captured
+                if (sql.contains("pg_class") || sql.contains(PostgresFormat.TABLE)) {
+                    emptyStatement
+                } else {
+                    capturedSql += sql
+                    statement
+                }
             }
         }
         val dataSource: DataSource = mockk {

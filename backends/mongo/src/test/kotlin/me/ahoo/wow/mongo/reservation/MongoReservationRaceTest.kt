@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.reservation.Reservation
@@ -54,11 +55,16 @@ class MongoReservationRaceTest {
     private val other = order.ref(TENANT, "o-2")
 
     private fun store(collection: MongoCollection<Document>): MongoReservationStore {
+        val formats: MongoCollection<Document> = mockk {
+            val empty: FindIterable<Document> = mockk { every { first() } returns null }
+            every { find(any<Bson>()) } returns empty
+        }
         val database: MongoDatabase = mockk(relaxed = true) {
             every { withWriteConcern(any()) } answers { self as MongoDatabase }
             every { withReadPreference(any()) } answers { self as MongoDatabase }
             every { withTimeout(any(), any()) } answers { self as MongoDatabase }
             every { getCollection(any()) } returns collection
+            every { getCollection(MongoFormat.COLLECTION) } returns formats
         }
         val client: MongoClient = mockk {
             every { getDatabase(DATABASE) } returns database

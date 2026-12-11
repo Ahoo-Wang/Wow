@@ -103,7 +103,7 @@ object PostgresFormat {
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
         create: (created: Set<String>) -> Unit,
     ) {
-        if (ddl == Ddl.NONE) {
+        if (!ddl.checks) {
             checkRecorded(connection, structures)
             return
         }

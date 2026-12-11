@@ -48,7 +48,7 @@ object MongoFormat {
      */
     fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(database)
-        if (ddl == Ddl.NONE) {
+        if (!ddl.checks) {
             checkRecorded(bounded, structure, version)
             return
         }
