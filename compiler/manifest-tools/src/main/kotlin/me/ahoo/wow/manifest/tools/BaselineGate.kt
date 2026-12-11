@@ -124,8 +124,7 @@ internal object BaselineGate {
                     "-P$ALLOW_BREAKING.\n"
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
-        // A schema generator's change, or an unreadable baseline replaced, compares nothing and carries nothing.
-        val carried = existing.takeUnless { revisionChanged || replacedUnreadable != null }
+        val carried = carried(existing, revisionChanged, replacedUnreadable)
         val recorded = recordedBase.copy(
             eventTombstones = EventTombstones.next(carried, recordedBase.manifest, recordedBase.generatorRevision),
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers, recordedBase.generatorRevision),
@@ -257,6 +256,13 @@ internal object BaselineGate {
         report.writeText("$message\n")
         error(message)
     }
+
+    /**
+     * The baseline whose removed fields a record carries: [existing], unless a schema generator's change or an
+     * unreadable baseline replaced ([replacedUnreadable]) left nothing compared, which carries nothing.
+     */
+    private fun carried(existing: Baseline?, revisionChanged: Boolean, replacedUnreadable: String?): Baseline? =
+        existing.takeUnless { revisionChanged || replacedUnreadable != null }
 
     private fun generatorRevisionMismatch(
         owner: String,

@@ -132,7 +132,12 @@ internal fun Changes.compareStoredCommandFields(
     current: CommandManifest,
 ) {
     val stored = storedCommands["$scope.${baseline.name}"] ?: return
-    val comparator = SchemaCompatibility(stored.defs, schemas.currentDefs, schemas.baselineSource, schemas.currentSource)
+    val comparator = SchemaCompatibility(
+        stored.defs,
+        schemas.currentDefs,
+        schemas.baselineSource,
+        schemas.currentSource,
+    )
     val readded = EventTombstones.readded(path, current.schema, stored.fields, comparator) { field, change ->
         change.copy(
             description = "${change.description}: field '$field' was previously removed from ${baseline.name}, so " +

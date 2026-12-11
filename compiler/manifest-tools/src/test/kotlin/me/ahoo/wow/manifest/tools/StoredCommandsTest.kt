@@ -161,7 +161,9 @@ class StoredCommandsTest {
     }
 
     @Test
-    fun `a scheduled command with an entry removed is refused as its timers no longer decode`(@TempDir directory: File) {
+    fun `a scheduled command with an entry removed is refused as its timers no longer decode`(
+        @TempDir directory: File,
+    ) {
         val build = releases(directory, listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG)))
         ManifestJson.write(
             Release(AGG).manifest(VERSIONS[2]).cart { cart ->
@@ -263,7 +265,10 @@ class StoredCommandsTest {
             Arguments.of(name, releases.toList(), refused)
 
         @JvmStatic
-        fun table(): List<Arguments> = listOf(
+        fun table(): List<Arguments> = refused() + controls()
+
+        /** The sequences `main` records as an optional field added, which leave stored timers unreadable. */
+        private fun refused(): List<Arguments> = listOf(
             row(
                 "#8837: removed, then back at another type",
                 listOf(NOTE_NARROWED),
@@ -307,6 +312,10 @@ class StoredCommandsTest {
                 Release(AGG, "line" to schema("sku" to STRING)),
                 Release(AGG, "line" to schema("price" to NULLABLE_STRING, "sku" to STRING)),
             ),
+        )
+
+        /** The sequences whose stored value still reads: they pass before and after (#8837). */
+        private fun controls(): List<Arguments> = listOf(
             row(
                 "control: back at a wider type",
                 null,
