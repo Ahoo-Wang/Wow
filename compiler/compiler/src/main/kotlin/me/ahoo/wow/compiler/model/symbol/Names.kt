@@ -20,6 +20,7 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
+import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.DependencyName
 import me.ahoo.wow.api.annotation.Name
 import me.ahoo.wow.api.naming.TypeNames
@@ -87,3 +88,39 @@ internal fun concreteClasses(declaration: KSClassDeclaration): List<KSClassDecla
 internal fun commandClassesOf(type: KSType): List<KSClassDeclaration> =
     type.declaration.classOf()?.takeUnless { it.qualifiedName?.asString() in ModelNames.ANY_TYPES }
         ?.let(::concreteClasses).orEmpty()
+
+/**
+ * Whether this concrete class can be subclassed at run time (non-final on the JVM): a Kotlin `open class`, a Java
+ * class that is neither `final` nor a `record`, or a source `enum` with a constant body (whose constants are anonymous
+ * subclasses, so `value.javaClass != Enum::class.java`). Interfaces, sealed and abstract classes are checked before
+ * calling this. Compiled-library bodied enums (`KOTLIN_LIB` / `JAVA_LIB`) are reported `FINAL` with empty entry
+ * declarations by KSP2 and are refused by `SchemaIntrospector` during Manifest generation and by `AggregateModel`.
+ */
+internal fun KSClassDeclaration.isOpenConcrete(): Boolean = when (classKind) {
+    ClassKind.CLASS -> if (origin in JavaRecords.JAVA) {
+        !JavaRecords.isRecord(this) && Modifier.FINAL !in modifiers
+    } else {
+        Modifier.OPEN in modifiers
+    }
+
+    ClassKind.ENUM_CLASS -> if (origin in JavaRecords.JAVA) {
+        Modifier.FINAL !in modifiers
+    } else {
+        hasBodiedEnumEntry()
+    }
+
+    else -> false
+}
+
+/**
+ * Whether any constant of this Kotlin source enum declares a non-synthetic member (function or property) in a
+ * constant body, causing `kotlinc` to emit an anonymous subclass per entry. Plain entries with constructor arguments
+ * (and empty `{}` bodies, which `kotlinc` compiles as `final`) hold only a synthetic `<init>`.
+ */
+private fun KSClassDeclaration.hasBodiedEnumEntry(): Boolean =
+    declarations.filterIsInstance<KSClassDeclaration>()
+        .filter { it.classKind == ClassKind.ENUM_ENTRY }
+        .any { entry ->
+            entry.getAllFunctions().any { it.origin != Origin.SYNTHETIC } ||
+                entry.getAllProperties().any { it.origin != Origin.SYNTHETIC }
+        }

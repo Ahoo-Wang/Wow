@@ -75,7 +75,7 @@ class InheritedAggregateIdTest {
         // read it.
         data class Hidden(@JsonIgnore val id: String, private val secret: String)
         class Kept(private val id: String)
-        open class Guarded(protected val id: String)
+        class Guarded(protected val id: String)
         @JsonIgnoreProperties("id")
         data class Dropped(val id: String)
         @JsonIgnoreProperties("ref")
@@ -89,7 +89,7 @@ class InheritedAggregateIdTest {
             """
             package sample;
 
-            public class Audit {
+            public final class Audit {
                 private String id;
 
                 public String getId() {
@@ -103,7 +103,7 @@ class InheritedAggregateIdTest {
             """
             package sample;
 
-            public class Ledger {
+            public final class Ledger {
                 public String id;
 
                 public String getId() {
@@ -118,7 +118,7 @@ class InheritedAggregateIdTest {
             """
             package sample;
 
-            public class Sealed {
+            public final class Sealed {
                 private String id;
 
                 String getId() {
@@ -138,7 +138,7 @@ class InheritedAggregateIdTest {
 
             import me.ahoo.wow.api.annotation.AggregateId;
 
-            public class AuditMarked {
+            public final class AuditMarked {
                 @AggregateId
                 private String id;
 

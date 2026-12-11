@@ -216,7 +216,7 @@ class OccurredAtManifestTest {
             import me.ahoo.wow.api.annotation.OccurredAt;
 
             @CreateAggregate
-            public class RestoreCart {
+            public final class RestoreCart {
                 @AggregateId private String id;
                 @OccurredAt private Long restoredAt;
 
@@ -257,7 +257,7 @@ class OccurredAtManifestTest {
             package sample;
 
             @me.ahoo.wow.api.annotation.CreateAggregate
-            public class RestoreCart extends RestoreBase {
+            public final class RestoreCart extends RestoreBase {
             }
             """.trimIndent(),
         )
@@ -304,11 +304,11 @@ class OccurredAtManifestTest {
             ),
             record(
                 "Sealed",
-                "package sample;\n$imports@CreateAggregate public class Sealed { @AggregateId public String id; @OccurredAt private Long at; }"
+                "package sample;\n$imports@CreateAggregate public final class Sealed { @AggregateId public String id; @OccurredAt private Long at; }"
             ),
             record(
                 "Guarded",
-                "package sample;\n$imports@CreateAggregate public class Guarded { @AggregateId public String id; @OccurredAt protected Long at; }"
+                "package sample;\n$imports@CreateAggregate public final class Guarded { @AggregateId public String id; @OccurredAt protected Long at; }"
             ),
             functions = listOf("Stamped", "Rename", "Hidden", "Twice", "Listed", "Aliased", "Sealed", "Guarded")
                 .joinToString("\n") { "fun onCommand(command: $it): Imported = Imported(\"x\")" },

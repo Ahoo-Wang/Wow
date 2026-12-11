@@ -22,6 +22,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_COMMANDS
 import me.ahoo.wow.compiler.model.symbol.concreteClasses
+import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 
 /** The command a command function takes, as its first parameter: a class the kernel finds the function by. */
@@ -68,8 +69,9 @@ internal object CommandTypeResolver {
 
     /**
      * Why the command function [name] cannot take [command], of [commandType]: an interface, an abstract or a sealed
-     * class. The kernel finds a decide function by the class of the command body it reads, so one bound under such a
-     * type would handle none of its commands. Null for a concrete class or an object.
+     * class, or an open (non-final) concrete class. The kernel finds a decide function by the class of the command
+     * body it reads, so one bound under a non-concrete type would handle none of its commands, and one bound under an
+     * open class would leave its subclasses unhandled. Null for a final concrete class or an object.
      */
     private fun nonConcreteProblem(name: String, commandType: KSType, command: KSClassDeclaration): String? {
         val sealed = Modifier.SEALED in command.modifiers
@@ -77,6 +79,11 @@ internal object CommandTypeResolver {
             command.classKind == ClassKind.INTERFACE -> if (sealed) "a sealed interface" else "an interface"
             sealed -> "a sealed class"
             Modifier.ABSTRACT in command.modifiers -> "an abstract class"
+            command.isOpenConcrete() -> return "$name takes ${commandType.render()}, an open (non-final) class: the " +
+                "kernel finds a command function by its command's class, so a subclass of " +
+                "${command.simpleName.asString()} would not be handled under it. Make it final (or a Java record), " +
+                "or make it sealed and take each command class in a function of its own"
+
             else -> return null
         }
         // A sealed type's commands are known: name them. Of any other, concreteClasses names none.

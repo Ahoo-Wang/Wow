@@ -357,7 +357,38 @@ internal class SchemaIntrospector(
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
         val reshaped = FormatShapes.problems(all, declaredOverrides)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
+        requireFinalEnumHandlerKeys(fragment, types)
     }
+
+    /**
+     * Refuses compiled-library enums with constant-specific bodies used as command or event keys: KSP2 reports
+     * deserialized enums as `FINAL` with no entry bodies, whereas their constants are anonymous subclasses at run time
+     * (`constant.javaClass != enumClass`) and exact class lookup would miss them.
+     */
+    private fun requireFinalEnumHandlerKeys(fragment: Manifest, types: Map<String, Class<*>>) {
+        val bad = fragment.contexts.flatMap { context ->
+            context.aggregates.flatMap { aggregate ->
+                val owner = "${context.name}.${aggregate.name}"
+                val commands = aggregate.commands.filter { !it.mounted && !it.system }.mapNotNull { command ->
+                    types[Manifest.schemaKey(command.schema)]?.takeIf(::isBodiedEnum)
+                        ?.let { "$owner command ${it.name}" }
+                }
+                val events = aggregate.events.mapNotNull { event ->
+                    types[Manifest.schemaKey(event.schema)]?.takeIf(::isBodiedEnum)
+                        ?.let { "$owner event ${it.name}" }
+                }
+                commands + events
+            }
+        }
+        check(bad.isEmpty()) {
+            "Handler keys must be final classes, not enums with constant bodies whose constants are subclasses " +
+                "(so exact class lookup misses them): ${bad.joinToString()}. Make the enum plain (no constant " +
+                "bodies), or use a sealed hierarchy of final classes."
+        }
+    }
+
+    private fun isBodiedEnum(type: Class<*>): Boolean =
+        type.isEnum && type.enumConstants.any { it.javaClass != type }
 
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)

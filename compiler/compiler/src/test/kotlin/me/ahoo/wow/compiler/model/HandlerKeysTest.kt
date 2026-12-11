@@ -18,6 +18,7 @@ import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 
 /**
@@ -114,6 +115,117 @@ class HandlerKeysTest {
         """.trimIndent(),
     )
 
+    private val javaOpenCommand = SourceFile.java(
+        "JavaOpenCommand.java",
+        """
+        package sample;
+
+        public class JavaOpenCommand {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaFinalCommand = SourceFile.java(
+        "JavaFinalCommand.java",
+        """
+        package sample;
+
+        public final class JavaFinalCommand {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaRecordCommand = SourceFile.java(
+        "JavaRecordCommand.java",
+        """
+        package sample;
+
+        public record JavaRecordCommand(String item) {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaOpenEvent = SourceFile.java(
+        "JavaOpenEvent.java",
+        """
+        package sample;
+
+        public class JavaOpenEvent {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaFinalEvent = SourceFile.java(
+        "JavaFinalEvent.java",
+        """
+        package sample;
+
+        public final class JavaFinalEvent {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaRecordEvent = SourceFile.java(
+        "JavaRecordEvent.java",
+        """
+        package sample;
+
+        public record JavaRecordEvent(String item) {
+        }
+        """.trimIndent(),
+    )
+
+    private val javaBodiedEnum = SourceFile.java(
+        "JavaBodiedEnum.java",
+        """
+        package sample;
+
+        public enum JavaBodiedEnum {
+            A {
+                @Override
+                public String toString() { return "a"; }
+            };
+        }
+        """.trimIndent(),
+    )
+
+    private val javaEmptyBodyEnum = SourceFile.java(
+        "JavaEmptyBodyEnum.java",
+        """
+        package sample;
+
+        public enum JavaEmptyBodyEnum {
+            A {};
+        }
+        """.trimIndent(),
+    )
+
+    private val javaPlainEnum = SourceFile.java(
+        "JavaPlainEnum.java",
+        """
+        package sample;
+
+        public enum JavaPlainEnum {
+            A, B;
+        }
+        """.trimIndent(),
+    )
+
+    private fun openCommandProblem(function: String, type: String, simple: String) =
+        "$function takes $type, an open (non-final) class: the kernel finds a command function by its command's " +
+            "class, so a subclass of $simple would not be handled under it. Make it final (or a Java record), or " +
+            "make it sealed and take each command class in a function of its own"
+
+    private fun openEventProblem(function: String, type: String, simple: String) =
+        "sourcing function $function takes $type, an open (non-final) class: the kernel finds a sourcing function " +
+            "by its event's class, so a subclass of $simple would not be handled under it. Make it final (or a Java " +
+            "record), or make it sealed and take each event class"
+
+    private fun openSealedSubEventProblem(function: String, parent: String, sub: String, simple: String) =
+        "sourcing function $function takes $parent, whose subclass $sub is an open (non-final) class: the kernel " +
+            "finds a sourcing function by its event's class, so a subclass of $simple would not be handled under it. " +
+            "Make $sub final (or sealed too)"
+
     private val rows = listOf(
         row(
             "a command function of a sealed interface",
@@ -168,8 +280,131 @@ class HandlerKeysTest {
                 "me.ahoo.wow.api.decide.Command<X>",
             root = "fun <T : Any> onCommand(command: T): Added = Added(\"x\")",
         ),
+        row(
+            "a command function of a Kotlin open class",
+            "open class OpenCommand(val item: String)",
+            openCommandProblem("onCommand", "sample.OpenCommand", "OpenCommand"),
+            root = "fun onCommand(command: OpenCommand): Added = Added(command.item)",
+        ),
+        row(
+            "an annotated command function taking the admitted command of a Kotlin open class",
+            "open class OpenCommand(val item: String)",
+            openCommandProblem("handle", "sample.OpenCommand", "OpenCommand"),
+            root = "@OnCommand fun handle(command: Command<OpenCommand>): Added = Added(command.body.item)",
+        ),
+        row(
+            "a command function of a non-final Java class",
+            "",
+            openCommandProblem("onCommand", "sample.JavaOpenCommand", "JavaOpenCommand"),
+            root = "fun onCommand(command: JavaOpenCommand): Added = Added(\"x\")",
+            others = listOf(javaOpenCommand),
+        ),
+        row(
+            "a command function of a final Java class and a Java record",
+            "",
+            null,
+            root = """
+                fun onCommand(command: JavaFinalCommand): JavaFinalEvent = JavaFinalEvent()
+                fun onCommand(command: JavaRecordCommand): JavaRecordEvent = JavaRecordEvent(command.item())
+            """.trimIndent(),
+            state = """
+                fun onSourcing(event: JavaFinalEvent) {}
+                fun onSourcing(event: JavaRecordEvent) {}
+            """.trimIndent(),
+            others = listOf(javaFinalCommand, javaRecordCommand, javaFinalEvent, javaRecordEvent),
+        ),
+        row(
+            "a sourcing function of a Kotlin open class",
+            "open class OpenEvent(val item: String)",
+            openEventProblem("onSourcing", "sample.OpenEvent", "OpenEvent"),
+            state = "fun onSourcing(event: OpenEvent) {}",
+        ),
+        row(
+            "a sourcing function of a non-final Java class",
+            "",
+            openEventProblem("onSourcing", "sample.JavaOpenEvent", "JavaOpenEvent"),
+            state = "fun onSourcing(event: JavaOpenEvent) {}",
+            others = listOf(javaOpenEvent),
+        ),
+        row(
+            "a sourcing function of a sealed event hierarchy with an open concrete subclass",
+            """
+            sealed interface CartEvent
+            open class OpenSubEvent(val item: String) : CartEvent
+            """.trimIndent(),
+            openSealedSubEventProblem("onSourcing", "sample.CartEvent", "sample.OpenSubEvent", "OpenSubEvent"),
+            state = "fun onSourcing(event: CartEvent) {}",
+        ),
+        row(
+            "a command function of a Kotlin enum with a constant body",
+            """
+            enum class BodiedEnum {
+                A {
+                    override fun toString(): String = "a"
+                },
+            }
+            """.trimIndent(),
+            openCommandProblem("onCommand", "sample.BodiedEnum", "BodiedEnum"),
+            root = "fun onCommand(command: BodiedEnum): Added = Added(\"x\")",
+        ),
+        row(
+            "a command function of a Kotlin enum with a constant-body property",
+            """
+            enum class BodiedPropEnum {
+                A {
+                    val tag: String = "a"
+                },
+            }
+            """.trimIndent(),
+            openCommandProblem("onCommand", "sample.BodiedPropEnum", "BodiedPropEnum"),
+            root = "fun onCommand(command: BodiedPropEnum): Added = Added(\"x\")",
+        ),
+        row(
+            "a command function of a Java enum with a constant body",
+            "",
+            openCommandProblem("onCommand", "sample.JavaBodiedEnum", "JavaBodiedEnum"),
+            root = "fun onCommand(command: JavaBodiedEnum): Added = Added(\"x\")",
+            others = listOf(javaBodiedEnum),
+        ),
+        row(
+            "a command function of a Java enum with an empty constant body",
+            "",
+            openCommandProblem("onCommand", "sample.JavaEmptyBodyEnum", "JavaEmptyBodyEnum"),
+            root = "fun onCommand(command: JavaEmptyBodyEnum): Added = Added(\"x\")",
+            others = listOf(javaEmptyBodyEnum),
+        ),
+        row(
+            "plain Kotlin and Java enums, including members and empty Kotlin body, as command and event keys",
+            """
+            enum class PlainEnum { A, B }
+            enum class PlainWithMembers(val code: Int) {
+                A(1),
+                B(2);
+
+                fun label(): String = name.lowercase()
+            }
+            enum class EmptyBodyEnum {
+                A {},
+            }
+            """.trimIndent(),
+            null,
+            root = """
+                fun onCommand(command: PlainEnum): PlainEnum = command
+                fun onCommand(command: PlainWithMembers): PlainWithMembers = command
+                fun onCommand(command: EmptyBodyEnum): EmptyBodyEnum = command
+                fun onCommand(command: JavaPlainEnum): JavaPlainEnum = command
+            """.trimIndent(),
+            state = """
+                fun onSourcing(event: PlainEnum) {}
+                fun onSourcing(event: PlainWithMembers) {}
+                fun onSourcing(event: EmptyBodyEnum) {}
+                fun onSourcing(event: JavaPlainEnum) {}
+            """.trimIndent(),
+            others = listOf(javaPlainEnum),
+        ),
         // Admission finds a mounted command by its name and reads its body as its class, a polymorphic one included.
         row("a mounted sealed interface", mountedParent("sealed interface"), null),
+        row("a mounted open class", mountedParent("open class", "()"), null),
         row(
             "an unannotated command function on the state",
             "data class Add(val item: String)",
@@ -207,6 +442,95 @@ class HandlerKeysTest {
             state = "private fun onCommand(command: Add) = Unit",
         ),
     )
+
+    private fun compiledHandlerKeyLibrary() = compileLibrary(
+        SourceFile.kotlin(
+            "LibCommands.kt",
+            """
+            package sample
+
+            open class LibOpenCommand(val item: String)
+            open class LibOpenEvent(val item: String)
+            enum class LibPlainEnum { A, B }
+            enum class LibPlainWithMembers(val code: Int) {
+                A(1),
+                B(2);
+
+                fun label(): String = name.lowercase()
+            }
+            enum class LibEmptyBodyEnum {
+                A {},
+            }
+            """.trimIndent(),
+        ),
+        javaOpenCommand,
+        javaFinalCommand,
+        javaRecordCommand,
+        javaOpenEvent,
+        javaFinalEvent,
+        javaRecordEvent,
+        javaPlainEnum,
+    )
+
+    @Test
+    fun `compiled library open classes should be refused as command or event keys`() {
+        val library = compiledHandlerKeyLibrary()
+        val (_, rejected) = compileModelAgainst(
+            "generate",
+            options,
+            listOf(library),
+            cart(
+                commands = "",
+                root = """
+                    fun onCommand(command: LibOpenCommand): Added = Added(command.item)
+                    fun onCommand(command: JavaOpenCommand): Added = Added("x")
+                """.trimIndent(),
+                state = """
+                    fun onSourcing(event: LibOpenEvent) {}
+                    fun onSourcing(event: JavaOpenEvent) {}
+                """.trimIndent(),
+                rootSuper = "",
+            ),
+        )
+        rejected.exitCode.assert().withFailMessage { rejected.messages }
+            .isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        rejected.messages.assert()
+            .contains(openCommandProblem("onCommand", "sample.LibOpenCommand", "LibOpenCommand"))
+            .contains(openCommandProblem("onCommand", "sample.JavaOpenCommand", "JavaOpenCommand"))
+            .contains(openEventProblem("onSourcing", "sample.LibOpenEvent", "LibOpenEvent"))
+            .contains(openEventProblem("onSourcing", "sample.JavaOpenEvent", "JavaOpenEvent"))
+    }
+
+    @Test
+    fun `compiled library final classes, Java records, and plain enums should compile`() {
+        val library = compiledHandlerKeyLibrary()
+        val (_, accepted) = compileModelAgainst(
+            "generate",
+            options,
+            listOf(library),
+            cart(
+                commands = "",
+                root = """
+                    fun onCommand(command: JavaFinalCommand): JavaFinalEvent = JavaFinalEvent()
+                    fun onCommand(command: JavaRecordCommand): JavaRecordEvent = JavaRecordEvent(command.item())
+                    fun onCommand(command: LibPlainEnum): LibPlainEnum = command
+                    fun onCommand(command: LibPlainWithMembers): LibPlainWithMembers = command
+                    fun onCommand(command: LibEmptyBodyEnum): LibEmptyBodyEnum = command
+                    fun onCommand(command: JavaPlainEnum): JavaPlainEnum = command
+                """.trimIndent(),
+                state = """
+                    fun onSourcing(event: JavaFinalEvent) {}
+                    fun onSourcing(event: JavaRecordEvent) {}
+                    fun onSourcing(event: LibPlainEnum) {}
+                    fun onSourcing(event: LibPlainWithMembers) {}
+                    fun onSourcing(event: LibEmptyBodyEnum) {}
+                    fun onSourcing(event: JavaPlainEnum) {}
+                """.trimIndent(),
+                rootSuper = "",
+            ),
+        )
+        accepted.exitCode.assert().withFailMessage { accepted.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+    }
 
     @TestFactory
     fun `a handler key should be a class the kernel looks up, or the build should say what to change`() =
