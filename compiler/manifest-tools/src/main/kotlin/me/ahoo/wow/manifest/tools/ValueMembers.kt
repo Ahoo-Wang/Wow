@@ -26,6 +26,7 @@ import kotlin.reflect.KType
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
+import kotlin.reflect.jvm.kotlinFunction
 
 /**
  * The member a value type is written by, as Jackson writes it, one value: a `@JsonValue` field or method, of the type
@@ -45,7 +46,7 @@ internal class ValueMember private constructor(
     private val elements: List<AnnotatedElement>,
     /** The members of supertypes the member's getter overrides. */
     val overridden: List<OverriddenMember>,
-    /** The member's Kotlin type; null for a member of a Java class or a function. */
+    /** The member's Kotlin type; null for a member of a Java class. */
     val kotlinType: KType?,
     /** The member's JVM type, with its generics. */
     val javaType: Type,
@@ -72,7 +73,10 @@ internal class ValueMember private constructor(
             .flatMap { owner -> owner.declaredFields.toList() + owner.declaredMethods.toList() }
         return members.firstOrNull { member ->
             val element: AnnotatedElement = member as AnnotatedElement
-            element !in elements && !member.isSynthetic && element.annotations.any(::declaresSensitive)
+            element !in elements &&
+                !member.isSynthetic &&
+                (member !is Method || !member.isBridge) &&
+                element.annotations.any(::declaresSensitive)
         }?.let { "${it.declaringClass.name}.${nameOf(it)}" }
     }
 
@@ -119,7 +123,7 @@ internal class ValueMember private constructor(
                     .distinct(),
                 overridden = getter?.let { OverriddenMembers.of(owner, it, field?.name, property?.name ?: it.name) }
                     .orEmpty(),
-                kotlinType = property?.returnType,
+                kotlinType = property?.returnType ?: written.kotlinFunctionReturnType(owner),
                 javaType = (written as? Method)?.genericReturnType ?: (written as Field).genericType,
                 byJsonValue = true,
             )
@@ -170,6 +174,11 @@ internal class ValueMember private constructor(
         /** The properties a Kotlin class declares; none for a Java class. */
         private fun Class<*>.kotlinProperties(): Collection<KProperty<*>> =
             if (isAnnotationPresent(Metadata::class.java)) kotlin.declaredMemberProperties else emptyList()
+
+        /** The Kotlin return type of [this] method when declared in a Kotlin class (keeping value classes); null otherwise. */
+        private fun Member.kotlinFunctionReturnType(owner: Class<*>): KType? =
+            (this as? Method)?.takeIf { owner.isAnnotationPresent(Metadata::class.java) }
+                ?.let { method -> runCatching { method.kotlinFunction?.returnType }.getOrNull() }
     }
 }
 
