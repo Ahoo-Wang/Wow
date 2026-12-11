@@ -277,7 +277,7 @@ The sink is a subscription, so a commit may reach it more than once: a retry, a 
 
 Each insert makes a part in each table it reaches, in every month its commits touch: in the base table `_state_events` and in the two tables the views fill, `_state` and `_events` (one part, in `_state`, without the history). ClickHouse then merges those parts, so what costs it is how many inserts it takes, more than how many rows they carry.
 
-- **One insert at a time per aggregate type on each node**, carrying the commits of every aggregate waiting together, each aggregate's in version order, at most `wow.clickhouse.sink.batch-size` (1,000).
+- **One insert at a time per aggregate type on each node**, carrying the commits of every aggregate waiting together, each aggregate's in version order, at most `wow.clickhouse.sink.batch-size` (1,000) records and at most `wow.clickhouse.sink.max-batch-bytes` (16 MiB) of `JSONEachRow` payload. Wide states flush early by byte budget without materializing the batch in memory (each insert streams directly to ClickHouse); a single record larger than `max-batch-bytes` flushes any buffered rows first and inserts on its own.
 - **At most one insert a `wow.clickhouse.sink.insert-interval` (`PT1S`)** under load: an insert starts no sooner than that after the previous one started, unless a full batch is waiting, and the commits arriving meanwhile join it. A commit reaches ClickHouse at most one interval later than it would unpaced. An idle sink inserts at once, and a backlog, in full batches, drains at full speed.
 - **The ceiling under load** is therefore the nodes × the aggregate types the sink writes ÷ the interval: three nodes writing one aggregate type insert at most three times a second, nine parts a second.
 

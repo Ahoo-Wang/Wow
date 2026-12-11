@@ -18,6 +18,10 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
 
 class ClickHouseRowsTest {
     @Test
@@ -114,5 +118,69 @@ class ClickHouseRowsTest {
         val lines = body.removeSuffix("\n").split("\n")
         lines.size.assert().isEqualTo(2)
         WowJson.mapper.readTree(lines[1]).get("id").asString().assert().isEqualTo("shop.order/tenant-1/order-1@2")
+    }
+
+    @Test
+    fun `streaming body should preserve utf8, escaping, exact byte length, and leave output open`() {
+        val state = """{"note":"中文 \"quoted\" \\ slash\nline2\t🚀","nested":{"skip":99},"arr":[1,2],"amount":12.30}"""
+        val record1 = SinkFixtures.recordOf(version = 1, state = null).copyWith(
+            state = PublishedState.ofText(1, "fingerprint-1", state),
+        )
+        val record2 = SinkFixtures.recordOf(version = 2, state = state)
+        var closed = false
+        val buffer = object : ByteArrayOutputStream() {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        ClickHouseRows.writeBody(listOf(record1, record2), buffer)
+        closed.assert().isFalse()
+        val streamed = buffer.toByteArray()
+        val expectedBytes = ClickHouseRows.rowBytes(record1) + ClickHouseRows.rowBytes(record2)
+        streamed.size.toLong().assert().isEqualTo(expectedBytes)
+        ClickHouseRows.rowBytes(record1, history = false).assert()
+            .isEqualTo(ClickHouseRows.bodyOf(listOf(record1), history = false).size.toLong())
+
+        val lines = streamed.toString(Charsets.UTF_8).removeSuffix("\n").split("\n")
+        lines.size.assert().isEqualTo(2)
+        // No stray leading space between root objects in NDJSON.
+        lines.forEach { it.assert().startsWith("{").endsWith("}") }
+        val row1 = WowJson.mapper.readTree(lines[0])
+        val row2 = WowJson.mapper.readTree(lines[1])
+        row1.get("state").asString().assert().isEqualTo(state)
+        row1.get("state_numbers").assert().isEqualTo(row2.get("state_numbers"))
+        WowJson.mapper.writeValueAsString(row1.get("state_numbers")).assert().isEqualTo("""{"amount":"12.30"}""")
+
+        // Empty records write zero bytes and do not close the output stream.
+        val empty = ByteArrayOutputStream()
+        ClickHouseRows.writeBody(emptyList(), empty)
+        empty.size().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `state text with non-object json or duplicate keys should match tree semantics for state_numbers`() {
+        val nonObject = SinkFixtures.recordOf(version = 1, state = null).copyWith(
+            state = PublishedState.ofText(1, "fingerprint-1", "[1,2,3]"),
+        )
+        ClickHouseRows.rowOf(nonObject).get("state_numbers").isEmpty.assert().isTrue()
+
+        val duplicate = SinkFixtures.recordOf(version = 1, state = null).copyWith(
+            state = PublishedState.ofText(1, "fingerprint-1", """{"a":1,"b":2,"a":"text","b":3.50}"""),
+        )
+        WowJson.mapper.writeValueAsString(ClickHouseRows.rowOf(duplicate).get("state_numbers"))
+            .assert().isEqualTo("""{"b":"3.50"}""")
+    }
+
+    @Test
+    fun `streaming body should unwrap IOException from the target output stream`() {
+        val failing = object : OutputStream() {
+            override fun write(b: Int): Unit = throw IOException("broken pipe")
+            override fun write(b: ByteArray, off: Int, len: Int): Unit = throw IOException("broken pipe")
+        }
+        val failure = assertThrows<IOException> {
+            ClickHouseRows.writeBody(listOf(SinkFixtures.recordOf()), failing)
+        }
+        failure.message.assert().isEqualTo("broken pipe")
     }
 }

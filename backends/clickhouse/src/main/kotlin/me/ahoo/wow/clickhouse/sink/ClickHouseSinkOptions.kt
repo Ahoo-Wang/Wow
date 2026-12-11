@@ -57,6 +57,8 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [database]: where its tables are.
  * - [ddl]: whether it creates, validates or leaves its tables ([Ddl]).
  * - [batchSize]: the most records one `INSERT` carries.
+ * - [maxBatchBytes]: the most UTF-8 bytes one `INSERT`'s `JSONEachRow` body carries before splitting; a single record
+ *   larger than this still inserts on its own.
  * - [insertInterval]: the least time between the starts of two inserts of one aggregate type's Sink on a node, unless
  *   [batchSize] records are waiting ([me.ahoo.wow.spi.sink.Sink.minWriteInterval]); zero inserts as often as one
  *   returns.
@@ -76,10 +78,12 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
     val deduplicationWindow: Int = DEFAULT_DEDUPLICATION_WINDOW,
     val aggregates: Map<AggregateType, AggregateSinkOptions> = emptyMap(),
     val insertInterval: Duration = DEFAULT_INSERT_INTERVAL,
+    val maxBatchBytes: Int = DEFAULT_MAX_BATCH_BYTES,
 ) {
     init {
         require(database.isNotBlank()) { "The Sink names its database." }
         require(batchSize >= 1) { "A batch holds at least one record." }
+        require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
         require(deduplicationWindow >= 1) { "The deduplication window holds at least one block." }
     }
@@ -94,14 +98,16 @@ class ClickHouseSinkOptions @InternalWowApi constructor(
 
     override fun toString(): String =
         "ClickHouseSinkOptions(database=$database, ddl=$ddl, batchSize=$batchSize, " +
-            "deduplicationWindow=$deduplicationWindow, aggregates=$aggregates, insertInterval=$insertInterval)"
+            "deduplicationWindow=$deduplicationWindow, aggregates=$aggregates, insertInterval=$insertInterval, " +
+            "maxBatchBytes=$maxBatchBytes)"
 
     private fun valueFields(): List<Any?> =
-        listOf(database, ddl, batchSize, deduplicationWindow, aggregates, insertInterval)
+        listOf(database, ddl, batchSize, deduplicationWindow, aggregates, insertInterval, maxBatchBytes)
 
     companion object {
         const val DEFAULT_DATABASE: String = "default"
         const val DEFAULT_BATCH_SIZE: Int = 1000
+        const val DEFAULT_MAX_BATCH_BYTES: Int = 16 * 1024 * 1024
         const val DEFAULT_DEDUPLICATION_WINDOW: Int = 1000
 
         /** One insert a second at most under load, as ClickHouse asks of a writer of small batches. */

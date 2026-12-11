@@ -437,6 +437,12 @@
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : "PT1S"
   }, {
+    "name" : "wow.clickhouse.sink.max-batch-bytes",
+    "type" : "java.lang.Integer",
+    "description" : "The most bytes one insert's JSONEachRow body carries before splitting; a single record larger than this still inserts on its own.",
+    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
+    "defaultValue" : 16777216
+  }, {
     "name" : "wow.clickhouse.username",
     "type" : "java.lang.String",
     "description" : "The user name to sign in with.",

@@ -29,7 +29,13 @@ import kotlin.time.Duration.Companion.days
  */
 class ClickHouseSinkOptionRefusalTest {
     @ParameterizedTest
-    @CsvSource("sink.batch-size,0", "sink.deduplication-window,0", "sink.insert-interval,-1s")
+    @CsvSource(
+        "sink.batch-size,0",
+        "sink.max-batch-bytes,0",
+        "sink.max-batch-bytes,-1",
+        "sink.deduplication-window,0",
+        "sink.insert-interval,-1s",
+    )
     fun `a sink option out of range should be refused naming its key`(option: String, value: String) {
         val config = SinkConfig.of(
             "clickhouse",
