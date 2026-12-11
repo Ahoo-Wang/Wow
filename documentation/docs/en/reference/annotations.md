@@ -140,7 +140,7 @@ The annotations of the programming model, in `me.ahoo.wow.api.annotation` (artif
 [OnEvent](https://github.com/Ahoo-Wang/Wow/blob/main/api/api/src/main/kotlin/me/ahoo/wow/api/annotation/OnEvent.kt): An event handler of a `Projection`, `Reactor` or `Saga`: it takes a `me.ahoo.wow.api.subscribe.StateEvent` and, optionally, the processor's context: a projection's or a reactor's `SubscriptionContext`, a saga's `SagaContext` or the `SubscriptionContext` it extends.
 
 - Targets: `FUNCTION`
-- Parameters: `aggregates: Array<String> = []`, `start: Start = Start.DEFAULT`
+- Parameters: `aggregates: Array<String> = []`, `start: Start = Start.DEFAULT`, `subscription: String = ""`
 
 ## `@OnRejected`
 

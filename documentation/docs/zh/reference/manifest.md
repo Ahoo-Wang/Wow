@@ -153,4 +153,13 @@ Absent optional values (a null description, unknown `produces`, `derives`, `sche
   - `timeZone`
   - `scope`
   - `misfire`
+- `handlers`: 数组，元素为 [`SubscriptionHandler`](#subscriptionhandler); 缺省或取默认值时省略
+
+## `SubscriptionHandler`
+
+- `name`
+- `events`
+- `derives`
+- `schedules`
+- `calls`
 

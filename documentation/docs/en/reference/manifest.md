@@ -153,4 +153,13 @@ Absent optional values (a null description, unknown `produces`, `derives`, `sche
   - `timeZone`
   - `scope`
   - `misfire`
+- `handlers`: array of [`SubscriptionHandler`](#subscriptionhandler); left out when absent or at its default
+
+## `SubscriptionHandler`
+
+- `name`
+- `events`
+- `derives`
+- `schedules`
+- `calls`
 

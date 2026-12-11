@@ -140,7 +140,7 @@ description: "编程模型的注解：用在哪里、有哪些参数、表达什
 [OnEvent](https://github.com/Ahoo-Wang/Wow/blob/main/api/api/src/main/kotlin/me/ahoo/wow/api/annotation/OnEvent.kt): An event handler of a `Projection`, `Reactor` or `Saga`: it takes a `me.ahoo.wow.api.subscribe.StateEvent` and, optionally, the processor's context: a projection's or a reactor's `SubscriptionContext`, a saga's `SagaContext` or the `SubscriptionContext` it extends.
 
 - 目标: `FUNCTION`
-- 参数: `aggregates: Array<String> = []`, `start: Start = Start.DEFAULT`
+- 参数: `aggregates: Array<String> = []`, `start: Start = Start.DEFAULT`, `subscription: String = ""`
 
 ## `@OnRejected`
 
