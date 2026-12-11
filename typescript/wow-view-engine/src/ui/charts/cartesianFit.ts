@@ -393,12 +393,18 @@ export function cartesianFit(
     ...captions.series,
   ];
   const wrote = outer !== 'none' && outerTexts.some(text => text !== '');
-  const ongoingLabel = ongoingLabelText(plan);
-  const hasOngoingLabel = ongoingLabel !== undefined && ongoingLabel !== '';
-  const horizontalRightTexts = [
-    ...(wrote ? outerTexts : []),
-    ...(hasOngoingLabel ? [ongoingLabel] : []),
-  ];
+  const hasTopMarks =
+    wrote || series.some(entry => plan.extremesOf(entry) !== undefined);
+  const ongoing = ongoingFit({
+    plan,
+    wrote,
+    outer,
+    hasTopMarks,
+    outerTexts,
+    widestOuter,
+    labelLine: LABEL_LINE,
+    measure,
+  });
 
   // An axis title stays within its side of the plot: along the axis when
   // it is turned, over half the plot when it is set flat at the head.
@@ -417,41 +423,73 @@ export function cartesianFit(
   return {
     ...category,
     ...(horizontal
-      ? {
-          xAxis: valueNames,
-          grid: {
-            right:
-              horizontalRightTexts.length > 0
-                ? Math.max(
-                    16,
-                    Math.ceil(
-                      Math.max(0, ...horizontalRightTexts.map(measure)),
-                    ) +
-                      LABEL_DISTANCE +
-                      4,
-                  )
-                : 16,
-          },
-        }
+      ? { xAxis: valueNames, grid: { right: ongoing.right } }
       : {
           yAxis: valueNames,
-          grid: {
-            // A line of text over the tallest mark for a value label, the
-            // highest point's word, or the ongoing-band caption outside the top edge.
-            top:
-              wrote && outer === 'upright'
-                ? Math.ceil(widestOuter) + LABEL_DISTANCE + 8
-                : wrote ||
-                    series.some(
-                      entry => plan.extremesOf(entry) !== undefined,
-                    ) ||
-                    hasOngoingLabel
-                  ? 24
-                  : 16,
-            right: captions.right,
-          },
+          grid: { top: ongoing.top, right: captions.right },
         }),
-    series: patches,
+    series: ongoing.patch
+      ? [...patches, ...plan.derived.map(() => ({})), ongoing.patch]
+      : patches,
+  };
+}
+
+/**
+ * Grid headroom and ongoing-band caption offset fitted to the visible outer
+ * value labels so the ongoing caption never collides with marks or numbers.
+ */
+function ongoingFit(input: {
+  plan: CartesianPlan;
+  wrote: boolean;
+  outer: LabelFit;
+  hasTopMarks: boolean;
+  outerTexts: readonly string[];
+  widestOuter: number;
+  labelLine: number;
+  measure: (text: string) => number;
+}): { top: number; right: number; patch?: object } {
+  const {
+    plan,
+    wrote,
+    outer,
+    hasTopMarks,
+    outerTexts,
+    widestOuter,
+    labelLine,
+    measure,
+  } = input;
+  const ongoingLabel = ongoingLabelText(plan);
+  const hasOngoing = ongoingLabel !== undefined && ongoingLabel !== '';
+  const widestRightOuter = wrote ? Math.max(0, ...outerTexts.map(measure)) : 0;
+  const ongoingWidth = hasOngoing ? measure(ongoingLabel) : 0;
+  const distance = plan.horizontal
+    ? widestRightOuter > 0
+      ? Math.ceil(widestRightOuter) + LABEL_DISTANCE + 6
+      : LABEL_DISTANCE
+    : wrote && outer === 'upright'
+      ? Math.ceil(widestOuter) + LABEL_DISTANCE + 4
+      : hasTopMarks
+        ? LABEL_DISTANCE + labelLine + 4
+        : LABEL_DISTANCE;
+  const top =
+    wrote && outer === 'upright'
+      ? Math.ceil(widestOuter) +
+        LABEL_DISTANCE +
+        (hasOngoing ? labelLine + 12 : 8)
+      : hasTopMarks && hasOngoing
+        ? 24 + labelLine + 4
+        : hasTopMarks || hasOngoing
+          ? 24
+          : 16;
+  const right = hasOngoing
+    ? Math.max(16, distance + Math.ceil(ongoingWidth) + 4)
+    : wrote
+      ? Math.max(16, Math.ceil(widestRightOuter) + LABEL_DISTANCE + 4)
+      : 16;
+  return {
+    top,
+    right,
+    ...(hasOngoing ? { patch: { markArea: { label: { distance } } } } : {}),
   };
 }
 

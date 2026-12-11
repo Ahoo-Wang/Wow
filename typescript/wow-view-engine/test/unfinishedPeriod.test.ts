@@ -160,7 +160,10 @@ describe('the period under way at the end of a time axis', () => {
       [{ xAxis: '9月', name: '进行中' }, { xAxis: '9月' }],
     ]);
     expect(bands[0]!.markArea.label.position).toBe('top');
-    expect(bands[0]!.markArea.label.distance).toBe(5);
+    expect(bands[0]!.markArea.label.align).toBe('right');
+    // Cleared above the bar value labels (distance 5 + label line 13 + 4 gap).
+    expect(bands[0]!.markArea.label.distance).toBe(22);
+    expect(option.grid.top).toBe(41);
     const html = option.tooltip.formatter([{ dataIndex: 2 }]) as string;
     expect(html).toContain('9月（进行中）');
     expect(option.tooltip.formatter([{ dataIndex: 1 }])).not.toContain(
@@ -168,7 +171,7 @@ describe('the period under way at the end of a time axis', () => {
     );
   });
 
-  it('places the ongoing-band caption outside the plot edge with headroom even when value labels are off', () => {
+  it('places the ongoing-band caption outside the plot edge with headroom for both unlabeled and labeled charts', () => {
     const unlabeledBar: AnalysisViewConfig['chart'] = {
       ...BAR,
       labels: false,
@@ -177,8 +180,7 @@ describe('the period under way at the end of a time axis', () => {
       timeZone: 'UTC',
       now: NOW,
     }) as CartesianData;
-    const context = {
-      spec: monthly(unlabeledBar).chart,
+    const baseContext = {
       label: (_alias: string | undefined, value: unknown) => name(value),
       column: (alias: string | undefined) => alias,
       locale: 'zh-CN',
@@ -186,28 +188,55 @@ describe('the period under way at the end of a time axis', () => {
       pickable: false,
       words: markWords(catalogue(zhCN)),
     };
-    const uprightOption = cartesianOption(data, context, THEME) as Loose;
+    const unlabeledContext = {
+      ...baseContext,
+      spec: monthly(unlabeledBar).chart,
+    };
+    const uprightOption = cartesianOption(
+      data,
+      unlabeledContext,
+      THEME,
+    ) as Loose;
     const uprightBand = (uprightOption.series as Loose[]).find(
       entry => entry.markArea !== undefined,
     )!;
     expect(uprightBand.markArea.label.position).toBe('top');
+    expect(uprightBand.markArea.label.align).toBe('right');
     expect(uprightBand.markArea.label.distance).toBe(5);
     expect(uprightOption.grid.top).toBe(24);
     const uprightFit = cartesianFit(
-      cartesianPlan(data, context),
+      cartesianPlan(data, unlabeledContext),
       480,
       260,
       text => text.length * 10,
     ) as Loose;
     expect(uprightFit.grid.top).toBe(24);
+    expect(
+      uprightFit.series[uprightFit.series.length - 1]!.markArea.label.distance,
+    ).toBe(5);
 
-    const horizontalBar: AnalysisViewConfig['chart'] = {
+    const labeledContext = {
+      ...baseContext,
+      spec: monthly(BAR).chart,
+    };
+    const labeledFit = cartesianFit(
+      cartesianPlan(data, labeledContext),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(labeledFit.grid.top).toBe(41);
+    expect(
+      labeledFit.series[labeledFit.series.length - 1]!.markArea.label.distance,
+    ).toBe(22);
+
+    const horizontalUnlabeled: AnalysisViewConfig['chart'] = {
       ...unlabeledBar,
       cartesian: { ...BAR.cartesian!, orientation: 'horizontal' },
     };
     const horizontalContext = {
-      ...context,
-      spec: monthly(horizontalBar).chart,
+      ...baseContext,
+      spec: monthly(horizontalUnlabeled).chart,
     };
     const horizontalOption = cartesianOption(
       data,
@@ -218,6 +247,7 @@ describe('the period under way at the end of a time axis', () => {
       entry => entry.markArea !== undefined,
     )!;
     expect(horizontalBand.markArea.label.position).toBe('right');
+    expect(horizontalBand.markArea.label.align).toBeUndefined();
     expect(horizontalBand.markArea.label.distance).toBe(5);
     expect(horizontalOption.grid.right).toBeGreaterThan(16);
     const horizontalFit = cartesianFit(
@@ -227,6 +257,25 @@ describe('the period under way at the end of a time axis', () => {
       text => text.length * 10,
     ) as Loose;
     expect(horizontalFit.grid.right).toBe(39);
+
+    const horizontalLabeled: AnalysisViewConfig['chart'] = {
+      ...BAR,
+      cartesian: { ...BAR.cartesian!, orientation: 'horizontal' },
+    };
+    const horizontalLabeledFit = cartesianFit(
+      cartesianPlan(data, {
+        ...baseContext,
+        spec: monthly(horizontalLabeled).chart,
+      }),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(
+      horizontalLabeledFit.series[horizontalLabeledFit.series.length - 1]!
+        .markArea.label.distance,
+    ).toBeGreaterThan(5);
+    expect(horizontalLabeledFit.grid.right).toBeGreaterThan(39);
   });
 
   /**

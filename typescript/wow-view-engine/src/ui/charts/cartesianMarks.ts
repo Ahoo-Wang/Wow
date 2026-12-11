@@ -166,6 +166,7 @@ export function ongoingSeries(
   plan: CartesianPlan,
   theme: ChartTheme,
   axisIndex: AxisIndex,
+  distance = ONGOING_LABEL_DISTANCE,
 ): object[] {
   const at = plan.data.unfinished?.at;
   const index = plan.data.points.findIndex(point => point.x === at);
@@ -185,7 +186,8 @@ export function ongoingSeries(
         itemStyle: { color: theme.muted, opacity: 0.08 },
         label: {
           position: plan.horizontal ? 'right' : 'top',
-          distance: ONGOING_LABEL_DISTANCE,
+          distance,
+          ...(plan.horizontal ? {} : { align: 'right' }),
           color: theme.muted,
           textBorderColor: theme.ground,
           textBorderWidth: 2,
