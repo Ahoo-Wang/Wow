@@ -30,6 +30,10 @@ export interface ChartContext {
   metrics: Map<string, AnalysisMetric>;
   /** The metrics that are moments (`momentMetrics`): no mark measures one. */
   moments: ReadonlySet<string>;
+  /** The window functions the source computes (`AnalysisCapability.windows`). */
+  windows: readonly string[];
+  /** Metrics whose currency each record holds and is checked (`checkedMoney`). */
+  money: ReadonlySet<string>;
   chart: ChartSpec;
   path: IssuePath;
 }

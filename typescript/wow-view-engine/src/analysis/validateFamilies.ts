@@ -184,7 +184,7 @@ export function cartesianIssues(
       );
   }
 
-  issues.push(...referenceIssues(spec, path));
+  issues.push(...referenceIssues(spec, path, config, context));
   for (const side of ['left', 'right'] as const)
     issues.push(...axisIssues(spec.yAxis?.[side], [...path, 'yAxis', side]));
 

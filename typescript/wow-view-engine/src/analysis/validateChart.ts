@@ -94,6 +94,17 @@ function colors(chart: ChartSpec, path: IssuePath): Issue[] {
 }
 
 /**
+ * Source-dependent context `validateChart` uses beside `moments`: which
+ * window functions the source computes and which metrics carry per-record
+ * currency companions (`checkedMoney`), both used to check `MAX_WINDOWS`
+ * (#8009).
+ */
+export interface ValidateChartOptions {
+  windows?: readonly string[];
+  money?: ReadonlySet<string>;
+}
+
+/**
  * Charts reference aliases, so their rules are about what the query actually
  * produces. The strictest one is that a chart must consume every group: an
  * unconsumed dimension leaves several rows per coordinate, and AVG, percentile
@@ -113,6 +124,7 @@ function colors(chart: ChartSpec, path: IssuePath): Issue[] {
 export function validateChart(
   config: AnalysisViewConfig,
   moments: ReadonlySet<string> = new Set(),
+  options: ValidateChartOptions = {},
 ): Issue[] {
   const path: IssuePath = ['chart'];
   const chart = config.chart;
@@ -129,6 +141,8 @@ export function validateChart(
     groups: new Set(config.groups.map(group => group.alias)),
     metrics: new Map(config.metrics.map(metric => [metric.alias, metric])),
     moments,
+    windows: options.windows ?? [],
+    money: options.money ?? new Set(),
     chart,
     path,
   };
