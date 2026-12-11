@@ -229,6 +229,76 @@ class ClusterForwardOutcomesTest : ClusterTestCase() {
         }
 
     @Test
+    fun `a forward still connecting at its wait's deadline is withdrawn and runs nowhere (#8428)`(): Unit =
+        runBlocking {
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+            val sent = AtomicInteger()
+            val hanging = object : ClusterChannel {
+                override suspend fun connect(address: String) = awaitCancellation()
+
+                override suspend fun forward(address: String, request: ForwardCommand): ForwardReply {
+                    sent.incrementAndGet()
+                    error("Never sent.")
+                }
+            }
+            val (events, observer) = observing()
+            val router = PartitionedRouter(listOf(one.ownership), hanging, cluster.options, observer)
+            val command = one.command(id)
+            val settlement = router.routeOn(one, command, one.waitOf(100.milliseconds))
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+            sent.get().assert().isZero()
+            one.decided.assert().isEmpty()
+            two.decided.assert().isEmpty()
+            cluster.events.assert().doesNotContain("append $id")
+            events.filterIsInstance<ObservedEvent.ForwardFailed>().assert().isEmpty()
+            events.filterIsInstance<ObservedEvent.Refused>().map { it.code }.assert()
+                .containsExactly(ResultCodes.WAIT_TIMEOUT)
+            router.peersInFlight.assert().isEmpty()
+        }
+
+    @Test
+    fun `a forward whose connect fails past its wait's deadline is withdrawn and runs nowhere (#8428)`(): Unit =
+        runBlocking {
+            val (one, two) = cluster.start("node-1", "node-2")
+            cluster.awaitStable()
+            val id = (0 until 64).map { "acc-$it" }.first { ownerOf(it) == "node-2" }
+            val now = AtomicLong(System.currentTimeMillis())
+            val failingLate = object : ClusterChannel {
+                override suspend fun connect(address: String) {
+                    now.addAndGet(1_000)
+                    throw ClusterChannelException("Connection reset", unsent = true)
+                }
+
+                override suspend fun forward(address: String, request: ForwardCommand): ForwardReply =
+                    error("Never sent.")
+            }
+            val (events, observer) = observing()
+            val router = PartitionedRouter(
+                listOf(one.ownership),
+                failingLate,
+                cluster.options,
+                observer,
+                clockOf { now.get() },
+            )
+            val command = one.command(id)
+            val settlement = router.routeOn(one, command, one.waitOf(500.milliseconds, now.get()))
+
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            settlement.committed.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+            one.decided.assert().isEmpty()
+            two.decided.assert().isEmpty()
+            cluster.events.assert().doesNotContain("append $id")
+            events.filterIsInstance<ObservedEvent.ForwardFailed>().assert().isEmpty()
+            events.filterIsInstance<ObservedEvent.Refused>().map { it.code }.assert()
+                .containsExactly(ResultCodes.WAIT_TIMEOUT)
+            router.peersInFlight.assert().isEmpty()
+        }
+
+    @Test
     fun `a forward that gets no stream to its owner by its deadline is withdrawn or busy, never unknown nor run here`(): Unit =
         runBlocking {
             // Review X-61: a forward still waiting for one of the owner's streams was not sent, so its outcome is known.

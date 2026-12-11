@@ -258,4 +258,26 @@ class WowCoCacheAutoConfigurationTest {
             }.message.assert().contains("wow.cocache.ttl")
         }
     }
+
+    @Test
+    fun `an unparseable lifetime should name its setting without echoing the raw value (#8805)`() {
+        val secret = "s3cret"
+        val unparsed = "http://admin:$secret@[bad/"
+        val failure = assertThrows<WowConfigurationException> {
+            WowCoCacheAutoConfiguration.ttlOf(MockEnvironment().withProperty("wow.cocache.ttl", unparsed))
+        }
+        failure.key.assert().isEqualTo("wow.cocache.ttl")
+        failure.value.assert().isNull()
+        failure.message.assert()
+            .contains("wow.cocache.ttl")
+            .doesNotContain(secret)
+            .doesNotContain("http://admin")
+        // A value that converts to a duration but is not positive still reports the parsed duration text.
+        val zero = assertThrows<WowConfigurationException> {
+            WowCoCacheAutoConfiguration.ttlOf(MockEnvironment().withProperty("wow.cocache.ttl", "0s"))
+        }
+        zero.key.assert().isEqualTo("wow.cocache.ttl")
+        zero.value.assert().isEqualTo("0s")
+        zero.message.assert().contains("wow.cocache.ttl").contains("0s")
+    }
 }

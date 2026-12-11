@@ -301,7 +301,7 @@ class ClusterTest : ClusterTestCase() {
     }
 
     @Test
-    fun `connecting waits no longer than the command's own deadline, then the command runs here`(): Unit =
+    fun `connecting waits no longer than the command's own deadline, then the command is withdrawn and runs nowhere`(): Unit =
         runBlocking {
             val (one, two) = cluster.start("node-1", "node-2")
             cluster.awaitStable()
@@ -317,14 +317,12 @@ class ClusterTest : ClusterTestCase() {
             cluster.connects.assert().contains(two.address)
             cluster.forwards.assert().isEmpty()
             elapsed.assert().isLessThan(3_000L)
-            // The wait and the connection end at the same deadline: the command, run here then, is too late for the
-            // wait, unless it settles first.
-            if (result.status == CommandResult.Status.FAILED) {
-                result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
-            }
-            // Not connected by the deadline, the router gave up the peer and ran the command here (D71).
-            eventually { one.decided.contains(result.commandId) }
+            // Past its deadline a forward runs nowhere: withdrawn, never degraded locally without the lease (#8428).
+            result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_TIMEOUT)
+            one.decided.assert().isEmpty()
             two.decided.assert().isEmpty()
+            cluster.events.assert().doesNotContain("append $id")
         }
 
     @Test

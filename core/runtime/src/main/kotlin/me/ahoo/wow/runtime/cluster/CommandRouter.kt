@@ -86,8 +86,8 @@ fun interface CommandRouter {
  *   [ClusterOptions.routeRefreshInterval] do not show yet. Run here without the lease, its commit would land above
  *   the new owner's block, where that owner's tail reaches it only at its next read of the store. A command with a
  *   route never reads.
- * - A forward the owner surely did not receive degrades to running locally, without retrying it: no
- *   known owner, the peer unreachable or not connected by the wait's deadline ([ClusterChannelException.unsent]), or
+ * - A forward the owner surely did not receive before its deadline degrades to running locally, without retrying it: no
+ *   known owner, the peer unreachable before the wait's deadline ([ClusterChannelException.unsent]), or
  *   a refusal before the forward's deadline ([Refusal.NOT_OWNER], [Refusal.EXPIRED], a type the peer does not
  *   know, a forward it could not read or of a format it does not read): the peer did not run it.
  * - A forward to a peer that has [ClusterOptions.maxInFlightPerNode] forwards from this node in flight is answered
@@ -95,11 +95,12 @@ fun interface CommandRouter {
  *   peer from taking the node's whole budget of commands in flight; running the command here instead, without the
  *   lease, would make the owner reload the aggregate's state and stall its tail, adding to the load of the peer that
  *   is already slow.
- * - Past its deadline a forward runs nowhere: one not sent by then (no stream to the peer was free, or its wait ran
- *   out before it could be sent), or refused after it, is withdrawn ([ResultCodes.WAIT_TIMEOUT]) once its wait has run
- *   out, as a command still queued in its lane at its wait's deadline is, and answered busy ([ResultCodes.BUSY]) while
- *   it has not, as a full lane is. Either way it was not executed, so it is not reported unknown; and running it here
- *   instead, under the load that kept it from the owner, would put a second writer beside the owner.
+ * - Past its deadline a forward runs nowhere: one not sent by then (still connecting, no stream to the peer was free,
+ *   or its wait ran out before it could be sent), or refused after it, is withdrawn ([ResultCodes.WAIT_TIMEOUT]) once
+ *   its wait has run out, as a command still queued in its lane at its wait's deadline is, and answered busy
+ *   ([ResultCodes.BUSY]) while it has not, as a full lane is. Either way it was not executed, so it is not reported
+ *   unknown; and running it here instead, under the load that kept it from the owner, would put a second writer beside
+ *   the owner.
  * - A forward that was sent waits for the reply until its deadline and the channel's [ClusterChannel.answerGrace]
  *   after it: the owner answers a command it withdraws at its wait's deadline just after that deadline, and that
  *   answer ([ResultCodes.WAIT_TIMEOUT], not executed) is the outcome. One that got no reply by then, or failed after it
@@ -185,8 +186,19 @@ class PartitionedRouter(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                return unsent(ownership, command, peer, failure.toString())
-            } ?: return unsent(ownership, command, peer, "not connected by the wait's deadline")
+                return if (wait != null && wait.deadline <= clock.millis()) {
+                    late(model, command, wait.deadline, wait, peer, failure.toString())
+                } else {
+                    unsent(ownership, command, peer, failure.toString())
+                }
+            } ?: return late(
+                model,
+                command,
+                wait?.deadline ?: clock.millis(),
+                wait,
+                peer,
+                "not connected by the wait's deadline",
+            )
             var stream: ClusterStream? = null
             try {
                 // Its turn on the peer's streams, until its deadline: until it has one, it is not sent.
@@ -194,7 +206,7 @@ class PartitionedRouter(
                 val reserved = stream
                 if (reserved == null || request.deadline <= clock.millis()) {
                     // Nothing left to send it in: it was not sent, so its outcome is not unknown.
-                    return late(model, command, request, wait, peer, "no stream to the peer by the deadline")
+                    return late(model, command, request.deadline, wait, peer, "no stream to the peer by the deadline")
                 }
                 return send(ownership, peer, model, command, wait, request, reserved)
             } finally {
@@ -256,7 +268,14 @@ class PartitionedRouter(
             return when {
                 !failure.unsent -> unknown(ownership, model, command, peer, failure.toString())
                 // Not sent by its deadline, as one the peer's connection kept refusing for its streams.
-                request.deadline <= clock.millis() -> late(model, command, request, wait, peer, failure.toString())
+                request.deadline <= clock.millis() -> late(
+                    model,
+                    command,
+                    request.deadline,
+                    wait,
+                    peer,
+                    failure.toString(),
+                )
                 else -> unsent(ownership, command, peer, failure.toString())
             }
         } catch (failure: Exception) {
@@ -266,7 +285,14 @@ class PartitionedRouter(
             reply == null -> unknown(ownership, model, command, peer, "no reply by the deadline and its grace")
             reply.result != null -> Settlement(reply.result, reply.reached)
             // A refusal is the peer's answer that it did not run the command; past the deadline, one it took too late.
-            request.deadline <= clock.millis() -> late(model, command, request, wait, peer, "refused: ${reply.refused}")
+            request.deadline <= clock.millis() -> late(
+                model,
+                command,
+                request.deadline,
+                wait,
+                peer,
+                "refused: ${reply.refused}",
+            )
             else -> unsent(ownership, command, peer, "refused: ${reply.refused}")
         }
     }
@@ -306,22 +332,22 @@ class PartitionedRouter(
     }
 
     /**
-     * The forward [request] of [command] to [peer] was not sent by its deadline, or [peer] refused it past it: the
-     * command was not executed, and it is not run here either, past the deadline. It is withdrawn once its [wait] has
-     * run out, its deadline the forward's or passed since, as a command waiting in its lane past its wait's deadline is
+     * The forward of [command] to [peer] was not sent by its [deadline], or [peer] refused it past it: the command was
+     * not executed, and it is not run here either, past the deadline. It is withdrawn once its [wait] has run out, its
+     * deadline the forward's or passed since, as a command waiting in its lane past its wait's deadline is
      * ([ResultCodes.WAIT_TIMEOUT]), else answered busy, as a full lane answers ([ResultCodes.BUSY]): it committed
      * nothing, and a retry with the same request id runs it.
      */
     private fun late(
         model: AggregateModel<*>,
         command: Command<*>,
-        request: ForwardCommand,
+        deadline: Long,
         wait: WaitContext?,
         peer: Member,
         why: String,
     ): Settlement {
         // A forward whose deadline was its wait's ran out with the wait, whatever the clock reads a moment later.
-        val expired = wait != null && (wait.deadline <= request.deadline || wait.deadline <= clock.millis())
+        val expired = wait != null && (wait.deadline <= deadline || wait.deadline <= clock.millis())
         logger.debug {
             "Forwarding ${command.id} to ${peer.node} at ${peer.address} did not start by its deadline ($why); it is " +
                 if (expired) "withdrawn." else "answered busy."
