@@ -187,7 +187,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 - 新的日志或定时器集合在为空时按每个分区切块，并把各块轮流分到各分片；新的快照集合从一个数据块开始，由均衡器按数据量分散。
 - 计数器、各注册表、检查点、租约和台账都很小，不分片，留在数据库的主分片上。
-- 连接所用的用户需要分片权限：`clusterManager` 角色，或该数据库上的 `enableSharding` 以及 `splitChunk`、`moveChunk`。
+- 连接所用的用户需要分片权限（除服务数据库上的 `readWrite` 之外）：`clusterManager` 角色，或一个自定义角色，授予服务数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - `wow.mongo.sharding: none`（或某个存储的 `sharding: none`）不给集合分片，留给自行分片的运维；`wow.ddl: validate` 和 `none` 也不分片。在 `auto` 和 `validate` 下，若集合上已存在名为 `shard_key` 的索引，会将其与 Wow 的定义（键、方向或 `hashed` 以及选项）比对，不一致时拒绝；没有该索引的未分片集合则放行。
 - **分区是迁移的最小单位。** 它的数据块不能再切分，分区增长到超过块大小后，均衡器不再移动它。增加分片时，用 `moveChunk`（带 `forceJumbo`）迁移分区，或打开均衡器的 `attemptToBalanceJumboChunks`。默认 64 个分区时，S 个分片各得约 64 / S 个；热点分区就是热点分片。
 - 要让各服务使用各自的分片，在服务启动之前设定每个数据库的主分片（`enableSharding` 带 `primaryShard`）。

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.kafka
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -24,10 +28,12 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.transport.TransportConfig
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.config.ConfigException
+import org.apache.kafka.common.errors.TopicAuthorizationException
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.function.ThrowingSupplier
+import org.slf4j.LoggerFactory
 import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -154,6 +160,28 @@ class KafkaTransportProviderTest {
             runBlocking { durability.checkQuietly { throw CancellationException("shutdown") } }
         }.message.assert().isEqualTo("shutdown")
     }
+
+    @Test
+    fun `a durability check refused by Kafka authorization should log a warning naming DESCRIBE_CONFIGS`(): Unit =
+        runBlocking {
+            val durability = KafkaTransportProvider.durability(config())
+            val logger = LoggerFactory.getLogger(KafkaTransportProvider::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().apply { start() }
+            logger.addAppender(appender)
+            try {
+                durability.checkQuietly {
+                    throw KafkaFailures.translate(TopicAuthorizationException("Topic authorization failed."))
+                }.assert().isEmpty()
+                durability.checkQuietly { error("The broker is down.") }.assert().isEmpty()
+            } finally {
+                logger.detachAppender(appender)
+            }
+            val warnings = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+            warnings.size.assert().isEqualTo(1)
+            warnings.single().assert().contains("DESCRIBE_CONFIGS")
+            appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
+                .assert().contains("The durability of the command topics could not be read.")
+        }
 
     @Test
     fun `open closes already-created producer and admin when later setup fails`() {

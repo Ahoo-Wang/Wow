@@ -53,6 +53,11 @@ kotlin {
     jvmToolchain(21)
 }
 
+// The service as it names itself (spring.application.name), which its Manifest names.
+wow {
+    service = "bank-service"
+}
+
 application {
     mainClass.set("me.ahoo.wow.example.quickstart.BankServerKt")
 }
@@ -72,7 +77,7 @@ dependencies {
     testImplementation("me.ahoo.wow:wow-test")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    testImplementation("me.ahoo.test:fluent-assert-core:1.3.0")
+    testImplementation("me.ahoo.test:fluent-assert-core:1.3.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -379,4 +384,4 @@ tasks.register<JavaExec>("runLocal") {
 - **The guide.** [Developer Guide](../guide/) shows each task: sagas, projections, queries, tests.
 - **The full example.** The [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) is five services on PostgreSQL, Kafka and ClickHouse, with sagas between contexts, scheduled commands, datasets and a web UI.
 - **Deploy it.** [Kubernetes](../operate/kubernetes) installs a service with Wow's Helm chart, the values its build generates and your own.
-- **This sample** is [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart), built and tested with every change.
+- **This sample** is [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart), built and tested as a module of the repository's Gradle build (which supplies its third-party versions and test stack from the root build). For a standalone project outside the repository, use the `settings.gradle.kts` and `build.gradle.kts` above, and give an explicit version to any optional library outside `wow-bom` and Spring Boot's BOM (such as `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1` for Swagger UI).

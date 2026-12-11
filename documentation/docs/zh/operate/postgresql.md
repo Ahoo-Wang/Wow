@@ -81,9 +81,18 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 **什么时候检查这些表。** 存储在 `auto` 或 `validate` 下启动时，像第一次使用那样确认 `wow_timer_aggregate` 为它的上下文列出的每张定时表，以及它的节点所服务的类型中 `wow_log_aggregate` 列出的每张日志表：缺少键、索引或列会拒绝启动，并点名，无论查询引擎是否开启。登记表还没有列出的表，即还没有追加过或还没有安排过定时器的类型的表，在它第一次追加或第一个定时器时确认：在 `auto` 下创建，在 `validate` 下在那时被拒绝。
 
-**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储发现一张已有的表在那里没有记录时，都会在这张表第一次被使用时写入这条记录，所以账户需要这两张表的 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出要插入的那条记录。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号。
+**登记表是数据。** 尾读只在 `wow_log_aggregate` 里找一个上下文的日志表，定时循环只在 `wow_timer_aggregate` 里找它的定时表。无论 `wow.ddl` 取什么值，存储在启动时都会读取登记表，并在发现一张已有的表在那里没有记录时于第一次使用时写入这条记录，所以账户需要这两张表的 `SELECT` 和 `INSERT` 权限。手工应用的 schema（比如只复制了 schema 的数据库副本）有登记表本身，却没有其中的记录。`validate` 与 `none` 写不进记录时拒绝这张表，并说出要插入的那条记录。尾读停在计数器已经越过的序号上（没有一张已登记的表持有这个条目）达 30 秒时发出警告，说出分区与序号。
 
-**访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access` 和 `access_version` 列）同样需要 `UPDATE` 权限，而仅追加只需要 `INSERT` 和 `SELECT`。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
+**访问遍历与盖章需要 `UPDATE` 权限。** 日志存储在 `wow_log_aggregate` 里认领并推进每个聚合类型的访问遍历，所以节点的账户需要对 `wow_log_aggregate`（或它的 `access_walk` 列）拥有 `UPDATE` 权限。每次为事件流盖章（访问遍历的和订阅 `wow.access` 的）都会更新其类型的日志表（`wow_log__<context>__<aggregate>`），所以账户对日志表（或它们的 `access` 和 `access_version` 列）同样需要 `UPDATE` 权限；而追加本身除了日志表上的 `INSERT` 和 `SELECT` 之外，还需要上下文分区计数器表（`wow_log_partition__<context>`）上的 `SELECT` 和 `UPDATE` 权限。无论 `wow.ddl` 取什么值，节点每次启动时（以待命方式启动也一样）都会通过 `has_column_privilege` 检查 `wow_log_aggregate` 以及它所遍历类型中每张已存在的日志表——什么都不写、不加表锁也不创建表，尚未建出的日志表留给第一次使用时处理。缺少其中任何一项都会拒绝启动，并写明表名、`UPDATE` 权限和本上下文的类型：没有它们，遍历永远无法完成，较早的事件流会保留写入时的访问属性（[重建与重放](./replay#access-attributes)）。工具的日志（例如 `migrate-data` 的）不做这项检查。运行中的节点被收回这项权限时，认领、推进与盖章都会因 `42501` 失败，写明表名、所需权限和类型，节点下次启动时会拒绝启动。
+
+**`validate` 下的最小权限。** 在 `wow.ddl: validate` 下运行事件日志的账户需要：
+
+- schema 上的 `USAGE`、数据库上的 `TEMPORARY`（供 `validate` 建临时表校验 schema），以及 `wow_format` 上的 `SELECT`；
+- 两张登记表（`wow_log_aggregate` 和 `wow_timer_aggregate`）上的 `SELECT` 和 `INSERT`，以及 `wow_log_aggregate`（或其 `access_walk` 列）上的 `UPDATE`（供访问遍历）；
+- `wow_log_partition__<context>` 上的 `SELECT` 和 `UPDATE`（启动时检查分区数量、尾读读取计数器，且每次追加都会递增分区序号计数器）；
+- 每张日志表（`wow_log__<context>__<aggregate>`）上的 `INSERT` 和 `SELECT`，以及 `UPDATE`（或列级 `UPDATE (access, access_version)`）供访问属性盖章。
+
+服务用到的其他存储（`wow_snapshot__…`、`wow_snapshot_table`、`wow_timer__…`、`wow_checkpoint`、`wow_topic_incarnation`、`wow_lease`、`wow_lease_member`、`wow_failure_ledger`、`wow_reservation__…`）需要各自表上的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限。
 
 聚合声明的查询索引（`@QueryIndex`）来自一次 `auto` 下的启动：它用 `CREATE INDEX CONCURRENTLY` 建立每个索引，索引名带着规划定义的指纹：最长 42 个字符的可读前缀（声明的名字完整保留，只有它本身更长时才截断，前面是剩下的位置能容下的表名部分），然后是 `__wq_` 和 16 位十六进制数字。定义改变了就是另一个名字下的另一个索引：它建在被替换的索引旁边，被替换的索引继续服务、原样保留：启动不删除任何索引，因为早先版本的节点可能还在用它。计划名字下的有效索引就是计划的定义，所以建完的索引不会再建一次，哪怕建它的节点在结束前就停了；没建完就中断的索引会被删除并重建。同一张表的索引一次只由一个会话构建，构建持有一把自己的锁，表上的其他步骤都不等待它，所以构建无论多久，都不会拖住其他节点的启动或第一次写入；构建不设锁等待或语句超时，前面的事务持续多久就等多久。构建不在启动路径上：节点立即启动，由节点的一个工作者建出计划缺少的索引；另一个节点或会话正在建的索引还在建时，它带退避地反复询问，直到每个计划的索引都存在，然后结束。在那之前节点没有就绪：它的就绪检查中的 `queryIndexes` 部分为 `DOWN`，指出哪些索引缺失、无效或正在构建，以及构建它的会话和进度；进度读自 `pg_stat_progress_create_index`，而这个视图只向 `pg_read_all_stats` 的成员显示其他角色的会话，所以一个服务的所有节点要用同一个角色运行。存储构建失败时，失败只记一次日志、保留在那条详情里，并稍后再试。新 Pod 要为一张大表建索引的滚动发布会等待它：在索引都存在之前新 Pod 不会就绪，而旧 Pod 继续服务；部署的进度期限或 `helm --wait` 可能在构建结束之前就到期。被取代的索引会一直保留，直到运维删除它（[运维控制台](./ops-console#query-indexes)）。`validate` 检查每个计划的名字下都有有效的索引，所以手工以别的名字建立的索引、或早先定义的索引会被拒绝。后缀 `__wq_` 加 16 位十六进制数字归 Wow 所有：在 Wow 的表上自己建索引时请用别的名字。改变索引规划方式的版本会以新的名字把声明的索引再建一次。
 

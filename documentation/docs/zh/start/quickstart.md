@@ -53,6 +53,11 @@ kotlin {
     jvmToolchain(21)
 }
 
+// The service as it names itself (spring.application.name), which its Manifest names.
+wow {
+    service = "bank-service"
+}
+
 application {
     mainClass.set("me.ahoo.wow.example.quickstart.BankServerKt")
 }
@@ -72,7 +77,7 @@ dependencies {
     testImplementation("me.ahoo.wow:wow-test")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
-    testImplementation("me.ahoo.test:fluent-assert-core:1.3.0")
+    testImplementation("me.ahoo.test:fluent-assert-core:1.3.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -379,4 +384,4 @@ tasks.register<JavaExec>("runLocal") {
 - **指南。** [开发指南](../guide/)说明每项任务：Saga、投影、查询、测试。
 - **完整的示例。** [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop) 是基于 PostgreSQL、Kafka 和 ClickHouse 的五个服务，带有上下文之间的 Saga、定时命令、数据集和一个 Web 界面。
 - **部署它。**[Kubernetes](../operate/kubernetes) 用 Wow 的 Helm chart、构建生成的 values 和你自己的 values 安装一个服务。
-- **这个示例**就是 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)，每次改动都会构建和测试。
+- **这个示例**就是 [`examples/quickstart`](https://github.com/Ahoo-Wang/Wow/tree/main/examples/quickstart)，作为本仓库 Gradle 构建的一个模块构建和测试（其第三方库版本和测试栈由根构建提供）。在仓库外独立建项目时，请使用上面的 `settings.gradle.kts` 和 `build.gradle.kts`，并为 `wow-bom` 和 Spring Boot BOM 之外的可选库显式指定版本（例如 Swagger UI 的 `org.springdoc:springdoc-openapi-starter-webflux-ui:3.2.1`）。

@@ -449,7 +449,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:payment
 kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --operation Write --topic wow.eshop-ordering.commands
 ```
 
-Every other principal gets no `Write` ACL on the topic. With an authorizer and `allow.everyone.if.no.acl.found=false`, the broker's default, a principal without an ACL is refused. [Kafka](kafka#topics) lists the topics each context owns and who writes them.
+Every other principal gets no `Write` ACL on the topic. With an authorizer and `allow.everyone.if.no.acl.found=false`, the broker's default, a principal without an ACL is refused. [Kafka](kafka#topics) lists the topics each context owns and who writes them. To let a service check its own command topics' durability at startup (`describeConfigs`), also grant its principal `DescribeConfigs` (`DESCRIBE_CONFIGS`) on its command topics: `Read` and `Write` imply `Describe` only, not `DescribeConfigs` ([Durability](kafka#durability)).
 
 **A command topic's writers also write receipts.** A record's `replyTo` names the context its receipt goes back to, with the saga execution and the aggregate the receipt is for. The context that takes the command writes the receipt, a rejection or, when the record asks, a commit, to that context's receipts topic, `wow.<context>.receipts`, whichever context, execution and aggregate the record names. So `Write` on a context's command topic includes making that context write a receipt, rejected or committed, for any execution and aggregate, into any receipts topic its principal may write.
 
