@@ -4499,7 +4499,7 @@
         }
       },
       "eshop-basket.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4711,7 +4711,7 @@
         }
       },
       "wow.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"

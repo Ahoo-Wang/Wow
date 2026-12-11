@@ -96,7 +96,7 @@ A spec needs the aggregate's access policy whenever the service registers one fo
 | `expectUnchanged()` | It was accepted and changed nothing. |
 | `expectVersion(n)` | The aggregate is at version `n` after the command: the committed stream's, or the one it stayed at when the command appended nothing. |
 | `expectDeleted()` | The command committed the aggregate's deletion. |
-| `expectRejected(code) { … }` | It was rejected with this error code, returned or thrown (`reject`, `require`, `check`); the block checks the rejection. |
+| `expectRejected(code) { … }` | It was rejected with this error code, returned or thrown (`reject`, or a domain-originated `require`); the block checks the rejection. |
 | `expectError<T> { … }` | Its decide function threw a `T`. |
 | `expectNoError()` | Nothing was thrown, and the command was not rejected. |
 | `expectState { … }` | The block's checks hold on the state after the command. |

@@ -96,7 +96,7 @@ class AccountSpec {
 | `expectUnchanged()` | 被接受，且没有改变任何东西。 |
 | `expectVersion(n)` | 命令之后聚合处于版本 `n`：已提交事件流的版本，或命令什么都没追加时聚合停留的版本。 |
 | `expectDeleted()` | 命令提交了聚合的删除。 |
-| `expectRejected(code) { … }` | 以这个错误码被拒绝，无论是返回的还是抛出的（`reject`、`require`、`check`）；块检查这个拒绝。 |
+| `expectRejected(code) { … }` | 以这个错误码被拒绝，无论是返回的还是抛出的（`reject`，或领域自身抛出的 `require`）；块检查这个拒绝。 |
 | `expectError<T> { … }` | 决定函数抛出了 `T`。 |
 | `expectNoError()` | 没有抛出异常，命令也没有被拒绝。 |
 | `expectState { … }` | 块中的检查在命令之后的状态上成立。 |

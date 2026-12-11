@@ -35,7 +35,7 @@ description: "框架的错误码与 HTTP 状态，以及查询请求被拒时的
 | `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown; retrying with the same request id is safe. |
 | `wow.command.failed` | 500 | `none` | Command failed | The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. |
 | `wow.command.decide-timeout` | 504 | `same-request` | Decision timed out | The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. |
-| `wow.command.refused` | 409 | `none` | Command refused | The aggregate's current state refuses the command (a check of its decide function); the message says why. |
+| `wow.command.refused` | 409 | `none` | Command refused | The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed. |
 | `wow.command.undeclared-event` | 500 | `none` | Undeclared event | The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing. |
 | `wow.node.closing` | 503 | `same-request` | Node closing | The node is shutting down; retry on another node. |
 | `wow.node.standby` | 503 | `same-request` | Node on standby | The node is on standby until the cut-over: it serves reads only. |
