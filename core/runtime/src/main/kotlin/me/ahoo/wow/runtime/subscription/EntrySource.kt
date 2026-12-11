@@ -106,6 +106,13 @@ internal interface EntrySource {
     suspend fun headOf(partition: Int): Long
 
     /**
+     * The heads of the valid partitions among [partitions] (0 when empty; a partition this source does not have is
+     * omitted), or null when this source does not check saved checkpoints against its head (topics, whose transport
+     * guards offsets per partition).
+     */
+    suspend fun verifiedHeads(partitions: Collection<Int>): Map<Int, Long>? = null
+
+    /**
      * The partition [ref]'s entries are in; null where the source cannot place an aggregate without its record: a state
      * topic, whose records name their partition (`wow-partitions`).
      */
@@ -233,6 +240,11 @@ internal class LogSource(private val log: EventLog) : EntrySource {
     )
 
     override suspend fun headOf(partition: Int): Long = log.head(partition) ?: 0L
+
+    override suspend fun verifiedHeads(partitions: Collection<Int>): Map<Int, Long> {
+        val valid = partitions.filter { it in 0 until log.partitions }
+        return if (valid.isEmpty()) emptyMap() else log.heads(valid).mapValues { it.value ?: 0L }
+    }
 
     override suspend fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, log.partitions)
 

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,11 +29,15 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Where a [SubscriptionRuntime]'s subscriptions start in a partition of its [source]: each at its checkpoint in
  * [group], or, the first time, where its start puts it ([options]' overrides, else its own), saved at once; with its
- * parked aggregates there; and the partition's import [cutover], read once. It reads the store and holds the cut-over
- * of each partition; the runtime opens the workers.
+ * parked aggregates there; and the partition's import [cutover], read once. On a source that verifies its head
+ * ([LogSource]), a saved checkpoint past what [source] reaches is refused with [CheckpointPastHeadException] instead
+ * of read from in silence (#8764). It reads the store and holds the cut-over of each partition; the runtime opens the
+ * workers.
  */
 internal class WorkerStarts(
     private val group: CheckpointGroup,
+    /** The group operator-facing messages name it by: [group], or an intake's under its incarnation. */
+    private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
     private val options: SubscriptionOptions,
@@ -44,28 +49,79 @@ internal class WorkerStarts(
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
 
+    /** Heads read by [checkAll] before the node opens its gateway, consumed once by the next [requireWithinHead]. */
+    private var checkedHeads: Map<Int, Long>? = null
+
     /** The cut-over of [partition], which [startsIn] read before its workers open: what [SubscriptionWorker] takes. */
     fun importedThroughOf(partition: Int): Long =
         checkNotNull(importedThrough[partition]) { "The cut-over of $partition is read first." }
 
     /**
-     * Where each of [named] starts in [partition], read at once: its parked aggregates there, and its checkpoint,
-     * or, for one that has none yet, where its start puts it among the subscriptions [joined] had read the partition,
-     * saved at once, 0 included, so a restart before the first save does not move the start to a later end. Those
-     * first checkpoints are saved in one write. The partition's cut-over row is read alongside, for its workers.
+     * Checks all saved checkpoints of [registered] subscriptions against [source], remembering the heads read so the
+     * following [SubscriptionRuntime.start] does not issue a second batch read.
      */
-    suspend fun startsIn(
-        atStart: ParkedAtStart,
-        joined: Map<Int, Set<String>>,
-        named: Collection<Subscription>,
-        partition: Int
-    ): Map<String, WorkerStart> {
-        val starts = coroutineScope {
+    suspend fun checkAll(registered: Set<String>) {
+        checkedHeads = requireWithinHead(checkpoints.list(group), registered)
+    }
+
+    /**
+     * Refuses to start when any checkpoint in [saved] of a [registered] subscription is past what [source] reaches
+     * (or names a partition [source] does not have), returning the heads read (empty when none is above 0 or [source]
+     * does not verify heads). The heads are read once after [saved], so a concurrent append and save on another node
+     * never looks past the head.
+     */
+    suspend fun requireWithinHead(saved: List<Checkpoint>, registered: Set<String>): Map<Int, Long> {
+        val remembered = checkedHeads
+        checkedHeads = null
+        val positive = saved.filter { it.subscription in registered && it.position > 0L }
+        if (positive.isEmpty()) {
+            return emptyMap()
+        }
+        if (remembered != null &&
+            positive.all { remembered[it.partition]?.let { head -> it.position <= head } == true }
+        ) {
+            return remembered
+        }
+        val heads = source.verifiedHeads(positive.mapTo(LinkedHashSet()) { it.partition }) ?: return emptyMap()
+        val past = positive.mapNotNull { checkpoint ->
+            val head = heads[checkpoint.partition]
+            if (head == null || checkpoint.position > head) {
+                PastHead(checkpoint.subscription, checkpoint.partition, checkpoint.position, head)
+            } else {
+                null
+            }
+        }
+        failIfPast(past)
+        return heads
+    }
+
+    /**
+     * Where each of [named] starts in [partition] of [run], read at once: its parked aggregates there, and its
+     * checkpoint, or, for one that has none yet, where its start puts it among the subscriptions [Running.joined] had
+     * read the partition, saved at once, 0 included, so a restart before the first save does not move the start to a
+     * later end. Any saved checkpoint past what [source] reaches refuses the partition before any first checkpoint is
+     * saved ([Running.startHeads] spares a redundant read on the partition's first start when every saved checkpoint is
+     * at or below it). Those first checkpoints are saved in one write. The partition's cut-over row is read alongside,
+     * for its workers.
+     */
+    suspend fun startsIn(run: Running, named: Collection<Subscription>, partition: Int): Map<String, WorkerStart> {
+        val loaded = coroutineScope {
             launch { importedThrough(partition) }
             named.map { subscription ->
                 async {
-                    val parked = async { atStart.parkedIn(subscription, listOf(partition))[partition].orEmpty() }
-                    workerStart(subscription, partition, joined, parked.await())
+                    val parked = async { run.parked.parkedIn(subscription, listOf(partition))[partition].orEmpty() }
+                    val saved = checkpoints.load(group, subscription.name, partition)
+                    Loaded(subscription, saved, parked.await())
+                }
+            }.awaitAll()
+        }
+        checkLoadedIn(partition, loaded, run.startHeads.remove(partition))
+        val starts = coroutineScope {
+            loaded.map { entry ->
+                async {
+                    val checkpoint = entry.saved
+                        ?: source.checkpointOf(startOf(entry.subscription, run.joined[partition].orEmpty()), partition)
+                    WorkerStart(entry.subscription, checkpoint, entry.saved == null, entry.parked)
                 }
             }.awaitAll()
         }
@@ -77,20 +133,69 @@ internal class WorkerStarts(
     }
 
     /**
-     * Where [subscription] starts in [partition], with its [parked] aggregates there: at its checkpoint, or, without
-     * one, where it starts ([startOf]) among the subscriptions [joined] had read the partition before;
-     * [WorkerStart.first] then, for its caller to save.
+     * Where [subscription] starts in each running partition of [run], with its parked aggregates there: every saved
+     * checkpoint is checked against [source]'s head before any first checkpoint is saved or answered, so a refusal
+     * attaches nothing.
      */
-    suspend fun workerStart(
-        subscription: Subscription,
-        partition: Int,
-        joined: Map<Int, Set<String>>,
-        parked: Map<AggregateRef, ParkedAggregate>,
-    ): WorkerStart {
-        val saved = checkpoints.load(group, subscription.name, partition)
-        val checkpoint = saved ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
-        return WorkerStart(subscription, checkpoint, saved == null, parked)
+    suspend fun startsFor(subscription: Subscription, run: Running): Map<Int, WorkerStart> {
+        val partitions = run.partitions.keys
+        val loaded = partitions.associateWith { partition -> checkpoints.load(group, subscription.name, partition) }
+        val positive = loaded.mapNotNull { (partition, saved) -> saved?.takeIf { it > 0L }?.let { partition to it } }
+        if (positive.isNotEmpty()) {
+            val heads = source.verifiedHeads(positive.map { it.first })
+            if (heads != null) {
+                failIfPast(
+                    positive.mapNotNull { (partition, saved) ->
+                        val head = heads.getValue(partition)
+                        if (saved > head) PastHead(subscription.name, partition, saved, head) else null
+                    },
+                )
+            }
+        }
+        val parked = run.parked.parkedIn(subscription, partitions)
+        val joined = joinedSubscriptions()
+        val starts = loaded.mapValues { (partition, saved) ->
+            val checkpoint = saved ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
+            WorkerStart(subscription, checkpoint, saved == null, parked[partition].orEmpty())
+        }
+        starts.forEach { (partition, start) ->
+            if (start.first) {
+                checkpoints.save(group, subscription.name, partition, start.checkpoint)
+            }
+        }
+        return starts
     }
+
+    private suspend fun checkLoadedIn(partition: Int, loaded: List<Loaded>, knownHead: Long?) {
+        val positive = loaded.mapNotNull { entry ->
+            entry.saved?.takeIf { it > 0L }?.let { entry.subscription.name to it }
+        }
+        if (positive.isEmpty() || (knownHead != null && positive.all { (_, saved) -> saved <= knownHead })) {
+            return
+        }
+        val head = source.verifiedHeads(listOf(partition))?.get(partition) ?: return
+        failIfPast(
+            positive.mapNotNull { (name, saved) ->
+                if (saved > head) PastHead(name, partition, saved, head) else null
+            },
+        )
+    }
+
+    private fun failIfPast(past: List<PastHead>) {
+        if (past.isEmpty()) {
+            return
+        }
+        val ordered = past.sortedWith(compareBy(PastHead::subscription, PastHead::partition))
+        val failure = CheckpointPastHeadException(shown(), source.name, ordered)
+        logger.error { failure.message }
+        throw failure
+    }
+
+    private class Loaded(
+        val subscription: Subscription,
+        val saved: Long?,
+        val parked: Map<AggregateRef, ParkedAggregate>,
+    )
 
     /**
      * Where [subscription] starts without a checkpoint: as the host overrides it, else as it says, where it joins the
@@ -132,6 +237,44 @@ internal class WorkerStart(
     val parked: Map<AggregateRef, ParkedAggregate>,
 )
 
+/**
+ * A saved checkpoint of [subscription] in [partition] at [checkpoint] that is past what its source reaches: [head]
+ * (null when [partition] is not a partition of the source).
+ */
+internal data class PastHead(
+    val subscription: String,
+    val partition: Int,
+    val checkpoint: Long,
+    val head: Long?,
+)
+
+/**
+ * One or more saved checkpoints of [group] are past what [source] reaches ([past]): the log was restored behind its
+ * checkpoints or its counters were reset on an emptied log. Starting from them would skip every entry written below
+ * each checkpoint in silence, so the start refuses (#8764).
+ */
+internal class CheckpointPastHeadException(
+    val group: CheckpointGroup,
+    val source: String,
+    val past: List<PastHead>,
+) : IllegalStateException(describe(group, source, past)) {
+    companion object {
+        private fun describe(group: CheckpointGroup, source: String, past: List<PastHead>): String {
+            val listed = past.joinToString("; ") { entry ->
+                val at = entry.head?.let { "head $it" } ?: "not a partition of $source"
+                "${entry.subscription} partition ${entry.partition} at ${entry.checkpoint} ($at)"
+            }
+            return "Subscription group ${group.display} has checkpoints past $source: $listed. " +
+                "Reading from them would skip every entry written below those positions. " +
+                "With every node of the service stopped, restore a consistent backup of the log and its " +
+                "checkpoints together, or reset the checkpoints to match the restored log (operate/backup)."
+        }
+    }
+}
+
 /** Per partition, the subscriptions of [saved] with a checkpoint there: those that have read it. */
 internal fun joinedIn(saved: List<Checkpoint>): Map<Int, Set<String>> =
     saved.groupBy({ it.partition }, { it.subscription }).mapValues { (_, names) -> names.toSet() }
+
+/** The runtime's: a refusal of checkpoints past the source's head logs under its category. */
+private val logger = KotlinLogging.logger(SubscriptionRuntime::class.java.name)

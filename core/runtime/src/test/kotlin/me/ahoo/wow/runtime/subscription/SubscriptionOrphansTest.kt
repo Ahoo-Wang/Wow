@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -32,12 +33,21 @@ import org.slf4j.LoggerFactory
 /** The checkpoints a renamed or removed subscription leaves behind, told at start (decision D372 S6). */
 class SubscriptionOrphansTest {
     private val log = InMemoryEventLog(partitions = 2)
+    private val appender = Appender(log)
     private val checkpoints = InMemoryCheckpointStore()
     private val ledger = InMemoryFailureLedger()
+
+    /** Advances [partition] of [log] to [head] entries so a registered subscription's checkpoint there is valid. */
+    private suspend fun advance(partition: Int, head: Int) {
+        val id = generateSequence(0) { it + 1 }.map { "seed-$partition-$it" }
+            .first { Partitioner.partitionOf(cart(it), log.partitions) == partition }
+        repeat(head) { appender.append(id) }
+    }
 
     @Test
     fun `a start warns once of the checkpoints and parked entries under names the group no longer has`(): Unit =
         runBlocking {
+            advance(0, 4)
             checkpoints.save(CheckpointGroup.of(GROUP), "Cart.onAdded", 0, 4)
             checkpoints.save(CheckpointGroup.of(GROUP), "Old.onAdded", 1, 9)
             checkpoints.save(CheckpointGroup.of(GROUP), "Old.onAdded", 0, 5)
@@ -69,6 +79,8 @@ class SubscriptionOrphansTest {
     @Test
     fun `a sink's other generation is an orphan with its parked entries, and no other name of Wow's is`(): Unit =
         runBlocking {
+            advance(0, 4)
+            advance(1, 2)
             // The Elasticsearch sink raised to 2: its generation 1 left behind.
             checkpoints.save(CheckpointGroup.of(GROUP), "wow.elasticsearch-sink@2.account", 0, 4)
             checkpoints.save(CheckpointGroup.of(GROUP), "wow.elasticsearch-sink.account", 0, 3)
@@ -154,6 +166,7 @@ class SubscriptionOrphansTest {
 
     @Test
     fun `a group whose checkpoints are all its subscriptions' warns of nothing`(): Unit = runBlocking {
+        advance(0, 4)
         checkpoints.save(CheckpointGroup.of(GROUP), "Cart.onAdded", 0, 4)
         val runtime = SubscriptionRuntime(
             CheckpointGroup.of(GROUP),
