@@ -95,14 +95,23 @@ open class ProviderOption<T : Any> @InternalWowApi constructor(
             Defaulted(key, description, type, default, Scope.INSTANCE, values, parser)
     }
 
-    /** [text] as this option's value; fails naming [where], the key it was set under, when it is not one. */
+    /**
+     * [text] as this option's value; fails naming [where], the key it was set under, and the type it takes when it is
+     * not one, never showing the raw text since an unparsed value has arbitrary shape and may hold a credential
+     * (#8723).
+     */
     fun parse(text: String, where: String): T = try {
         parser(text.trim())
-    } catch (failure: IllegalArgumentException) {
+    } catch (_: IllegalArgumentException) {
+        val detail = when {
+            isMap -> " (a map option is read by its sub-keys)"
+            values.isNotEmpty() -> " (not one of ${values.joinToString()})"
+            else -> ""
+        }
         throw WowConfigurationException(
             where,
-            text,
-            "$where is [$text], which is not a ${type.simpleName} (${failure.message}).",
+            null,
+            "$where is not a valid ${type.simpleName}$detail; the value is not shown, as it may hold a credential.",
             "Set it to $description",
         )
     }
@@ -205,7 +214,7 @@ open class ProviderOption<T : Any> @InternalWowApi constructor(
 
         private fun parseDuration(text: String): Duration {
             SIMPLE_DURATION.matchEntire(text)?.let { simple ->
-                val amount = simple.groupValues[1].toLong()
+                val amount = requireNotNull(simple.groupValues[1].toLongOrNull()) { "duration amount is out of range" }
                 return when (simple.groupValues[2].lowercase()) {
                     "", "ms" -> amount.milliseconds
                     "ns" -> amount.nanoseconds
@@ -214,15 +223,13 @@ open class ProviderOption<T : Any> @InternalWowApi constructor(
                     "m" -> amount.minutes
                     "h" -> amount.hours
                     "d" -> amount.days
-                    else -> throw IllegalArgumentException(
-                        "${simple.groupValues[2]} is no unit: ns, us, ms, s, m, h or d"
-                    )
+                    else -> throw IllegalArgumentException("unknown unit: ns, us, ms, s, m, h or d")
                 }
             }
             return try {
                 java.time.Duration.parse(text).toKotlinDuration()
-            } catch (malformed: DateTimeParseException) {
-                throw IllegalArgumentException("neither ISO-8601 nor a number and a unit", malformed)
+            } catch (_: DateTimeParseException) {
+                throw IllegalArgumentException("neither ISO-8601 nor a number and a unit")
             }
         }
     }
