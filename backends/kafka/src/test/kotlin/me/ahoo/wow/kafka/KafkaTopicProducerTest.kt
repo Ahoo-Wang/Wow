@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.kafka
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -21,11 +23,20 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportRefusedException
+import me.ahoo.wow.spi.transport.TransportUnavailableException
+import org.apache.kafka.clients.producer.Callback
 import org.apache.kafka.clients.producer.MockProducer
+import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.common.errors.RecordTooLargeException
+import org.apache.kafka.common.errors.TimeoutException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -112,4 +123,172 @@ class KafkaTopicProducerTest {
             sending.await().exceptionOrNull().assert().isInstanceOf(TransportRefusedException::class.java)
             handed().assert().containsExactly("a1", "b1", "b2")
         }
+
+    @Test
+    fun `send refuses a missing topic without calling the producer and does not cache it`(): Unit = runBlocking {
+        val exists = AtomicBoolean(false)
+        val checks = AtomicInteger(0)
+        val autoMock = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
+        val guarded = KafkaTopicProducer(autoMock) {
+            checks.incrementAndGet()
+            exists.get()
+        }
+
+        val first = assertThrows<TransportUnavailableException> {
+            guarded.send(topic, message("a", 1))
+        }
+        first.message.assert().contains(topic).contains("does not exist")
+        autoMock.history().assert().isEmpty()
+        checks.get().assert().isEqualTo(1)
+
+        // Still missing: not cached, re-checked and still refused.
+        assertThrows<TransportUnavailableException> {
+            guarded.send(topic, message("a", 1))
+        }
+        autoMock.history().assert().isEmpty()
+        checks.get().assert().isEqualTo(2)
+
+        // Once created, verified once and cached for subsequent sends (zero hot-path overhead).
+        exists.set(true)
+        guarded.send(topic, message("a", 1))
+        guarded.send(topic, message("a", 2))
+        guarded.send(topic, message("b", 1))
+        checks.get().assert().isEqualTo(3)
+        autoMock.history().size.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `UnknownTopicOrPartitionException evicts the verified topic so the next send re-verifies`(): Unit =
+        runBlocking {
+            val exists = AtomicBoolean(true)
+            val checks = AtomicInteger(0)
+            val manualMock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
+            val guarded = KafkaTopicProducer(manualMock) {
+                checks.incrementAndGet()
+                exists.get()
+            }
+
+            // First send verifies and caches the topic.
+            val first = async(Dispatchers.Default) { guarded.send(topic, message("a", 1)) }
+            withTimeout(10.seconds) { while (manualMock.history().size < 1) delay(1) }
+            manualMock.completeNext().assert().isTrue()
+            first.await()
+            checks.get().assert().isEqualTo(1)
+
+            // Topic is deleted on the broker; next send hits UnknownTopicOrPartitionException and evicts cache.
+            exists.set(false)
+            val failed = async(Dispatchers.Default) { runCatching { guarded.send(topic, message("a", 2)) } }
+            withTimeout(10.seconds) { while (manualMock.history().size < 2) delay(1) }
+            manualMock.errorNext(UnknownTopicOrPartitionException("deleted")).assert().isTrue()
+            failed.await().exceptionOrNull().assert().isInstanceOf(UnknownTopicOrPartitionException::class.java)
+            checks.get().assert().isEqualTo(1)
+
+            // Retry re-verifies before sending, refusing instead of recreating the deleted topic.
+            assertThrows<TransportUnavailableException> {
+                guarded.send(topic, message("a", 2))
+            }.message.assert().contains(topic)
+            checks.get().assert().isEqualTo(2)
+            manualMock.history().size.assert().isEqualTo(2)
+
+            // Once recreated, re-verifies and succeeds, caching again.
+            exists.set(true)
+            val recovered = async(Dispatchers.Default) { guarded.send(topic, message("a", 2)) }
+            withTimeout(10.seconds) { while (manualMock.history().size < 3) delay(1) }
+            manualMock.completeNext().assert().isTrue()
+            recovered.await()
+            checks.get().assert().isEqualTo(3)
+        }
+
+    @Test
+    fun `callback TimeoutException evicts the verified topic so the next send re-verifies`(): Unit = runBlocking {
+        val exists = AtomicBoolean(true)
+        val checks = AtomicInteger(0)
+        val manualMock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
+        val guarded = KafkaTopicProducer(manualMock) {
+            checks.incrementAndGet()
+            exists.get()
+        }
+
+        // First send verifies and caches the topic.
+        val first = async(Dispatchers.Default) { guarded.send(topic, message("a", 1)) }
+        withTimeout(10.seconds) { while (manualMock.history().size < 1) delay(1) }
+        manualMock.completeNext().assert().isTrue()
+        first.await()
+        checks.get().assert().isEqualTo(1)
+
+        // Topic deleted on broker; KafkaProducer surfaces TimeoutException (cause == null) to callback.
+        exists.set(false)
+        val failed = async(Dispatchers.Default) { runCatching { guarded.send(topic, message("a", 2)) } }
+        withTimeout(10.seconds) { while (manualMock.history().size < 2) delay(1) }
+        val timeout = TimeoutException("Topic $topic not present in metadata after 60000 ms.")
+        timeout.cause.assert().isNull()
+        manualMock.errorNext(timeout).assert().isTrue()
+        failed.await().exceptionOrNull().assert().isInstanceOf(TransportUnavailableException::class.java)
+            .hasCause(timeout)
+
+        // Subsequent send re-verifies before calling producer.send and refuses since the topic is absent.
+        assertThrows<TransportUnavailableException> {
+            guarded.send(topic, message("a", 2))
+        }.message.assert().contains(topic).contains("does not exist")
+        checks.get().assert().isEqualTo(2)
+        manualMock.history().size.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `synchronous exception from producer send evicts the verified topic and translates the failure`(): Unit =
+        runBlocking {
+            val exists = AtomicBoolean(true)
+            val checks = AtomicInteger(0)
+            val sendCalls = AtomicInteger(0)
+            val timeout = TimeoutException("Topic $topic not present in metadata after 60000 ms.")
+            val rawProducer = mockk<Producer<String, ByteArray>> {
+                every { send(any(), any<Callback>()) } answers {
+                    val attempt = sendCalls.incrementAndGet()
+                    if (attempt == 1) {
+                        secondArg<Callback>().onCompletion(null, null)
+                        CompletableFuture.completedFuture(null)
+                    } else {
+                        throw timeout
+                    }
+                }
+            }
+            val guarded = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined) {
+                checks.incrementAndGet()
+                exists.get()
+            }
+
+            // First send verifies and caches the topic.
+            guarded.send(topic, message("a", 1))
+            checks.get().assert().isEqualTo(1)
+
+            // Second send throws TimeoutException synchronously: translated and evicted.
+            exists.set(false)
+            val failure = assertThrows<TransportUnavailableException> {
+                guarded.send(topic, message("a", 2))
+            }
+            failure.cause.assert().isSameAs(timeout)
+            checks.get().assert().isEqualTo(1)
+
+            // Next send re-verifies before calling producer.send and refuses without touching the producer.
+            assertThrows<TransportUnavailableException> {
+                guarded.send(topic, message("a", 2))
+            }.message.assert().contains(topic).contains("does not exist")
+            checks.get().assert().isEqualTo(2)
+            sendCalls.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `an existence check failure propagates without sending or caching`(): Unit = runBlocking {
+        val autoMock = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
+        val boom = TransportUnavailableException("Kafka refused permissions.")
+        val checks = AtomicInteger(0)
+        val guarded = KafkaTopicProducer(autoMock) {
+            checks.incrementAndGet()
+            throw boom
+        }
+        assertThrows<TransportUnavailableException> { guarded.send(topic, message("a", 1)) }.assert().isSameAs(boom)
+        assertThrows<TransportUnavailableException> { guarded.send(topic, message("a", 1)) }.assert().isSameAs(boom)
+        checks.get().assert().isEqualTo(2)
+        autoMock.history().assert().isEmpty()
+    }
 }

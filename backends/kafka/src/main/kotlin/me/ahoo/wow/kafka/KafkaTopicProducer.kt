@@ -22,12 +22,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.errors.TimeoutException
+import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
@@ -61,18 +66,44 @@ class KafkaTopicProducer(
     private val producer: Producer<String, ByteArray>,
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val closeTimeout: Duration = KafkaOptions.CLOSE_TIMEOUT,
+    /**
+     * Checks whether a topic exists on the broker without triggering auto-creation (`AdminClient.describeTopics`),
+     * verified once per topic before the first [send] and re-verified if a send fails with
+     * [UnknownTopicOrPartitionException] or [TimeoutException]; null skips the check (direct test construction).
+     */
+    private val topicExists: (suspend (String) -> Boolean)? = null,
 ) : TopicProducer, AutoCloseable {
+    private val verifiedTopics = ConcurrentHashMap.newKeySet<String>()
 
     override suspend fun send(topic: String, messages: List<TopicMessage>) {
         if (messages.isEmpty()) {
             return
         }
+        ensureTopicExists(topic)
         val keys = messages.withIndex().groupBy { it.value.key }.values
         val firsts = withContext(dispatcher) { keys.map { write(topic, it.first().value) } }
         val failures = coroutineScope {
             keys.zip(firsts) { chain, first -> async { failureOf(topic, chain, first) } }.awaitAll()
         }
         failures.filterNotNull().minByOrNull { it.index }?.let { throw it.value }
+    }
+
+    /**
+     * Verifies [topic] exists before the producer ever requests its metadata (which would trigger broker
+     * auto-creation when `auto.create.topics.enable=true`). Cached per topic after the first confirmed send.
+     */
+    private suspend fun ensureTopicExists(topic: String) {
+        val check = topicExists ?: return
+        if (topic in verifiedTopics) {
+            return
+        }
+        if (!check(topic)) {
+            throw TransportUnavailableException(
+                "Kafka topic $topic does not exist: a Wow producer never creates topics; " +
+                    "create it through its owning service or an operator first.",
+            )
+        }
+        verifiedTopics.add(topic)
     }
 
     /**
@@ -97,6 +128,7 @@ class KafkaTopicProducer(
     }
 
     /** Hands [message] to the producer: its outcome is null once the broker acknowledged it, else its failure. */
+    @Suppress("TooGenericExceptionCaught") // A synchronous producer failure ends this send, as a callback's does.
     private fun write(topic: String, message: TopicMessage): Deferred<Throwable?> {
         val outcome = CompletableDeferred<Throwable?>()
         val record = ProducerRecord(
@@ -106,8 +138,27 @@ class KafkaTopicProducer(
             message.value,
             KafkaHeaders.of(message.headers),
         )
-        producer.send(record) { _, failure -> outcome.complete(failure?.let(KafkaFailures::translate)) }
+        try {
+            producer.send(record) { _, failure ->
+                if (failure != null) {
+                    evictIfUncertain(topic, failure)
+                    outcome.complete(KafkaFailures.translate(failure))
+                } else {
+                    outcome.complete(null)
+                }
+            }
+        } catch (failure: Exception) {
+            evictIfUncertain(topic, failure)
+            outcome.complete(KafkaFailures.translate(failure))
+        }
         return outcome
+    }
+
+    /** Evicts [topic] from [verifiedTopics] when [failure] may mean the topic was deleted or is absent from metadata. */
+    private fun evictIfUncertain(topic: String, failure: Throwable) {
+        if (causesOf(failure).any { it is UnknownTopicOrPartitionException || it is TimeoutException }) {
+            verifiedTopics.remove(topic)
+        }
     }
 
     override fun close() {
@@ -127,7 +178,12 @@ class KafkaTopicProducer(
         private val log = LoggerFactory.getLogger(KafkaTopicProducer::class.java)
 
         /** A producer of [options]' configuration ([KafkaOptions.producerConfig]). */
-        fun create(options: KafkaOptions): KafkaTopicProducer =
-            KafkaTopicProducer(KafkaProducer<String, ByteArray>(options.producerConfig()))
+        fun create(
+            options: KafkaOptions,
+            topicExists: (suspend (String) -> Boolean)? = null,
+        ): KafkaTopicProducer = KafkaTopicProducer(
+            KafkaProducer<String, ByteArray>(options.producerConfig()),
+            topicExists = topicExists,
+        )
     }
 }

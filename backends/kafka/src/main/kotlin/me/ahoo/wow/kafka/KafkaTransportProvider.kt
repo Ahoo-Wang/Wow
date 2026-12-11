@@ -14,6 +14,8 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Closing
@@ -48,9 +50,9 @@ import kotlin.time.Duration.Companion.seconds
  * - `topics.replication-factor`, `topics.min-insync-replicas` and `topics.configs.*`: what the topics it creates get.
  *
  * The producer is idempotent with `acks=all`; the source reads with no consumer group ([KafkaPartitionedSource]).
- * [TopicTransport.warnings] warns about a configuration that creates topics losing commands with one broker, and about
- * each of the node's command topics that does not survive the loss of a broker, unless the node runs
- * for development ([TransportConfig.development]).
+ * [TopicTransport.warnings] warns about a configuration that creates topics losing commands with one broker, about
+ * each of the node's command topics that does not survive the loss of a broker, and about brokers running with
+ * `auto.create.topics.enable=true`, unless the node runs for development ([TransportConfig.development]).
  */
 class KafkaTransportProvider : TransportProvider {
     override val type: String = TYPE
@@ -83,7 +85,7 @@ class KafkaTransportProvider : TransportProvider {
 
     internal fun open(
         config: TransportConfig,
-        producerOf: (KafkaOptions) -> KafkaTopicProducer,
+        producerOf: (KafkaOptions, suspend (String) -> Boolean) -> KafkaTopicProducer,
         adminOf: (KafkaOptions, Short?, Map<String, String>) -> KafkaTopicAdmin,
         sourceOf: (KafkaOptions, OffsetGapPolicy, Observer, suspend (String) -> String?) -> KafkaPartitionedSource,
     ): TopicTransport {
@@ -91,11 +93,11 @@ class KafkaTransportProvider : TransportProvider {
         val replicationFactor = replicationFactor(config)
         val creationConfigs = creationConfigs(config)
         val durability = durability(config)
-        val producer = built(config, options) { producerOf(options) }
-        val admin = Closing.onFailure(listOf(producer)) {
-            built(config, options) { adminOf(options, replicationFactor, creationConfigs) }
+        val admin = built(config, options) { adminOf(options, replicationFactor, creationConfigs) }
+        val producer = Closing.onFailure(listOf(admin)) {
+            built(config, options) { producerOf(options, admin::exists) }
         }
-        val source = Closing.onFailure(listOf(producer, admin)) {
+        val source = Closing.onFailure(listOf(admin, producer)) {
             sourceOf(options, config.settings.option(OFFSET_GAP), config.observer, admin::topicId)
         }
         return KafkaTopicTransport(producer, source, admin, durability)
@@ -114,8 +116,11 @@ class KafkaTransportProvider : TransportProvider {
         override val admin: KafkaTopicAdmin,
         private val durability: Durability,
     ) : TopicTransport {
-        override suspend fun warnings(topics: Set<String>): List<String> =
-            durability.configured() + durability.checkQuietly { admin.durability(topics) }
+        override suspend fun warnings(topics: Set<String>): List<String> = coroutineScope {
+            val topicDurability = async { durability.checkQuietly { admin.durability(topics) } }
+            val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
+            durability.configured() + topicDurability.await() + brokerAutoCreate.await()
+        }
 
         override fun close() {
             listOf<AutoCloseable>(producer, source, admin).forEach { closeable ->
@@ -173,31 +178,57 @@ class KafkaTransportProvider : TransportProvider {
          * broker cannot be asked (logged; an authorization refusal at WARN, since missing `DESCRIBE_CONFIGS`
          * repeats at every start): the check is advice, never a reason to stop.
          */
-        @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the node runs on.
         suspend fun checkQuietly(
             timeout: Duration = CHECK_TIMEOUT,
             read: suspend () -> Map<String, TopicDurability>,
+        ): List<String> = runQuietly(
+            what = "The durability of the command topics",
+            grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
+                "replication factor and min.insync.replicas",
+            timeout = timeout,
+            read = read,
+            toWarnings = ::warnings,
+        )
+
+        /**
+         * Warns when any broker has `auto.create.topics.enable=true`, within [timeout]; none in development, and none
+         * when the broker cannot be asked (logged gently as [checkQuietly] does): the check is advice, never a reason
+         * to stop.
+         */
+        suspend fun checkAutoCreateQuietly(
+            timeout: Duration = CHECK_TIMEOUT,
+            read: suspend () -> Boolean,
+        ): List<String> = runQuietly(
+            what = "The broker's ${KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE} setting",
+            grant = "grant DESCRIBE_CONFIGS on the cluster so startup can verify topic auto-creation is disabled",
+            timeout = timeout,
+            read = read,
+            toWarnings = { enabled -> if (enabled) listOf(AUTO_CREATE_WARNING) else emptyList() },
+        )
+
+        @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the node runs on.
+        private suspend fun <T> runQuietly(
+            what: String,
+            grant: String,
+            timeout: Duration,
+            read: suspend () -> T,
+            toWarnings: (T) -> List<String>,
         ): List<String> {
             if (dev) {
                 return emptyList()
             }
             return try {
-                warnings(withTimeout(timeout) { read() })
+                toWarnings(withTimeout(timeout) { read() })
             } catch (timedOut: TimeoutCancellationException) {
-                logger.info("The durability of the command topics could not be read in {}.", timeout, timedOut)
+                logger.info("$what could not be read in {}.", timeout, timedOut)
                 emptyList()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (causesOf(failure).any(KafkaFailures::isAuthFailure)) {
-                    logger.warn(
-                        "The durability of the command topics could not be read because Kafka refused the request: " +
-                            "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
-                            "replication factor and min.insync.replicas.",
-                        failure,
-                    )
+                    logger.warn("$what could not be read because Kafka refused the request: $grant.", failure)
                 } else {
-                    logger.info("The durability of the command topics could not be read.", failure)
+                    logger.info("$what could not be read.", failure)
                 }
                 emptyList()
             }
@@ -278,6 +309,10 @@ class KafkaTransportProvider : TransportProvider {
         )
 
         private const val MIN_INSYNC = "min.insync.replicas"
+        private const val AUTO_CREATE_WARNING =
+            "Kafka broker has auto.create.topics.enable=true: the broker auto-creates missing topics at " +
+                "num.partitions, so any client can create a Wow topic with a non-Wow partition count. " +
+                "Set auto.create.topics.enable=false on the brokers."
         private val CHECK_TIMEOUT: Duration = 10.seconds
 
         // kafka-clients logs through SLF4J: so does its transport, with no logging dependency of its own.
@@ -441,13 +476,16 @@ class KafkaTransportProvider : TransportProvider {
                 put(MIN_INSYNC, explicitMinInsync.toString())
             } else {
                 configured[MIN_INSYNC]?.let { raw ->
+                    val key = "${config.key}.${TOPIC_CONFIGS.key}.$MIN_INSYNC"
+                    val fix = "Set it to 1 or more (at least ${TopicDurability.DURABLE} for durability)."
                     val parsed = raw.trim().toIntOrNull()
-                    configCheck(
-                        parsed != null && parsed >= 1,
-                        "${config.key}.${TOPIC_CONFIGS.key}.$MIN_INSYNC",
-                        raw,
-                        "Set it to 1 or more (at least ${TopicDurability.DURABLE} for durability).",
-                    ) { "The minimum in-sync replicas of a Kafka topic cannot be '$raw'." }
+                    configCheck(parsed != null, key, null, fix) {
+                        "The minimum in-sync replicas of a Kafka topic ($key) cannot be parsed as a positive " +
+                            "integer; the value is not shown, as it may hold a credential."
+                    }
+                    configCheck(parsed >= 1, key, parsed, fix) {
+                        "The minimum in-sync replicas of a Kafka topic cannot be $parsed."
+                    }
                     put(MIN_INSYNC, parsed.toString())
                 }
             }

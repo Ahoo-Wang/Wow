@@ -235,7 +235,9 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         )
         topics.create("mismatch.wow.stock.commands", 3)
         assertThrows<IllegalStateException> { runBlocking { node.start() } }.message.assert()
-            .contains("has 3 partitions").contains("must have $PARTITIONS")
+            .contains("has 3 partitions")
+            .contains("must have $PARTITIONS")
+            .contains("probably created by the broker's topic auto-creation (num.partitions)")
         node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
         assertThrows<IllegalArgumentException> { SourceTopics(topics, intake = true) }
     }
