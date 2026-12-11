@@ -31,6 +31,7 @@ import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.declaredName
+import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 
@@ -127,6 +128,14 @@ internal object SourcingResolver {
                     emptySequence()
                 }
 
+                sub.isOpenConcrete() -> {
+                    problems += "sourcing function $function takes ${type.render()}, whose subclass " +
+                        "${sub.render()} is an open (non-final) class: the kernel finds a sourcing function by " +
+                        "its event's class, so a subclass of ${sub.simpleName.asString()} would not be handled " +
+                        "under it. Make ${sub.render()} final (or sealed too)"
+                    emptySequence()
+                }
+
                 else -> sequenceOf(sub)
             }
         }.distinct().toList()
@@ -181,6 +190,13 @@ internal object SourcingResolver {
             problems += "sourcing function $name takes ${eventType.render()}, which is not a concrete class: the " +
                 "kernel finds a sourcing function by its event's class, so take each event class, or a sealed type " +
                 "whose subclasses are the events"
+            return null
+        }
+        if (event.isOpenConcrete()) {
+            problems += "sourcing function $name takes ${eventType.render()}, an open (non-final) class: the " +
+                "kernel finds a sourcing function by its event's class, so a subclass of " +
+                "${event.simpleName.asString()} would not be handled under it. Make it final (or a Java record), " +
+                "or make it sealed and take each event class"
             return null
         }
         return eventBinding(event, name, returnsState, commit, problems).also {

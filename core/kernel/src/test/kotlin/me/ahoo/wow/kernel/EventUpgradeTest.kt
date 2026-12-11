@@ -15,6 +15,8 @@ package me.ahoo.wow.kernel
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -123,6 +125,69 @@ class EventUpgradeTest {
                 upgrade<Renamed>(from = 1) { it }
             }
         }
+    }
+
+    data class OrphanEvent(val note: String)
+
+    data class AnotherOrphan(val note: String)
+
+    data class Rename(val name: String)
+
+    @Test
+    fun `an upgrade for an event class with no evolve function does not build`() {
+        assertThrownBy<IllegalArgumentException> {
+            aggregate<Person>("test", "person") {
+                initial { Person(it.id) }
+                evolve<Renamed>(revision = 1) { }
+                upgrade<OrphanEvent>(from = 1) { it }
+            }
+        }.hasMessage(
+            "test.person declares upgrades for [${OrphanEvent::class.java.name}], which are none of its event types.",
+        )
+
+        assertThrownBy<IllegalArgumentException> {
+            aggregate<Person>("test", "person") {
+                initial { Person(it.id) }
+                evolve<Renamed>(revision = 1) { }
+                upgrade<OrphanEvent>(from = 1) { it }
+                upgrade<AnotherOrphan>(from = 1) { it }
+            }
+        }.hasMessage(
+            "test.person declares upgrades for [${OrphanEvent::class.java.name}, ${AnotherOrphan::class.java.name}], " +
+                "which are none of its event types.",
+        )
+
+        assertThrownBy<IllegalArgumentException> {
+            aggregate<Person>("test", "person") {
+                initial { Person(it.id) }
+                decide<Rename> { _, _ -> Decision.NoOp }
+                upgrade<Rename>(from = 1) { it }
+            }
+        }.hasMessage(
+            "test.person declares upgrades for [${Rename::class.java.name}], which are none of its event types.",
+        )
+
+        assertThrownBy<IllegalArgumentException> {
+            aggregate<Person>("test", "person") {
+                initial { Person(it.id) }
+                upgrade<AggregateDeleted>(from = 1) { it }
+            }
+        }.hasMessage(
+            "test.person declares upgrades for [${AggregateDeleted::class.java.name}], " +
+                "which are none of its event types.",
+        )
+    }
+
+    @Test
+    fun `an upgrade declared before its evolve function still builds and upgrades`() {
+        val before = aggregate<Person>("test", "priced") {
+            initial { Person(it.id) }
+            upgrade<Priced>(from = 1) { payload -> (payload as ObjectNode).put("currency", "CNY") }
+            evolve<Priced>(revision = 2) { _, _ -> }
+        }
+        val upgraded = codec.decode(before, EventRecord("test.priced.Priced", 1, pricedPayload("2.50", "1", "0.1")))
+            as Priced
+        upgraded.currency.assert().isEqualTo("CNY")
     }
 
     @Test

@@ -265,7 +265,7 @@ class AnnotationSetTest {
 
             import me.ahoo.wow.api.annotation.AggregateId;
 
-            public class Close {
+            public final class Close {
                 @AggregateId
                 public String id;
             }

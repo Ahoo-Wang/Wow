@@ -125,8 +125,8 @@ class AggregateModelBuilder<S : Any> internal constructor(
     private val evolvers = LinkedHashMap<Class<*>, (S, Any) -> S>()
     private val commitEvolvers = LinkedHashMap<Class<*>, (S, Any, EventStream) -> S>()
     private val eventNames = LinkedHashMap<Class<*>, Pair<String, Int>>()
-    private val upgrades = HashMap<Class<*>, MutableMap<Int, EventUpgrade>>()
-    private val aliases = HashMap<Class<*>, MutableSet<String>>()
+    private val upgrades = LinkedHashMap<Class<*>, MutableMap<Int, EventUpgrade>>()
+    private val aliases = LinkedHashMap<Class<*>, MutableSet<String>>()
 
     /** The lifecycle commands [lifecycle] enables; null when it is not called: every one. */
     private var lifecycle: Set<Class<*>>? = null
@@ -538,6 +538,10 @@ class AggregateModelBuilder<S : Any> internal constructor(
         val unknown = aliases.keys.filterNot { it in eventNames || it in commandNames || it in mounted }
         require(unknown.isEmpty()) {
             "$type gives aliases to ${unknown.map { it.name }}, which are none of its command or event types."
+        }
+        val unknownUpgrades = upgrades.keys.filterNot { it in eventNames }
+        require(unknownUpgrades.isEmpty()) {
+            "$type declares upgrades for ${unknownUpgrades.map { it.name }}, which are none of its event types."
         }
         afterScopes.requireCommands(type, deciders.keys)
         if (lifecycle.orEmpty().contains(TransferOwner::class.java)) {

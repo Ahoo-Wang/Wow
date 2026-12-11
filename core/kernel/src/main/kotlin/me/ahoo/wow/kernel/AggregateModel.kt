@@ -386,17 +386,23 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
 
     private fun isSystemName(name: String): Boolean = KernelLifecycle.isSystemName(name)
 
-    /**
-     * Refuses a key of [keys] that no body is of exactly, which the kernel would look up in vain: an interface or an
-     * abstract class (a sealed one included), `Any`, or the admitted [Command] wrapper. The model [declares] a
-     * function for it, [lookup] says how the kernel finds one, and [fix] says what to declare instead.
-     */
+    /** Refuses a key of [keys] the kernel cannot look up reliably: non-concrete, `Any`, [Command], or non-final. */
     private fun requireConcrete(keys: Collection<Class<*>>, declares: String, lookup: String, fix: String) {
-        keys.firstNotNullOfOrNull { key -> kindOf(key)?.let { key to it } }?.let { (key, kind) ->
-            throw IllegalArgumentException(
-                "$type $declares ${key.name}, $kind: $lookup, which is never $kind, so nothing would be handled " +
-                    "under it. $fix",
-            )
+        keys.forEach { key ->
+            kindOf(key)?.let { kind ->
+                throw IllegalArgumentException(
+                    "$type $declares ${key.name}, $kind: $lookup, which is never $kind, so nothing would be handled " +
+                        "under it. $fix",
+                )
+            }
+            // Nested Kotlin enums with constant bodies keep ACC_FINAL in InnerClasses, so check constant classes too.
+            val finalClass = JavaModifier.isFinal(key.modifiers) &&
+                (!key.isEnum || key.enumConstants.all { it.javaClass == key })
+            require(finalClass) {
+                "$type $declares ${key.name}, an open (non-final) class: $lookup, so a subclass of " +
+                    "${key.simpleName} would not be handled under it. Make it final (or a Java record), or " +
+                    "declare one for each subclass."
+            }
         }
     }
 

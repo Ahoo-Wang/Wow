@@ -269,6 +269,7 @@ class JacksonNamesParityCompilerTest {
             import me.ahoo.wow.api.annotation.CreateAggregate
             import me.ahoo.wow.api.annotation.OccurredAt
 
+            class LegacyIdOwn(@JsonProperty("town") @AggregateId val city: String)
             open class LegacyIdBase(@JsonProperty("town") @AggregateId val city: String)
             class LegacyIdSub(city: String) : LegacyIdBase(city)
 
@@ -283,7 +284,7 @@ class JacksonNamesParityCompilerTest {
 
             @AggregateRoot
             class LegacyShop(val id: String) {
-                fun onCommand(command: LegacyIdBase): Done = Done(1)
+                fun onCommand(command: LegacyIdOwn): Done = Done(1)
                 fun onCommand(command: LegacyIdSub): Done = Done(1)
                 fun onCommand(command: LegacyFieldSub): Done = Done(1)
                 fun onCommand(command: LegacyAtSub): Done = Done(1)
@@ -299,8 +300,8 @@ class JacksonNamesParityCompilerTest {
         val commands = ManifestFragmentFixtures.read(fragment).contexts.single().aggregates.single().commands
             .associateBy { it.name }
 
-        writtenKeys(result.classLoader, "LegacyIdBase", "c").assert().containsExactly("town")
-        commands.getValue("LegacyIdBase").idProperty.assert().isEqualTo("town")
+        writtenKeys(result.classLoader, "LegacyIdOwn", "c").assert().containsExactly("town")
+        commands.getValue("LegacyIdOwn").idProperty.assert().isEqualTo("town")
 
         writtenKeys(result.classLoader, "LegacyIdSub", "c").assert().containsExactly("city")
         commands.getValue("LegacyIdSub").idProperty.assert().isEqualTo("city")
