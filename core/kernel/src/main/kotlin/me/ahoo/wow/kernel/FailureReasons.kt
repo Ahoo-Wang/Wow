@@ -139,6 +139,8 @@ internal enum class KernelPhrase {
     TIMED_OUT_AFTER,
     MS,
     SCHEDULE,
+    HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION,
+    GOT,
 }
 
 /**
@@ -170,6 +172,13 @@ internal object KernelDescriptions : FailureDescriber {
             phrase(failure.part),
             phrase(KernelPhrase.NOT_READABLE),
         ).let { FailureDescription.of(*it.toTypedArray()) }
+
+        is NonContiguousHistoryException -> FailureDescription.of(
+            phrase(KernelPhrase.HISTORY_NOT_CONTIGUOUS_EXPECTED_VERSION),
+            code(failure.expected.toLong()),
+            phrase(KernelPhrase.GOT),
+            code(failure.actual.toLong()),
+        )
 
         else -> null
     }

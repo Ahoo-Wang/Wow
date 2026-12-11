@@ -516,19 +516,15 @@ class Kernel(
     /**
      * [restored], the state [snapshot] holds ([snapshotState]), verified against its own stream in the log and evolved
      * with the log's tail up to [until]; null when the snapshot is beyond its log, disagrees with the stream at its
-     * version, or the log does not hold [until]. The state cache is not touched.
+     * version, the log does not hold [until], or the tail is not contiguous. The state cache is not touched.
      */
     suspend fun <S : Any> fromSnapshot(
         model: AggregateModel<S>,
         snapshot: SnapshotRecord,
         restored: CachedState,
         until: Int,
-    ): CachedState? {
-        require(snapshot.ref.type == model.type) { "${snapshot.ref} is not a ${model.type}." }
-        require(until >= snapshot.version) { "The target version $until is before ${snapshot.version}." }
-        return source.fromSnapshot(model, snapshot, restored, log.read(snapshot.ref, snapshot.version, until))
-            ?.takeIf { it.version == until }
-    }
+    ): CachedState? =
+        history.fromSnapshot(model, snapshot, restored, until)
 
     /**
      * [store] as a cache-miss load reads it: a snapshot that fails to load, or gives no answer within
@@ -548,6 +544,18 @@ class Kernel(
         require(version >= 1) { "A stream has a version from 1." }
         return log.read(ref, version, version).firstOrNull()
     }
+
+    /**
+     * The committed state of [ref] after [streams], its streams from version 1 in version order as the log holds them,
+     * replayed without a snapshot; null when [streams] is empty. Throws an [IllegalStateException] naming [ref] and
+     * both versions when [streams] is non-empty and not contiguous from version 1. The state cache is not touched.
+     */
+    fun <S : Any> replay(
+        model: AggregateModel<S>,
+        ref: AggregateRef,
+        streams: List<EventStreamRecord>,
+    ): CachedState? =
+        history.replay(model, ref, streams)
 
     /**
      * The committed state of [ref] after [streams], its streams from version 1 in version order as the log holds them,

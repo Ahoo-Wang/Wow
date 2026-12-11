@@ -29,10 +29,13 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
  * [kernel] and encoded by [codec] at its model's state revision.
  */
 internal class RebuiltSnapshots(private val kernel: Kernel, private val codec: EventCodec, private val log: EventLog) {
-    /** The snapshot of [ref] rebuilt from its whole log, at [model]'s state revision; null when the log holds none. */
+    /**
+     * The snapshot of [ref] rebuilt from its whole log, at [model]'s state revision; null when the log holds no stream
+     * of [ref]. Fails as unreplayable when the log holds streams whose history is not contiguous or cannot be replayed.
+     */
     suspend fun recordOf(model: AggregateModel<*>, ref: AggregateRef): SnapshotRecord? {
         val streams = log.read(ref).toList()
-        val state = replaying(ref) { kernel.replayed(model, ref, streams) } ?: return null
+        val state = replaying(ref) { kernel.replay(model, ref, streams) } ?: return null
         return recordOf(model, ref, streams, state)
     }
 

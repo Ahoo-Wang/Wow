@@ -153,6 +153,7 @@ internal class StateSourcing(
                     restored.fromSnapshot = true
                     restored
                 } else {
+                    checkContiguous(base, stream)
                     if (++replayed > maxReplay) {
                         throw ReplayLimitExceededException(snapshot.ref, maxReplay)
                     }
@@ -198,6 +199,7 @@ internal class StateSourcing(
         var current = initial
         var replayed = 0
         streams.collect { stream ->
+            checkContiguous(current, stream)
             if (++replayed > maxReplay) {
                 throw ReplayLimitExceededException(ref, maxReplay)
             }
@@ -217,6 +219,7 @@ internal class StateSourcing(
         current: CachedState,
         stream: EventStreamRecord,
     ): CachedState {
+        checkContiguous(current, stream)
         @Suppress("UNCHECKED_CAST") // The state is built by this model, or read as its state type.
         var state = current.state as S
         var metadata = current.metadata
@@ -269,7 +272,25 @@ internal class StateSourcing(
                 stream.scope == snapshot.scope &&
                 stream.operator == snapshot.operator
     }
+
+    /** Enforces the `EventLog` contract that each folded stream's version is exactly one more than the state before it. */
+    private fun checkContiguous(current: CachedState, stream: EventStreamRecord) {
+        if (stream.version != current.version + 1) {
+            throw NonContiguousHistoryException(stream.ref, current.version + 1, stream.version)
+        }
+    }
 }
+
+/**
+ * The log of [ref] handed out a stream of version [actual] where [expected] was next, breaking the `EventLog` contract
+ * of contiguous versions from 1. Extends [IllegalStateException] so command execution refuses before deciding with a
+ * message naming the aggregate and both versions, while state reads catch it, log a warning, and answer nothing.
+ */
+internal class NonContiguousHistoryException(
+    val ref: AggregateRef,
+    val expected: Int,
+    val actual: Int,
+) : IllegalStateException("The history of $ref is not contiguous: expected version $expected, got $actual.")
 
 // The kernel's category, which the moved log lines keep.
 private val logger = KotlinLogging.logger(Kernel::class.java.name)
