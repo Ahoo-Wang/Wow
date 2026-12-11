@@ -61,10 +61,12 @@ class HandoffProbeTest : HandoffLogFixtures() {
             val log = handoff(probeInterval = 20.milliseconds, log = gated)
             val (seen, job) = collect(log)
             awaitOpen(log)
+            // Read the head count before committing: once committed, the probe may read the head and block waiting for
+            // this append before `committed.await()` resumes (#8649).
+            val heads = store.heads.get()
             val held = async(Dispatchers.Default) { log.append(next(refs[0])) }
             gated.committed.await()
             // A probe reads the head while the append is held, finds the commit there, and waits for its hand-over.
-            val heads = store.heads.get()
             eventually { store.heads.get() > heads }
             gated.release.complete(Unit)
             held.await()
@@ -126,19 +128,23 @@ class HandoffProbeTest : HandoffLogFixtures() {
     @Test
     fun `an idle probe that waited for this node's own commit should read other nodes' entries past it at once`(): Unit =
         runBlocking {
-            val gated = GateAfterCommit(store)
+            val committing = GateAfterCommit(store)
+            val gated = GateHead(committing)
             val probe = 1.seconds
             val log = handoff(probeInterval = probe, log = gated)
             val (seen, job) = collect(log)
             awaitOpen(log)
+            gated.arm()
+            val heads = store.heads.get()
             // This node's commit (sequence 1) is held on its way back; another node appends sequence 2 meanwhile.
             val held = async(Dispatchers.Default) { log.append(next(refs[0])) }
-            gated.committed.await()
-            val heads = store.heads.get()
+            committing.committed.await()
             store.append(next(refs[1]))
+            // Let the probe's head read run only once sequence 2 is committed so it sees head = 2 (#8649).
+            gated.release.complete(Unit)
             // The probe runs, finds the head at 2 and waits for this node's append.
             eventually { store.heads.get() > heads }
-            gated.release.complete(Unit)
+            committing.release.complete(Unit)
             held.await()
             // Both, well within a probe interval: the other node's entry is read right after the hand-over.
             withTimeout(probe / 2) { seen.take(2) }.map { it.position.sequence }.assert().isEqualTo(listOf(1L, 2L))

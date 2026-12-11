@@ -147,10 +147,12 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         Unit = runBlocking {
         startRetrying(retries = 1)
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3))
-        // The retry ran (its claim counted) and parked the aggregate again from its start, at the version still
-        // missing: the claim comes the initial backoff after the first park, so only the second is at or after it.
+        // The retry ran (its claim counted), parked the aggregate again at the version still missing, and was then
+        // scheduled as exhausted once its run finished (#8686).
         eventually {
-            ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
+            ledger.parked(BOARD_ID, order("o-1"))?.let {
+                it.retries == 1 && it.nextAttemptAt == ParkedAggregate.NEVER
+            } == true
         }
         val parked = ledger.parked(BOARD_ID, order("o-1"))!!
         parked.fromVersion.assert().isEqualTo(2)

@@ -139,6 +139,39 @@ class LeaseRenewalsTest {
         }
     }
 
+    @Test
+    fun `losing several leases in one round marks every lost gate before waking the reconciler once`(): Unit =
+        runBlocking {
+            val all = (0 until 4).map { held(it) }
+            val leases = mockk<LeaseStore> { coEvery { renew(any(), any(), any(), any()) } returns emptyList() }
+            var allLostAtWake = false
+            val sut = LeaseRenewals(GROUP, NODE, leases, options, time, gates, limit, { rounds += it }, acquisitions) {
+                woken++
+                allLostAtWake = all.all { it.lost && !it.open }
+            }
+            sut.renew()
+            woken.assert().isEqualTo(1)
+            allLostAtWake.assert().isTrue()
+            rounds.single().lost.assert().isEqualTo(4)
+        }
+
+    @Test
+    fun `several overdue leases are all marked lost and acquisitions held before waking the reconciler once`() {
+        val all = (0 until 4).map { held(it).also { gate -> gate.current = true } }
+        time += limit + 1.seconds
+        var allLostAtWake = false
+        var stateAtWake: AcquisitionGate.State? = null
+        val sut = LeaseRenewals(GROUP, NODE, mockk(), options, time, gates, limit, { rounds += it }, acquisitions) {
+            woken++
+            allLostAtWake = all.all { it.lost && !it.open }
+            stateAtWake = acquisitions.state
+        }
+        sut.loseOverdue().assert().isEqualTo(4)
+        woken.assert().isEqualTo(1)
+        allLostAtWake.assert().isTrue()
+        stateAtWake.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+    }
+
     private companion object {
         const val NODE = "node-1"
         val GROUP = LeaseGroup("renewing-service", "renewing")

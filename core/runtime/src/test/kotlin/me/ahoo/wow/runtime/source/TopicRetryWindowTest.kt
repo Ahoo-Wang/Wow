@@ -105,6 +105,19 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         return (2..200).map { "o-$it" }.first { partitionOf(it) == partition }
     }
 
+    /**
+     * Waits until automatic retry [retries] has finished, restored the worker's parked state, released its running
+     * mark, and been scheduled as exhausted ([ParkedAggregate.NEVER]): never races an immediate operator retry
+     * (#8605, #8686).
+     */
+    private suspend fun awaitAutomaticRetryExhausted(id: String = "o-1", retries: Int = 1) {
+        eventually {
+            ledger.parked(BOARD_ID, order(id))?.let {
+                it.retries == retries && it.nextAttemptAt == ParkedAggregate.NEVER
+            } == true
+        }
+    }
+
     @Test
     fun `a late record within the 512-version window resolves in order with duplicates and other aggregates between`():
         Unit = runBlocking {
@@ -175,9 +188,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         }
         topics.publish(*records.toTypedArray())
 
-        eventually {
-            ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
-        }
+        awaitAutomaticRetryExhausted()
         val parked = ledger.parked(BOARD_ID, order("o-1"))!!
         parked.fromVersion.assert().isEqualTo(2)
         parked.fromPosition.assert().isEqualTo(offsetOf("o-1", 3))
@@ -198,9 +209,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val records = (3..1_200).map { orderRecord("o-1", it) }
             topics.publish(*records.toTypedArray())
 
-            eventually {
-                ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
-            }
+            awaitAutomaticRetryExhausted()
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             parked.fromVersion.assert().isEqualTo(2)
             parked.fromPosition.assert().isEqualTo(offsetOf("o-1", 3))
@@ -261,9 +270,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
 
             // Automatic retry stops at BAD (reads only v6 + BAD = 2 records), never reading v5 or v7..v200.
             val subscriptions = startRetrying(retries = 1, source = countingSource(order("o-1").toString(), readCount))
-            eventually {
-                ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
-            }
+            awaitAutomaticRetryExhausted()
             val autoParked = ledger.parked(BOARD_ID, order("o-1"))!!
             autoParked.fromVersion.assert().isEqualTo(5)
             autoParked.fromPosition.assert().isEqualTo(offsetOf("o-1", 6))
@@ -327,9 +334,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             )
 
             startRetrying(retries = 1, source = countingSource(order("o-1").toString(), readCount))
-            eventually {
-                ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
-            }
+            awaitAutomaticRetryExhausted()
             val parked = ledger.parked(BOARD_ID, order("o-1"))!!
             handled.versionsOf("o-1").assert().containsExactly(6)
             parked.fromVersion.assert().isEqualTo(7)
@@ -363,9 +368,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
 
         // Automatic retry hits the 512-entry window on v3 and re-parks at v2 from offset(v4), the lowest offset.
         val subscriptions = startRetrying(retries = 1)
-        eventually {
-            ledger.parked(BOARD_ID, order("o-1"))?.let { it.retries == 1 && it.failedAt >= it.lastRetryAt!! } == true
-        }
+        awaitAutomaticRetryExhausted()
         ledger.parked(BOARD_ID, order("o-1"))!!.let { parked ->
             parked.fromVersion.assert().isEqualTo(2)
             parked.fromPosition.assert().isEqualTo(offsetOf("o-1", 4))
