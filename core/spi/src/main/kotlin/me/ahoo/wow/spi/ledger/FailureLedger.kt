@@ -104,10 +104,16 @@ interface FailureLedger {
      * nothing (the entry is no longer in [from]), while an operator's change during the retry, which does not move the
      * entry, never voids the retry's own result.
      *
+     * The write is told apart by [parking], when the parking it was made for failed (the entry's
+     * [ParkedAggregate.failedAt], as the caller holds it): the ledger replaces the entry only while the entry it holds
+     * is that parking, in the same write, so a parking another writer made since (a rejection read on another node
+     * while the retry ran, #8834) is never written over. Null replaces whichever parking is there. A worker's retry
+     * always names the parking it ran from; a re-home names none.
+     *
      * @return true when an entry was replaced; false when the aggregate is not parked in [from] (it was resolved, or
-     * re-homed, meanwhile).
+     * re-homed, meanwhile), or is parked at another time than [parking].
      */
-    suspend fun repark(entry: ParkedAggregate, from: Int = entry.partition): Boolean
+    suspend fun repark(entry: ParkedAggregate, from: Int = entry.partition, parking: Long? = null): Boolean
 
     /** The entry parking [ref] for [subscription], if any. */
     suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate?
@@ -165,9 +171,21 @@ interface FailureLedger {
      * there, or as an operator's skip. An entry re-homed to another partition meanwhile ([repark]) stays: its streams
      * there are that partition's worker's.
      *
-     * @return the removed entry, or null when the aggregate is not parked in [partition].
+     * The resolve is told apart by [parking], when the parking it was made for failed (the entry's
+     * [ParkedAggregate.failedAt], as the caller holds it): the ledger removes the entry only while the entry it holds
+     * is that parking, in the same write, so a parking another writer made since (a rejection read on another node
+     * while the retry ran, #8834) stays. Null removes whichever parking is there. A worker's retry always names the
+     * parking it ran from; a skip that names none resolves whatever stands.
+     *
+     * @return the removed entry, or null when the aggregate is not parked in [partition], or is parked at another time
+     * than [parking].
      */
-    suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate?
+    suspend fun resolve(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        partition: Int,
+        parking: Long? = null,
+    ): ParkedAggregate?
 
     /**
      * Changes the retry state of the entry parking [ref] for [subscription] as [amendment] says, in one write, giving

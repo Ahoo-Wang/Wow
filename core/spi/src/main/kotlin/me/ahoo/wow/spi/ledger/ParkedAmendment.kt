@@ -241,6 +241,9 @@ sealed interface ParkedAmendment {
      *
      * It is the import of 9.x compensations' amendment, not an operator's: the import parked the entry for a 9.x
      * execution that 9.x went on retrying until the cut-over, and brings the entry up to what 9.x holds of it now.
+     * It is also how a cross-context rejection that finds its source aggregate already parked parks it anew (#8834): a
+     * later failure time, so that a retry's resolve or repark that names the parking it ran from
+     * ([FailureLedger.resolve], [FailureLedger.repark]) leaves this one standing.
      * Applying only at the revision read, it never covers a write since: a retry V10 made of the entry, an operator's
      * change, a repark or a re-home.
      *

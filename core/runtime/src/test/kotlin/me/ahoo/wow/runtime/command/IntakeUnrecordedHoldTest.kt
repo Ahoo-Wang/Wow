@@ -215,16 +215,21 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val failResolve = AtomicBoolean(false)
         val reparks = CopyOnWriteArrayList<ParkedAggregate>()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
                 reparks += entry
-                return innerLedger.repark(entry, from)
+                return innerLedger.repark(entry, from, parking)
             }
 
-            override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? {
+            override suspend fun resolve(
+                subscription: SubscriptionId,
+                ref: AggregateRef,
+                partition: Int,
+                parking: Long?,
+            ): ParkedAggregate? {
                 if (failResolve.get()) {
                     error("crashed before resolve")
                 }
-                return innerLedger.resolve(subscription, ref, partition)
+                return innerLedger.resolve(subscription, ref, partition, parking)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -282,9 +287,9 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val innerLedger = stockBackends.backends(STOCK).ledger
         val reparks = AtomicInteger()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
                 reparks.incrementAndGet()
-                return innerLedger.repark(entry, from)
+                return innerLedger.repark(entry, from, parking)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }

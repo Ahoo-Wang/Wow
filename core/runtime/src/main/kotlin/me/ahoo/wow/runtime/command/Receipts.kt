@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -66,7 +67,8 @@ interface ReceiptHandler {
  * - A rejection no `@OnRejected` handler takes, or whose code the handler does not accept, parks the saga's source
  *   aggregate under the deriving handler's subscription at that execution's version ([parkDeriving], #7456), so its
  *   parked retry runs the deriving handler again; the receipt is not remembered as handled, so a later rejection of
- *   the retried command parks it again. What still parks under `wow.receipts.<context>` — a compensation's rejection,
+ *   the retried command parks it again, on whichever node reads it (#8834); the park tells a copy by the receipt's
+ *   position. What still parks under `wow.receipts.<context>` — a compensation's rejection,
  *   or a receipt whose deriving handler cannot be parked (gone, or reading a source that cannot be re-read by version)
  *   — parks at once marked unrecoverable, with no automatic retries: an operator's skip or a release ends it.
  * - A commit's receipt no handler takes is logged and passed over: the saga's hop was complete when the command was
@@ -84,8 +86,9 @@ internal class Receipts internal constructor(
         Thread.currentThread().contextClassLoader ?: Receipts::class.java.classLoader,
     private val parkDeriving: suspend (
         CommandReceipt.Rejected<*>,
-        HandlingRejectedException
-    ) -> Boolean = { _, _ -> false },
+        HandlingRejectedException,
+        LogPosition?,
+    ) -> Boolean = { _, _, _ -> false },
 ) {
     private val handled = object : LinkedHashMap<String, Boolean>(REMEMBERED, LOAD_FACTOR, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > REMEMBERED
@@ -99,7 +102,7 @@ internal class Receipts internal constructor(
     ) { entry ->
         when (val receipt = entry.message) {
             is CommandReceipt.Committed<*> -> handle(receipt, entry.transport?.wait)
-            else -> handle(receipt as CommandReceipt.Rejected<*>)
+            else -> handle(receipt as CommandReceipt.Rejected<*>, entry.position)
         }
         HandledEntry.NOTHING
     }
@@ -107,9 +110,10 @@ internal class Receipts internal constructor(
     /**
      * Hands [rejected] to the handler once per command id when handled; parks the saga's source aggregate under its
      * deriving subscription ([parkDeriving]) when no handler takes it or the handler does not accept its code, or
-     * throws to park under `wow.receipts.<context>` as unrecoverable when it cannot.
+     * throws to park under `wow.receipts.<context>` as unrecoverable when it cannot. [position] is where the receipt
+     * was read in the receipts topic: a rejection read again there is a copy of one the park answered.
      */
-    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>) {
+    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>, position: LogPosition? = null) {
         val key = key(rejected.commandId, REJECTED)
         if (synchronized(handled) { key in handled }) {
             logger.debug { "Dropping a copy of the $REJECTED receipt of ${rejected.commandId}." }
@@ -124,7 +128,7 @@ internal class Receipts internal constructor(
         } catch (unaccepted: UnacceptedRejectionHandlingException) {
             unaccepted
         }
-        if (parkDeriving(rejected, rejection)) {
+        if (parkDeriving(rejected, rejection, position)) {
             return
         }
         throw rejection

@@ -146,7 +146,7 @@ class MongoFailureLedger(
         }
     }
 
-    override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean = dispatcher.mongo {
+    override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = dispatcher.mongo {
         // A pipeline, so the request is kept only while the failure time is: one stage reads the entry as stored.
         val placed = Document()
             .append(PARTITION, literal(entry.partition))
@@ -159,7 +159,7 @@ class MongoFailureLedger(
             .append(REQUEST, sameParking(entry.failedAt, "\$$REQUEST"))
             .append(NEXT_ATTEMPT_AT, null)
             .append(REVISION, Document("\$add", listOf(STORED_REVISION, 1L)))
-        val filter = inPartition(keyFilter(entry.subscription, entry.ref), from)
+        val filter = ofParking(inPartition(keyFilter(entry.subscription, entry.ref), from), parking)
         ledger.updateOne(filter, listOf(Document("\$set", placed))).matchedCount > 0
     }
 
@@ -233,10 +233,15 @@ class MongoFailureLedger(
     override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
         dispatcher.mongo { ledger.findOneAndDelete(keyFilter(subscription, ref))?.let { entryOf(it) } }
 
-    override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? =
-        dispatcher.mongo {
-            ledger.findOneAndDelete(inPartition(keyFilter(subscription, ref), partition))?.let { entryOf(it) }
-        }
+    override suspend fun resolve(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        partition: Int,
+        parking: Long?,
+    ): ParkedAggregate? = dispatcher.mongo {
+        ledger.findOneAndDelete(ofParking(inPartition(keyFilter(subscription, ref), partition), parking))
+            ?.let { entryOf(it) }
+    }
 
     /** [key] while its entry is parked in [partition]. */
     private fun inPartition(key: Bson, partition: Int): Bson = Filters.and(key, Filters.eq(PARTITION, partition))
@@ -536,7 +541,7 @@ class MongoFailureLedger(
             ),
         )
 
-        /** [key], narrowed to the parking an operator's amendment names by its failure time; any parking for null. */
+        /** [key], narrowed to the parking a write names by its failure time; any parking for null. */
         fun ofParking(key: Bson, failedAt: Long?): Bson =
             failedAt?.let { Filters.and(key, Filters.eq(FAILED_AT, it)) } ?: key
     }

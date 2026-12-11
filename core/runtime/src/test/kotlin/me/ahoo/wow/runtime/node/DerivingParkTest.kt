@@ -61,6 +61,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -172,7 +173,7 @@ class DerivingParkTest {
 
             // 1) Valid deriving saga -> parks at version 1, emits PARKED once.
             val first = rejected()
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
             ledger.parked(subId, first.executionId.ref)!!.let { parked ->
                 parked.fromVersion.assert().isEqualTo(1)
                 parked.retries.assert().isEqualTo(0)
@@ -181,8 +182,11 @@ class DerivingParkTest {
             }
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
 
-            // 2) Duplicate receipt while still parked at version 1 -> returns true, no bump, no duplicate notice.
-            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            // 2) Duplicate receipt, read again at its position, while still parked at version 1 -> returns true, no
+            // bump, no write, no duplicate notice.
+            val before = ledger.parked(subId, first.executionId.ref)
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
+            ledger.parked(subId, first.executionId.ref).assert().isEqualTo(before)
             notices.assert().hasSize(1)
 
             // 3) Entry resolved by retry, then rejected again -> re-parks with retries = 1 (exhausted for maxRetries = 1).
@@ -226,7 +230,7 @@ class DerivingParkTest {
                 }
                 null
             }),
-            parkDeriving = { r, _ ->
+            parkDeriving = { r, _, _ ->
                 if (redirect) {
                     redirected += r.commandId
                     true
@@ -317,3 +321,6 @@ class DerivingParkTest {
         handledVersions.assert().containsExactly(1)
     }
 }
+
+/** Where a test reads its rejection in the receipts topic: read again there, it is a copy. */
+private val AT = LogPosition(0, 1)
