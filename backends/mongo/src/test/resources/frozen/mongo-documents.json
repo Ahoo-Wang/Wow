@@ -1,0 +1,693 @@
+{
+  "log_stream" : {
+    "partition" : {
+      "$numberInt" : "3"
+    },
+    "sequence" : {
+      "$numberLong" : "0"
+    },
+    "tenant_id" : "t1",
+    "aggregate_id" : "ord-1",
+    "version" : {
+      "$numberInt" : "2"
+    },
+    "command_id" : "cmd-2",
+    "request_id" : "req-2",
+    "command_type" : "shop.order.Pay",
+    "commit_time" : {
+      "$numberLong" : "1760950800000"
+    },
+    "events" : [ {
+      "name" : "shop.order.Paid",
+      "revision" : {
+        "$numberInt" : "1"
+      },
+      "body" : {
+        "amount" : {
+          "$numberDecimal" : "19.50"
+        },
+        "currency" : "USD"
+      }
+    } ],
+    "owner_id" : "u-owner",
+    "space_id" : "sp-1",
+    "causation" : {
+      "correlation_id" : "corr-1",
+      "causation_id" : "shop.cart/t1/c-1@1"
+    },
+    "headers" : {
+      "app_id" : "checkout-web"
+    },
+    "operator" : {
+      "id" : "u-op",
+      "tenant_id" : "t1",
+      "acted_elsewhere" : true
+    },
+    "access" : {
+      "owner" : "u-owner",
+      "space" : "sp-1",
+      "region" : "eu",
+      "tags" : [ "vip", "gold" ],
+      "empty" : null
+    },
+    "access_key" : {
+      "owner" : "2:t1u-owner",
+      "space" : "2:t1sp-1"
+    },
+    "access_version" : {
+      "$numberInt" : "2"
+    },
+    "transport" : {
+      "$binary" : {
+        "base64" : "eyJ0cmFjZSI6eyJ0cmFjZXBhcmVudCI6IjAwLWFiYy0wMSJ9fQ==",
+        "subType" : "00"
+      }
+    }
+  },
+  "log_void" : {
+    "partition" : {
+      "$numberInt" : "1"
+    },
+    "tenant_id" : "t1",
+    "request_id" : "req-void-1",
+    "void" : true
+  },
+  "creation_claim" : {
+    "filter" : {
+      "$and" : [ {
+        "_id" : {
+          "t" : "t1",
+          "r" : "req-create-1"
+        }
+      }, {
+        "tenant_id" : "t1"
+      }, {
+        "request_id" : "req-create-1"
+      } ]
+    },
+    "update" : {
+      "$setOnInsert" : {
+        "aggregate_id" : "ord-new",
+        "claimed_at" : "<BsonDateTime>",
+        "owner_id" : "u-owner",
+        "space_id" : "sp-1"
+      }
+    }
+  },
+  "access_walk" : {
+    "schema" : "v2-schema",
+    "heads" : {
+      "0" : {
+        "$numberLong" : "41"
+      },
+      "2" : {
+        "$numberLong" : "19"
+      }
+    },
+    "cursor" : "0/t1/ord-5",
+    "walked" : {
+      "$numberLong" : "1200"
+    },
+    "completed" : false
+  },
+  "snapshot" : {
+    "id" : {
+      "t" : "t1",
+      "a" : "ord-1"
+    },
+    "guard" : {
+      "_id" : {
+        "t" : "t1",
+        "a" : "ord-1"
+      },
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "version" : {
+        "$lt" : {
+          "$numberInt" : "4"
+        }
+      },
+      "state_revision" : {
+        "$lte" : {
+          "$numberInt" : "2"
+        }
+      }
+    },
+    "unmarked_guard" : {
+      "_id" : {
+        "t" : "t1",
+        "a" : "ord-1"
+      },
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "version" : {
+        "$lt" : {
+          "$numberInt" : "4"
+        }
+      },
+      "state_revision" : {
+        "$lte" : {
+          "$numberInt" : "2"
+        }
+      },
+      "stale_version" : {
+        "$exists" : false
+      }
+    },
+    "update" : {
+      "$set" : {
+        "version" : {
+          "$numberInt" : "4"
+        },
+        "schema_fingerprint" : "43bfa906ccc015f9",
+        "state" : {
+          "total" : {
+            "$numberDecimal" : "19.50"
+          },
+          "status" : "PAID"
+        },
+        "owner_id" : "u-owner",
+        "space_id" : "sp-1",
+        "deleted" : false,
+        "first_event_time" : {
+          "$numberLong" : "1760950700000"
+        },
+        "last_event_time" : {
+          "$numberLong" : "1760950800000"
+        },
+        "access" : {
+          "region" : "eu",
+          "missingAttr" : null
+        },
+        "operator" : {
+          "id" : "u-op",
+          "tenant_id" : "t1",
+          "acted_elsewhere" : true
+        },
+        "first_operator" : {
+          "id" : "u-first",
+          "tenant_id" : "t1",
+          "acted_elsewhere" : false
+        },
+        "schedules" : {
+          "expire" : {
+            "type" : "after",
+            "millis" : {
+              "$numberLong" : "60000"
+            }
+          },
+          "daily" : {
+            "type" : "cron",
+            "expression" : "0 0 9 * * *",
+            "timeZone" : "UTC",
+            "misfire" : "coalesce"
+          }
+        },
+        "state_revision" : {
+          "$numberInt" : "2"
+        },
+        "access_null" : [ "missingAttr" ]
+      }
+    },
+    "registry_record" : {
+      "_id" : "wow_snapshot__shop__order",
+      "revision" : {
+        "$numberInt" : "2"
+      },
+      "rebuilding" : true,
+      "backfilled" : false,
+      "fill" : "backfill",
+      "generation" : {
+        "$numberInt" : "1"
+      }
+    }
+  },
+  "timer" : {
+    "filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "$and" : [ {
+            "partition" : {
+              "$numberInt" : "1"
+            }
+          }, {
+            "aggregate.tenant_id" : "t1"
+          }, {
+            "aggregate.id" : "ord-1"
+          } ]
+        }, {
+          "key" : "expire"
+        } ]
+      }, {
+        "timer_id" : {
+          "$ne" : "tm-1"
+        }
+      }, {
+        "version" : {
+          "$lte" : {
+            "$numberInt" : "3"
+          }
+        }
+      } ]
+    },
+    "update" : {
+      "$set" : {
+        "timer_id" : "tm-1",
+        "version" : {
+          "$numberInt" : "3"
+        },
+        "rule" : {
+          "type" : "after",
+          "millis" : {
+            "$numberLong" : "60000"
+          }
+        },
+        "slot" : {
+          "$numberLong" : "1"
+        },
+        "due_at" : {
+          "$numberLong" : "1760950860000"
+        },
+        "slot_due_at" : {
+          "$numberLong" : "1760950860000"
+        },
+        "skipped" : {
+          "$numberLong" : "0"
+        },
+        "target_context" : "shop",
+        "target_aggregate" : "payment",
+        "target_tenant_id" : "t1",
+        "target_id" : "pay-1",
+        "command_type" : "shop.payment.Expire",
+        "body" : "{\"reason\":\"timeout\",\"fee\":2.50}",
+        "correlation_id" : "corr-1",
+        "causation_id" : "shop.order/t1/ord-1@3",
+        "headers" : {
+          "app_id" : "scheduler"
+        },
+        "status" : "pending",
+        "attempts" : {
+          "$numberInt" : "0"
+        },
+        "outcome" : null,
+        "operator" : {
+          "id" : "u-op",
+          "tenant_id" : "t1",
+          "acted_elsewhere" : false
+        },
+        "owner_id" : "u-owner",
+        "space_id" : "sp-1"
+      }
+    }
+  },
+  "reservation" : {
+    "filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "_id" : {
+            "t" : "t1",
+            "n" : "order-no",
+            "k" : "ORD-1"
+          }
+        }, {
+          "tenant_id" : "t1"
+        }, {
+          "key" : "ORD-1"
+        } ]
+      }, {
+        "$and" : [ {
+          "aggregate.tenant_id" : "t1"
+        }, {
+          "aggregate.id" : "ord-1"
+        } ]
+      } ]
+    },
+    "pipeline" : [ {
+      "$set" : {
+        "aggregate" : {
+          "tenant_id" : {
+            "$literal" : "t1"
+          },
+          "id" : {
+            "$literal" : "ord-1"
+          }
+        },
+        "expires_at" : {
+          "$cond" : [ {
+            "$and" : [ {
+              "$and" : [ {
+                "$eq" : [ "$aggregate.tenant_id", {
+                  "$literal" : "t1"
+                } ]
+              }, {
+                "$eq" : [ "$aggregate.id", {
+                  "$literal" : "ord-1"
+                } ]
+              } ]
+            }, {
+              "$eq" : [ "$expires_at", null ]
+            } ]
+          }, null, {
+            "$max" : [ "$expires_at", {
+              "$numberLong" : "1760950830000"
+            } ]
+          } ]
+        },
+        "holds" : {
+          "$cond" : [ {
+            "$in" : [ {
+              "$literal" : "att-1"
+            }, {
+              "$map" : {
+                "input" : {
+                  "$ifNull" : [ "$holds", [ ] ]
+                },
+                "in" : "$$this.attempt"
+              }
+            } ]
+          }, {
+            "$map" : {
+              "input" : {
+                "$ifNull" : [ "$holds", [ ] ]
+              },
+              "in" : {
+                "$cond" : [ {
+                  "$eq" : [ "$$this.attempt", {
+                    "$literal" : "att-1"
+                  } ]
+                }, {
+                  "$mergeObjects" : [ "$$this", {
+                    "expires_at" : {
+                      "$max" : [ "$$this.expires_at", {
+                        "$numberLong" : "1760950830000"
+                      } ]
+                    }
+                  } ]
+                }, "$$this" ]
+              }
+            }
+          }, {
+            "$concatArrays" : [ {
+              "$ifNull" : [ "$holds", [ ] ]
+            }, [ {
+              "attempt" : {
+                "$literal" : "att-1"
+              },
+              "request_id" : {
+                "$literal" : "req-1"
+              },
+              "version" : {
+                "$numberInt" : "1"
+              },
+              "expires_at" : {
+                "$numberLong" : "1760950830000"
+              }
+            } ] ]
+          } ]
+        }
+      }
+    } ]
+  },
+  "checkpoint_and_incarnation" : {
+    "checkpoint_filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "$and" : [ {
+            "$and" : [ {
+              "service" : "shop-service"
+            }, {
+              "lease_group" : "shop.log"
+            } ]
+          }, {
+            "incarnation" : "inc-1"
+          } ]
+        }, {
+          "subscription" : "shop.projector"
+        }, {
+          "partition" : {
+            "$numberInt" : "2"
+          }
+        } ]
+      }, {
+        "position" : {
+          "$lt" : {
+            "$numberLong" : "42"
+          }
+        }
+      } ]
+    },
+    "checkpoint_update" : {
+      "$set" : {
+        "position" : {
+          "$numberLong" : "42"
+        }
+      }
+    },
+    "incarnation_filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "service" : "shop-service"
+        }, {
+          "lease_group" : "shop.log"
+        } ]
+      }, {
+        "incarnation" : "inc-1"
+      } ]
+    },
+    "incarnation_update" : {
+      "$setOnInsert" : {
+        "recorded_at" : {
+          "$numberLong" : "1760950800000"
+        }
+      }
+    }
+  },
+  "lease_and_member" : {
+    "lease_filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "$and" : [ {
+            "service" : "shop-service"
+          }, {
+            "lease_group" : "shop.log"
+          } ]
+        }, {
+          "partition" : {
+            "$numberInt" : "0"
+          }
+        } ]
+      }, {
+        "$or" : [ {
+          "expires_at" : {
+            "$lte" : {
+              "$numberLong" : "1760950800000"
+            }
+          }
+        }, {
+          "owner" : "node-1"
+        } ]
+      } ]
+    },
+    "lease_pipeline" : [ {
+      "$set" : {
+        "owner" : {
+          "$literal" : "node-1"
+        },
+        "epoch" : {
+          "$cond" : [ {
+            "$and" : [ {
+              "$eq" : [ "$owner", {
+                "$literal" : "node-1"
+              } ]
+            }, {
+              "$gt" : [ "$expires_at", {
+                "$numberLong" : "1760950800000"
+              } ]
+            } ]
+          }, "$epoch", {
+            "$add" : [ {
+              "$ifNull" : [ "$epoch", {
+                "$numberLong" : "0"
+              } ]
+            }, {
+              "$numberLong" : "1"
+            } ]
+          } ]
+        },
+        "expires_at" : {
+          "$numberLong" : "1760950815000"
+        }
+      }
+    } ],
+    "member_filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "service" : "shop-service"
+        }, {
+          "membership" : ""
+        } ]
+      }, {
+        "node" : "node-1"
+      } ]
+    },
+    "member_update" : {
+      "$set" : {
+        "address" : "10.0.0.1:9090",
+        "expires_at" : {
+          "$numberLong" : "1760950815000"
+        },
+        "groups" : [ "shop.log" ],
+        "wow_version" : "10.0.0"
+      }
+    }
+  },
+  "failure_ledger" : {
+    "filter" : {
+      "$and" : [ {
+        "$and" : [ {
+          "service" : "shop-service"
+        }, {
+          "subscription_context" : "shop"
+        }, {
+          "subscription" : "order.projector"
+        }, {
+          "context" : "shop"
+        }, {
+          "aggregate" : "order"
+        }, {
+          "tenant_id" : "t1"
+        }, {
+          "aggregate_id" : "ord-1"
+        } ]
+      }, {
+        "from_version" : {
+          "$gt" : {
+            "$numberInt" : "5"
+          }
+        }
+      } ]
+    },
+    "pipeline" : [ {
+      "$set" : {
+        "partition" : {
+          "$literal" : {
+            "$numberInt" : "2"
+          }
+        },
+        "from_version" : {
+          "$literal" : {
+            "$numberInt" : "5"
+          }
+        },
+        "reason" : {
+          "$literal" : "downstream timeout"
+        },
+        "failed_at" : {
+          "$literal" : {
+            "$numberLong" : "1760950800000"
+          }
+        },
+        "from_position" : {
+          "$literal" : {
+            "$numberLong" : "99"
+          }
+        },
+        "skip_only" : {
+          "$literal" : false
+        },
+        "from_incarnation" : {
+          "$literal" : "inc-1"
+        },
+        "retries" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : {
+              "$numberInt" : "1"
+            }
+          }, "$retries" ]
+        },
+        "last_retry_at" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : {
+              "$numberLong" : "1760950805000"
+            }
+          }, "$last_retry_at" ]
+        },
+        "retry_spec" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : {
+              "max_retries" : {
+                "$numberInt" : "5"
+              },
+              "initial_backoff_millis" : {
+                "$numberLong" : "1000"
+              },
+              "claim_ttl_millis" : {
+                "$numberLong" : "30000"
+              }
+            }
+          }, "$retry_spec" ]
+        },
+        "recoverable" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : "recoverable"
+          }, "$recoverable" ]
+        },
+        "request" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : "retry"
+          }, {
+            "$cond" : [ {
+              "$eq" : [ "$failed_at", {
+                "$numberLong" : "1760950800000"
+              } ]
+            }, "$request", null ]
+          } ]
+        },
+        "next_attempt_at" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$literal" : {
+              "$numberLong" : "1760950810000"
+            }
+          }, null ]
+        },
+        "revision" : {
+          "$cond" : [ {
+            "$eq" : [ {
+              "$type" : "$recoverable"
+            }, "missing" ]
+          }, {
+            "$numberLong" : "0"
+          }, {
+            "$add" : [ "$revision", {
+              "$numberLong" : "1"
+            } ]
+          } ]
+        }
+      }
+    } ]
+  }
+}

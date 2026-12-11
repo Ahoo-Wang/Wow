@@ -1,0 +1,88 @@
+{
+  "headers" : {
+    "request_id" : "Wow-Request-Id",
+    "wait" : "Wow-Wait",
+    "wait_timeout" : "Wow-Wait-Timeout",
+    "scope" : "Wow-Scope",
+    "space" : "Wow-Space",
+    "call" : "Wow-Call",
+    "service" : "Wow-Service",
+    "reveal" : "Wow-Reveal",
+    "reveal_display" : "display",
+    "if_match" : "If-Match",
+    "etag" : "ETag",
+    "rebuilding" : "Wow-Rebuilding"
+  },
+  "public_routes" : {
+    "DELETE /shop/basket" : "shop.basket.wow.lifecycle.DeleteAggregate.withoutId",
+    "DELETE /shop/basket/{id}" : "shop.basket.wow.lifecycle.DeleteAggregate",
+    "DELETE /shop/cart/{id}" : "shop.cart.wow.lifecycle.DeleteAggregate",
+    "GET /shop/basket/state" : "shop.basket.state.withoutId",
+    "GET /shop/basket/state/trace" : "shop.basket.state.trace.withoutId",
+    "GET /shop/basket/{id}/state" : "shop.basket.state",
+    "GET /shop/basket/{id}/state/trace" : "shop.basket.state.trace",
+    "GET /shop/cart/events/query" : "shop.cart.events.describe",
+    "GET /shop/cart/snapshot/query" : "shop.cart.snapshot.describe",
+    "GET /shop/cart/{id}/state" : "shop.cart.state",
+    "GET /shop/cart/{id}/state/trace" : "shop.cart.state.trace",
+    "GET /shop/summaries/{day}" : "shop.summary",
+    "GET /wow/manifest" : "wow.manifest",
+    "GET /wow/openapi" : "wow.openapi",
+    "POST /shop/basket/open-basket" : "shop.basket.OpenBasket.withoutId",
+    "POST /shop/basket/wow.lifecycle.restore-aggregate" : "shop.basket.wow.lifecycle.RestoreAggregate.withoutId",
+    "POST /shop/basket/wow.lifecycle.transfer-space" : "shop.basket.wow.lifecycle.TransferSpace.withoutId",
+    "POST /shop/basket/{id}/open-basket" : "shop.basket.OpenBasket",
+    "POST /shop/basket/{id}/wow.lifecycle.restore-aggregate" : "shop.basket.wow.lifecycle.RestoreAggregate",
+    "POST /shop/basket/{id}/wow.lifecycle.transfer-space" : "shop.basket.wow.lifecycle.TransferSpace",
+    "POST /shop/cart/add-item" : "shop.cart.AddItem.withoutId",
+    "POST /shop/cart/events/query" : "shop.cart.events.query",
+    "POST /shop/cart/open-cart" : "shop.cart.OpenCart.withoutId",
+    "POST /shop/cart/snapshot/query" : "shop.cart.snapshot.query",
+    "POST /shop/cart/wow.snapshot.rebuild-snapshot" : "shop.cart.wow.snapshot.RebuildSnapshot",
+    "POST /shop/cart/{id}/add-item" : "shop.cart.AddItem",
+    "POST /shop/cart/{id}/checkout" : "shop.cart.Checkout",
+    "POST /shop/cart/{id}/open-cart" : "shop.cart.OpenCart",
+    "POST /shop/cart/{id}/wow.lifecycle.restore-aggregate" : "shop.cart.wow.lifecycle.RestoreAggregate",
+    "POST /shop/cart/{id}/wow.lifecycle.transfer-owner" : "shop.cart.wow.lifecycle.TransferOwner",
+    "POST /shop/cart/{id}/wow.lifecycle.transfer-space" : "shop.cart.wow.lifecycle.TransferSpace",
+    "POST /shop/notes" : "shop.addNote",
+    "POST /shop/schedule/{id}/wow.schedule.disable-job" : "shop.schedule.wow.schedule.DisableJob",
+    "POST /shop/schedule/{id}/wow.schedule.enable-job" : "shop.schedule.wow.schedule.EnableJob",
+    "POST /shop/schedule/{id}/wow.schedule.reschedule-job" : "shop.schedule.wow.schedule.RescheduleJob"
+  },
+  "internal_and_node_routes" : {
+    "paths" : {
+      "forward" : "/wow/internal/forward",
+      "signals" : "/wow/internal/signals",
+      "members" : "/wow/internal/members",
+      "standby" : "/wow/node/standby",
+      "activate" : "/wow/node/activate"
+    },
+    "registered" : [ "GET /wow/internal/members", "GET /wow/node/standby", "POST /wow/internal/forward", "POST /wow/internal/signals", "POST /wow/node/activate" ],
+    "members_response" : {
+      "format" : 1,
+      "service" : "shop-service",
+      "members" : [ {
+        "node" : "node-1",
+        "address" : "10.0.0.1:9090"
+      }, {
+        "node" : "node-2",
+        "address" : "10.0.0.2:9090"
+      } ]
+    },
+    "standby_before_response" : {
+      "node" : "node-1",
+      "standby" : true,
+      "activatedAt" : null,
+      "activatedBy" : null,
+      "reason" : null
+    },
+    "activate_response" : {
+      "node" : "node-1",
+      "standby" : false,
+      "activatedAt" : 1760950800000,
+      "activatedBy" : "operator-1",
+      "reason" : "cut-over"
+    }
+  }
+}

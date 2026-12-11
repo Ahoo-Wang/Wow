@@ -1,0 +1,189 @@
+{
+  "shard_key_name" : "shard_key",
+  "collection_names" : {
+    "log_counters" : "wow_log_partition__shop",
+    "log_aggregate" : "wow_log__shop__order",
+    "log_registry" : "wow_log_aggregate",
+    "snapshot_aggregate" : "wow_snapshot__shop__order",
+    "snapshot_registry" : "wow_snapshot_table",
+    "timer_aggregate" : "wow_timer__shop__order",
+    "timer_registry" : "wow_timer_aggregate",
+    "long_name_limited" : "wow_log__very_long_bounded_context_name__extremely_lon_fefcb381"
+  },
+  "indexes" : {
+    "event_log" : [ {
+      "key" : {
+        "partition" : 1,
+        "aggregate_id" : 1,
+        "tenant_id" : 1,
+        "version" : 1
+      },
+      "name" : "version_key",
+      "unique" : true,
+      "partialFilterExpression" : {
+        "version" : {
+          "$exists" : true
+        }
+      }
+    }, {
+      "key" : {
+        "partition" : 1,
+        "tenant_id" : 1,
+        "request_id" : 1
+      },
+      "name" : "request_key",
+      "unique" : true,
+      "partialFilterExpression" : {
+        "request_id" : {
+          "$exists" : true
+        }
+      }
+    }, {
+      "key" : {
+        "partition" : 1,
+        "_id" : 1
+      },
+      "name" : "shard_key"
+    } ],
+    "creation_claims" : [ {
+      "key" : {
+        "tenant_id" : 1,
+        "request_id" : "hashed"
+      },
+      "name" : "shard_key"
+    } ],
+    "snapshots" : [ {
+      "key" : {
+        "tenant_id" : 1,
+        "owner_id" : 1
+      },
+      "name" : "owner_ix",
+      "partialFilterExpression" : {
+        "deleted" : false
+      }
+    }, {
+      "key" : {
+        "tenant_id" : 1,
+        "space_id" : 1
+      },
+      "name" : "space_ix",
+      "partialFilterExpression" : {
+        "deleted" : false
+      }
+    }, {
+      "key" : {
+        "tenant_id" : 1,
+        "aggregate_id" : "hashed"
+      },
+      "name" : "shard_key"
+    } ],
+    "timers" : [ {
+      "key" : {
+        "partition" : 1,
+        "aggregate.tenant_id" : 1,
+        "aggregate.id" : 1,
+        "key" : 1
+      },
+      "name" : "timer_key",
+      "unique" : true
+    }, {
+      "key" : {
+        "partition" : 1,
+        "due_at" : 1,
+        "timer_id" : 1
+      },
+      "name" : "timer_due",
+      "partialFilterExpression" : {
+        "status" : {
+          "$in" : [ "pending", "firing" ]
+        }
+      }
+    }, {
+      "key" : {
+        "target_context" : 1,
+        "target_aggregate" : 1,
+        "target_tenant_id" : 1,
+        "target_id" : 1
+      },
+      "name" : "timer_parked",
+      "partialFilterExpression" : {
+        "status" : "parked"
+      }
+    }, {
+      "key" : {
+        "partition" : 1,
+        "_id" : 1
+      },
+      "name" : "shard_key"
+    } ],
+    "reservations" : [ {
+      "key" : {
+        "tenant_id" : 1,
+        "key" : "hashed"
+      },
+      "name" : "shard_key"
+    } ],
+    "checkpoints" : [ {
+      "key" : {
+        "service" : 1,
+        "lease_group" : 1,
+        "incarnation" : 1,
+        "subscription" : 1,
+        "partition" : 1
+      },
+      "name" : "checkpoint_key",
+      "unique" : true
+    } ],
+    "topic_incarnations" : [ {
+      "key" : {
+        "service" : 1,
+        "lease_group" : 1,
+        "incarnation" : 1
+      },
+      "name" : "topic_incarnation_key",
+      "unique" : true
+    } ],
+    "leases" : [ {
+      "key" : {
+        "service" : 1,
+        "lease_group" : 1,
+        "partition" : 1
+      },
+      "name" : "lease_key",
+      "unique" : true
+    } ],
+    "lease_members" : [ {
+      "key" : {
+        "service" : 1,
+        "membership" : 1,
+        "node" : 1
+      },
+      "name" : "member_key",
+      "unique" : true
+    } ],
+    "failure_ledger" : [ {
+      "key" : {
+        "service" : 1,
+        "subscription_context" : 1,
+        "subscription" : 1,
+        "context" : 1,
+        "aggregate" : 1,
+        "tenant_id" : 1,
+        "aggregate_id" : 1
+      },
+      "name" : "ledger_key",
+      "unique" : true
+    }, {
+      "key" : {
+        "service" : 1,
+        "subscription_context" : 1,
+        "subscription" : 1,
+        "tenant_id" : 1,
+        "context" : 1,
+        "aggregate" : 1,
+        "aggregate_id" : 1
+      },
+      "name" : "ledger_tenant"
+    } ]
+  }
+}

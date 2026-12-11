@@ -1,0 +1,41 @@
+{
+  "collections" : {
+    "checkpoints" : "wow_migrate_checkpoint",
+    "imported_keys" : "wow_migrate_imported_key",
+    "format" : 1,
+    "created_explicitly" : [ "wow_migrate_checkpoint" ]
+  },
+  "indexes" : {
+    "wow_migrate_imported_key" : [ {
+      "key" : {
+        "checkpoint" : 1,
+        "prepare_key" : 1,
+        "_id" : 1
+      },
+      "name" : "wow_migrate_imported_key_by_name"
+    } ]
+  },
+  "checkpoint_document" : {
+    "_id" : "shop-mig",
+    "version" : {
+      "$numberLong" : "1"
+    },
+    "checkpoints" : "{\"format\":1,\"aggregates\":{\"shop.order\":{\"startedAt\":1760950000000,\"completed\":false,\"tailedTo\":1760950500000,\"tailedAt\":1760950600000,\"ranges\":[{\"from\":\"ord-000\",\"until\":\"ord-999\",\"after\":{\"id\":\"ord-100\",\"tenantId\":\"t1\"},\"completed\":false,\"range\":{\"from\":\"ord-000\",\"until\":\"ord-999\"}}]}},\"compared\":{\"shop.order\":{\"since\":{\"heads\":{\"0\":10,\"1\":20},\"at\":1760950700000,\"fingerprint\":\"fp-1\"},\"sample\":100,\"after\":{\"id\":\"ord-050\",\"tenantId\":\"t1\"},\"completed\":false,\"snapshots\":50,\"compared\":49,\"differing\":1,\"kinds\":{\"state\":1},\"differs\":{\"t1/ord-042\":[\"state\"]},\"failed\":1,\"failedInstances\":[\"t1/ord-049\"],\"again\":{\"start\":{\"heads\":{\"0\":12},\"at\":1760950750000,\"fingerprint\":\"fp-1\"},\"after\":\"t1/ord-010\",\"recompared\":5,\"differs\":{\"t1/ord-042\":[\"state\"]},\"failed\":[\"t1/ord-049\"]}}},\"snapshots\":{\"shop.order\":{\"heads\":{\"0\":10,\"1\":20},\"after\":{\"id\":\"ord-050\",\"tenantId\":\"t1\"},\"completed\":false,\"written\":48,\"skipped\":1,\"failed\":1,\"failedInstances\":[{\"id\":\"ord-049\",\"tenantId\":\"t1\"}]}},\"reservations\":{\"order_no\":{\"after\":\"ORD-050\",\"completed\":false,\"imported\":40,\"already\":5,\"pending\":2,\"expired\":1,\"unresolved\":1,\"released\":1}},\"compensation\":{\"after\":\"exec-050\",\"completed\":false,\"imported\":10,\"already\":2,\"unresolved\":1,\"others\":0,\"resolved\":3,\"restated\":1},\"exports\":{\"shop\":{\"partitions\":{\"0\":15,\"1\":22},\"exported\":35,\"already\":2}},\"coverage\":{\"shop.order\":{\"checkedTo\":1760950500000}}}",
+    "fences" : {
+      "import" : {
+        "$numberLong" : "2"
+      },
+      "compare" : {
+        "$numberLong" : "1"
+      }
+    },
+    "updated_at" : {
+      "$numberLong" : "1760950800000"
+    }
+  },
+  "imported_key_documents" : [ {
+    "checkpoint" : "shop-mig",
+    "prepare_key" : "order_no",
+    "imported_key" : "{\"name\":\"order_no\",\"context\":\"shop\",\"tenantId\":\"t1\",\"namespace\":\"order-no\",\"key\":\"ORD-2026-001\",\"aggregate\":\"order\",\"ownerTenantId\":\"t1\",\"ownerId\":\"ord-1\"}"
+  } ]
+}

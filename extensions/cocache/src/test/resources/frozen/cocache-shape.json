@@ -1,0 +1,26 @@
+{
+  "cache_names" : {
+    "order" : "wow.shop.order",
+    "nested_context" : "wow.eshop-ordering.order-item"
+  },
+  "key_encoding" : {
+    "plain" : "t1/ord-1",
+    "default_tenant" : "default/ord-1",
+    "slash_in_tenant" : "a%2Fb/c",
+    "slash_in_id" : "a/b%2Fc",
+    "percent_and_slash" : "a%252Fb%2Fc/d%25e%2Ff"
+  },
+  "raw_state_codec" : {
+    "codec" : "RawStateCodec",
+    "encoded_utf8" : "{\"item\":\"coffee\",\"quantity\":2,\"total\":19.50,\"additiveField\":\"v10.1\"}",
+    "projected_view" : {
+      "item" : "coffee",
+      "quantity" : 2
+    }
+  },
+  "state_views_manifest" : {
+    "resource" : "META-INF/wow/state-views.txt",
+    "mark" : "#format 1",
+    "sample_file" : "#format 1\nme.ahoo.wow.cocache.CustomerView\nme.ahoo.wow.cocache.OrderView\n"
+  }
+}

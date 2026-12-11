@@ -1,0 +1,394 @@
+{
+  "topic_names" : {
+    "commands" : "wow.bank.commands",
+    "receipts" : "wow.bank.receipts",
+    "published" : "wow.bank.account",
+    "prefixed_commands" : "prod.wow.bank.commands",
+    "prefixed_receipts" : "prod.wow.bank.receipts",
+    "prefixed_published" : "prod.wow.bank.account",
+    "intake_subscription" : "wow.commands",
+    "intake_ledger" : "wow.ledger.commands",
+    "receipts_subscription" : "wow.receipts.bank"
+  },
+  "command_message" : {
+    "key" : "bank.account/t1/alice",
+    "partition" : 5,
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command",
+      "wow-type" : "bank.account.Withdraw"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command",
+      "id" : "c-3",
+      "type" : "bank.account.Withdraw",
+      "payload" : {
+        "type" : "bank.account.Withdraw",
+        "id" : "c-3",
+        "requestId" : "req-3",
+        "ref" : {
+          "type" : {
+            "context" : "bank",
+            "name" : "account"
+          },
+          "tenantId" : "t1",
+          "id" : "alice"
+        },
+        "body" : {
+          "amount" : 30
+        },
+        "expectedVersion" : null,
+        "scope" : {
+          "ownerId" : "u-42",
+          "spaceId" : "sp-1"
+        },
+        "headers" : {
+          "app_id" : "teller-app"
+        },
+        "causation" : {
+          "correlationId" : "c-1",
+          "causationId" : "bank.transfer/t1/tr-9@1"
+        },
+        "operator" : {
+          "id" : "u-42",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        },
+        "replyTo" : {
+          "context" : "bank",
+          "subscription" : "TransferSaga.onRequested",
+          "ref" : {
+            "type" : {
+              "context" : "bank",
+              "name" : "transfer"
+            },
+            "tenantId" : "t1",
+            "id" : "tr-9"
+          },
+          "version" : 1,
+          "committed" : false
+        },
+        "caller" : null,
+        "actingTenant" : "t1",
+        "target" : {
+          "tenantId" : "t2",
+          "scope" : {
+            "ownerId" : "u-target",
+            "spaceId" : "sp-target"
+          }
+        },
+        "relayed" : true,
+        "assigned" : false
+      },
+      "transport" : {
+        "wait" : {
+          "waitId" : "w-7",
+          "origin" : {
+            "node" : "bank-1",
+            "service" : "bank-service"
+          },
+          "remaining" : [ {
+            "stage" : "handled",
+            "context" : "bank",
+            "subscription" : "wow.snapshot"
+          } ],
+          "deadline" : 1760950810000
+        },
+        "trace" : {
+          "traceparent" : "00-cmd-01"
+        }
+      }
+    }
+  },
+  "committed_receipt_message" : {
+    "key" : "bank.transfer/t1/tr-9",
+    "partition" : null,
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command-receipt",
+      "wow-type" : "bank.account.Withdraw"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command-receipt",
+      "id" : "c-3",
+      "type" : "bank.account.Withdraw",
+      "payload" : {
+        "commandId" : "c-3",
+        "commandType" : "bank.account.Withdraw",
+        "ref" : {
+          "type" : {
+            "context" : "bank",
+            "name" : "account"
+          },
+          "tenantId" : "t1",
+          "id" : "alice"
+        },
+        "version" : 4,
+        "result" : {
+          "format" : 1,
+          "commandId" : "c-3",
+          "requestId" : "req-3",
+          "correlationId" : "c-1",
+          "ref" : {
+            "type" : {
+              "context" : "bank",
+              "name" : "account"
+            },
+            "tenantId" : "t1",
+            "id" : "alice"
+          },
+          "hop" : {
+            "stage" : "committed",
+            "context" : "bank",
+            "subscription" : null
+          },
+          "function" : {
+            "kind" : "command",
+            "context" : "bank",
+            "processor" : "account",
+            "name" : "Withdraw"
+          },
+          "status" : "succeeded",
+          "version" : 4,
+          "duplicate" : false,
+          "error" : null,
+          "results" : { },
+          "derived" : [ ],
+          "signalTime" : 1760950800042,
+          "transformedFrom" : null,
+          "chainEnded" : false,
+          "pending" : [ ]
+        },
+        "causation" : {
+          "correlationId" : "c-1",
+          "causationId" : "bank.transfer/t1/tr-9@1"
+        },
+        "executionId" : {
+          "context" : "bank",
+          "subscription" : "TransferSaga.onRequested",
+          "ref" : {
+            "type" : {
+              "context" : "bank",
+              "name" : "transfer"
+            },
+            "tenantId" : "t1",
+            "id" : "tr-9"
+          },
+          "version" : 1
+        },
+        "operator" : {
+          "id" : "u-42",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        },
+        "scope" : {
+          "ownerId" : "u-42",
+          "spaceId" : "sp-1"
+        },
+        "headers" : {
+          "app_id" : "teller-app"
+        }
+      },
+      "transport" : {
+        "wait" : {
+          "waitId" : "w-7",
+          "origin" : {
+            "node" : "bank-1",
+            "service" : "bank-service"
+          },
+          "remaining" : [ {
+            "stage" : "handled",
+            "context" : "bank",
+            "subscription" : "wow.snapshot"
+          } ],
+          "deadline" : 1760950810000
+        },
+        "trace" : {
+          "traceparent" : "00-rcpt-01"
+        }
+      }
+    }
+  },
+  "rejected_receipt_message" : {
+    "key" : "bank.transfer/t1/tr-9",
+    "partition" : null,
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command-receipt",
+      "wow-type" : "bank.account.Withdraw"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command-receipt",
+      "id" : "c-4",
+      "type" : "bank.account.Withdraw",
+      "payload" : {
+        "commandId" : "c-4",
+        "commandType" : "bank.account.Withdraw",
+        "ref" : {
+          "type" : {
+            "context" : "bank",
+            "name" : "account"
+          },
+          "tenantId" : "t1",
+          "id" : "alice"
+        },
+        "error" : {
+          "code" : "bank.account.insufficient-balance",
+          "message" : "The balance is 20.",
+          "violations" : [ ],
+          "extensions" : { }
+        },
+        "causation" : {
+          "correlationId" : "c-1",
+          "causationId" : "bank.transfer/t1/tr-9@1"
+        },
+        "executionId" : {
+          "context" : "bank",
+          "subscription" : "TransferSaga.onRequested",
+          "ref" : {
+            "type" : {
+              "context" : "bank",
+              "name" : "transfer"
+            },
+            "tenantId" : "t1",
+            "id" : "tr-9"
+          },
+          "version" : 1
+        },
+        "operator" : {
+          "id" : "u-42",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        },
+        "scope" : {
+          "ownerId" : "u-42",
+          "spaceId" : "sp-1"
+        },
+        "headers" : {
+          "app_id" : "teller-app"
+        },
+        "version" : 4
+      },
+      "transport" : null
+    }
+  },
+  "state_event_with_access_message" : {
+    "key" : "bank.account/t1/alice",
+    "partition" : 0,
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "state-event",
+      "wow-partitions" : "8",
+      "wow-type" : "bank.account"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "state-event",
+      "id" : "bank.account/t1/alice@4",
+      "type" : "bank.account",
+      "payload" : {
+        "ref" : {
+          "type" : {
+            "context" : "bank",
+            "name" : "account"
+          },
+          "tenantId" : "t1",
+          "id" : "alice"
+        },
+        "version" : 4,
+        "commandId" : "c-3",
+        "requestId" : "req-3",
+        "commandType" : "bank.account.Withdraw",
+        "commitTime" : 1760950800000,
+        "events" : [ {
+          "name" : "bank.account.Withdrawn",
+          "revision" : 1,
+          "body" : {
+            "amount" : 30
+          }
+        } ],
+        "state" : {
+          "version" : 4,
+          "schemaFingerprint" : "43bfa906ccc015f9",
+          "state" : {
+            "balance" : 70
+          }
+        },
+        "scope" : {
+          "ownerId" : "u-42",
+          "spaceId" : "sp-1"
+        },
+        "deleted" : false,
+        "access" : {
+          "region" : "eu",
+          "tiers" : [ "gold", "vip" ],
+          "empty" : null
+        },
+        "accessVersion" : 4,
+        "causation" : {
+          "correlationId" : "c-1",
+          "causationId" : "bank.transfer/t1/tr-9@1"
+        },
+        "headers" : {
+          "app_id" : "teller-app"
+        },
+        "operator" : {
+          "id" : "u-42",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        }
+      },
+      "transport" : {
+        "wait" : {
+          "waitId" : "w-7",
+          "origin" : {
+            "node" : "bank-1",
+            "service" : "bank-service"
+          },
+          "remaining" : [ {
+            "stage" : "handled",
+            "context" : "bank",
+            "subscription" : "wow.snapshot"
+          } ],
+          "deadline" : 1760950810000
+        },
+        "trace" : {
+          "traceparent" : "00-se-01"
+        }
+      }
+    }
+  },
+  "transport_with_reservations" : {
+    "wait" : {
+      "waitId" : "w-7",
+      "origin" : {
+        "node" : "bank-1",
+        "service" : "bank-service"
+      },
+      "remaining" : [ {
+        "stage" : "handled",
+        "context" : "bank",
+        "subscription" : "wow.snapshot"
+      } ],
+      "deadline" : 1760950810000
+    },
+    "reservations" : [ {
+      "namespace" : "iban",
+      "key" : "DE89-001"
+    }, {
+      "namespace" : "sys-unique",
+      "key" : "U-1",
+      "system" : true
+    } ],
+    "trace" : {
+      "traceparent" : "00-tr-01"
+    },
+    "releases" : [ {
+      "namespace" : "iban",
+      "key" : "DE89-000"
+    } ]
+  }
+}
