@@ -328,6 +328,23 @@ class ClickHouseSink internal constructor(
         return engine.mismatch(actual)?.let { "${expected.name} $it" }
     }
 
+    /**
+     * Why the materialized view [expected] differs from the Sink's ([ClickHouseMaterializedView.mismatch]), resolving
+     * its source and target tables through any `Distributed` tables in front of local ones.
+     */
+    private suspend fun viewProblemOf(expected: ClickHouseObject): String? {
+        if (expected.view == null) return null
+        val actual = statements.view(schema.database, expected.name) ?: return "${expected.name} does not exist"
+        val source = resolvedTable(schema.stateEvents)
+        val target = resolvedTable(if (expected.name == schema.stateView) schema.state else schema.events)
+        val expectedView = checkNotNull(schema.expectedView(expected.name, source, target))
+        return expectedView.mismatch(actual)?.let { "${expected.name} $it" }
+    }
+
+    /** The physical table behind [name]: its local table when [name] is `Distributed`, else [name] in this database. */
+    private suspend fun resolvedTable(name: String): String =
+        statements.engine(schema.database, name)?.table ?: schema.qualified(name)
+
     private suspend fun validate(lineage: FlatLineage) {
         val newer = lineage.supersedes(schema.flatFingerprint)
         if (newer != superseded) {
@@ -355,8 +372,9 @@ class ClickHouseSink internal constructor(
 
     /**
      * Why the table or view [expected], which exists, is of another format or layout ([ClickHouseObject.mismatch]),
-     * or keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]), or null when it does not
-     * exist or is the Sink's, what it lacks of the format and its TTL being `auto`'s to add and change.
+     * keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]), or is a materialized view of
+     * another engine, target or query ([ClickHouseMaterializedView.mismatch]), or null when it does not exist or is the
+     * Sink's, what it lacks of the format and its TTL being `auto`'s to add and change.
      */
     private suspend fun foreignProblemOf(expected: ClickHouseObject): String? {
         val comment = statements.comment(schema.database, expected.name) ?: return null
@@ -365,17 +383,18 @@ class ClickHouseSink internal constructor(
         }
         expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }
             ?.let { return it }
-        return engineProblemOf(expected)
+        engineProblemOf(expected)?.let { return it }
+        return viewProblemOf(expected)
     }
 
     /**
      * Why the table or view [expected] is not the Sink's, or null when it is: it does not exist, its comment does not
-     * say the Sink's format, it keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]) or
-     * for another time than `history.ttl` says, which `auto` changes and `validate` names with the statement that
-     * changes it, its columns are not the Sink's ([ClickHouseObject.mismatch]), or it lacks a stored column
-     * Wow added within the format or a computed column, which `auto` adds and `validate` names with the statement that
-     * adds it. A materialized view, and a flat view a [newer]
-     * writer replaced, are checked by their comment alone.
+     * say the Sink's format, it is a materialized view of another engine, target or query
+     * ([ClickHouseMaterializedView.mismatch]), it keeps its rows by another engine, order or partition
+     * ([ClickHouseEngine.mismatch]) or for another time than `history.ttl` says, which `auto` changes and `validate`
+     * names with the statement that changes it, its columns are not the Sink's ([ClickHouseObject.mismatch]), or it
+     * lacks a stored column Wow added within the format or a computed column, which `auto` adds and `validate` names
+     * with the statement that adds it. A flat view a [newer] writer replaced is checked by its comment alone.
      */
     private suspend fun problemOf(expected: ClickHouseObject, newer: Boolean): String? {
         val name = expected.name
@@ -383,6 +402,7 @@ class ClickHouseSink internal constructor(
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "$name is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
+        viewProblemOf(expected)?.let { return it }
         if (expected.columns == null || newer && name == schema.stateFlat) {
             return null
         }

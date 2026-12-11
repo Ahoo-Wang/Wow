@@ -20,6 +20,7 @@ import co.elastic.clients.elasticsearch._types.Level
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.IndexSettings
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import kotlinx.coroutines.delay
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
@@ -48,8 +49,8 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      * Makes sure of the alias [index], of [kind] in [format], as [ddl] says:
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
      * - under `auto` and `validate`, the index behind an existing alias must record the layout, the alias must
-     *   point at that one index as its write index, and the index must map every parameter [definition]'s mappings
-     *   declare as they do ([checkShape]);
+     *   point at that one index as its write index, the index must hold every setting [definition] declares
+     *   ([checkSettings]), and it must map every parameter [definition]'s mappings declare as they do ([checkShape]);
      * - a property its layout gained within its format ([ADDED], #7370) that the index lacks, created by an earlier
      *   version, is added to its mapping under `auto`, and refuses the store under `validate`, naming the request that
      *   adds it;
@@ -91,6 +92,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             is Found.Alias -> {
                 val mapping = checkNotNull(mapping(found.index)) { missingAlias(index) }
                 checkLayout(index, mapping, kind, format)
+                checkSettings(index, definition, found.settings)
                 val added = addMissing(found.index, mapping, ADDED[kind].orEmpty(), ddl)
                 val current = if (added) checkNotNull(mapping(found.index)) { missingAlias(index) } else mapping
                 checkShape(index, definition, current)
@@ -121,7 +123,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         if (state.aliases()[alias]?.isWriteIndex() == false) {
             return Found.Unwritable("is not the write alias of [$index]")
         }
-        return Found.Alias(index)
+        return Found.Alias(index, state.settings())
     }
 
     /**
@@ -223,7 +225,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
 
         class Unwritable(val reason: String) : Found
 
-        class Alias(val index: String) : Found
+        class Alias(val index: String, val settings: IndexSettings?) : Found
     }
 
     companion object {
@@ -267,6 +269,21 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         val ACTIVE_TIMEOUT: Duration = 30.seconds
         private val ACTIVE_FIRST_PAUSE: Duration = 50.milliseconds
         private val ACTIVE_MAX_PAUSE: Duration = 1.seconds
+
+        /**
+         * Refuses [settings] of [index] unless they hold every setting [definition] declares as it does
+         * ([ElasticsearchSettingsShape]), naming each difference and the remedy.
+         */
+        fun checkSettings(index: String, definition: String, settings: IndexSettings?) {
+            val differences = ElasticsearchSettingsShape.differences(definition, settings)
+            check(differences.isEmpty()) {
+                "The Elasticsearch index behind [$index] has settings other than this version of Wow declares and " +
+                    "relies on: ${differences.joinToString("; ")}. It holds nothing the log does not: delete " +
+                    "[${concreteOf(index)}] and rebuild it from the log (an events index by its sink's subscription " +
+                    "from the beginning, a snapshot index by a snapshot rebuild), which ddl auto then creates as " +
+                    "declared."
+            }
+        }
 
         /**
          * Refuses [mapping] of [index] unless it maps every parameter the mappings of [definition] declare as they do

@@ -35,9 +35,10 @@ data class ClickHouseColumn(
 )
 
 /**
- * A table or view of the Sink: its [name], the stored [columns] it has, or null when only its existence is checked,
- * the columns it [computes][computed], which it has at least, each of its definition ([ComputedColumn.comment]), and,
- * for a table, how it keeps its rows ([engine]).
+ * A table or view of the Sink: its [name], the stored [columns] it has, or null when only its existence or
+ * materialized view definition is checked, the columns it [computes][computed], which it has at least, each of its
+ * definition ([ComputedColumn.comment]), for a table how it keeps its rows ([engine]), and for a materialized view its
+ * expected [view] definition.
  */
 @InternalWowApi
 data class ClickHouseObject(
@@ -45,6 +46,7 @@ data class ClickHouseObject(
     val columns: List<ClickHouseColumn>?,
     val computed: List<ComputedColumn> = emptyList(),
     val engine: ClickHouseEngine? = null,
+    val view: ClickHouseMaterializedView? = null,
 ) {
     /** Every column it has, as `system.columns` lists them: the stored ones, then the computed ones. */
     val all: List<ClickHouseColumn> get() = columns.orEmpty() + computed.map { ClickHouseColumn(it.name, it.type) }
@@ -175,23 +177,33 @@ class ClickHouseSinkSchema(
             )
             if (aggregate.history) {
                 add(createTable(events, EVENT_COLUMNS, mergeTree(EVENT_ORDER)))
-                add(
-                    materializedView(
-                        stateView,
-                        state,
-                        "SELECT ${STATE_COLUMNS.joinToString(", ") { it.name }}\nFROM ${qualified(stateEvents)}",
-                    ),
-                )
-                add(
-                    materializedView(
-                        eventsView,
-                        events,
-                        "SELECT ${EVENT_SELECT.joinToString(", ")}\nFROM ${qualified(stateEvents)}\n" +
-                            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index",
-                    ),
-                )
+                add(materializedView(stateView, state, stateViewSelect()))
+                add(materializedView(eventsView, events, eventsViewSelect()))
             }
         }
+
+    /** The `SELECT` query of [stateView] reading from [source]. */
+    internal fun stateViewSelect(source: String = qualified(stateEvents)): String =
+        "SELECT ${STATE_COLUMNS.joinToString(", ") { it.name }}\nFROM $source"
+
+    /** The `SELECT` query of [eventsView] reading from [source]. */
+    internal fun eventsViewSelect(source: String = qualified(stateEvents)): String =
+        "SELECT ${EVENT_SELECT.joinToString(", ")}\nFROM $source\n" +
+            "ARRAY JOIN events AS event, arrayEnumerate(events) AS event_index"
+
+    /**
+     * The materialized view the Sink expects for [name], reading from [source] and writing to [target] (defaulting to
+     * this schema's tables in [database]; on a cluster, the Sink passes the `Distributed` tables' local tables).
+     */
+    internal fun expectedView(
+        name: String,
+        source: String = qualified(stateEvents),
+        target: String? = null,
+    ): ClickHouseMaterializedView? = when (name) {
+        stateView -> ClickHouseMaterializedView.expected(target ?: qualified(state), stateViewSelect(source))
+        eventsView -> ClickHouseMaterializedView.expected(target ?: qualified(events), eventsViewSelect(source))
+        else -> null
+    }
 
     /**
      * A materialized view [name] that fills [to] with [select]. The `SELECT` is in parentheses: after a plain `FROM
@@ -242,8 +254,8 @@ class ClickHouseSinkSchema(
     }
 
     /**
-     * What [Ddl.VALIDATE] checks: every table and view with its columns, the materialized views by name; each of them
-     * with the format in its comment ([hasFormat]).
+     * What [Ddl.VALIDATE] checks: every table and view with its columns, engine or materialized view definition; each
+     * of them with the format in its comment ([hasFormat]).
      */
     val expected: List<ClickHouseObject>
         get() = buildList {
@@ -253,8 +265,8 @@ class ClickHouseSinkSchema(
             add(ClickHouseObject(state, STATE_COLUMNS, computed, STATE_ENGINE))
             if (aggregate.history) {
                 add(ClickHouseObject(events, EVENT_COLUMNS, engine = historyEngine(EVENT_ORDER)))
-                add(ClickHouseObject(stateView, null))
-                add(ClickHouseObject(eventsView, null))
+                add(ClickHouseObject(stateView, null, view = expectedView(stateView)))
+                add(ClickHouseObject(eventsView, null, view = expectedView(eventsView)))
             }
             add(
                 ClickHouseObject(

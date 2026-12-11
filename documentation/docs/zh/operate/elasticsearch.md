@@ -53,7 +53,7 @@ wow:
 存储的索引有：每个聚合的快照 `[<prefix>_]wow_snapshot__<context>__<aggregate>`、事件搜索 Sink 的事件 `[<prefix>_]wow_events__<context>__<aggregate>`（[事件检索](#event-search)），以及另一个 `[<prefix>_]wow_snapshot_table`：每个快照索引一个文档，记录这个索引持有的状态修订版本，就像 PostgreSQL 和 MongoDB 的 `wow_snapshot_table` 为它们的表记录的那样。每个索引都是一对：别名 `<name>` 之后的具体索引 `<name>--1`，是别名的写入索引。存储按这个名字读写。每次写入都要求 Elasticsearch 在这个名字不是别名时拒绝它（`require_alias`），所以无论索引为何缺失，写入都不会建出一个由 Elasticsearch 猜测映射的索引：
 - `ddl: auto` 用一个请求同时建出这一对：索引和它的别名。
 - `ddl: validate` 在别名缺失时拒绝存储，指名这一对，并检查别名之后那个索引的布局。
-- 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须按 Wow 的定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按路径逐一指出不同之处（`properties.tenant_id.type is "text", where this version maps "keyword"`）。索引在定义之外映射的东西，例如动态对象新增的属性，不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建，`ddl: auto` 会按声明创建它。
+- 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须持有 Wow 定义所声明的每一项设置（例如 `index.mapping.ignore_malformed`），并按定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按设置键或路径逐一指出不同之处（`index.mapping.ignore_malformed is "false", where this version declares "true"`、`properties.tenant_id.type is "text", where this version maps "keyword"`）。定义之外的设置（例如 `refresh_interval`、`number_of_shards` 或 `number_of_replicas`）以及索引在定义之外映射的东西（例如动态对象新增的属性）不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建，`ddl: auto` 会按声明创建它。
 - `ddl: none` 什么都不检查，写入一个缺失的别名会失败，并指名它。
 - 指向多个索引的别名，或不是其索引写入别名的别名，会被拒绝并指名；Wow 不经由这样的别名写入。
 - **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。其他索引在 `ddl: auto` 下由再下一次写入重新建出（空的），并记录一条指名该别名的警告。

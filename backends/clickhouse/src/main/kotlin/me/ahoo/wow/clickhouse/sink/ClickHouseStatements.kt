@@ -57,6 +57,9 @@ internal interface ClickHouseStatements {
 
     /** How [database]'s table [name] keeps its rows, as `system.tables` reads it; null when there is no such one. */
     suspend fun engine(database: String, name: String): ClickHouseEngine?
+
+    /** How [database]'s materialized view [name] is defined, as `system.tables` reads it; null when absent. */
+    suspend fun view(database: String, name: String): ClickHouseMaterializedView?
 }
 
 /**
@@ -122,8 +125,28 @@ internal class ClientStatements(
         val (cluster, localDatabase, localTable) =
             ClickHouseEngine.arguments(DISTRIBUTED, found.engineFull).takeIf { it.size >= DISTRIBUTED_ARGUMENTS }
                 ?: return@clickhouse null
-        val local = tableOf(unquoted(localDatabase), unquoted(localTable)) ?: return@clickhouse null
-        local.engine().copy(table = "`${unquoted(localDatabase)}`.`${unquoted(localTable)}`", cluster = cluster)
+        val localDb = unquoted(localDatabase)
+        val localName = unquoted(localTable)
+        val local = tableOf(localDb, localName) ?: return@clickhouse null
+        local.engine().copy(
+            table = "${ClickHouseSql.identifier(localDb)}.${ClickHouseSql.identifier(localName)}",
+            cluster = cluster,
+        )
+    }
+
+    override suspend fun view(database: String, name: String): ClickHouseMaterializedView? = dispatcher.clickhouse {
+        client.queryAll(
+            "SELECT engine, as_select, create_table_query FROM system.tables " +
+                "WHERE database = {database:String} AND name = {name:String}",
+            mapOf<String, Any>("database" to database, "name" to name),
+        ).firstOrNull()?.let {
+            ClickHouseMaterializedView.of(
+                database = database,
+                engine = it.getString("engine"),
+                asSelect = it.getString("as_select"),
+                createTableQuery = it.getString("create_table_query"),
+            )
+        }
     }
 
     /** A row of `system.tables`, its engine's columns. */

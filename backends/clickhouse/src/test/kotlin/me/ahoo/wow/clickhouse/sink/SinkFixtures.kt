@@ -122,7 +122,13 @@ internal class RecordingStatements : ClickHouseStatements {
     /** The engines [engine] answers, by table name; none for a table it has no entry for. */
     val engines = mutableMapOf<String, ClickHouseEngine>()
 
+    /** The materialized views [view] answers, by `database.name`. */
+    val views = mutableMapOf<String, ClickHouseMaterializedView>()
+
     override suspend fun engine(database: String, name: String): ClickHouseEngine? = engines[name]
+
+    override suspend fun view(database: String, name: String): ClickHouseMaterializedView? =
+        if ("$database.$name" in tables) views["$database.$name"] else null
 
     override suspend fun execute(sql: String) {
         executed += sql
@@ -168,6 +174,7 @@ internal class RecordingStatements : ClickHouseStatements {
             tables["${schema.database}.${it.name}"] =
                 it.columns.orEmpty() + it.computed.map { column -> ClickHouseColumn(column.name, column.type, column.comment) }
             comments.putIfAbsent("${schema.database}.${it.name}", ClickHouseSinkSchema.FORMAT_COMMENT)
+            it.view?.let { view -> views["${schema.database}.${it.name}"] = view }
         }
     }
 
