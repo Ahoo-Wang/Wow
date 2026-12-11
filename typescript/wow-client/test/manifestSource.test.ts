@@ -18,10 +18,19 @@
 
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommandClient, requestIdOf, WowProblemError } from '../src/index.js';
+import {
+  CommandClient,
+  fetchManifest,
+  requestIdOf,
+  StateClient,
+  WowProblemError,
+} from '../src/index.js';
+import { MANIFEST_TIMEOUT_MS } from '../src/manifest.js';
+import { ServiceRoutes } from '../src/routes.js';
 import { commandResultOf, problemOf, problemResponse } from '../src/testing.js';
 import {
   BASE_URL,
+  hangUntilAborted,
   jsonResponse,
   stubFetch,
   testFetcher,
@@ -127,15 +136,38 @@ describe("the service's Manifest a CommandClient reads", () => {
           "The service's Manifest (GET /wow/manifest) could not be read: Request timeout of 1000ms exceeded for GET http://localhost:8080/wow/manifest",
         );
       }
+      // Matches a non-command request whose fetcher timed out.
+      const readTimedOut = new StateClient(
+        { context: 'c', name: 'a' },
+        { fetcher: new Fetcher({ baseURL: BASE_URL, timeout: 1000 }) },
+      )
+        .get('1')
+        .catch((error: unknown) => error as Failure);
+      await vi.advanceTimersByTimeAsync(1000);
+      const readFailure = (await readTimedOut) as Failure;
+      expect([readFailure.name, (readFailure.cause as Error).name]).toEqual([
+        first!.name,
+        (first!.cause as Error).name,
+      ]);
+
+      // A command whose fetcher times out before the response head becomes
+      // wow.command.unknown, with the same sanitized exchange/timeout cause (#8437).
       const own = new CommandClient(
         { fetcher: new Fetcher({ baseURL: BASE_URL, timeout: 1000 }) },
         { manifest: TEST_MANIFEST },
       )
-        .wait({ command: 'c.a.X', aggregateId: '1' })
+        .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'cmd-timeout' })
         .catch((error: unknown) => error as Failure);
       await vi.advanceTimersByTimeAsync(1000);
-      const timedOut = (await own) as Failure;
-      expect([timedOut.name, (timedOut.cause as Error).name]).toEqual([
+      const timedOut = (await own) as WowProblemError;
+      expect(timedOut).toBeInstanceOf(WowProblemError);
+      expect(timedOut).toMatchObject({
+        code: 'wow.command.unknown',
+        retry: 'same-request',
+      });
+      expect(requestIdOf(timedOut)).toBe('cmd-timeout');
+      const cause = timedOut.cause as Failure;
+      expect([cause.name, (cause.cause as Error).name]).toEqual([
         first!.name,
         (first!.cause as Error).name,
       ]);
@@ -186,5 +218,227 @@ describe("the service's Manifest a CommandClient reads", () => {
       }),
     ).rejects.toBe(reason);
     expect(requests).toEqual([]);
+  });
+
+  it('bounds a stalled shared Manifest read, resets the shared promise on timeout, and lets the next call succeed (#8437)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let manifestCalls = 0;
+      const { requests } = stubFetch(request => {
+        if (request.url.endsWith('/wow/manifest')) {
+          manifestCalls++;
+          // First read hangs forever (even if fetch ignores abort); second succeeds.
+          return manifestCalls === 1
+            ? new Promise<Response>(() => undefined)
+            : jsonResponse(TEST_MANIFEST);
+        }
+        return jsonResponse(commandResultOf(REF));
+      });
+      const commands = new CommandClient(client());
+      const stalled = commands
+        .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'stalled-1' })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(MANIFEST_TIMEOUT_MS);
+      const failure = (await stalled) as Failure;
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBeInstanceOf(WowProblemError);
+      expect(failure.message).toContain(
+        `No answer within ${MANIFEST_TIMEOUT_MS} ms`,
+      );
+      expect(requestIdOf(failure)).toBe('stalled-1');
+      expect(requests[0].signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // The shared promise was reset: the next command fetches a fresh Manifest and succeeds.
+      await expect(
+        commands.wait({ command: 'c.a.X', aggregateId: '2' }),
+      ).resolves.toMatchObject({ status: 'succeeded' });
+      expect(requests.map(r => r.url)).toEqual([
+        `${BASE_URL}/wow/manifest`,
+        `${BASE_URL}/wow/manifest`,
+        `${BASE_URL}/c/a/2/x`,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts and resets the shared Manifest read when the sole caller aborts its signal, without wedging later callers (#8437)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let manifestCalls = 0;
+      let started!: () => void;
+      const firstStarted = new Promise<void>(resolve => (started = resolve));
+      const { requests } = stubFetch(request => {
+        if (request.url.endsWith('/wow/manifest')) {
+          manifestCalls++;
+          if (manifestCalls === 1) {
+            started();
+            return hangUntilAborted(request);
+          }
+          return jsonResponse(TEST_MANIFEST);
+        }
+        return jsonResponse(commandResultOf(REF));
+      });
+      const commands = new CommandClient(client());
+      const controller = new AbortController();
+      const reason = new DOMException('Cancelled', 'AbortError');
+      const first = commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'sole-abort',
+          signal: controller.signal,
+        })
+        .catch((error: unknown) => error);
+      await firstStarted;
+      expect(requests).toHaveLength(1);
+      controller.abort(reason);
+      const failure = await first;
+      expect(failure).toBe(reason);
+      expect(requestIdOf(failure)).toBe('sole-abort');
+      expect(requests[0].signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Subsequent call starts a new Manifest read and succeeds.
+      await expect(
+        commands.wait({ command: 'c.a.X', aggregateId: '2' }),
+      ).resolves.toMatchObject({ status: 'succeeded' });
+      expect(manifestCalls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the Manifest read inside a command's AnswerBound without misreporting unsent commands as unknown (#8437)", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let manifestCalls = 0;
+      const { requests } = stubFetch(request => {
+        if (request.url.endsWith('/wow/manifest')) {
+          manifestCalls++;
+          return manifestCalls === 1
+            ? hangUntilAborted(request)
+            : jsonResponse(TEST_MANIFEST);
+        }
+        return jsonResponse(commandResultOf(REF));
+      });
+      const commands = new CommandClient(client());
+      // Command timeout 1_000 ms -> AnswerBound is 6_000 ms (< MANIFEST_TIMEOUT_MS 30_000 ms).
+      const pending = commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          timeout: 1_000,
+          requestId: 'short-bound',
+        })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(6_000);
+      const failure = (await pending) as Error;
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBeInstanceOf(WowProblemError);
+      expect(failure.message).toContain(
+        "The service's Manifest (GET /wow/manifest) could not be read within 6000 ms.",
+      );
+      expect(requestIdOf(failure)).toBe('short-bound');
+      expect(requests).toHaveLength(1);
+      expect(requests[0].signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Next command recovers cleanly on a fresh Manifest read.
+      await expect(
+        commands.wait({ command: 'c.a.X', aggregateId: '2' }),
+      ).resolves.toMatchObject({ status: 'succeeded' });
+      expect(manifestCalls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds a stalled Manifest read for ServiceRoutes and direct fetchManifest (#8437)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let manifestCalls = 0;
+      const routeManifest = {
+        format: 1,
+        contexts: [
+          {
+            name: 'shop',
+            routes: [
+              {
+                name: 'summary',
+                route: { method: 'GET', path: '/shop/summary' },
+              },
+            ],
+          },
+        ],
+      };
+      const { requests } = stubFetch(request => {
+        if (request.url.endsWith('/wow/manifest')) {
+          manifestCalls++;
+          return manifestCalls === 1
+            ? new Promise<Response>(() => undefined)
+            : jsonResponse(routeManifest);
+        }
+        return jsonResponse({ ok: true });
+      });
+
+      const routes = new ServiceRoutes(client());
+      const first = routes
+        .call('shop', 'summary', {}, { requestId: 'route-stalled' })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(MANIFEST_TIMEOUT_MS);
+      const routeFailure = (await first) as Error;
+      expect(routeFailure).toBeInstanceOf(Error);
+      expect(routeFailure.message).toContain(
+        `No answer within ${MANIFEST_TIMEOUT_MS} ms`,
+      );
+      expect(requestIdOf(routeFailure)).toBe('route-stalled');
+      expect(vi.getTimerCount()).toBe(0);
+
+      await expect(routes.call('shop', 'summary')).resolves.toEqual({
+        ok: true,
+      });
+      expect(manifestCalls).toBe(2);
+      expect(requests).toHaveLength(3);
+
+      // Direct fetchManifest also respects MANIFEST_TIMEOUT_MS and pre-aborted signals.
+      const reason = new DOMException('Already aborted', 'AbortError');
+      await expect(
+        fetchManifest(client(), { signal: AbortSignal.abort(reason) }),
+      ).rejects.toBe(reason);
+
+      const { requests: directRequests } = stubFetch(
+        () => new Promise<Response>(() => undefined),
+      );
+      const direct = fetchManifest(client()).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(MANIFEST_TIMEOUT_MS);
+      const directError = (await direct) as Error;
+      expect(directError).toBeInstanceOf(Error);
+      expect(directError.message).toContain(`${MANIFEST_TIMEOUT_MS} ms`);
+      expect(directRequests[0].signal?.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Direct fetchManifest with a caller signal aborts when the caller aborts.
+      const controller = new AbortController();
+      let signalStarted!: () => void;
+      const directSignalStarted = new Promise<void>(
+        resolve => (signalStarted = resolve),
+      );
+      stubFetch(request => {
+        signalStarted();
+        return hangUntilAborted(request);
+      });
+      const withSignal = fetchManifest(client(), {
+        signal: controller.signal,
+      }).catch((error: unknown) => error);
+      await directSignalStarted;
+      controller.abort(new Error('caller cancelled'));
+      const cancelled = (await withSignal) as Error;
+      expect(cancelled.message).toContain('caller cancelled');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

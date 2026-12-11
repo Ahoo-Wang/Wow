@@ -18,15 +18,18 @@
  * closes a real connection.
  */
 
+import { Fetcher } from '@ahoo-wang/fetcher';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CommandClient,
+  CommandRejectedError,
   requestIdOf,
   WaitPlan,
   WowProblemError,
 } from '../src/index.js';
-import { commandResultOf } from '../src/testing.js';
+import { commandResultOf, problemOf, problemResponse } from '../src/testing.js';
 import {
+  BASE_URL,
   hangUntilAborted,
   jsonResponse,
   type SentRequest,
@@ -386,5 +389,143 @@ describe('an answer lost or unreadable after its head', () => {
     expect(failure).toBe(left);
     expect(requestIdOf(failure)).toBe(received[0]?.requestId);
     await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
+  });
+});
+
+describe('pre-head transport, timeout and abort outcomes (#8437)', () => {
+  it('maps a connection reset before the response head to wow.command.unknown with requestId and sanitized cause', async () => {
+    const fetcher = new Fetcher({
+      baseURL: BASE_URL,
+      headers: { Authorization: 'Bearer secret-pre-head-reset' },
+    });
+    const reset = Object.assign(new TypeError('socket hang up'), {
+      code: 'ECONNRESET',
+    });
+    stubFetch(() => Promise.reject(reset));
+    const commands = new CommandClient(
+      { fetcher },
+      { manifest: TEST_MANIFEST },
+    );
+
+    const failure = await commands
+      .wait({
+        command: 'c.a.X',
+        aggregateId: '1',
+        requestId: 'req-reset-1',
+      })
+      .catch((error: unknown) => error);
+    expectUnknownOutcome(failure, 'req-reset-1');
+    const problem = failure as WowProblemError;
+    expect(problem.problem.detail).toContain('before a response began');
+    expect(problem.cause).toBeInstanceOf(Error);
+    expect((problem.cause as Error).name).toBe('ExchangeError');
+    expect((problem.cause as { cause?: unknown }).cause).toBe(reset);
+    expect('exchange' in (problem.cause as object)).toBe(false);
+    expect(JSON.stringify(problem)).not.toContain('secret-pre-head-reset');
+  });
+
+  it('maps a shorter fetcher timeout before the response head to wow.command.unknown with requestId and sanitized cause', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const fetcher = new Fetcher({
+        baseURL: BASE_URL,
+        timeout: 2_000,
+        headers: { Authorization: 'Bearer secret-fetcher-timeout' },
+      });
+      stubFetch(() => new Promise<Response>(() => undefined));
+      const commands = new CommandClient(
+        { fetcher },
+        { manifest: TEST_MANIFEST },
+      );
+
+      // Command bound is 15_000 ms (10 s + 5 s), longer than fetcher's 2_000 ms timeout.
+      const pending = commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          wait: WaitPlan.COMMITTED,
+          requestId: 'req-short-fetcher',
+        })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(2_000);
+      const failure = await pending;
+      expectUnknownOutcome(failure, 'req-short-fetcher');
+      const problem = failure as WowProblemError;
+      const cause = problem.cause as Error & { cause?: Error };
+      expect(cause.name).toBe('ExchangeError');
+      expect(cause.cause?.name).toBe('FetchTimeoutError');
+      expect('exchange' in cause).toBe(false);
+      expect('request' in (cause.cause as object)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("propagates the caller's own abort before the response head without turning it into wow.command.unknown", async () => {
+    const { requests } = stubFetch(hangUntilAborted);
+    const controller = new AbortController();
+    const reason = new DOMException('User navigated away', 'AbortError');
+    const pending = new CommandClient(
+      { fetcher: testFetcher() },
+      { manifest: TEST_MANIFEST },
+    )
+      .wait({
+        command: 'c.a.X',
+        aggregateId: '1',
+        requestId: 'req-caller-abort',
+        signal: controller.signal,
+      })
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    controller.abort(reason);
+    const failure = await pending;
+    expect(failure).toBe(reason);
+    expect(failure).not.toBeInstanceOf(WowProblemError);
+    expect(requestIdOf(failure)).toBe('req-caller-abort');
+  });
+
+  it('propagates ProblemError and CommandRejectedError responses with sanitized causes', async () => {
+    const fetcher = new Fetcher({
+      baseURL: BASE_URL,
+      headers: { Authorization: 'Bearer secret-problem-token' },
+    });
+    const commands = new CommandClient(
+      { fetcher },
+      { manifest: TEST_MANIFEST },
+    );
+
+    stubFetch(() => problemResponse(problemOf(503, 'wow.storage.unavailable')));
+    const unavailable = await commands
+      .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-503' })
+      .catch((error: unknown) => error);
+    expect(unavailable).toBeInstanceOf(WowProblemError);
+    expect(unavailable).toMatchObject({
+      code: 'wow.storage.unavailable',
+      status: 503,
+    });
+    expect(requestIdOf(unavailable)).toBe('req-503');
+    expect(
+      'exchange' in ((unavailable as WowProblemError).cause as object),
+    ).toBe(false);
+
+    stubFetch(() =>
+      problemResponse(
+        problemOf(422, 'c.a.invalid', {
+          result: commandResultOf(REF, {
+            status: 'rejected',
+            error: { code: 'c.a.invalid', message: 'Invalid' },
+          }),
+        }),
+      ),
+    );
+    const rejected = await commands
+      .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-422' })
+      .catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(CommandRejectedError);
+    const innerProblem = (rejected as CommandRejectedError)
+      .cause as WowProblemError;
+    expect(innerProblem).toBeInstanceOf(WowProblemError);
+    expect('exchange' in (innerProblem.cause as object)).toBe(false);
   });
 });

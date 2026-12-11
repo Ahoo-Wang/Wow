@@ -13,6 +13,7 @@
 
 import { type RequestOptions, send, type WowClientOptions } from './http.js';
 import { WowProblemError } from './problem.js';
+import { sanitizeCause } from './sanitizeError.js';
 import type {
   AggregateManifest,
   CommandManifest,
@@ -113,6 +114,13 @@ function checkRequires(
 }
 
 /**
+ * How long one read of `GET /wow/manifest` (head and body) may take before it
+ * is aborted, matching Kotlin's `WowClient.DEFAULT_TIMEOUT` (30 s; internal,
+ * #8437).
+ */
+export const MANIFEST_TIMEOUT_MS = 30_000;
+
+/**
  * The service's Manifest, `GET /wow/manifest`, authorized as any API.
  *
  * A service whose public port serves no Manifest (its
@@ -127,13 +135,52 @@ export async function fetchManifest(
   client: WowClientOptions = {},
   options?: RequestOptions,
 ): Promise<Manifest> {
+  if (options?.signal?.aborted) throw options.signal.reason;
+  const abort = new AbortController();
+  let rejectTimeout!: (error: Error) => void;
+  const timedOut = new Promise<never>((_, reject) => {
+    rejectTimeout = reject;
+  });
+  timedOut.catch(() => undefined);
+  const timer = setTimeout(() => {
+    const error = new Error(
+      `The service's Manifest (GET /wow/manifest) was not answered within ${MANIFEST_TIMEOUT_MS} ms.`,
+    );
+    abort.abort(error);
+    rejectTimeout(error);
+  }, MANIFEST_TIMEOUT_MS);
+  (timer as { unref?: () => void }).unref?.();
+  const fetched = fetchManifestRaw(client, options, abort);
+  fetched.catch(() => undefined);
+  try {
+    return await Promise.race([fetched, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchManifestRaw(
+  client: WowClientOptions,
+  options: RequestOptions | undefined,
+  abort: AbortController,
+): Promise<Manifest> {
+  const sending =
+    options?.signal === undefined
+      ? { abortController: abort }
+      : {
+          options: {
+            ...options,
+            signal: AbortSignal.any([options.signal, abort.signal]),
+          },
+        };
   let answer: Awaited<ReturnType<typeof send>>;
   try {
     answer = await send(client, {
       method: 'GET',
       path: '/wow/manifest',
       numbers: {},
-      options,
+      ...(options === undefined ? {} : { options }),
+      ...sending,
     });
   } catch (error) {
     throw unserved(error);
@@ -158,13 +205,21 @@ function unserved(error: unknown): unknown {
   );
 }
 
+interface SharedRead {
+  readonly promise: Promise<RoutingManifest>;
+  readonly cancel: () => void;
+  waiters: number;
+  settled: boolean;
+}
+
 /**
  * The Manifest a client routes by (internal): the one it was given, or the
  * service's, read once for every caller and read again by the next caller
- * after a read that failed.
+ * after a read that failed, timed out, or was abandoned by every caller.
  */
 export class ManifestSource {
-  private manifest: Promise<RoutingManifest> | undefined;
+  private fixed: Promise<RoutingManifest> | undefined;
+  private shared: SharedRead | undefined;
 
   /**
    * @param client - How the service is reached
@@ -174,36 +229,112 @@ export class ManifestSource {
     private readonly client: WowClientOptions,
     manifest?: RoutingManifest,
   ) {
-    this.manifest =
+    this.fixed =
       manifest === undefined
         ? undefined
         : Promise.resolve(checkManifest(manifest));
   }
 
   /**
-   * The Manifest, for one caller. The read is shared, but each caller's wait
-   * is its own: it ends with the caller's `signal`, rejecting with its reason
-   * while the read goes on for the others, and a read that fails rejects each
-   * caller with an error of its own, so each carries the request id of its
-   * own command.
+   * The Manifest, for one caller. The read is shared and bounded by
+   * {@link MANIFEST_TIMEOUT_MS}, but each caller's wait is its own: it ends
+   * with the caller's `signal`, rejecting with its reason while the read goes
+   * on for the others; when every waiter gives up, or when the read fails or
+   * times out, the shared read is aborted and cleared so the next caller
+   * starts fresh. A read that fails rejects each caller with an error of its
+   * own, so each carries the request id of its own command.
    *
    * @param signal - Cancels this caller's wait
    */
   read(signal?: AbortSignal): Promise<RoutingManifest> {
     if (signal?.aborted) return Promise.reject(signal.reason);
-    const shared = (this.manifest ??= fetchManifest(this.client).catch(
-      (error: unknown) => {
-        this.manifest = undefined;
-        throw error;
-      },
-    ));
+    if (this.fixed !== undefined) return this.fixed;
+    const entry = (this.shared ??= this.startRead());
+    entry.waiters++;
     return new Promise((resolve, reject) => {
-      const abort = () => reject(signal!.reason);
+      let done = false;
+      const finish = () => {
+        if (done) return false;
+        done = true;
+        signal?.removeEventListener('abort', abort);
+        return true;
+      };
+      const abort = () => {
+        if (!finish()) return;
+        entry.waiters--;
+        if (entry.waiters === 0 && !entry.settled) {
+          entry.cancel();
+          if (this.shared === entry) this.shared = undefined;
+        }
+        reject(signal!.reason);
+      };
       signal?.addEventListener('abort', abort, { once: true });
-      shared
-        .then(resolve, (error: unknown) => reject(ownFailure(error)))
-        .finally(() => signal?.removeEventListener('abort', abort));
+      entry.promise.then(
+        manifest => {
+          if (!finish()) return;
+          resolve(manifest);
+        },
+        (error: unknown) => {
+          if (!finish()) return;
+          reject(ownFailure(error));
+        },
+      );
     });
+  }
+
+  private startRead(): SharedRead {
+    const abort = new AbortController();
+    let rejectTimeout!: (error: Error) => void;
+    const timedOut = new Promise<never>((_, reject) => {
+      rejectTimeout = reject;
+    });
+    timedOut.catch(() => undefined);
+    const fetched = fetchManifestRaw(this.client, undefined, abort);
+    fetched.catch(() => undefined);
+
+    const entry: SharedRead = {
+      waiters: 0,
+      settled: false,
+      cancel: () => {
+        entry.settled = true;
+        clearTimeout(timer);
+        abort.abort(
+          new Error(
+            "The service's Manifest (GET /wow/manifest) read was abandoned.",
+          ),
+        );
+      },
+      promise: Promise.race([fetched, timedOut]).then(
+        manifest => {
+          entry.settled = true;
+          clearTimeout(timer);
+          if (this.shared === entry) {
+            this.fixed = Promise.resolve(manifest);
+            this.shared = undefined;
+          }
+          return manifest;
+        },
+        (error: unknown) => {
+          entry.settled = true;
+          clearTimeout(timer);
+          if (this.shared === entry) this.shared = undefined;
+          throw error;
+        },
+      ),
+    };
+    entry.promise.catch(() => undefined);
+
+    const timer = setTimeout(() => {
+      const timeoutError = new Error(
+        `No answer within ${MANIFEST_TIMEOUT_MS} ms.`,
+      );
+      if (this.shared === entry) this.shared = undefined;
+      abort.abort(timeoutError);
+      rejectTimeout(timeoutError);
+    }, MANIFEST_TIMEOUT_MS);
+    (timer as { unref?: () => void }).unref?.();
+
+    return entry;
   }
 }
 
@@ -225,16 +356,17 @@ function ownFailure(error: unknown): Error {
   // one (a fetcher's timeout or abort), so a caller's check written for a
   // request that failed alike (`error.cause?.name === 'FetchTimeoutError'`)
   // holds. `{ cause }` of an `Error` is ES2022; this package targets ES2020.
-  const failed = error instanceof Error ? error : undefined;
+  const sanitized = sanitizeCause(error);
+  const failed = sanitized instanceof Error ? sanitized : undefined;
   return Object.assign(
     new Error(
       `The service's Manifest (GET /wow/manifest) could not be read: ${
-        failed?.message ?? String(error)
+        failed?.message ?? String(sanitized)
       }`,
     ),
     {
       name: failed?.name ?? 'Error',
-      cause: (failed as { cause?: unknown } | undefined)?.cause ?? error,
+      cause: (failed as { cause?: unknown } | undefined)?.cause ?? sanitized,
     },
   );
 }

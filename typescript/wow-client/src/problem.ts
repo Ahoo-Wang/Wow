@@ -12,6 +12,7 @@
  */
 
 import { FRAMEWORK_RETRIES, type RetryAdvice } from './frameworkErrors.js';
+import { sanitizeCause } from './sanitizeError.js';
 import {
   CommandResultStatus,
   type ErrorInfo,
@@ -220,7 +221,7 @@ export class WowProblemError extends Error {
     if (this.retry !== 'none' && retryAfterMs !== undefined) {
       this.retryAfterMs = retryAfterMs;
     }
-    if (options.cause !== undefined) this.cause = options.cause;
+    if (options.cause !== undefined) this.cause = sanitizeCause(options.cause);
   }
 
   /** Whether the code is a framework one (`wow.*`) rather than the domain's. */
@@ -293,7 +294,7 @@ export class CommandRejectedError extends Error {
     this.error = result.error;
     this.violations = result.error.violations ?? [];
     if (options.problem !== undefined) this.problem = options.problem;
-    if (options.cause !== undefined) this.cause = options.cause;
+    if (options.cause !== undefined) this.cause = sanitizeCause(options.cause);
   }
 
   /** The rejection's error code. */
@@ -457,7 +458,7 @@ export async function toWowProblemError(
   const problem = await readProblem(response);
   const retryAfterMs = parseRetryAfter(response.headers.get('Retry-After'));
   return new WowProblemError(problem, {
-    cause: error,
+    cause: sanitizeCause(error),
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
   });
 }
