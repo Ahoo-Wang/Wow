@@ -28,6 +28,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -65,7 +67,50 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
         val path = config()
         val dup = Files.readString(path).replace("\"pageSize\": 500", "\"pageSize\": 10, \"pageSize\": 20")
         Files.writeString(path, dup)
-        assertThrows<Exception> { MigrationConfig.read(path) }.message.assert().contains("Duplicate Object property")
+        assertThrows<MigrationException> { MigrationConfig.read(path) }.message.assert()
+            .contains("Duplicate Object property")
+    }
+
+    @Test
+    fun `invalid or unreadable migrate-data configuration prints one FAILED line without raw values (#8805)`() {
+        val secret = "s3cret"
+        val unparsed = "http://admin:$secret@[bad/"
+        val cases = listOf(
+            "\"pageSize\": 500" to ("\"pageSize\": \"$unparsed\"" to "pageSize"),
+            "\"type\": \"postgres\"" to ("\"type\": \"$unparsed\"" to "target"),
+            "\"type\": \"postgres\"" to ("\"type\": \"mongo\", \"uri\": \"mongodb://x\", \"database\": \"d\", \"ddl\": \"$unparsed\"" to "target"),
+            "\"pageSize\": 500" to ("\"pageSize\": 500, \"mystery\": \"$unparsed\"" to "mystery"),
+        )
+        cases.forEach { (declared, replacement) ->
+            val (written, expectedField) = replacement
+            val path = config()
+            Files.writeString(path, Files.readString(path).replace(declared, written))
+            val readFailure = assertThrows<MigrationException> { MigrationConfig.read(path) }
+            readFailure.message.assert()
+                .contains("$path is not valid:")
+                .contains(expectedField)
+                .doesNotContain(secret)
+            readFailure.stackTraceToString().assert().doesNotContain(secret)
+
+            output.reset()
+            val err = ByteArrayOutputStream()
+            val exit = exitCodeOf(PrintStream(err, true)) { run("check", "--config", path.toString()) }
+            val combined = printed + err.toString()
+            exit.assert().isEqualTo(MigrateData.FAILED)
+            combined.assert()
+                .contains("FAILED $path is not valid:")
+                .contains(expectedField)
+                .doesNotContain(secret)
+                .doesNotContain("\tat ")
+        }
+        output.reset()
+        val missing = directory.resolve("missing-config.json")
+        val err = ByteArrayOutputStream()
+        val exit = exitCodeOf(PrintStream(err, true)) { run("check", "--config", missing.toString()) }
+        exit.assert().isEqualTo(MigrateData.FAILED)
+        (printed + err.toString()).assert()
+            .contains("FAILED Could not read $missing:")
+            .doesNotContain("\tat ")
     }
 
     @Test

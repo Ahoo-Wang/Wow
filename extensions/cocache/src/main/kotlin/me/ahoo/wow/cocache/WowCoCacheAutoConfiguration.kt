@@ -164,13 +164,19 @@ class WowCoCacheAutoConfiguration {
             val value = environment.getProperty(WowCoCacheProperties.TTL)?.takeIf { it.isNotBlank() }
                 ?: return WowCoCacheProperties().ttl
             val ttl = runCatching { DurationFormatterUtils.detectAndParse(value.trim()) }.getOrNull()
+            // A text that converted is a duration and is shown; one that did not has any shape, and may hold a
+            // credential pasted under the key, so it is not shown (#8723, #8805).
             configCheck(
                 ttl != null && ttl > Duration.ZERO,
                 WowCoCacheProperties.TTL,
-                value,
+                ttl?.let { value },
                 "Give a positive duration, as 10m."
             ) {
-                "wow.cocache.ttl is $value, not a positive duration."
+                if (ttl == null) {
+                    "wow.cocache.ttl is not a duration; the value is not shown, as it may hold a credential."
+                } else {
+                    "wow.cocache.ttl is $value, not a positive duration."
+                }
             }
             return ttl
         }

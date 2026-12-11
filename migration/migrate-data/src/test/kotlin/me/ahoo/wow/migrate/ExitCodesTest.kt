@@ -46,13 +46,14 @@ import java.time.Duration
  * every other failure.
  */
 class ExitCodesTest {
+    private val out = ByteArrayOutputStream()
     private val err = ByteArrayOutputStream()
 
     private fun exitOf(failure: Exception): Int = exitCodeOf(PrintStream(err, true)) { throw failure }
 
     /** The exit code of `check` with the configuration at [config]. */
     private fun exitOf(config: Path): Int = exitCodeOf(PrintStream(err, true)) {
-        MigrateData(PrintStream(ByteArrayOutputStream())).run(listOf("check", "--config", config.toString()))
+        MigrateData(PrintStream(out, true)).run(listOf("check", "--config", config.toString()))
     }
 
     @Test
@@ -95,10 +96,14 @@ class ExitCodesTest {
     fun `a configuration the tool cannot read fails at once`(@TempDir directory: Path) {
         val missing = directory.resolve("missing.json")
         exitOf(missing).assert().isEqualTo(MigrateData.FAILED)
-        err.toString().assert().contains(NoSuchFileException::class.java.name)
+        out.toString().assert().contains("FAILED Could not read $missing:").doesNotContain("\tat ")
+        err.toString().assert().isEmpty()
+        out.reset()
         val unknown = directory.resolve("unknown.json")
         Files.writeString(unknown, """{ "map": "m.json", "mistyped": true }""")
         exitOf(unknown).assert().isEqualTo(MigrateData.FAILED)
+        out.toString().assert().contains("FAILED $unknown is not valid:").doesNotContain("\tat ")
+        err.toString().assert().isEmpty()
     }
 
     @Test

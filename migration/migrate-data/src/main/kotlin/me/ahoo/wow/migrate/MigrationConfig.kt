@@ -17,6 +17,7 @@ import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import com.zaxxer.hikari.HikariDataSource
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -47,9 +48,12 @@ import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
+import tools.jackson.core.JacksonException
 import tools.jackson.core.StreamReadFeature
+import tools.jackson.core.exc.StreamReadException
 import tools.jackson.databind.DeserializationFeature
 import java.io.Closeable
+import java.io.IOException
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -172,7 +176,7 @@ internal data class MigrationConfig(
          * named.
          */
         fun read(path: Path): MigrationConfig {
-            val config = READER.readValue(Files.readString(path), MigrationConfig::class.java)
+            val config = parse(path)
             val fromEnvironment = config.asWritten().filter { (_, value) -> value.startsWith(ENV_PREFIX) }
             if (fromEnvironment.isNotEmpty()) {
                 val named = fromEnvironment.joinToString { (property, value) -> "\"$property\" is \"$value\"" }
@@ -202,6 +206,17 @@ internal data class MigrationConfig(
             )
         }
 
+        private fun parse(path: Path): MigrationConfig = try {
+            READER.readValue(Files.readString(path), MigrationConfig::class.java)
+        } catch (failure: IOException) {
+            throw MigrationException("Could not read $path: ${failure.message ?: failure.javaClass.simpleName}.")
+                .apply { initCause(failure) }
+        } catch (failure: JacksonException) {
+            // Where in the file it does not read and as what, never the value its message quotes: a text that
+            // failed to convert has any shape, and may hold a credential pasted under a key (#8805).
+            throw MigrationException("$path is not valid: ${readReason(failure)}")
+        }
+
         /** [value], or the environment variable it names when written `env:NAME`. */
         fun resolve(value: String?, environment: (String) -> String? = System::getenv): String? {
             if (value == null || !value.startsWith(ENV_PREFIX)) {
@@ -211,6 +226,15 @@ internal data class MigrationConfig(
             return environment(name) ?: throw MigrationException("The environment variable $name is not set.")
         }
 
+        /**
+         * Why [failure] refused the configuration file: Jackson's message for a duplicate property (which names only the
+         * key), else the redacted reason from [FailureReasons] without any raw configured value.
+         */
+        private fun readReason(failure: JacksonException): String =
+            (failure as? StreamReadException)?.originalMessage?.takeIf { it.startsWith(DUPLICATE_PROPERTY) }
+                ?: FailureReasons.DEFAULT.reasonOf(failure)
+
+        private const val DUPLICATE_PROPERTY = "Duplicate Object property"
         private const val ENV_PREFIX = "env:"
 
         /** The values [resolved] reads from the environment when written `env:NAME`. */
