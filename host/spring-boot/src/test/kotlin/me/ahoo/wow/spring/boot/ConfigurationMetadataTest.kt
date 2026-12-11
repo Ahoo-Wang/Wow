@@ -142,6 +142,7 @@ class ConfigurationMetadataTest {
             "wow.kafka.topics.configs",
             "wow.clickhouse.endpoint",
             "wow.clickhouse.sink.batch-size",
+            "wow.clickhouse.sink.max-batch-bytes",
             "wow.clickhouse.query.settings",
         )
     }

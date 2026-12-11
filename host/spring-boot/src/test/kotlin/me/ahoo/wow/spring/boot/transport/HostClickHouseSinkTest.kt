@@ -101,6 +101,7 @@ class HostClickHouseSinkTest {
             "wow.clickhouse.database=analytics",
             "wow.clickhouse.ddl=validate",
             "wow.clickhouse.sink.batch-size=50",
+            "wow.clickhouse.sink.max-batch-bytes=4194304",
             "wow.clickhouse.sink.deduplication-window=200",
             "wow.clickhouse.sink.insert-interval=250ms",
         ).run { context ->
@@ -113,6 +114,7 @@ class HostClickHouseSinkTest {
             options.database.assert().isEqualTo("analytics")
             options.ddl.assert().isEqualTo(Ddl.VALIDATE)
             options.batchSize.assert().isEqualTo(50)
+            options.maxBatchBytes.assert().isEqualTo(4_194_304)
             options.deduplicationWindow.assert().isEqualTo(200)
             options.insertInterval.assert().isEqualTo(250.milliseconds)
         }

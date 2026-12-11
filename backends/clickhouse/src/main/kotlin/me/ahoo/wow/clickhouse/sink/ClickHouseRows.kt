@@ -18,8 +18,18 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import tools.jackson.core.JacksonException
+import tools.jackson.core.JsonGenerator
+import tools.jackson.core.JsonToken
+import tools.jackson.core.ObjectReadContext
+import tools.jackson.core.ObjectWriteContext
+import tools.jackson.core.StreamWriteFeature
+import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -51,52 +61,150 @@ internal object ClickHouseRows {
     private val COMMIT_TIME: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS").withZone(ZoneOffset.UTC)
 
+    /**
+     * Streaming JSON factory for `JSONEachRow` bodies: leaves closing the underlying [OutputStream] to the HTTP client,
+     * and disables Jackson's default space separator between root objects so each row ends with `\n` alone.
+     */
+    private val STREAMING_FACTORY: JsonFactory = JsonFactory.builder()
+        .disable(StreamWriteFeature.AUTO_CLOSE_TARGET)
+        .rootValueSeparator("")
+        .build()
+
     /** The row of [record]: the base table's, or `_state`'s without [history]. */
-    fun rowOf(record: StateEventRecord, history: Boolean = true): ObjectNode = WowJson.mapper.createObjectNode().apply {
-        put("id", record.id)
-        put("tenant_id", record.ref.tenantId)
-        put("aggregate_id", record.ref.id)
-        put("version", record.version)
-        put("command_id", record.commandId)
-        put("request_id", record.requestId)
-        put("command_type", record.commandType)
-        put("commit_time", COMMIT_TIME.format(Instant.ofEpochMilli(record.commitTime)))
-        put("owner_id", record.scope.ownerId.orEmpty())
-        put("space_id", record.scope.spaceId.orEmpty())
-        put("deleted", record.deleted)
-        put("access", record.access?.let(AccessValues::text).orEmpty())
-        put("correlation_id", record.causation?.correlationId.orEmpty())
-        put("causation_id", record.causation?.causationId.orEmpty())
-        if (history) {
-            putObject("headers").apply { record.headers.forEach { (key, value) -> put(key, value) } }
+    fun rowOf(record: StateEventRecord, history: Boolean = true): ObjectNode {
+        val bytes = bodyOf(listOf(record), history)
+        return WowJson.mapper.readTree(bytes) as ObjectNode
+    }
+
+    /**
+     * Streams the `JSONEachRow` body of [records] directly into [output]: one row per line, the base table's, or
+     * `_state`'s without [history], without materializing intermediate [ObjectNode] trees or a full-batch buffer.
+     * Leaves [output] open for the caller.
+     */
+    fun writeBody(records: List<StateEventRecord>, output: OutputStream, history: Boolean = true) {
+        if (records.isEmpty()) {
+            return
         }
-        put("operator_id", record.operator?.id.orEmpty())
-        put("operator_tenant_id", record.operator?.tenantId.orEmpty())
-        put("operator_acted_elsewhere", record.operator?.actedElsewhere ?: false)
-        if (history) {
-            putArray("events").apply {
-                record.events.forEach { event ->
-                    addObject()
-                        .put("name", event.name)
-                        .put("revision", event.revision)
-                        .put("body", textOf(event))
+        try {
+            STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), output).use { generator ->
+                records.forEach { record ->
+                    writeRow(generator, record, history)
+                    generator.writeRaw('\n')
                 }
+                generator.flush()
             }
-        }
-        val state = record.state
-        put("state", state?.let(::textOf).orEmpty())
-        put("schema_fingerprint", state?.schemaFingerprint.orEmpty())
-        putObject("state_numbers").apply {
-            state?.state?.properties()?.forEach { (name, value) ->
-                if (value.isNumber) put(name, value.decimalValue().toPlainString())
+        } catch (failure: JacksonException) {
+            // Unwrap transport I/O errors so ClickHouse client-v2 sees the underlying IOException natively.
+            val cause = failure.cause
+            if (cause is IOException) {
+                throw cause
             }
+            throw failure
         }
+    }
+
+    /** The exact UTF-8 byte length of [record]'s `JSONEachRow` line (including its trailing `\n`). */
+    fun rowBytes(record: StateEventRecord, history: Boolean = true): Long {
+        val counter = CountingOutputStream()
+        STREAMING_FACTORY.createGenerator(ObjectWriteContext.empty(), counter).use { generator ->
+            writeRow(generator, record, history)
+            generator.writeRaw('\n')
+            generator.flush()
+        }
+        return counter.count
     }
 
     /** The `JSONEachRow` body of [records]: one row per line, the base table's, or `_state`'s without [history]. */
     fun bodyOf(records: List<StateEventRecord>, history: Boolean = true): ByteArray =
-        records.joinToString(separator = "\n", postfix = "\n") { textOf(rowOf(it, history)) }
-            .toByteArray(Charsets.UTF_8)
+        ByteArrayOutputStream().also { writeBody(records, it, history) }.toByteArray()
+
+    private fun writeRow(generator: JsonGenerator, record: StateEventRecord, history: Boolean) {
+        generator.writeStartObject()
+        generator.writeStringProperty("id", record.id)
+        generator.writeStringProperty("tenant_id", record.ref.tenantId)
+        generator.writeStringProperty("aggregate_id", record.ref.id)
+        generator.writeNumberProperty("version", record.version)
+        generator.writeStringProperty("command_id", record.commandId)
+        generator.writeStringProperty("request_id", record.requestId)
+        generator.writeStringProperty("command_type", record.commandType)
+        generator.writeStringProperty("commit_time", COMMIT_TIME.format(Instant.ofEpochMilli(record.commitTime)))
+        generator.writeStringProperty("owner_id", record.scope.ownerId.orEmpty())
+        generator.writeStringProperty("space_id", record.scope.spaceId.orEmpty())
+        generator.writeBooleanProperty("deleted", record.deleted)
+        generator.writeStringProperty("access", record.access?.let(AccessValues::text).orEmpty())
+        generator.writeStringProperty("correlation_id", record.causation?.correlationId.orEmpty())
+        generator.writeStringProperty("causation_id", record.causation?.causationId.orEmpty())
+        if (history) {
+            generator.writeObjectPropertyStart("headers")
+            record.headers.forEach { (key, value) -> generator.writeStringProperty(key, value) }
+            generator.writeEndObject()
+        }
+        generator.writeStringProperty("operator_id", record.operator?.id.orEmpty())
+        generator.writeStringProperty("operator_tenant_id", record.operator?.tenantId.orEmpty())
+        generator.writeBooleanProperty("operator_acted_elsewhere", record.operator?.actedElsewhere ?: false)
+        if (history) {
+            generator.writeArrayPropertyStart("events")
+            record.events.forEach { event ->
+                generator.writeStartObject()
+                generator.writeStringProperty("name", event.name)
+                generator.writeNumberProperty("revision", event.revision)
+                generator.writeStringProperty("body", textOf(event))
+                generator.writeEndObject()
+            }
+            generator.writeEndArray()
+        }
+        val state = record.state
+        generator.writeStringProperty("state", state?.let(::textOf).orEmpty())
+        generator.writeStringProperty("schema_fingerprint", state?.schemaFingerprint.orEmpty())
+        writeStateNumbers(generator, state)
+        generator.writeEndObject()
+    }
+
+    /**
+     * Writes the exact text of each top-level number of [state] into `state_numbers`. When [state] carries its codec's
+     * JSON text ([PublishedState.stateText]), scans only top-level fields with a streaming parser (skipping nested
+     * objects and arrays) so wide states are never parsed into a full [JsonNode] tree.
+     */
+    private fun writeStateNumbers(generator: JsonGenerator, state: PublishedState?) {
+        generator.writeObjectPropertyStart("state_numbers")
+        if (state != null) {
+            val text = state.stateText
+            if (text != null) {
+                topLevelNumbersOf(text).forEach { (name, number) ->
+                    generator.writeStringProperty(name, number)
+                }
+            } else {
+                state.state.properties().forEach { (name, value) ->
+                    if (value.isNumber) {
+                        generator.writeStringProperty(name, value.decimalValue().toPlainString())
+                    }
+                }
+            }
+        }
+        generator.writeEndObject()
+    }
+
+    private fun topLevelNumbersOf(text: String): Map<String, String> {
+        val numbers = LinkedHashMap<String, String>()
+        STREAMING_FACTORY.createParser(ObjectReadContext.empty(), text).use { parser ->
+            if (parser.nextToken() != JsonToken.START_OBJECT) {
+                return emptyMap()
+            }
+            while (parser.nextToken() == JsonToken.PROPERTY_NAME) {
+                val name = parser.currentName()
+                when (parser.nextToken()) {
+                    JsonToken.VALUE_NUMBER_INT, JsonToken.VALUE_NUMBER_FLOAT ->
+                        numbers[name] = parser.decimalValue.toPlainString()
+                    JsonToken.START_OBJECT, JsonToken.START_ARRAY -> {
+                        numbers.remove(name)
+                        parser.skipChildren()
+                    }
+                    else -> numbers.remove(name)
+                }
+            }
+        }
+        return numbers
+    }
 
     private fun textOf(node: JsonNode): String = WowJson.mapper.writeValueAsString(node)
 
@@ -105,4 +213,18 @@ internal object ClickHouseRows {
 
     /** [state]'s state as the codec's text it was made from, or its tree written. */
     private fun textOf(state: PublishedState): String = state.stateText ?: textOf(state.state)
+
+    /** Zero-allocation [OutputStream] that counts written bytes. */
+    private class CountingOutputStream : OutputStream() {
+        var count: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            count++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            count += len
+        }
+    }
 }

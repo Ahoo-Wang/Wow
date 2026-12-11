@@ -25,6 +25,8 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 
 /** An order aggregate, its state schema and its state events, for the Sink's tests. */
 object SinkFixtures {
@@ -127,18 +129,19 @@ internal class RecordingStatements : ClickHouseStatements {
         VIEW.find(sql)?.let { comments["${it.groupValues[1]}.${it.groupValues[2]}"] = it.groupValues[3] }
     }
 
-    override suspend fun insert(table: String, body: ByteArray, token: String) {
+    override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
         gate?.let {
             waiting.complete(Unit)
             it.await()
         }
+        val body = ByteArrayOutputStream().also(write).toString(Charsets.UTF_8)
         if (table.endsWith("`${ClickHouseCatalog.TABLE}`")) {
             failCatalog?.let { throw it }
-            catalog += Triple(table, body.toString(Charsets.UTF_8), token)
+            catalog += Triple(table, body, token)
             return
         }
         failInsert?.let { throw it }
-        inserts += Triple(table, body.toString(Charsets.UTF_8), token)
+        inserts += Triple(table, body, token)
     }
 
     /** The uuids [uuid] answers instead of [uuidOf]'s, by `<database>.<name>`. */

@@ -62,6 +62,7 @@ class ClickHouseSinks internal constructor(
             options.batchSize,
             options.insertInterval,
             catalog = { catalogOf(schema) },
+            maxBatchBytes = options.maxBatchBytes,
         )
     }
 

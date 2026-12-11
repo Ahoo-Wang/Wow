@@ -263,11 +263,78 @@ class ClickHouseSinkTest {
     }
 
     @Test
+    fun `a batch should be split by maxBatchBytes before batchSize on wide rows`(): Unit = runTest {
+        val wide = """{"status":"CREATED","note":"${"x".repeat(400)}","quantity":1}"""
+        val records = (1..4).map { recordOf(version = it, state = wide) }
+        val twoRowsBytes = (ClickHouseRows.rowBytes(records[0]) + ClickHouseRows.rowBytes(records[1])).toInt()
+        val sink = sinks(
+            ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 100, maxBatchBytes = twoRowsBytes),
+        ).sinkOf("shop", "order")
+        sink.write(records)
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(2, 2)
+        statements.inserts.forEach { (_, body, token) ->
+            body.toByteArray(Charsets.UTF_8).size.assert().isLessThanOrEqualTo(twoRowsBytes)
+            token.assert().startsWith("batch:")
+        }
+        // One byte below two rows forces every row into its own insert.
+        statements.inserts.clear()
+        val tighter = sinks(
+            ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 100, maxBatchBytes = twoRowsBytes - 1),
+        ).sinkOf("shop", "order")
+        tighter.write(records.take(2))
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(1, 1)
+        statements.inserts.map { it.third }.assert()
+            .containsExactly("shop.order/tenant-1/order-1@1", "shop.order/tenant-1/order-1@2")
+    }
+
+    @Test
+    fun `an oversized single row should flush buffered rows first and insert on its own`(): Unit = runTest {
+        val small = """{"status":"CREATED","note":"s","quantity":1}"""
+        val huge = """{"status":"CREATED","note":"${"w".repeat(2000)}","quantity":1}"""
+        val r1 = recordOf(version = 1, state = small)
+        val r2 = recordOf(version = 2, state = small)
+        val r3 = recordOf(version = 3, state = huge)
+        val r4 = recordOf(version = 4, state = small)
+        val r5 = recordOf(version = 5, state = small)
+        val limit = (ClickHouseRows.rowBytes(r1) + ClickHouseRows.rowBytes(r2)).toInt()
+        ClickHouseRows.rowBytes(r3).assert().isGreaterThan(limit.toLong())
+        val sink = sinks(
+            ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 100, maxBatchBytes = limit),
+        ).sinkOf("shop", "order")
+        sink.write(listOf(r1, r2, r3, r4, r5))
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(2, 1, 2)
+        statements.inserts[1].third.assert().isEqualTo(r3.id)
+        statements.inserts[1].second.assert().isEqualTo(ClickHouseRows.bodyOf(listOf(r3)).toString(Charsets.UTF_8))
+
+        // Consecutive oversized rows and a lone oversized row each flush cleanly without loss.
+        statements.inserts.clear()
+        val r6 = recordOf(version = 6, state = huge)
+        sink.write(listOf(r3, r6))
+        sink.write(listOf(r3))
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(1, 1, 1)
+        statements.inserts.map { it.third }.assert().containsExactly(r3.id, r6.id, r3.id)
+    }
+
+    @Test
+    fun `batchSize 1 should insert each record on its own`(): Unit = runTest {
+        val sink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE, batchSize = 1)).sinkOf("shop", "order")
+        sink.write((1..3).map { recordOf(version = it) })
+        statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(1, 1, 1)
+        statements.inserts.map { it.third }.assert().containsExactly(
+            "shop.order/tenant-1/order-1@1",
+            "shop.order/tenant-1/order-1@2",
+            "shop.order/tenant-1/order-1@3",
+        )
+    }
+
+    @Test
     fun `options should refuse what cannot be kept`() {
         assertThrows<IllegalArgumentException> { AggregateSinkOptions(history = false, historyTtl = 1.days) }
         assertThrows<IllegalArgumentException> { AggregateSinkOptions(historyTtl = 10.milliseconds) }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(database = " ") }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(batchSize = 0) }
+        assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(maxBatchBytes = 0) }
+        assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(maxBatchBytes = -1) }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(deduplicationWindow = 0) }
         assertThrows<IllegalArgumentException> { ClickHouseSinkOptions(insertInterval = (-1).seconds) }
         assertThrows<IllegalArgumentException> {
@@ -275,6 +342,9 @@ class ClickHouseSinkTest {
         }
         assertThrows<IllegalArgumentException> {
             ClickHouseSink(sinks().schemaOf(ORDER), statements, Ddl.NONE, batchSize = 0)
+        }
+        assertThrows<IllegalArgumentException> {
+            ClickHouseSink(sinks().schemaOf(ORDER), statements, Ddl.NONE, maxBatchBytes = 0)
         }
         ClickHouseSinkOptions().aggregate(ORDER).assert().isEqualTo(AggregateSinkOptions())
     }

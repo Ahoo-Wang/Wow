@@ -32,9 +32,11 @@ import kotlin.time.Duration.Companion.minutes
  * views fill the current state and the events.
  *
  * - **Batches**: the sink subscription hands [write] the records of every aggregate's commits waiting together, at
- *   most [maxBatch] ([batchSize]): their runs, each aggregate's in version order ([Sink.maxBatch]). A write is one
- *   `INSERT` (more only past [batchSize], which the subscription does not hand it), one at a time per sink, and
- *   returns once ClickHouse has acknowledged its records.
+ *   most [maxBatch] ([batchSize]): their runs, each aggregate's in version order ([Sink.maxBatch]). A write splits
+ *   those records into `INSERT`s bounded by both [batchSize] rows and [maxBatchBytes] UTF-8 payload bytes (a single
+ *   record larger than [maxBatchBytes] flushes any buffered rows first and inserts on its own), streams each
+ *   `JSONEachRow` body directly into the HTTP request without materializing a full-batch buffer, runs one insert at a
+ *   time per sink, and returns once ClickHouse has acknowledged its records.
  * - **Paced** ([minWriteInterval], [insertInterval]): an insert starts no sooner than [insertInterval] after the
  *   previous one started, unless [batchSize] records are waiting, and the commits arriving meanwhile join it. Each
  *   insert makes a part in each table it reaches (the base table and the two views' tables, per month touched), so
@@ -77,6 +79,7 @@ class ClickHouseSink internal constructor(
     catalog: () -> List<CatalogEntry> = { emptyList() },
     private val recheckEvery: Duration = DEFAULT_RECHECK,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val maxBatchBytes: Int = ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES,
 ) : Sink {
     private val preparation = Mutex()
     private val catalog by lazy(catalog)
@@ -99,6 +102,7 @@ class ClickHouseSink internal constructor(
 
     init {
         require(batchSize >= 1) { "A batch holds at least one record." }
+        require(maxBatchBytes >= 1) { "A batch allows at least one byte." }
         require(recheckEvery.isPositive()) { "The tables are checked again after a positive interval." }
         require(!insertInterval.isNegative()) { "The interval between two inserts is never negative." }
     }
@@ -118,10 +122,51 @@ class ClickHouseSink internal constructor(
         }
         prepare()
         val table = schema.qualified(schema.target)
+        val history = schema.aggregate.history
         inserting.withLock {
-            records.chunked(batchSize).forEach { chunk ->
-                statements.insert(table, ClickHouseRows.bodyOf(chunk, schema.aggregate.history), tokenOf(chunk))
+            forEachBatch(records, history) { chunk ->
+                statements.insert(table, tokenOf(chunk)) { output ->
+                    ClickHouseRows.writeBody(chunk, output, history)
+                }
             }
+        }
+    }
+
+    /**
+     * Splits [records] into non-empty batches bounded by both [batchSize] records and [maxBatchBytes] UTF-8 bytes of
+     * `JSONEachRow` payload. A single record larger than [maxBatchBytes] flushes any already-buffered records first
+     * and goes in a one-record batch of its own.
+     */
+    private suspend fun forEachBatch(
+        records: List<StateEventRecord>,
+        history: Boolean,
+        action: suspend (List<StateEventRecord>) -> Unit,
+    ) {
+        if (records.size == 1) {
+            action(records)
+            return
+        }
+        if (batchSize == 1) {
+            for (record in records) {
+                action(listOf(record))
+            }
+            return
+        }
+        val limit = maxBatchBytes.toLong()
+        var chunk = ArrayList<StateEventRecord>()
+        var chunkBytes = 0L
+        for (record in records) {
+            val rowBytes = ClickHouseRows.rowBytes(record, history)
+            if (chunk.isNotEmpty() && (chunk.size >= batchSize || chunkBytes + rowBytes > limit)) {
+                action(chunk)
+                chunk = ArrayList()
+                chunkBytes = 0L
+            }
+            chunk.add(record)
+            chunkBytes += rowBytes
+        }
+        if (chunk.isNotEmpty()) {
+            action(chunk)
         }
     }
 

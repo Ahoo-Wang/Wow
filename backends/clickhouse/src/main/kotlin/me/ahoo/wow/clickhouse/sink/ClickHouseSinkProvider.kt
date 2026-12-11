@@ -36,7 +36,8 @@ import kotlin.time.Duration
  * which it never closes, else through one of `endpoint` and the credentials, which it closes with the sinks
  * ([ClickHouseClients.clientOf]); with neither, it fails the start naming both. Its settings, relative to its configuration (`wow.clickhouse.*`), are its [options]: the
  * connection's, `ddl` ([Ddl], `auto` by default; the host gives `wow.ddl` when it is not set), `sink.batch-size`,
- * `sink.insert-interval`, `sink.deduplication-window`, and each aggregate type's `history.enabled` and `history.ttl` under
+ * `sink.max-batch-bytes`, `sink.insert-interval`, `sink.deduplication-window`, and each aggregate type's
+ * `history.enabled` and `history.ttl` under
  * `aggregates.<context>.<aggregate>`, which the host gives from
  * `wow.aggregates.[<context>.<aggregate>].clickhouse.history.*` ([ClickHouseSinkOptions]).
  *
@@ -58,6 +59,7 @@ class ClickHouseSinkProvider : SinkProvider {
         DDL,
         ENABLED,
         BATCH_SIZE,
+        MAX_BATCH_BYTES,
         INSERT_INTERVAL,
         DEDUPLICATION_WINDOW,
         GENERATION,
@@ -124,6 +126,15 @@ class ClickHouseSinkProvider : SinkProvider {
             ClickHouseSinkOptions.DEFAULT_BATCH_SIZE,
         )
 
+        /** The most UTF-8 bytes one insert's `JSONEachRow` body carries before splitting. */
+        @JvmField
+        val MAX_BATCH_BYTES: ProviderOption.Defaulted<Int> = ProviderOption.int(
+            "sink.max-batch-bytes",
+            "the most bytes one insert's JSONEachRow body carries before splitting; a single record larger than this " +
+                "still inserts on its own.",
+            ClickHouseSinkOptions.DEFAULT_MAX_BATCH_BYTES,
+        )
+
         /** The least time between the starts of two inserts of one aggregate type's Sink on a node. */
         @JvmField
         val INSERT_INTERVAL: ProviderOption.Defaulted<Duration> = ProviderOption.duration(
@@ -182,6 +193,7 @@ class ClickHouseSinkProvider : SinkProvider {
                 database = config.settings.option(ClickHouseClients.DATABASE),
                 ddl = ddl,
                 batchSize = atLeast(config, BATCH_SIZE, 1),
+                maxBatchBytes = atLeast(config, MAX_BATCH_BYTES, 1),
                 insertInterval = config.settings.option(INSERT_INTERVAL).also { interval ->
                     configCheck(
                         !interval.isNegative(),

@@ -26,6 +26,7 @@ class ClickHouseOptionsTest {
     fun `an option equals another with the same fields, and prints them`() {
         valueSemantics(AggregateSinkOptions(), AggregateSinkOptions(), AggregateSinkOptions(history = false))
         valueSemantics(ClickHouseSinkOptions(), ClickHouseSinkOptions(), ClickHouseSinkOptions(batchSize = 1))
+        valueSemantics(ClickHouseSinkOptions(), ClickHouseSinkOptions(), ClickHouseSinkOptions(maxBatchBytes = 1024))
         valueSemantics(
             ClickHouseSinkOptions(),
             ClickHouseSinkOptions(),

@@ -14,13 +14,14 @@
 package me.ahoo.wow.clickhouse.sink
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.DataStreamWriter
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
 import me.ahoo.wow.spi.VirtualThreads
-import java.io.ByteArrayInputStream
+import java.io.OutputStream
 
 /** The few statements the Sink runs, so that its logic is tested without a server. */
 internal interface ClickHouseStatements {
@@ -28,8 +29,8 @@ internal interface ClickHouseStatements {
     suspend fun execute(sql: String)
 
     /**
-     * Inserts the `JSONEachRow` [body] into [table] (quoted, in its database) as one insert deduplicated by [token]
-     * (`insert_deduplication_token`), through the materialized views too
+     * Inserts the `JSONEachRow` payload written by [write] into [table] (quoted, in its database) as one insert
+     * deduplicated by [token] (`insert_deduplication_token`), through the materialized views too
      * (`deduplicate_blocks_in_dependent_materialized_views`). The insert may touch any number of the tables' monthly
      * partitions (`max_partitions_per_insert_block` 0): an imported history replayed from its start mixes commits of
      * many years in one batch, which ClickHouse's default of 100 would refuse with the code it also answers for too
@@ -37,7 +38,10 @@ internal interface ClickHouseStatements {
      * size of rows, so no insert touches more months than that. An insert that spans many months writes a part of each
      * partitioned table for each of them, which merges fold into the parts already there.
      */
-    suspend fun insert(table: String, body: ByteArray, token: String)
+    suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit)
+
+    /** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
+    suspend fun insert(table: String, body: ByteArray, token: String) = insert(table, token) { it.write(body) }
 
     /**
      * The columns of [database]'s table or view [name], in order, a computed one (`MATERIALIZED`) with its comment
@@ -68,7 +72,7 @@ internal class ClientStatements(
         dispatcher.clickhouse { client.execute(sql).awaitResponse().close() }
     }
 
-    override suspend fun insert(table: String, body: ByteArray, token: String) {
+    override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
         val settings = InsertSettings()
             .setDeduplicationToken(token)
             .serverSetting(DEDUPLICATE_VIEWS, "1")
@@ -78,8 +82,9 @@ internal class ClientStatements(
             .serverSetting(SKIP_UNKNOWN_FIELDS, "0")
             .serverSetting(IGNORE_UNKNOWN_TUPLE_KEYS, "0")
         dispatcher.clickhouse {
-            val rows = ByteArrayInputStream(body)
-            client.insert(table, rows, ClickHouseFormat.JSONEachRow, settings).awaitResponse().close()
+            client.insert(table, DataStreamWriter { output -> write(output) }, ClickHouseFormat.JSONEachRow, settings)
+                .awaitResponse()
+                .close()
         }
     }
 
