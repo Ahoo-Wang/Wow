@@ -142,7 +142,7 @@ class KafkaPartitionedSource(
         }
         val reader = topicConsumer.join(partition, from)
         if (reader == null) {
-            emitAll(poll(topic, partition, from, Long.MAX_VALUE))
+            emitAll(poll(topic, partition, from, until = null))
             return@flow
         }
         try {
@@ -154,35 +154,44 @@ class KafkaPartitionedSource(
         }
     }
 
-    /** Polls a consumer of its own until its position reaches [until], so a partition ending in a gap completes too. */
+    /**
+     * Polls a consumer of its own until its position reaches [until], so a partition ending in a gap completes too,
+     * and ends as a gap if the partition ends before [until] (at placement or on an empty poll below [until]).
+     */
     override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
         if (from >= until) emptyFlow() else poll(topic, partition, from, until)
 
-    private fun poll(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+    private fun poll(topic: String, partition: Int, from: Long, until: Long?): Flow<SourceMessage> = flow {
         require(from >= 0) { "An offset is never negative." }
         check(!closed) { CLOSED }
         val target = TopicPartition(topic, partition)
         withConsumer(topic, partition) { consumer ->
             var next = withContext(dispatcher) {
                 consumer.assign(listOf(target))
-                place(consumer, target, from)
+                place(consumer, target, from, until)
             }
             val epochs = gaps.epochsOf(topic, partition)
             val timeout = pollTimeout.toJavaDuration()
-            var position = 0L
-            while (position < until) {
+            var position = next
+            while (until == null || position < until) {
                 val records = withContext(dispatcher) {
                     try {
-                        consumer.poll(timeout).also { position = consumer.position(target) }
+                        consumer.poll(timeout).also { polled ->
+                            position = consumer.position(target)
+                            if (until != null && polled.isEmpty && position < until) {
+                                verifyEnd(consumer, target, until)
+                            }
+                        }
                     } catch (_: OffsetOutOfRangeException) {
                         // The retention deleted what was still to be read, or the topic was created again, while it
                         // was being read: placed again forward, or ended ([OffsetGaps.resolve]).
-                        next = place(consumer, target, next)
+                        next = place(consumer, target, next, until)
+                        position = next
                         ConsumerRecords.empty<String, ByteArray>()
                     }
                 }
                 for (record in records) {
-                    if (record.offset() >= until) {
+                    if (until != null && record.offset() >= until) {
                         return@withConsumer
                     }
                     if (record.offset() >= next) {
@@ -228,11 +237,26 @@ class KafkaPartitionedSource(
     private fun closeAtOnce(consumer: Consumer<String, ByteArray>) =
         consumer.close(CloseOptions.timeout(Duration.ZERO.toJavaDuration()))
 
-    /** Seeks [consumer] to [from] in [target], or where [offsetGap] says when the partition does not hold it. */
-    private fun place(consumer: Consumer<String, ByteArray>, target: TopicPartition, from: Long): Long {
+    /**
+     * Seeks [consumer] to [from] in [target], or where [offsetGap] says when the partition does not hold it; a bounded
+     * read ([until] non-null) ends as a gap if the partition already ends before [until].
+     */
+    private fun place(consumer: Consumer<String, ByteArray>, target: TopicPartition, from: Long, until: Long?): Long {
         val start = consumer.beginningOffsets(listOf(target)).values.single()
         val end = consumer.endOffsets(listOf(target)).values.single()
+        if (from <= end && until != null && end < until) {
+            throw gaps.pastEnd(target.topic(), target.partition(), until, start, end)
+        }
         return gaps.resolve(target.topic(), target.partition(), from, start, end).also { consumer.seek(target, it) }
+    }
+
+    /** Ends a bounded read as a gap if [target] now ends before [until] (e.g. recreated shorter while reading). */
+    private fun verifyEnd(consumer: Consumer<String, ByteArray>, target: TopicPartition, until: Long) {
+        val end = consumer.endOffsets(listOf(target)).values.single()
+        if (end < until) {
+            val start = consumer.beginningOffsets(listOf(target)).values.single()
+            throw gaps.pastEnd(target.topic(), target.partition(), until, start, end)
+        }
     }
 
     private suspend fun <T> metadata(call: (Consumer<String, ByteArray>) -> T): T = lock.withLock {

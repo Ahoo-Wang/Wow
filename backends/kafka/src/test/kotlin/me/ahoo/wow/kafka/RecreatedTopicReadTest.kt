@@ -267,6 +267,161 @@ class RecreatedTopicReadTest {
         source.close()
     }
 
+    @Test
+    fun `a bounded read whose partition already ends below its target fails as a gap under either policy`(): Unit =
+        runBlocking {
+            listOf(OffsetGapPolicy.FAIL, OffsetGapPolicy.EARLIEST).forEach { policy ->
+                val mock = consumer().apply { updateEndOffsets(mapOf(zero to 1L)) }
+                val source = KafkaPartitionedSource({ mock }, 1.milliseconds, offsetGap = policy)
+
+                val ended = runCatching { withTimeout(10.seconds) { source.read(topic, 0, 0L, 3L).toList() } }
+                    .exceptionOrNull()
+
+                ended.assert().isInstanceOf(OffsetGapException::class.java)
+                (ended as OffsetGapException).let {
+                    it.offset.assert().isEqualTo(3L)
+                    it.start.assert().isEqualTo(0L)
+                    it.end.assert().isEqualTo(1L)
+                    it.message.assert().contains("ends at 1, before offset 3")
+                }
+                source.offsetGaps.assert().isEqualTo(1L)
+                source.close()
+            }
+        }
+
+    @Test
+    fun `a bounded read whose partition is recreated shorter while reading ends as a gap`(): Unit = runBlocking {
+        val shared = consumer().apply { updateEndOffsets(mapOf(zero to 3L)) }
+        val source = KafkaPartitionedSource({ shared }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+        val firstSeen = CompletableDeferred<Unit>()
+        val seen = CopyOnWriteArrayList<Long>()
+        val reading = async(Dispatchers.Default) {
+            runCatching {
+                source.read(topic, 0, 0L, 3L).collect {
+                    seen += it.offset
+                    firstSeen.complete(Unit)
+                }
+            }.exceptionOrNull()
+        }
+        eventually { shared.assignment() == setOf(zero) }
+        // Deliver offset 0 of the old topic (epoch 0), then recreate the topic shorter (end 2, below target 3) with
+        // one record at equal epoch 0 so neither OffsetOutOfRangeException nor LeaderEpochs fires.
+        shared.schedulePollTask { shared.addRecord(record(0, 0)) }
+        withTimeout(10.seconds) { firstSeen.await() }
+        shared.schedulePollTask {
+            shared.updateEndOffsets(mapOf(zero to 2L))
+            shared.addRecord(record(1, 0))
+        }
+
+        val ended = withTimeout(10.seconds) { reading.await() }
+        ended.assert().isInstanceOf(OffsetGapException::class.java)
+        (ended as OffsetGapException).let {
+            it.offset.assert().isEqualTo(3L)
+            it.start.assert().isEqualTo(0L)
+            it.end.assert().isEqualTo(2L)
+            it.message.assert().contains("ends at 2, before offset 3")
+        }
+        seen.assert().containsExactly(0L, 1L)
+        source.offsetGaps.assert().isEqualTo(1L)
+        source.close()
+    }
+
+    @Test
+    fun `a bounded read makes no extra endOffsets call on the happy path and skips empty polls once position passes until`():
+        Unit = runBlocking {
+        var endChecks = 0
+        val mock = object : MockConsumer<String, ByteArray>("earliest") {
+            override fun endOffsets(partitions: Collection<TopicPartition>): Map<TopicPartition, Long> {
+                endChecks++
+                return super.endOffsets(partitions)
+            }
+        }.apply {
+            updateBeginningOffsets(mapOf(zero to 0L))
+            updateEndOffsets(mapOf(zero to 3L))
+        }
+        mock.schedulePollTask { (0L..2L).forEach { mock.addRecord(record(it, 0)) } }
+        val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+
+        val read = withTimeout(10.seconds) { source.read(topic, 0, 0L, 3L).toList() }
+
+        read.map { it.offset }.assert().containsExactly(0L, 1L, 2L)
+        // Only once, in place().
+        endChecks.assert().isEqualTo(1)
+        source.close()
+    }
+
+    @Test
+    fun `a bounded read completes without calling endOffsets again when an empty poll advances position to until`():
+        Unit = runBlocking {
+        var endChecks = 0
+        val mock = object : MockConsumer<String, ByteArray>("earliest") {
+            override fun endOffsets(partitions: Collection<TopicPartition>): Map<TopicPartition, Long> {
+                endChecks++
+                return super.endOffsets(partitions)
+            }
+        }.apply {
+            updateBeginningOffsets(mapOf(zero to 0L))
+            updateEndOffsets(mapOf(zero to 2L))
+        }
+        // Control record / transaction marker at offset 1: poll returns empty and advances position to until (2).
+        mock.schedulePollTask { mock.seek(zero, 2L) }
+        val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+
+        val read = withTimeout(10.seconds) { source.read(topic, 0, 1L, 2L).toList() }
+
+        read.assert().isEmpty()
+        endChecks.assert().isEqualTo(1)
+        source.close()
+    }
+
+    @Test
+    fun `a bounded read keeps polling across an empty poll while the partition still reaches its target`(): Unit =
+        runBlocking {
+            var endChecks = 0
+            val mock = object : MockConsumer<String, ByteArray>("earliest") {
+                override fun endOffsets(partitions: Collection<TopicPartition>): Map<TopicPartition, Long> {
+                    endChecks++
+                    return super.endOffsets(partitions)
+                }
+            }.apply {
+                updateBeginningOffsets(mapOf(zero to 0L))
+                updateEndOffsets(mapOf(zero to 3L))
+            }
+            // Poll 1: offset 0. Poll 2: empty (slow broker, end is still 3 >= 3). Poll 3: offsets 1 and 2.
+            mock.schedulePollTask { mock.addRecord(record(0, 0)) }
+            mock.schedulePollTask { }
+            mock.schedulePollTask {
+                mock.addRecord(record(1, 0))
+                mock.addRecord(record(2, 0))
+            }
+            val source = KafkaPartitionedSource({ mock }, 1.milliseconds)
+
+            val read = withTimeout(10.seconds) { source.read(topic, 0, 0L, 3L).toList() }
+
+            read.map { it.offset }.assert().containsExactly(0L, 1L, 2L)
+            source.offsetGaps.assert().isEqualTo(0L)
+            // Once in place(), once on the empty poll (and not on the non-empty polls).
+            endChecks.assert().isEqualTo(2)
+            source.close()
+        }
+
+    @Test
+    fun `a bounded read whose retained start moves past until under earliest completes without hanging`(): Unit =
+        runBlocking {
+            val mock = consumer().apply { updateEndOffsets(mapOf(zero to 6L)) }
+            mock.schedulePollTask {
+                mock.updateBeginningOffsets(mapOf(zero to 4L))
+                mock.setPollException(OffsetOutOfRangeException("deleted", mapOf(zero to 0L)))
+            }
+            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, offsetGap = OffsetGapPolicy.EARLIEST)
+
+            val read = withTimeout(10.seconds) { source.read(topic, 0, 0L, 3L).toList() }
+
+            read.assert().isEmpty()
+            source.offsetGaps.assert().isEqualTo(1L)
+            source.close()
+        }
+
     private companion object {
         /** How a tail that handed on every record it was to read ends itself. */
         const val READ_ENOUGH = "read enough"

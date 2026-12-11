@@ -13,11 +13,17 @@
 
 package me.ahoo.wow.runtime.source
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -25,6 +31,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.command.MessageEntries
+import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -32,8 +39,10 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
@@ -119,6 +128,7 @@ class TopicIncarnationsTest {
                 told,
                 A
             ).read(TOPIC, 0, 1, 3).toList().map { it.offset }.assert().containsExactly(1L, 2L)
+            told.asked.get().assert().isEqualTo(2)
             incarnations.guarded(topics, null).assert().isSameAs(topics)
         }
 
@@ -262,6 +272,138 @@ class TopicIncarnationsTest {
         entries.partitionsOf(listOf(ofA.copyWith(partition = 7))).assert().containsExactly(7)
         entries.ofAnotherIncarnation(ofA.copyWith(fromIncarnation = B)).assert().isFalse()
         TopicEntries(TOPIC, told, 1).ofAnotherIncarnation(unnamed).assert().isFalse()
+    }
+
+    @Test
+    fun `a bounded read spanning a recreation of the topic is refused once it has read, and asks twice`(): Unit =
+        runBlocking {
+            write(3)
+            val gate = CompletableDeferred<Unit>()
+            val askedOnce = CompletableDeferred<Unit>()
+            val gated = object : PartitionedSource by told {
+                override suspend fun incarnation(topic: String): String =
+                    told.incarnation(topic).also { askedOnce.complete(Unit) }
+
+                override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+                    var emitted = 0
+                    topics.read(topic, partition, from, until).collect { message ->
+                        emit(message)
+                        emitted++
+                        if (emitted == 1) gate.await()
+                    }
+                }
+            }
+            val guarded = incarnations.guarded(gated, A)
+            val result = coroutineScope {
+                val reading = async {
+                    runCatching { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 0, 3).toList() } }
+                }
+                withTimeout(10.seconds) { askedOnce.await() }
+                told.incarnation = B
+                gate.complete(Unit)
+                reading.await().exceptionOrNull()
+            }
+            result.assert().isInstanceOf(TopicIncarnationException::class.java)
+            result!!.message.assert().contains(A).contains(B)
+            told.asked.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `an empty bounded read spanning a recreation of the topic is refused once it has read`(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val askedOnce = CompletableDeferred<Unit>()
+        val emptyGated = object : PartitionedSource by told {
+            override suspend fun incarnation(topic: String): String =
+                told.incarnation(topic).also { askedOnce.complete(Unit) }
+
+            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+                gate.await()
+            }
+        }
+        val guarded = incarnations.guarded(emptyGated, A)
+        val result = coroutineScope {
+            val reading = async {
+                runCatching { withTimeout(10.seconds) { guarded.read(TOPIC, 0, 0, 3).toList() } }
+            }
+            withTimeout(10.seconds) { askedOnce.await() }
+            told.incarnation = B
+            gate.complete(Unit)
+            reading.await().exceptionOrNull()
+        }
+        result.assert().isInstanceOf(TopicIncarnationException::class.java)
+        result!!.message.assert().contains(A).contains(B)
+        told.asked.get().assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a bounded read whose collector stops early is checked after reading, including SubscriptionStart At`(): Unit =
+        runBlocking {
+            topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 2), orderRecord("o-1", 3), topic = TOPIC)
+            val guarded = incarnations.guarded(told, A)
+
+            // Same incarnation: early termination succeeds and asks before and after reading.
+            guarded.read(TOPIC, 0, 0, 3).firstOrNull { it.offset == 0L }!!.offset.assert().isEqualTo(0L)
+            told.asked.get().assert().isEqualTo(2)
+
+            // Spanning recreation: even though firstOrNull matches the first record and aborts the flow,
+            // checkpointOf(SubscriptionStart.At) refuses with TopicIncarnationException instead of returning B's offset.
+            val gate = CompletableDeferred<Unit>()
+            val enteredRead = CompletableDeferred<Unit>()
+            val gated = object : PartitionedSource by told {
+                override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+                    enteredRead.complete(Unit)
+                    gate.await()
+                    topics.read(topic, partition, from, until).collect { emit(it) }
+                }
+            }
+            val entries = TopicEntries(TOPIC, incarnations.guarded(gated, A), 1)
+            val result = coroutineScope {
+                val searching = async {
+                    runCatching {
+                        withTimeout(10.seconds) {
+                            entries.checkpointOf(SubscriptionStart.At(Instant.ofEpochMilli(1_000)), 0)
+                        }
+                    }
+                }
+                withTimeout(10.seconds) { enteredRead.await() }
+                told.incarnation = B
+                gate.complete(Unit)
+                searching.await().exceptionOrNull()
+            }
+            result.assert().isInstanceOf(TopicIncarnationException::class.java)
+            result!!.message.assert().contains(A).contains(B)
+        }
+
+    @Test
+    fun `an externally cancelled bounded read does not ask the topic incarnation again`(): Unit = runBlocking {
+        val enteredRead = CompletableDeferred<Unit>()
+        val stuck = CompletableDeferred<Unit>()
+        val hanging = object : PartitionedSource by told {
+            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+                enteredRead.complete(Unit)
+                stuck.await()
+            }
+        }
+        val guarded = incarnations.guarded(hanging, A)
+        val job = launch { guarded.read(TOPIC, 0, 0, 3).toList() }
+        withTimeout(10.seconds) { enteredRead.await() }
+        told.asked.get().assert().isEqualTo(1)
+        job.cancelAndJoin()
+        told.asked.get().assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a bounded read that fails in the source propagates its failure without masking it`(): Unit = runBlocking {
+        val boom = IllegalStateException("broker error")
+        val failing = object : PartitionedSource by told {
+            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+                told.incarnation = B
+                throw boom
+            }
+        }
+        val caught = runCatching { incarnations.guarded(failing, A).read(TOPIC, 0, 0, 3).toList() }.exceptionOrNull()
+        caught.assert().isSameAs(boom)
+        told.asked.get().assert().isEqualTo(1)
     }
 
     private companion object {

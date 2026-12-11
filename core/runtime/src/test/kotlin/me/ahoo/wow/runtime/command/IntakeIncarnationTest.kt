@@ -84,6 +84,21 @@ class IntakeIncarnationTest {
             .hasMessageContaining("incarnation $B now").hasMessageContaining("join $B, when its node starts again.")
         intake.resolve().assert().isEqualTo(A)
 
+        // Bounded read spanning a recreation through the intake's guard refuses with the intake's wording.
+        told.incarnation = A
+        val spanning = object : PartitionedSource by told {
+            override fun read(topic: String, partition: Int, from: Long, until: Long) = kotlinx.coroutines.flow.flow {
+                told.incarnation = B
+                topics.read(topic, partition, from, until).collect { emit(it) }
+            }
+        }
+        val spanningIntake = IntakeIncarnation(spanning, TOPIC, GROUP, store)
+        spanningIntake.resolve().assert().isEqualTo(A)
+        assertThrownBy<TopicIncarnationException> {
+            runBlocking { spanningIntake.guarded.read(TOPIC, 0, 0, 1).toList() }
+        }
+            .hasMessageContaining("incarnation $B now").hasMessageContaining("join $B, when its node starts again.")
+
         val untold = IntakeIncarnation(topics, TOPIC, GROUP, store)
         untold.checkpoints.save(CheckpointGroup.of(GROUP), CommandIntake.NAME, 1, 2)
         untold.incarnation.assert().isNull()
