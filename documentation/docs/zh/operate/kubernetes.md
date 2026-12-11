@@ -47,7 +47,7 @@ ports:
   internal: 9093
 # The nodes share the partitions through leases in the service's database: no ZooKeeper, no consumer group.
 replicas: 2
-# The internal port admits the pods of the platform, labelled app.kubernetes.io/part-of: eshop.
+# The internal port admits the pods of the platform, labelled wow.ahoo.me/platform: eshop.
 partOf: eshop
 config:
   # The mongo profile keeps the service's data on MongoDB, the replica set at secret.yaml's URI (deploy/mongodb), in a
@@ -133,9 +133,9 @@ chart 也在 `oci://registry-1.docker.io/ahoowang/wow-service`。它的 `values.
 
 ### 标签 {#labels}
 
-每个对象都带 chart 的标签：`app.kubernetes.io/name`（服务名）、`app.kubernetes.io/instance`、`app.kubernetes.io/version`、`app.kubernetes.io/managed-by`、`helm.sh/chart`，设置了 `partOf` 时还有 `app.kubernetes.io/part-of`。Pod 只按 `app.kubernetes.io/name` 选择：Deployment、两个 Service、中断预算、网络策略、监控对象和拓扑分布都按它选择这些 Pod，其他服务的内部网络策略也按它放行这些 Pod，正如平台的策略按 `app.kubernetes.io/part-of` 放行。
+每个对象都带 chart 的标签：Kubernetes 推荐标签（`app.kubernetes.io/name`（服务名）、`app.kubernetes.io/instance`、`app.kubernetes.io/version`、`app.kubernetes.io/managed-by`、`helm.sh/chart`，设置了 `partOf` 时还有 `app.kubernetes.io/part-of`）以及 Wow 自己的标签（`wow.ahoo.me/service`（服务名），设置了 `partOf` 时还有 `wow.ahoo.me/platform`）。Pod 只按 `app.kubernetes.io/name` 选择：Deployment、两个 Service、中断预算、网络策略、监控对象和拓扑分布都按它选择这些 Pod。内部网络策略则按 Wow 自己的标签（`wow.ahoo.me/service` 和 `wow.ahoo.me/platform`）放行 Pod，而不信任 Kubernetes 推荐标签，这样同一命名空间或 umbrella chart 中设置了 `app.kubernetes.io/part-of` 或 `app.kubernetes.io/name` 的第三方 chart 不会被放行到内部端口。
 
-`podLabels` 给 Pod 加上你自己的标签，`metrics.serviceMonitor.labels` 和 `metrics.podMonitor.labels` 给监控对象加标签（例如 Prometheus Operator 据以挑选它们的 `release` 标签）。它们都不能设置 chart 自己的标签：渲染会失败，并指出那个键。Pod 上的 `app.kubernetes.io/name` 会让每个选择器都选不到 Pod，其他的则会渲染出同名的第二个键。
+`podLabels` 给 Pod 加上你自己的标签，`metrics.serviceMonitor.labels` 和 `metrics.podMonitor.labels` 给监控对象加标签（例如 Prometheus Operator 据以挑选它们的 `release` 标签）。它们都不能设置 chart 自己的标签：渲染会失败，并指出那个键。Pod 上的 `app.kubernetes.io/name` 会让每个选择器都选不到 Pod，`wow.ahoo.me/service` 和 `wow.ahoo.me/platform` 是内部网络策略的边界，其他的则会渲染出同名的第二个键。
 
 ## 镜像 {#the-image}
 
@@ -154,6 +154,8 @@ podSecurityContext:
 ```
 
 两者都设为 `null`，就又把用户交给镜像决定。这时只要 Pod 里没有加入自身不带 `USER` 的容器，它就能启动。
+
+容器默认以 `readOnlyRootFilesystem: true` 运行，chart 在 `/tmp` 挂载一个名为 `tmp` 的可写 `emptyDir` 卷供 JVM 与临时文件使用。需要自定义容量或介质时，在 `extraVolumes` 中声明名为 `tmp` 的卷，或在 `extraVolumeMounts` 中挂载 `/tmp`；chart 会自动省略对应的默认定义。
 
 ## JDK {#the-jdk}
 
@@ -330,7 +332,7 @@ networkPolicy:
   ```
 
   你设置 `networkPolicy.public.onlyGateway: true` 时，chart 向 CoSec 声明只有网关能访问公开端口，否则不声明：它默认关闭，因为这是 chart 看不到的网络事实。在这个声明写出之前（在这里或在 `config` 里），网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。`from` 只放行网关的 Pod、集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。
-- `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点、它所属平台的 Pod（`partOf`，它给每个对象打上 `app.kubernetes.io/part-of` 标签）、它调用的对端的 Pod（对端会回送等待信号），以及 `networkPolicy.internal.from`。
+- `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点（`wow.ahoo.me/service`）、它所属平台的 Pod（`wow.ahoo.me/platform`，由 `partOf` 设置）、它调用的对端的 Pod（在各自命名空间下按 `wow.ahoo.me/service` 匹配，用于回送等待信号；因为 NetworkPolicy 工作在 L4，被放行的对端可达整个内部端口，而不只是信号路径），以及 `networkPolicy.internal.from`。
 
 网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，它们也总是放行来自 Pod 所在节点的流量，例如 `hostNetwork` 的 Pod 或节点上的进程；而且策略是叠加的：另一条选中这些 Pod 的策略会放行更多。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。
 

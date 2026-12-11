@@ -31,13 +31,13 @@ tests:
           content:
             podSelector:
               matchLabels:
-                app.kubernetes.io/name: eshop-ordering-service
+                wow.ahoo.me/service: eshop-ordering-service
       - contains:
           path: spec.ingress[0].from
           content:
             podSelector:
               matchLabels:
-                app.kubernetes.io/name: eshop-payment-service
+                wow.ahoo.me/service: eshop-payment-service
             namespaceSelector:
               matchLabels:
                 kubernetes.io/metadata.name: payments
@@ -65,4 +65,4 @@ tests:
           value:
             podSelector:
               matchLabels:
-                app.kubernetes.io/name: eshop-audit-service
+                wow.ahoo.me/service: eshop-audit-service

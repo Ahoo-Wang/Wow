@@ -47,7 +47,7 @@ ports:
   internal: 9093
 # The nodes share the partitions through leases in the service's database: no ZooKeeper, no consumer group.
 replicas: 2
-# The internal port admits the pods of the platform, labelled app.kubernetes.io/part-of: eshop.
+# The internal port admits the pods of the platform, labelled wow.ahoo.me/platform: eshop.
 partOf: eshop
 config:
   # The mongo profile keeps the service's data on MongoDB, the replica set at secret.yaml's URI (deploy/mongodb), in a
@@ -133,9 +133,9 @@ Every object is named after `service.name`, the service's `spring.application.na
 
 ### Labels
 
-Every object carries the chart's labels: `app.kubernetes.io/name`, the service's name, `app.kubernetes.io/instance`, `app.kubernetes.io/version`, `app.kubernetes.io/managed-by`, `helm.sh/chart`, and `app.kubernetes.io/part-of` with `partOf`. The pods are selected by `app.kubernetes.io/name` alone: the Deployment, both Services, the disruption budget, the network policies, the monitors and the topology spread select them by it, and the other services' internal policies admit them by it, as the platform's admit them by `app.kubernetes.io/part-of`.
+Every object carries the chart's labels: Kubernetes' recommended labels (`app.kubernetes.io/name`, the service's name, `app.kubernetes.io/instance`, `app.kubernetes.io/version`, `app.kubernetes.io/managed-by`, `helm.sh/chart`, and `app.kubernetes.io/part-of` with `partOf`) and Wow's own (`wow.ahoo.me/service`, the service's name, and `wow.ahoo.me/platform` with `partOf`). The pods are selected by `app.kubernetes.io/name` alone: the Deployment, both Services, the disruption budget, the network policies, the monitors and the topology spread select them by it. The internal NetworkPolicies admit pods by Wow's own labels (`wow.ahoo.me/service` and `wow.ahoo.me/platform`), not by Kubernetes' recommended labels, so a third-party chart in the same namespace or umbrella that sets `app.kubernetes.io/part-of` or `app.kubernetes.io/name` is never admitted to the internal port.
 
-`podLabels` adds labels of your own to the pods, and `metrics.serviceMonitor.labels` and `metrics.podMonitor.labels` to the monitors (the `release` label the Prometheus Operator picks them by, say). None of them may set one of the chart's labels: the render fails, naming the key. A pod label `app.kubernetes.io/name` would leave every selector without its pods, and any other would render a second key of the same name.
+`podLabels` adds labels of your own to the pods, and `metrics.serviceMonitor.labels` and `metrics.podMonitor.labels` to the monitors (the `release` label the Prometheus Operator picks them by, say). None of them may set one of the chart's labels: the render fails, naming the key. A pod label `app.kubernetes.io/name` would leave every selector without its pods, `wow.ahoo.me/service` and `wow.ahoo.me/platform` are the internal policies' boundary, and any other would render a second key of the same name.
 
 ## The image
 
@@ -154,6 +154,8 @@ podSecurityContext:
 ```
 
 `null` for both leaves the user to the image again. The pod then starts only while no container without a `USER` of its own is added to it.
+
+The container runs with `readOnlyRootFilesystem: true` by default, and the chart mounts a writable `emptyDir` volume named `tmp` at `/tmp` for the JVM and temporary files. To size or back it differently, declare a volume named `tmp` in `extraVolumes` or a `/tmp` mount in `extraVolumeMounts`; the chart omits its own default when you do.
 
 ## The JDK
 
@@ -330,7 +332,7 @@ networkPolicy:
   ```
 
   The chart tells CoSec that only the gateway reaches the public port when you set `networkPolicy.public.onlyGateway: true`, and not otherwise: it is off by default, since it is a fact about the network the chart cannot see. A service in gateway mode does not start until that statement is made, here or in `config`: CoSec refuses, naming `cosec.pipeline.identity.only-gateway-can-reach`. Set it once `from` admits the gateway's pods alone, the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network ([Run services in gateway mode](./security#run-services-in-gateway-mode)).
-- `<name>-internal` admits to the internal port the service's own nodes, the pods of its platform (`partOf`, which labels every object `app.kubernetes.io/part-of`), the pods of the peers it calls, which send the wait signals back, and `networkPolicy.internal.from`.
+- `<name>-internal` admits to the internal port the service's own nodes (`wow.ahoo.me/service`), the pods of its platform (`wow.ahoo.me/platform`, set by `partOf`), the pods of the peers it calls (`wow.ahoo.me/service` in their namespaces, which send the wait signals back; because NetworkPolicy works at L4, an admitted peer reaches the whole internal port, not the signal path alone), and `networkPolicy.internal.from`.
 
 A network plugin that does not enforce NetworkPolicy ignores them: then nothing keeps the internal port to the platform or the public port to the gateway, so keep both off every other network by other means, and do not let the chart state that only the gateway reaches the public port (`onlyGateway`). Where the plugin enforces them, they still always admit traffic from a pod's own node, a `hostNetwork` pod's or a node process's, and they add up: another policy that selects the pods admits more. While the chart states it, the public Service stays `ClusterIP` and no monitor scrapes the HTTP port, or the chart does not render: a NodePort or a LoadBalancer forwards to the pods what reaches a node's port or the load balancer, past the policy on a plugin that does not enforce it, and, on one that does, from a node's address, which many plugins are thought to admit as host traffic (suspected, not tested); a monitor's scraper would have to be admitted to the public port.
 

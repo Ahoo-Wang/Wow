@@ -15,7 +15,7 @@ ports:
   internal: 9097
 # The nodes share the partitions through leases in the service's database: no ZooKeeper, no consumer group.
 replicas: 2
-# The internal port admits the pods of the platform, labelled app.kubernetes.io/part-of: wow-platform.
+# The internal port admits the pods of the platform, labelled wow.ahoo.me/platform: wow-platform.
 partOf: wow-platform
 config:
   # The mongo profile keeps the service's data on MongoDB, the replica set at secret.yaml's URI (deploy/mongodb), in a

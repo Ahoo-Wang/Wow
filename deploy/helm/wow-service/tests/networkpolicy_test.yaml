@@ -57,16 +57,16 @@ tests:
           value:
             - podSelector:
                 matchLabels:
-                  app.kubernetes.io/name: eshop-basket-service
+                  wow.ahoo.me/service: eshop-basket-service
             - podSelector:
                 matchLabels:
-                  app.kubernetes.io/part-of: eshop
+                  wow.ahoo.me/platform: eshop
             - podSelector:
                 matchLabels:
-                  app.kubernetes.io/name: eshop-ordering-service
+                  wow.ahoo.me/service: eshop-ordering-service
             - podSelector:
                 matchLabels:
-                  app.kubernetes.io/name: eshop-payment-service
+                  wow.ahoo.me/service: eshop-payment-service
               namespaceSelector:
                 matchLabels:
                   kubernetes.io/metadata.name: payments

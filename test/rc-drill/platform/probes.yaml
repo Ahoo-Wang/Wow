@@ -2,8 +2,8 @@
 # execs into, sending their requests with bash's /dev/tcp.
 # - outsider: a pod of the cluster outside the platform, neither the gateway nor part of the shop. The NetworkPolicies
 #   must keep it from every service's public port (it would bypass the gateway), every internal port and every store.
-# - insider: labelled as the shop's own pods are (app.kubernetes.io/part-of: eshop), the positive control: it reaches
-#   the internal ports, so a refusal the outsider sees is the policy's, not a broken network.
+# - insider: labelled as the shop's own pods are (wow.ahoo.me/platform: eshop, app.kubernetes.io/part-of: eshop), the
+#   positive control: it reaches the internal ports, so a refusal the outsider sees is the policy's, not a broken network.
 # They run the catalog's image idle, the one the drill built and loaded (DRILL_VERSION, which the drill substitutes when
 # it applies this file), so the drill needs no other image.
 apiVersion: v1
@@ -30,6 +30,7 @@ metadata:
   labels:
     app.kubernetes.io/name: insider
     app.kubernetes.io/part-of: eshop
+    wow.ahoo.me/platform: eshop
 spec:
   containers:
     - name: probe
