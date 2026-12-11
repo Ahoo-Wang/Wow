@@ -100,7 +100,7 @@ internal object WriteOnlyAttributes {
     fun problem(problems: List<String>): String =
         "Access attributes that are write-only values: ${problems.joinToString("; ")}. An access attribute is " +
             "answered raw as access.<name> by every read of its state and on its published stream, and is stamped on " +
-            "the stored records, while no read answers a write-only value (#7849). Remove @Access, or derive the " +
+            "the stored records, while no read answers a write-only value. Remove @Access, or derive the " +
             "attribute from a value Wow's JSON writes."
 
     private fun unchecked(state: Class<*>, cause: Throwable?): String = cause
@@ -109,7 +109,7 @@ internal object WriteOnlyAttributes {
 
     private fun uncheckedProblem(problems: List<String>): String =
         "States whose access attributes cannot be checked for write-only values, their classes not read as " +
-            "compiled: ${problems.joinToString("; ")} (#7849). A class a member's type names, missing from the " +
+            "compiled: ${problems.joinToString("; ")}. A class a member's type names, missing from the " +
             "module's runtime class path, is one cause."
 
     /**

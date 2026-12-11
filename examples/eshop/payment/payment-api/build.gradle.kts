@@ -5,10 +5,10 @@ plugins {
 }
 
 dependencies {
-    // The domain module whose contract this api module carries (decision D363 ①).
+    // The domain module whose contract this api module carries.
     wowContract(project(":eshop-payment-domain"))
-    // The commands' Jakarta constraints, which the host checks at admission (decision D106).
+    // The commands' Jakarta constraints, which the host checks at admission.
     api("jakarta.validation:jakarta.validation-api")
-    // The query fields of the generated contract code (EshopPaymentContract.<Aggregate>.STATE__*), decision D259.
+    // The query fields of the generated contract code (EshopPaymentContract.<Aggregate>.STATE__*).
     api("me.ahoo.wow:wow-query-api")
 }

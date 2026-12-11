@@ -1,4 +1,4 @@
-# PostgreSQL: the host makes its pool of spring.datasource.* (decision D310) and creates its tables at startup.
+# PostgreSQL: the host makes its pool of spring.datasource.* and creates its tables at startup.
 # `./gradlew :quickstart:run --args='--spring.profiles.active=postgres'`
 spring:
   datasource:

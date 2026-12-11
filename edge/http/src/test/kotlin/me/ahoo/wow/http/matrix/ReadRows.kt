@@ -100,7 +100,10 @@ object ReadRows {
         ReadCase(
             TargetRows.ELSEWHERE_WITHOUT_REACH,
             CANNOT_READ_THERE,
-            outside = mapOf(ReadColumn.SERVICE_ROUTE_QUERIES to ROUTE_CALL_ACTS_THERE),
+            outside = mapOf(
+                ReadColumn.SERVICE_ROUTE_QUERIES to ROUTE_CALL_ACTS_THERE,
+                ReadColumn.TEST_DSL_ROUTE_CALL to ROUTE_CALL_ACTS_THERE,
+            ),
         ),
     )
 

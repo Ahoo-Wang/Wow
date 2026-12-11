@@ -62,11 +62,11 @@ internal class PeerDiscoveries(
 ) {
     /** The `wow.<prefix>.<key>` of each option the discoveries declare, for the host to know them at startup. */
     val declared: List<Pair<String, List<ProviderOption<*>>>>
-        get() = discoveries.values.map { "$PREFIX.${it.type}" to it.options }
+        get() = discoveries.map { (type, discovery) -> "$PREFIX.$type" to discovery.options }
 
     /** The discovery of [type]; refused, naming the types there are, when none is. */
     fun of(type: String): PeerDiscovery = configNotNull(
-        discoveries[type.trim().lowercase()],
+        discoveries[normalizeType(type)],
         "wow.peer.discovery",
         "Set it to one of ${discoveries.keys}, or add the provider of $type.",
     ) { "wow.peer.discovery is $type, which no peer discovery provides." }
@@ -75,12 +75,15 @@ internal class PeerDiscoveries(
         /** The key under `wow` a discovery's settings are under, `wow.peer.<type>`. */
         const val PREFIX: String = "peer"
 
-        /** Wow's discoveries, the classpath's and [beans], by type, the last found of each kept. */
+        /** The normalized key of a peer discovery type: trimmed and lowercased. */
+        fun normalizeType(type: String): String = type.trim().lowercase()
+
+        /** Wow's discoveries, the classpath's and [beans], by normalized type, the last found of each kept. */
         fun load(classLoader: ClassLoader?, beans: List<PeerDiscovery> = emptyList()): PeerDiscoveries {
             val loader = classLoader ?: PeerDiscoveries::class.java.classLoader
             val classpath = ServiceLoader.load(PeerDiscovery::class.java, loader).toList()
-            val discoveries =
-                (listOf(DnsPeerDiscovery(), StaticPeerDiscovery) + classpath + beans).associateBy { it.type }
+            val discoveries = (listOf(DnsPeerDiscovery(), StaticPeerDiscovery) + classpath + beans)
+                .associateBy { normalizeType(it.type) }
             return PeerDiscoveries(
                 discoveries,
                 PeerDiscoveryDuplicate.of(classpath, "classpath provider", discoveries) +

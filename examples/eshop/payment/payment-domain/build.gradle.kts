@@ -1,8 +1,8 @@
 description = "Wow eShop: the payment context's aggregates"
 
-// The domain module (decision D363 ①): the plugin runs KSP with wow-compiler over the aggregates (kernel models, their
-// binding index, D107, and the module's Manifest fragment), completes the fragment with the schemas of the types,
-// offers the module's contract to its api module, and adds wow-kernel, which the generated code builds on (D149).
+// The domain module: the plugin runs KSP with wow-compiler over the aggregates (kernel models, their
+// binding index, and the module's Manifest fragment), completes the fragment with the schemas of the types,
+// offers the module's contract to its api module, and adds wow-kernel, which the generated code builds on.
 plugins {
     id("me.ahoo.wow")
 }
@@ -22,7 +22,7 @@ dependencies {
     // The gateway saga says once when the ordering's orders are unavailable.
     implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test")
-    // The Manifest fragment the compiler writes, which the tests read (the kernel does not bring :manifest, D231).
+    // The Manifest fragment the compiler writes, which the tests read (the kernel does not bring :manifest).
     testImplementation("me.ahoo.wow:wow-manifest")
     // The sagas' suspending handler and an `@OnRejected` handler's binding are invoked from a coroutine.
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")

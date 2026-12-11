@@ -235,7 +235,7 @@ internal class WriteOnlyMarks {
         fun problem(problems: List<String>): String =
             "Write-only marks Wow's JSON does not take: ${problems.joinToString("; ")}. Wow's JSON writes each such " +
                 "property, so every read would answer it and every published stream carry it, though its mark says " +
-                "no read does (#7835). If the value is a secret, leave one write-only mark where Jackson takes it, " +
+                "no read does. If the value is a secret, leave one write-only mark where Jackson takes it, " +
                 "on the getter or on the class's own creator's parameter, and no other access mark of the property " +
                 "saying otherwise (a READ_WRITE or READ_ONLY getter, field, setter or parameter): Wow's JSON then " +
                 "writes none of it. If it is not, remove the mark."

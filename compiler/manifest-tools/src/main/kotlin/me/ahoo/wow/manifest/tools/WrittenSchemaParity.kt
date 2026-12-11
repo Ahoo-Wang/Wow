@@ -84,7 +84,7 @@ internal object WrittenSchemaParity {
     }.distinct()
 
     fun problem(problems: List<String>): String =
-        "Generated schemas disagree with what Wow's JSON writes (#7812): ${problems.joinToString("; ")}. " +
+        "Generated schemas disagree with what Wow's JSON writes: ${problems.joinToString("; ")}. " +
             "Fix the type's Jackson annotations so its written JSON and schema agree, or declare the schema explicitly " +
             "in wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") }."
 

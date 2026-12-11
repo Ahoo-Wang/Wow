@@ -25,6 +25,7 @@ import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.ConfigurationCondition
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.util.ClassUtils
 
@@ -32,15 +33,18 @@ import org.springframework.util.ClassUtils
  * Wires a Wow service to the application's Spring Cloud service registry, when it runs a node (the
  * runtime is on the class path): its registration carries the node's internal address ([WowRegistrationMetadata]),
  * and `wow.peer.discovery=spring-cloud` finds its peers there ([SpringCloudPeerDiscovery]), the host taking every
- * [me.ahoo.wow.spi.peer.PeerDiscovery] bean. A node that keeps another discovery is told once, at startup, how to
- * switch. This module lists it in `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`
- * and imports no Spring Boot type. An application that is no Wow service takes [LoadBalancedEndpoints] alone.
+ * [me.ahoo.wow.spi.peer.PeerDiscovery] bean. Its discovery bean yields when the application declares a
+ * [SpringCloudPeerDiscovery] bean or a bean named `wowSpringCloudPeerDiscovery`. A node that keeps another discovery
+ * is told once, at startup, how to switch. This module lists it in
+ * `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` and imports no Spring Boot type.
+ * An application that is no Wow service takes [LoadBalancedEndpoints] alone.
  */
 @Configuration(proxyBeanMethods = false)
 @Conditional(WowSpringCloudAutoConfiguration.RunsNode::class)
 @ExperimentalWowApi
 class WowSpringCloudAutoConfiguration {
-    @Bean
+    @Bean(PEER_DISCOVERY)
+    @Conditional(NoSpringCloudPeerDiscovery::class)
     @InternalWowApi
     fun wowSpringCloudPeerDiscovery(clients: ObjectProvider<ReactiveDiscoveryClient>): SpringCloudPeerDiscovery =
         SpringCloudPeerDiscovery { clients.getIfAvailable() }
@@ -54,11 +58,12 @@ class WowSpringCloudAutoConfiguration {
     @Bean
     @InternalWowApi
     fun wowSpringCloudDiscoveryHint(
-        discovery: SpringCloudPeerDiscovery,
+        discoveries: ObjectProvider<SpringCloudPeerDiscovery>,
         nodes: ObjectProvider<ServiceNode>,
     ): SmartInitializingSingleton = SmartInitializingSingleton {
         val node = nodes.getIfAvailable()
-        if (node != null && !discovery.isOpened) {
+        val discovery = discoveries.getIfAvailable()
+        if (node != null && discovery != null && !discovery.isOpened) {
             logger.info {
                 "wow-spring-cloud registers node ${node.node} of ${node.service} in the service registry, but the " +
                     "node does not find its peers there: set wow.peer.discovery=${SpringCloudPeerDiscovery.TYPE} " +
@@ -73,8 +78,21 @@ class WowSpringCloudAutoConfiguration {
             ClassUtils.isPresent(SERVICE_NODE, context.classLoader)
     }
 
+    /** The application has no [SpringCloudPeerDiscovery] bean and no bean named [PEER_DISCOVERY]. */
+    internal class NoSpringCloudPeerDiscovery : ConfigurationCondition {
+        override fun getConfigurationPhase(): ConfigurationCondition.ConfigurationPhase =
+            ConfigurationCondition.ConfigurationPhase.REGISTER_BEAN
+
+        override fun matches(context: ConditionContext, metadata: AnnotatedTypeMetadata): Boolean {
+            val beans = context.beanFactory ?: return true
+            if (beans.containsBean(PEER_DISCOVERY)) return false
+            return beans.getBeanNamesForType(SpringCloudPeerDiscovery::class.java, true, false).isEmpty()
+        }
+    }
+
     private companion object {
         private val logger = KotlinLogging.logger {}
         private const val SERVICE_NODE = "me.ahoo.wow.runtime.node.ServiceNode"
+        private const val PEER_DISCOVERY = "wowSpringCloudPeerDiscovery"
     }
 }

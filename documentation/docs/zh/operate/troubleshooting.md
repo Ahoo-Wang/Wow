@@ -57,6 +57,7 @@ outline: deep
 | `wow.storage.unavailable`（503） | 访问不到某个存储 | 检查数据库；用同一个请求 ID 重试 |
 | `wow.node.standby`（503） | 节点正为迁移切换处于待机 | 在切换时激活它（[部署模型](./topology#standby-for-a-migrations-cut-over)） |
 | `wow.node.starting`（503） | 节点正在启动：主机先打开它的内部端口，节点在准备好加入集群之前拒绝命令，即启动确定它是否待机、建好存储的模式并准备好主题之前 | 无需处理：调用方会再次发送，Wow 的客户端会发给另一个节点。如果一直如此，说明节点的启动卡住了：查看它的日志 |
+| `wow.command.failed`（500，"stored event '…' at revision … could not be read"） | 重建聚合状态时无法解码或升级历史事件（例如字段改名或收窄类型而未添加 `@Upgrade`，或事件类与已存储的历史不再兼容） | 为消息指明的事件修订版本补充 `@Upgrade`（或恢复与历史事件 schema 的兼容），部署后重试命令；该命令未提交任何内容（[事件演进](../guide/event-evolution)） |
 
 ## 订阅停放聚合 {#a-subscription-parks-aggregates}
 

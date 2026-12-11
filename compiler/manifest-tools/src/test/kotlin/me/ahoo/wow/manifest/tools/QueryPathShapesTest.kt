@@ -263,7 +263,7 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id", "state.item"),
                 "a class listing two subtypes is a leaf: the generator describes their alternatives (#7869)",
-                refusal = "#7812",
+                refusal = "Generated schemas disagree with what Wow's JSON writes",
             ),
             // Its supertypes.
             Row(
@@ -628,7 +628,7 @@ class QueryPathShapesTest {
                 listOf("state.id", "state.plain", "state.plains"),
                 "a type id and subtypes on the member, or a collection member, end its path (row 4)",
                 issue = 7871,
-                refusal = "#7812",
+                refusal = "Generated schemas disagree with what Wow's JSON writes",
             ),
             Row(
                 "IdentityState",

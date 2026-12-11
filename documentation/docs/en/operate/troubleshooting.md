@@ -57,6 +57,7 @@ The host refuses to start rather than run with a setting that would quietly do t
 | `wow.storage.unavailable` (503) | A store could not be reached | Check the database; retry with the same request id |
 | `wow.node.standby` (503) | The node is on standby for a migration's cut-over | Activate it at the cut-over ([Deployment Model](./topology#standby-for-a-migrations-cut-over)) |
 | `wow.node.starting` (503) | The node is starting: the host opens its internal port first, and the node refuses commands until it is ready to join the cluster, once its start has decided whether it is on standby and readied its stores' schemas and its topics | None: the caller sends it again, Wow's clients to another node. If it persists, the node's start is stuck: read its log |
+| `wow.command.failed` (500, "stored event '…' at revision … could not be read") | Rebuilding the aggregate's state failed to decode or upgrade a historical event (for example, a field was renamed or narrowed without an `@Upgrade`, or the event class no longer matches stored history) | Add an `@Upgrade` from the named revision (or restore compatibility with the stored event schema), deploy, and retry the command; the command committed nothing ([Event Evolution](../guide/event-evolution)) |
 
 ## A subscription parks aggregates
 

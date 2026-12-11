@@ -26,6 +26,7 @@ import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
@@ -249,6 +250,34 @@ class RouteCallsTest {
             anonCall.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
             anonCall.scope.assert().isEqualTo(Scope("bob"))
         }
+
+    @Test
+    fun `a route call refuses reads in a target its caller may not name, as a service route does`() {
+        val elsewhere = TargetScope.of("other", Scope(ownerId = "bob"))
+        val refused = assertThrows<WowProblemException> {
+            routeCall(caller = mary, target = elsewhere, queries = queries).queries
+        }
+        refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        refused.status.assert().isEqualTo(403)
+        refused.retry.assert().isEqualTo(RetryAdvice.NONE)
+        refused.message.assert().isEqualTo(TenantPolicy.CANNOT_ACT_ELSEWHERE)
+        askedAs.assert().isEmpty()
+
+        // Unreserved target is still refused even when another target is reserved.
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val reserved = ReservedTargets.of(shared)
+        assertThrows<WowProblemException> {
+            routeCall(caller = mary, target = elsewhere, reserved = reserved, queries = queries).queries
+        }.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        askedAs.assert().isEmpty()
+
+        // Reserved target and the caller's own tenant/scope are admitted.
+        routeCall(caller = mary, target = shared, reserved = reserved, queries = queries)
+            .queries.assert().isSameAs(answered)
+        routeCall(caller = mary, target = TargetScope.of("t1", Scope(ownerId = "mary")), queries = queries)
+            .queries.assert().isSameAs(answered)
+        askedAs.assert().containsExactly(mary to shared, mary to null)
+    }
 
     @Test
     fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =

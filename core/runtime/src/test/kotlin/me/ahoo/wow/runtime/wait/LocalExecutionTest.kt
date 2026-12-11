@@ -22,9 +22,11 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.spi.log.EventRecord
@@ -93,4 +95,44 @@ class LocalExecutionTest {
             val unknown = waitFor(Hop.handled("wow.snapshot", "shop"))
             execution(kind = null).execute(model, command, unknown).reached.assert().isEmpty()
         }
+
+    @Test
+    fun `an unreadable historical event should name the event, revision, version, and upgrade rather than decide`(): Unit =
+        runBlocking {
+            val unreadable = UnreadableEventException(
+                ref = command.ref,
+                version = 3,
+                name = "shop.order.Placed",
+                revision = 1,
+                cause = IllegalStateException("missing property 'total'"),
+            )
+            val failingExecutor = mockk<Executor> {
+                coEvery { execute(any(), any(), any()) } throws unreadable
+            }
+            val directory = mockk<SubscriptionDirectory>()
+            val local = LocalExecution(failingExecutor, directory, Observer.NONE, Clock.systemUTC()) { origin }
+
+            val settlement = local.execute(model, command, null)
+            settlement.cause.assert().isSameAs(unreadable)
+            settlement.committed.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            val error = settlement.committed.error!!
+            error.code.assert().isEqualTo(ResultCodes.FAILED)
+            error.message.assert()
+                .contains("shop.order.Placed", "revision 1", "version 3", "@Upgrade", "committed nothing")
+                .doesNotContain("unexpected error in")
+        }
+
+    @Test
+    fun `another unexpected execution failure should still report the decide function`(): Unit = runBlocking {
+        val boom = IllegalStateException("boom")
+        val failingExecutor = mockk<Executor> {
+            coEvery { execute(any(), any(), any()) } throws boom
+        }
+        val directory = mockk<SubscriptionDirectory>()
+        val local = LocalExecution(failingExecutor, directory, Observer.NONE, Clock.systemUTC()) { origin }
+
+        val settlement = local.execute(model, command, null)
+        settlement.cause.assert().isSameAs(boom)
+        settlement.committed.error!!.message.assert().contains("unexpected error in", "committed nothing")
+    }
 }

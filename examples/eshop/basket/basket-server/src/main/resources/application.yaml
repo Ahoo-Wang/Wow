@@ -10,12 +10,12 @@ wow:
     port: 9092
 # CoSec runs behind the CoSec gateway alone (the `cosec` profile below); without it, a node in a development profile
 # (`dev`, which `./gradlew run` adds) takes its callers from the Wow-* identity headers (the host's development callers),
-# its internal port on the loopback interface alone, and any other node does not start (decision D301).
+# its internal port on the loopback interface alone, and any other node does not start.
 wow.cosec.mode: disabled
 ---
 # On this machine, for trying the shop out (the `dev` profile, which `./gradlew run` adds): the internal port binds the
 # loopback interface, and the checkout reaches the ordering's internal port there. A deployment finds the ordering's
-# nodes by DNS instead (decision D305).
+# nodes by DNS instead.
 spring:
   config:
     activate:
@@ -31,7 +31,7 @@ wow:
   # endregion
 ---
 # region mongo
-# MongoDB, a replica set: the host creates the client from the URI (decision D318) and keeps the service's data in a
+# MongoDB, a replica set: the host creates the client from the URI and keeps the service's data in a
 # database of its own.
 spring:
   config:
