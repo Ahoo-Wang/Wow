@@ -66,13 +66,54 @@ object EnvelopeCodec {
 
     /** The envelope [bytes] hold, as a node of the minor version before reads a newer one's ([WowJson.reader]). */
     fun decode(bytes: ByteArray): Envelope {
-        val wire = WowJson.reader.readValue(bytes, EnvelopeWire::class.java)
+        val tree = WowJson.reader.readTree(bytes)
+        require(tree.isObject) { "An envelope is a JSON object." }
+        tree[FORMAT]?.takeIf { it.isIntegralNumber }?.longValue()?.let { format ->
+            require(format == Envelope.FORMAT.toLong()) {
+                "Envelope format $format is not the format ${Envelope.FORMAT} this version reads."
+            }
+        }
+        tree[KIND]?.takeIf { it.isString }?.stringValue()?.let { kind ->
+            requireNotNull(EnvelopeKind.of(kind)) { "Unknown envelope kind $kind." }
+        }
+        val wire = WowJson.reader.treeToValue(tree, EnvelopeWire::class.java)
         require(wire.format == Envelope.FORMAT) {
             "Envelope format ${wire.format} is not the format ${Envelope.FORMAT} this version reads."
         }
         val kind = requireNotNull(EnvelopeKind.of(wire.kind)) { "Unknown envelope kind ${wire.kind}." }
         return Envelope(kind, wire.id, wire.type, wire.payload, wire.transport, wire.format)
     }
+
+    /**
+     * Whether [headers] mark a Wow envelope, of any format or kind: a positive integer `wow-format` or a non-blank
+     * `wow-kind` ([EnvelopeHeaders]). A record carrying either was written by a Wow producer even when its value is
+     * empty (a tombstone) or in a newer format that is not JSON.
+     */
+    fun hasEnvelopeHeader(headers: Map<String, String>): Boolean =
+        formatHeaderOf(headers) != null || kindHeaderOf(headers) != null
+
+    /**
+     * Checks [headers] before decoding the value: refuses a `wow-format` other than [Envelope.FORMAT] and a `wow-kind`
+     * this version does not know or that differs from [expectedKind] with an [IllegalArgumentException]. Absent headers
+     * are left to [decode] on the value.
+     */
+    fun checkHeaders(headers: Map<String, String>, expectedKind: EnvelopeKind) {
+        formatHeaderOf(headers)?.let { format ->
+            require(format == Envelope.FORMAT) {
+                "Envelope format $format is not the format ${Envelope.FORMAT} this version reads."
+            }
+        }
+        kindHeaderOf(headers)?.let { raw ->
+            val kind = requireNotNull(EnvelopeKind.of(raw)) { "Unknown envelope kind $raw." }
+            require(kind == expectedKind) { "It holds a $kind, not a $expectedKind." }
+        }
+    }
+
+    private fun formatHeaderOf(headers: Map<String, String>): Int? =
+        headers[EnvelopeHeaders.FORMAT]?.toIntOrNull()?.takeIf { it >= 1 }
+
+    private fun kindHeaderOf(headers: Map<String, String>): String? =
+        headers[EnvelopeHeaders.KIND]?.takeIf { it.isNotBlank() }
 
     /**
      * Whether the message value [value] is an envelope at all, of any format or kind: a JSON object with an integer
@@ -84,7 +125,7 @@ object EnvelopeCodec {
     @Suppress("TooGenericExceptionCaught") // Whatever is no JSON is no envelope.
     fun isEnvelope(value: ByteArray): Boolean = try {
         val tree = mapper.readTree(value)
-        tree.isObject && tree["format"]?.isIntegralNumber == true && tree["kind"]?.isString == true
+        tree.isObject && tree[FORMAT]?.isIntegralNumber == true && tree[KIND]?.isString == true
     } catch (_: Exception) {
         false
     }
@@ -169,7 +210,7 @@ object EnvelopeCodec {
     /** The record [envelope] holds, with the envelope's transport. */
     fun stateEventOf(envelope: Envelope): StateEventRecord {
         require(envelope.kind == EnvelopeKind.STATE_EVENT) { "A ${envelope.kind} envelope holds no state event." }
-        val wire = mapper.treeToValue(envelope.payload, StateEventWire::class.java)
+        val wire = WowJson.reader.treeToValue(envelope.payload, StateEventWire::class.java)
         return StateEventRecord(
             ref = wire.ref,
             version = wire.version,
@@ -193,6 +234,9 @@ object EnvelopeCodec {
 
     /** The record the message value [bytes] hold. */
     fun stateEventOf(bytes: ByteArray): StateEventRecord = stateEventOf(decode(bytes))
+
+    private const val FORMAT = "format"
+    private const val KIND = "kind"
 
     private data class EnvelopeWire(
         val format: Int,

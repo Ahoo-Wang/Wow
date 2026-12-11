@@ -24,6 +24,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
+import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
@@ -156,12 +157,22 @@ object CommandMessages {
     }
 
     /**
-     * What the receipt [envelope] holds: a [CommandReceipt.Committed] when its payload carries a `result`,
-     * else a [CommandReceipt.Rejected].
+     * What the receipt [envelope] holds: when its payload carries an explicit `outcome` (`committed` or `rejected`),
+     * that outcome (any other value is refused so an unknown future outcome is never taken for a rejection); otherwise
+     * a [CommandReceipt.Committed] when its payload carries a `result` JSON object, else a [CommandReceipt.Rejected].
      */
     fun receiptOf(envelope: Envelope): Any {
         require(envelope.kind == EnvelopeKind.COMMAND_RECEIPT) { "A ${envelope.kind} envelope holds no receipt." }
-        return if (envelope.payload.has(RESULT)) committedOf(envelope) else rejectedOf(envelope)
+        val outcome = envelope.payload.get(OUTCOME)
+        if (outcome != null) {
+            require(outcome.isString) { "Unknown receipt outcome." }
+            return when (outcome.stringValue()) {
+                OUTCOME_COMMITTED -> committedOf(envelope)
+                OUTCOME_REJECTED -> rejectedOf(envelope)
+                else -> throw IllegalArgumentException("Unknown receipt outcome ${outcome.stringValue()}.")
+            }
+        }
+        return if (envelope.payload.get(RESULT)?.isObject == true) committedOf(envelope) else rejectedOf(envelope)
     }
 
     /** The transport of a message: [wait] and [trace]; null when it has neither. */
@@ -189,7 +200,19 @@ object CommandMessages {
     /** The commit the success receipt [envelope] holds. */
     fun committedOf(envelope: Envelope): CommandReceipt.Committed<Any> {
         require(envelope.kind == EnvelopeKind.COMMAND_RECEIPT) { "A ${envelope.kind} envelope holds no receipt." }
+        envelope.payload.get(RESULT)?.get(FORMAT)?.takeIf { it.isIntegralNumber }?.longValue()?.let { format ->
+            if (format != CommandResult.FORMAT.toLong()) {
+                throw UnknownFormatException(
+                    "A command result is of format $format; this node reads format ${CommandResult.FORMAT}.",
+                )
+            }
+        }
         val wire = mapper.treeToValue(envelope.payload, CommittedWire::class.java)
+        if (wire.result.format != CommandResult.FORMAT) {
+            throw UnknownFormatException(
+                "A command result is of format ${wire.result.format}; this node reads format ${CommandResult.FORMAT}.",
+            )
+        }
         return CommandReceipt.Committed(
             wire.commandId,
             wire.commandType,
@@ -205,6 +228,10 @@ object CommandMessages {
     }
 
     private const val RESULT = "result"
+    private const val FORMAT = "format"
+    private const val OUTCOME = "outcome"
+    private const val OUTCOME_COMMITTED = "committed"
+    private const val OUTCOME_REJECTED = "rejected"
 
     private data class RejectedWire(
         val commandId: String,

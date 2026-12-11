@@ -1,0 +1,161 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.subscription
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Duration
+
+/**
+ * Single-entry decode isolation on [LogSource]: a log entry whose transport bytes cannot be decoded by this version
+ * (such as a newer minor's incompatible shape) becomes an [UndecodableMessage] at that entry's version, parking only
+ * its aggregate rather than stalling the shared partition tail for every other aggregate.
+ */
+class LogSourceIsolationTest {
+    private val log = InMemoryEventLog(partitions = 1)
+    private val checkpoints = RecordingCheckpoints()
+    private val ledger = InMemoryFailureLedger()
+    private val subscriptionId = SubscriptionId("shop", "CartView.onEvent")
+
+    private fun record(id: String, version: Int): EventStreamRecord = EventStreamRecord(
+        ref = cart(id),
+        version = version,
+        commandId = "c-$id-$version",
+        requestId = "r-$id-$version",
+        commandType = "shop.cart.Act",
+        commitTime = 0L,
+        events = listOf(EventRecord(ADDED, 1, "{}")),
+        scope = Scope.NONE,
+    )
+
+    @Test
+    fun `LogSource tail and retryEntries should isolate undecodable transport entries at their own version`(): Unit =
+        runBlocking {
+            val badTransport = """{"reservations":[{"namespace":"n","key":"k","system":null}]}""".toByteArray()
+            log.append(record("a", 1))
+            log.append(record("a", 2), transport = badTransport)
+            log.append(record("b", 1))
+
+            val source = LogSource(log)
+            val entries = source.tail(0, null).take(3).toList()
+            UndecodableMessage.isUndecodable(entries[0]).assert().isFalse()
+            UndecodableMessage.isUndecodable(entries[1]).assert().isTrue()
+            entries[1].stream.ref.assert().isEqualTo(cart("a"))
+            entries[1].stream.version.assert().isEqualTo(2)
+            UndecodableMessage.isUndecodable(entries[2]).assert().isFalse()
+            entries[2].stream.ref.assert().isEqualTo(cart("b"))
+
+            val parked = ParkedAggregate(subscriptionId, cart("a"), 0, 2, "r", 0L)
+            val retried = source.retryEntries(parked).toList()
+            retried.size.assert().isEqualTo(1)
+            UndecodableMessage.isUndecodable(retried.single()).assert().isTrue()
+            retried.single().stream.version.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a bad log entry should park only its aggregate while other aggregates keep running and never pause`(): Unit =
+        runBlocking {
+            val handled = Handled()
+            val runtime = SubscriptionRuntime(
+                group = testGroup("shop"),
+                source = LogSource(log),
+                checkpoints = checkpoints,
+                ledger = ledger,
+                subscriptions = listOf(
+                    Subscription("CartView.onEvent", SubscriptionFilter("shop", setOf("cart"))) { entry ->
+                        handled.record(entry)
+                    },
+                ),
+                signals = SignalSender.NONE,
+                options = testOptions(),
+            )
+            try {
+                runtime.start()
+                runtime.startPartition(0)
+                val bad = "{not-json".toByteArray()
+                // Four different aggregates get undecodable log entries: none pauses the partition.
+                log.append(record("bad-1", 1))
+                log.append(record("bad-1", 2), transport = bad)
+                log.append(record("bad-1", 3))
+                log.append(record("bad-2", 1), transport = bad)
+                log.append(record("bad-3", 1), transport = bad)
+                log.append(record("bad-4", 1), transport = bad)
+                log.append(record("good", 1))
+
+                eventually { handled.versionsOf("good") == listOf(1) }
+                eventually { ledger.parked(subscriptionId, cart("bad-1")) != null }
+                handled.versionsOf("bad-1").assert().containsExactly(1)
+
+                val parked = ledger.parked(subscriptionId, cart("bad-1"))!!
+                parked.fromVersion.assert().isEqualTo(2)
+                parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+                parked.reason.assert().startsWith(
+                    "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                        "caused by ",
+                )
+                listOf("bad-2", "bad-3", "bad-4").forEach { id ->
+                    eventually { ledger.parked(subscriptionId, cart(id)) != null }
+                }
+                runtime.paused().assert().isEmpty()
+
+                // Retrying while still unreadable keeps it parked cleanly; skipping unblocks subsequent versions.
+                runtime.retry("CartView.onEvent", cart("bad-1")).assert().isEqualTo(RetryOutcome.PARKED)
+                runtime.skip("CartView.onEvent", cart("bad-1")).assert().isTrue()
+                log.append(record("bad-1", 4))
+                eventually { handled.versionsOf("bad-1") == listOf(1, 4) }
+            } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
+    fun `LogSource tail should still propagate systemic storage failures`(): Unit = runBlocking {
+        val unavailable = object : EventLog by log {
+            override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
+                throw StorageUnavailableException("db down")
+            }
+        }
+        assertThrows<StorageUnavailableException> {
+            LogSource(unavailable).tail(0, null).first()
+        }
+        val timedOut = object : EventLog by log {
+            override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flow {
+                throw StorageTimeoutException(Duration.ofSeconds(1))
+            }
+        }
+        assertThrows<StorageTimeoutException> {
+            LogSource(timedOut).tail(0, null).first()
+        }
+    }
+}

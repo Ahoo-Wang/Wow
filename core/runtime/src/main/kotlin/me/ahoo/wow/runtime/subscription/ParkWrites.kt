@@ -89,6 +89,7 @@ internal class ParkWrites(
         val after = when {
             failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
             failure is HandlingRejectedException -> "a rejection"
+            failure is UndecodableEntryException -> "an undecodable message"
             unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
             kind == FailureClass.BACKPRESSURE ->
                 "${backpressure.maxAttempts} attempts its downstream pushed back"

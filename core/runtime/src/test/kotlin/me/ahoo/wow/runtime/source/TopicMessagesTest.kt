@@ -14,17 +14,20 @@
 package me.ahoo.wow.runtime.source
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.subscription.RetryOutcome
+import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -295,5 +298,69 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             topics.publish(orderRecord("o-1", 4))
             eventually { handled.versionsOf("o-1") == listOf(1, 4) }
             assertThrows<IllegalArgumentException> { runBlocking { subscriptions.skip("Other.onOrder", order("o-1")) } }
+        }
+
+    @Test
+    fun `non-json or tombstone records carrying Wow format or kind headers park their aggregate instead of stalling the partition`(): Unit =
+        runBlocking {
+            val partition = partitionOf("o-1")
+            val ids = idsIn(partition, 4)
+            val binaryId = ids[0]
+            val tombstoneId = ids[1]
+            val futureKindId = ids[2]
+            val healthyId = ids[3]
+            start("node-1")
+            topics.send(
+                ORDER_TOPIC,
+                listOf(
+                    TopicMessage.of(
+                        order(binaryId).toString(),
+                        byteArrayOf(0x01, 0x02, 0x03),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "state-event"),
+                        partition = partition,
+                    ),
+                    TopicMessage.of(
+                        order(tombstoneId).toString(),
+                        ByteArray(0),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "2"),
+                        partition = partition,
+                    ),
+                    TopicMessage.of(
+                        order(futureKindId).toString(),
+                        "not-json".toByteArray(),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "future-event"),
+                        partition = partition,
+                    ),
+                ),
+            )
+            topics.publish(orderRecord(healthyId, 1))
+            // All three incompatible aggregates park individually without pausing the partition; healthyId runs cleanly.
+            eventually { handled.versionsOf(healthyId) == listOf(1) }
+            listOf(binaryId, tombstoneId, futureKindId).forEach { id ->
+                eventually { ledger.parked(BOARD_ID, order(id)) != null }
+                val parked = ledger.parked(BOARD_ID, order(id))!!
+                parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+                parked.reason.assert().startsWith(
+                    "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                        "caused by java.lang.IllegalArgumentException",
+                )
+            }
+            // No partition pause despite >= 3 different aggregates failing on undecodable records within the window.
+            started.single().paused().assert().isEmpty()
+            // A format-1 tombstone carrying Wow headers is also undecodable rather than ForeignTopicRecordException.
+            val sameFormatTombstone = TopicEntries(ORDER_TOPIC, topics, PARTITIONS).let { entries ->
+                topics.send(
+                    ORDER_TOPIC,
+                    TopicMessage.of(
+                        order(healthyId).toString(),
+                        ByteArray(0),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "state-event"),
+                        partition = partition,
+                    ),
+                )
+                entries.tail(partition, 4L).first()
+            }
+            UndecodableMessage.isUndecodable(sameFormatTombstone).assert().isTrue()
+            sameFormatTombstone.stream.ref.assert().isEqualTo(order(healthyId))
         }
 }

@@ -42,11 +42,13 @@ import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
+import me.ahoo.wow.runtime.subscription.UndecodableMessage
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
@@ -54,9 +56,11 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -553,6 +557,117 @@ class CommandMessagesTest {
         (first + SubscriptionFactory.NONE).receipts(context).assert().isNotNull()
         (SubscriptionFactory.NONE + SubscriptionFactory.NONE).receipts(context).assert().isNull()
     }
+
+    @Test
+    fun `receiptOf should honour explicit outcome, refuse unknown outcome and higher CommandResult format, and tolerate null result`() {
+        val committed = committed("c-ok")
+        val rejected = committed.toRejected()
+
+        // Explicit outcome discriminator works for committed and rejected.
+        val explicitCommitted = receiptWith(CommandMessages.receipt(committed).value) { put("outcome", "committed") }
+        CommandMessages.receiptOf(explicitCommitted).assert().isEqualTo(committed)
+        val explicitRejected = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "rejected") }
+        CommandMessages.receiptOf(explicitRejected).assert().isEqualTo(rejected)
+
+        // Unknown future outcome (even if carrying an error field) is refused rather than misread as Rejected.
+        val unknownOutcome = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "accepted") }
+        assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(unknownOutcome) }
+            .message.assert().contains("Unknown receipt outcome accepted")
+
+        // Non-string outcome is refused.
+        val nullOutcome = receiptWith(CommandMessages.receipt(rejected).value) { putNull("outcome") }
+        assertThrows<IllegalArgumentException> { CommandMessages.receiptOf(nullOutcome) }
+
+        // Rejected payload with "result": null (without explicit outcome) still reads as Rejected, not Committed.
+        val rejectedWithNullResult = receiptWith(CommandMessages.receipt(rejected).value) { putNull("result") }
+        CommandMessages.receiptOf(rejectedWithNullResult).assert().isEqualTo(rejected)
+
+        // Committed receipt with higher CommandResult.format is refused with UnknownFormatException,
+        // even when the higher format changes the shape of result.
+        val futureResultFormat = receiptWith(CommandMessages.receipt(committed).value) {
+            (get("result") as tools.jackson.databind.node.ObjectNode).put("format", CommandResult.FORMAT + 1)
+        }
+        assertThrows<UnknownFormatException> { CommandMessages.committedOf(futureResultFormat) }
+            .message.assert().contains("format ${CommandResult.FORMAT + 1}")
+        assertThrows<UnknownFormatException> { CommandMessages.receiptOf(futureResultFormat) }
+        val reshapedFutureResult = receiptWith(CommandMessages.receipt(committed).value) {
+            putObject("result").put("format", CommandResult.FORMAT + 1).put("changed", true)
+        }
+        assertThrows<UnknownFormatException> { CommandMessages.committedOf(reshapedFutureResult) }
+            .message.assert().contains("format ${CommandResult.FORMAT + 1}")
+    }
+
+    @Test
+    fun `MessageEntries receipts should turn unknown outcome, future CommandResult format, and non-JSON wow-format headers into undecodable entries`(): Unit =
+        runBlocking {
+            val committed = committed("c-ok")
+            val rejected = committed.toRejected()
+            val unknownOutcome = receiptWith(CommandMessages.receipt(rejected).value) { put("outcome", "accepted") }
+            val futureResultFormat = receiptWith(CommandMessages.receipt(committed).value) {
+                (get("result") as tools.jackson.databind.node.ObjectNode).put("format", CommandResult.FORMAT + 1)
+            }
+            val compatReceipts = PREFIX + "wow.sales.receipts.compat"
+            topics.create(compatReceipts, 1)
+            topics.send(
+                compatReceipts,
+                listOf(
+                    EnvelopeCodec.message(execution.ref.toString(), unknownOutcome),
+                    EnvelopeCodec.message(execution.ref.toString(), futureResultFormat),
+                    TopicMessage.of(
+                        execution.ref.toString(),
+                        byteArrayOf(0x00, 0x01),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "command-receipt"),
+                    ),
+                ),
+            )
+            val entries = MessageEntries.receipts(compatReceipts, topics, 1).tail(0, null).take(3).toList()
+            entries.forEach { entry ->
+                UndecodableMessage.isUndecodable(entry).assert().isTrue()
+                entry.stream.ref.assert().isEqualTo(execution.ref)
+            }
+        }
+
+    private fun receiptWith(
+        bytes: ByteArray,
+        mutate: tools.jackson.databind.node.ObjectNode.() -> Unit,
+    ): Envelope {
+        val env = EnvelopeCodec.decode(bytes)
+        val payload = (env.payload as tools.jackson.databind.node.ObjectNode).deepCopy().apply(mutate)
+        return Envelope(env.kind, env.id, env.type, payload)
+    }
+
+    @Test
+    fun `MessageEntries commands should reject higher wow-format or unknown wow-kind headers as undecodable`(): Unit =
+        runBlocking {
+            val partition = Partitioner.partitionOf(ref, PARTITIONS)
+            val compatCommands = PREFIX + "wow.stock.commands.compat"
+            topics.create(compatCommands, PARTITIONS)
+            topics.send(
+                compatCommands,
+                listOf(
+                    TopicMessage.of(
+                        ref.toString(),
+                        "not-json".toByteArray(),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "2", EnvelopeHeaders.KIND to "command"),
+                        partition = partition,
+                    ),
+                    TopicMessage.of(
+                        ref.toString(),
+                        ByteArray(0),
+                        headers = mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "future-command"),
+                        partition = partition,
+                    ),
+                ),
+            )
+            val entries = MessageEntries.commands(compatCommands, topics, PARTITIONS)
+                .tail(partition, null)
+                .take(2)
+                .toList()
+            entries.forEach { entry ->
+                UndecodableMessage.isUndecodable(entry).assert().isTrue()
+                entry.stream.ref.assert().isEqualTo(ref)
+            }
+        }
 
     private companion object {
         const val PARTITIONS = 4
