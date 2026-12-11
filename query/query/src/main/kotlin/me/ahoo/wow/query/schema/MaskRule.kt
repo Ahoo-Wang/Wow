@@ -178,10 +178,10 @@ class MaskRule private constructor(
 
 /**
  * Whether a filter or sort may compare a protected value. [displayComparable] lets queries compare
- * [SensitivityLevel.DISPLAY] values (the 9.x default); [SensitivityLevel.CONFIDENTIAL] values never compare.
+ * [SensitivityLevel.DISPLAY] values (off by default); [SensitivityLevel.CONFIDENTIAL] values never compare.
  */
 @WowSpi
-class QuerySensitivityPolicy @InternalWowApi constructor(val displayComparable: Boolean = true) {
+class QuerySensitivityPolicy @InternalWowApi constructor(val displayComparable: Boolean = false) {
     /** Whether a filter or sort may compare a value protected at [level]; unprotected values always compare. */
     fun comparable(level: SensitivityLevel?): Boolean = when (level) {
         null -> true

@@ -60,11 +60,24 @@ class ValueClassMasksTest {
 
     private fun stars(text: String): String = "*".repeat(text.codePointCount(0, text.length))
 
-    /** [masked] with each CONFIDENTIAL value fully masked, each DISPLAY one masked unless [revealsDisplay], the rest raw. */
+    /**
+     * [masked] with each CONFIDENTIAL scalar fully masked, each purely CONFIDENTIAL array/map folded to `[]`/`{}`,
+     * each DISPLAY value masked unless [revealsDisplay], and the rest raw.
+     */
     private fun assertMasked(masked: JsonNode, revealsDisplay: Boolean) {
         val raw = sample()
         CONFIDENTIAL.forEach { pointer ->
             masked.at(pointer).asString().assert().describedAs(pointer).isEqualTo(stars(raw.at(pointer).asString()))
+        }
+        FOLDED_ARRAYS.forEach { pointer ->
+            val node = masked.at(pointer)
+            node.isArray.assert().describedAs(pointer).isTrue()
+            node.isEmpty.assert().describedAs(pointer).isTrue()
+        }
+        FOLDED_MAPS.forEach { pointer ->
+            val node = masked.at(pointer)
+            node.isObject.assert().describedAs(pointer).isTrue()
+            node.isEmpty.assert().describedAs(pointer).isTrue()
         }
         DISPLAY.forEach { (pointer, mask) ->
             val expected = if (revealsDisplay) raw.at(pointer).asString() else mask ?: stars(raw.at(pointer).asString())
@@ -141,29 +154,38 @@ class ValueClassMasksTest {
     private companion object {
         const val STATE = ManifestFixtures.VALUE_CLASS_STATE
 
-        /** Each CONFIDENTIAL value of the sample, fully masked. */
+        /** Each CONFIDENTIAL scalar value of the sample, fully masked. */
         val CONFIDENTIAL = listOf(
             "/getters/getter",
             "/model/phone",
             "/cards/card",
             "/cards/wrapped",
             "/cards/iban",
-            "/boxes/box/items/0",
             "/boxes/box/one",
             "/boxes/other/one",
-            "/boxes/nullable/items/0",
-            "/boxes/sequence/0",
             "/boxes/maybe",
-            "/containers/codes/0",
-            "/containers/byName/k",
-            "/containers/nested/0/0",
             "/containers/numberCard",
-            "/containers/book/entries/0",
-            "/containers/java/list/0",
-            "/containers/java/array/0",
-            "/containers/java/byName/k",
             "/containers/java/maybe",
             "/containers/token",
+        )
+
+        /** Each purely CONFIDENTIAL array container of the sample, folded to `[]`. */
+        val FOLDED_ARRAYS = listOf(
+            "/boxes/box/items",
+            "/boxes/other/items",
+            "/boxes/nullable/items",
+            "/boxes/sequence",
+            "/containers/codes",
+            "/containers/nested",
+            "/containers/book/entries",
+            "/containers/java/list",
+            "/containers/java/array",
+        )
+
+        /** Each purely CONFIDENTIAL map container of the sample, folded to `{}`. */
+        val FOLDED_MAPS = listOf(
+            "/containers/byName",
+            "/containers/java/byName",
         )
 
         /** Each DISPLAY value of the sample and its mask; null for a full one. */
@@ -175,6 +197,6 @@ class ValueClassMasksTest {
         )
 
         /** The values nothing marks, and the nulls of marked ones, answered as stored. */
-        val PLAIN = listOf("/getters/described", "/model/name", "/boxes/nullable/items/1", "/boxes/nullable/one")
+        val PLAIN = listOf("/getters/described", "/model/name", "/boxes/nullable/one")
     }
 }

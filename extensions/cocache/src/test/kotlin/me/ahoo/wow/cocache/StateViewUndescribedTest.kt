@@ -107,7 +107,7 @@ class StateViewUndescribedTest {
             ),
         )
         val cached = caches.of<WalletView>().get(key)
-        cached.assert().isEqualTo(WalletView("n", listOf(emptyMap()), null))
+        cached.assert().isEqualTo(WalletView("n", emptyList(), null))
         cached.toString().assert().doesNotContain("4111", "123", "s3cr3t")
     }
 

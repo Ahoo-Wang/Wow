@@ -31,13 +31,17 @@ import kotlin.reflect.KClass
  */
 enum class SensitivityLevel {
     /**
-     * Masked in results. Filters and paged sorts still compare the raw value, so range conditions can approach it
-     * step by step; the query subsystem can be configured to turn that comparison off. Grouping, `ANY`, field
-     * metrics, arithmetic references and cursor sorts are rejected.
+     * Masked in results. Not compared by default; when `wow.query.sensitivity.display-comparable` is enabled, filters
+     * and paged sorts compare the raw value (where range conditions can approach it step by step). Grouping, `ANY`,
+     * field metrics, arithmetic references and cursor sorts are always rejected.
      */
     DISPLAY,
 
-    /** Masked in results and never compared: no filter, sort, search, grouping or metric may reference the field. */
+    /**
+     * Masked in results and never compared: no filter, sort, search, grouping or metric may reference the field.
+     * Purely confidential arrays and maps fold to `[]` / `{}` in masked responses so neither count nor emptiness is
+     * disclosed.
+     */
     CONFIDENTIAL,
 }
 

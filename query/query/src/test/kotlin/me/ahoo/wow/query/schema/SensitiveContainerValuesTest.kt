@@ -91,17 +91,47 @@ class SensitiveContainerValuesTest {
     private val schema = boundSchemaFixture(root)
 
     @Test
-    fun `values in maps and nested lists are masked`() {
+    fun `values in maps and nested lists are masked and purely confidential containers fold empty`() {
         val record = WowJson.mapper.readTree(
             """{"state":{"phoneBook":{"home":"123456"},"groups":[["123456"]],"listBook":{"work":["123456"]},
-                "idBook":{"main":"ab12"},"items":[{"id":{"x":"ab12"}}]}}"""
+                "idBook":{"main":"ab12","backup":"cd34"},"items":[{"id":{"x":"ab12"}}],
+                "cards":[{"number":"4111"},{"number":"4222"},{"number":"4333"}],
+                "payments":[{"status":"PAID","qty":2,"card":"4111"}],
+                "nested":[{"cards":[{"number":"4111"}]}],
+                "mixedNested":[{"label":"primary","cards":[{"number":"4111"},{"number":"4222"}]}],
+                "phones":[{"number":"13800001111"}],
+                "credentials":[{"number":"4111","phone":"13800001111"}],
+                "secretTags":["s1","s2"]}}"""
         ) as ObjectNode
         val masked = SchemaMasker.create(schema)!!.mask(record).path("state")
+        // DISPLAY containers keep their elements and mask their values in place.
         masked.path("phoneBook").path("home").stringValue().assert().isEqualTo("******")
         masked.path("groups").path(0).path(0).stringValue().assert().isEqualTo("******")
         masked.path("listBook").path("work").path(0).stringValue().assert().isEqualTo("******")
-        masked.path("idBook").path("main").stringValue().assert().isEqualTo("****")
-        masked.path("items").path(0).path("id").path("x").stringValue().assert().isEqualTo("****")
+        masked.path("phones").path(0).path("number").stringValue().assert().isEqualTo("***********")
+        // Purely CONFIDENTIAL arrays and maps fold to [] / {} so neither count nor keys leak.
+        masked.path("idBook").isObject.assert().isTrue()
+        masked.path("idBook").isEmpty.assert().isTrue()
+        masked.path("items").isArray.assert().isTrue()
+        masked.path("items").isEmpty.assert().isTrue()
+        masked.path("cards").isArray.assert().isTrue()
+        masked.path("cards").isEmpty.assert().isTrue()
+        masked.path("nested").isArray.assert().isTrue()
+        masked.path("nested").isEmpty.assert().isTrue()
+        masked.path("secretTags").isArray.assert().isTrue()
+        masked.path("secretTags").isEmpty.assert().isTrue()
+        // Mixed containers (public + CONFIDENTIAL or DISPLAY + CONFIDENTIAL) keep their elements and mask leaves;
+        // nested purely CONFIDENTIAL containers inside them still fold to [].
+        masked.path("payments").size().assert().isEqualTo(1)
+        masked.path("payments").path(0).path("status").stringValue().assert().isEqualTo("PAID")
+        masked.path("payments").path(0).path("card").stringValue().assert().isEqualTo("****")
+        masked.path("mixedNested").size().assert().isEqualTo(1)
+        masked.path("mixedNested").path(0).path("label").stringValue().assert().isEqualTo("primary")
+        masked.path("mixedNested").path(0).path("cards").isArray.assert().isTrue()
+        masked.path("mixedNested").path(0).path("cards").isEmpty.assert().isTrue()
+        masked.path("credentials").size().assert().isEqualTo(1)
+        masked.path("credentials").path(0).path("number").stringValue().assert().isEqualTo("****")
+        masked.path("credentials").path(0).path("phone").stringValue().assert().isEqualTo("***********")
     }
 
     @Test
@@ -176,23 +206,28 @@ class SensitiveContainerValuesTest {
                 ElementMatchFilter(payments, NorFilter(listOf(EqualFilter(status, "CANCELLED")))),
                 ElementMatchFilter(payments, AndFilter(listOf(EqualFilter(status, "PAID"), MatchAllFilter))),
                 ElementMatchFilter(lines, MatchAllFilter),
-                ElementMatchFilter(phones, MatchAllFilter),
             ).forEach { filter ->
                 QueryAdmission.Trusted.count(CountQuery(filter), schema).query.filter
                     .assert().describedAs(filter.toString()).isInstanceOf(ElementMatchFilter::class.java)
             }
 
-            // When displayComparable is off, a DISPLAY container refuses match-all ELEMENT_MATCH too.
-            val strictSchema = QueryModelSchema(
+            // By default (displayComparable = false), a DISPLAY container refuses match-all ELEMENT_MATCH too.
+            assertThrows<QuerySchemaValidationException> {
+                QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(phones, MatchAllFilter)), schema)
+            }.violation.assert().isEqualTo(QueryViolation.ProtectedComparison(phones))
+
+            // When displayComparable is explicitly turned on, a DISPLAY container allows match-all ELEMENT_MATCH.
+            val displayComparableSchema = QueryModelSchema(
                 schema.model,
                 schema.capabilities,
-                LogicalQuerySchema(root, sensitivity = QuerySensitivityPolicy(displayComparable = false)),
+                LogicalQuerySchema(root, sensitivity = QuerySensitivityPolicy(displayComparable = true)),
                 schema.bindings,
                 profile = schema.profile,
             )
-            assertThrows<QuerySchemaValidationException> {
-                QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(phones, MatchAllFilter)), strictSchema)
-            }.violation.assert().isEqualTo(QueryViolation.ProtectedComparison(phones))
+            QueryAdmission.Trusted.count(
+                CountQuery(ElementMatchFilter(phones, MatchAllFilter)),
+                displayComparableSchema,
+            ).query.filter.assert().isInstanceOf(ElementMatchFilter::class.java)
 
             // Trusted admission scopes may still apply match-all ELEMENT_MATCH on a CONFIDENTIAL container.
             val caller = QueryCaller.IN_PROCESS.withScope(

@@ -78,6 +78,30 @@ internal class QueryMaskDefinition private constructor(
 
         /** The group of property [name], or `null` when no mask applies to it. */
         fun property(name: String): MaskGroup? = if (name in named) named[name] else unnamed
+
+        /** The group of a dynamic map key (`additionalProperties`), or `null` when none applies. */
+        internal val dynamicValues: MaskGroup?
+            get() = unnamed
+
+        /** Whether a runtime array at this group holds only `CONFIDENTIAL` (or null) leaves and folds to `[]`. */
+        val foldsArray: Boolean by lazy {
+            val arrays = shapes.flatMap { it.branchesOf(QueryValueKind.ARRAY) }
+            arrays.isNotEmpty() && arrays.all { array ->
+                confidentiality(array.items!!, items) == Confidentiality.CONFIDENTIAL
+            }
+        }
+
+        /** Whether a runtime map object at this group holds only `CONFIDENTIAL` (or null) leaves and folds to `{}`. */
+        val foldsMap: Boolean by lazy {
+            val objects = shapes.flatMap { it.branchesOf(QueryValueKind.OBJECT) }
+            objects.isNotEmpty() && objects.all { obj ->
+                val additional = obj.additionalProperties ?: return@all false
+                confidentiality(additional, dynamicValues) == Confidentiality.CONFIDENTIAL &&
+                    (obj.properties + obj.unqueried).all { (name, child) ->
+                        confidentiality(child, property(name)) != Confidentiality.UNPROTECTED
+                    }
+            }
+        }
     }
 
     companion object {
@@ -163,4 +187,64 @@ private fun QueryValueSchema.hasUnknownShape(): Boolean = when (kind) {
     QueryValueKind.ARRAY -> items!!.hasUnknownShape()
     QueryValueKind.UNION -> alternatives.any { it.hasUnknownShape() }
     else -> false
+}
+
+private enum class Confidentiality { EMPTY, CONFIDENTIAL, UNPROTECTED }
+
+private fun combineConfidentiality(results: Iterable<Confidentiality>): Confidentiality {
+    var hasConfidential = false
+    for (result in results) {
+        when (result) {
+            Confidentiality.UNPROTECTED -> return Confidentiality.UNPROTECTED
+            Confidentiality.CONFIDENTIAL -> hasConfidential = true
+            Confidentiality.EMPTY -> Unit
+        }
+    }
+    return if (hasConfidential) Confidentiality.CONFIDENTIAL else Confidentiality.EMPTY
+}
+
+private fun confidentiality(value: QueryValueSchema, group: QueryMaskDefinition.MaskGroup?): Confidentiality =
+    when (value.kind) {
+        QueryValueKind.NULL -> Confidentiality.EMPTY
+        QueryValueKind.UNKNOWN -> Confidentiality.UNPROTECTED
+        QueryValueKind.SCALAR -> if (value.isConfidentialString(group)) {
+            Confidentiality.CONFIDENTIAL
+        } else {
+            Confidentiality.UNPROTECTED
+        }
+        QueryValueKind.ARRAY -> confidentiality(value.items!!, group?.items)
+        QueryValueKind.UNION -> combineConfidentiality(value.alternatives.map { confidentiality(it, group) })
+        QueryValueKind.OBJECT -> {
+            val named = value.properties + value.unqueried
+            val additional = value.additionalProperties
+            if (named.isEmpty() && additional == null) {
+                if (value.declaredNames != null) Confidentiality.EMPTY else Confidentiality.UNPROTECTED
+            } else {
+                val parts = buildList {
+                    named.forEach { (name, child) -> add(confidentiality(child, group?.property(name))) }
+                    additional?.let { add(confidentiality(it, group?.dynamicValues)) }
+                }
+                combineConfidentiality(parts)
+            }
+        }
+    }
+
+private fun QueryValueSchema.isConfidentialString(group: QueryMaskDefinition.MaskGroup?): Boolean {
+    if (valueTypes != setOf(QueryValueType.STRING)) return false
+    if (maskRule?.level == SensitivityLevel.CONFIDENTIAL) return true
+    return group?.values?.any {
+        it.masked.maskRule?.level == SensitivityLevel.CONFIDENTIAL && it.masked.coversString()
+    } == true
+}
+
+private fun QueryValueSchema.coversString(): Boolean = when (kind) {
+    QueryValueKind.SCALAR -> QueryValueType.STRING in valueTypes
+    QueryValueKind.UNION -> alternatives.any { it.coversString() }
+    else -> false
+}
+
+private fun QueryValueSchema.branchesOf(target: QueryValueKind): List<QueryValueSchema> = when (kind) {
+    target -> listOf(this)
+    QueryValueKind.UNION -> alternatives.flatMap { it.branchesOf(target) }
+    else -> emptyList()
 }

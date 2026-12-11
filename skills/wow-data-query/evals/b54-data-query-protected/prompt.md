@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:b0aed6d9a36483c50cc51bfafe2e720cf412f07f7f7144e399c27c9fcf82b6ea",
+  "version" : "sha256:2bf71e81a84d814b1b715877d9cedd2148812700e1b20fe78a5c1676d7f7f94f",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -440,7 +440,7 @@ Files from the user's project, shown inline:
     "nullable" : false,
     "project" : true,
     "filter" : {
-      "operators" : [ "is-null", "is-not-null", "exists", "not-exists" ]
+      "operators" : [ ]
     },
     "sort" : {
       "paged" : false,
@@ -479,14 +479,14 @@ Files from the user's project, shown inline:
     "nullable" : false,
     "sensitivity" : {
       "level" : "display",
-      "comparable" : true
+      "comparable" : false
     },
     "project" : true,
     "filter" : {
-      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+      "operators" : [ ]
     },
     "sort" : {
-      "paged" : true,
+      "paged" : false,
       "cursor" : false
     },
     "aliases" : [ ]

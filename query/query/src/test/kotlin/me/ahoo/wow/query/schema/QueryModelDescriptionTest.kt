@@ -396,7 +396,18 @@ class QueryModelDescriptionTest {
             maskRule = MaskRule(SensitivityLevel.DISPLAY),
         )
         val protected = boundSchemaFixture(objectFixture("state" to objectFixture("secret" to masked)))
-        val descriptor = protected.describe(QueryBudget.HTTP_DEFAULT, 100)
+        val defaultDescriptor = protected.describe(QueryBudget.HTTP_DEFAULT, 100)
+        val defaultSecret = defaultDescriptor.fields.single { it.path == "state.secret" }
+        defaultSecret.sensitivity.assert()
+            .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = false))
+        defaultSecret.filter.operators.assert().isEmpty()
+        defaultSecret.sort.paged.assert().isFalse()
+        defaultSecret.enum.assert().isNull()
+        defaultSecret.aggregate.assert().isNull()
+        defaultSecret.sort.cursor.assert().isFalse()
+
+        val descriptor = protected.withSensitivity(QuerySensitivityPolicy(displayComparable = true))
+            .describe(QueryBudget.HTTP_DEFAULT, 100)
         val secret = descriptor.fields.single { it.path == "state.secret" }
         secret.sensitivity.assert().isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, comparable = true))
         secret.filter.operators.assert().contains(FilterOperator.EQ, FilterOperator.GT)
@@ -425,8 +436,7 @@ class QueryModelDescriptionTest {
 
         listOf(
             describe(SensitivityLevel.CONFIDENTIAL, QuerySensitivityPolicy.DEFAULT) to SensitivityLevel.CONFIDENTIAL,
-            describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy(displayComparable = false)) to
-                SensitivityLevel.DISPLAY,
+            describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy.DEFAULT) to SensitivityLevel.DISPLAY,
         ).forEach { (descriptor, level) ->
             val secret = descriptor.fields.single { it.path == "state.secret" }
             secret.sensitivity.assert().isEqualTo(SensitivityDescriptor(level, comparable = false))
@@ -438,8 +448,8 @@ class QueryModelDescriptionTest {
             descriptor.record.search!!.modes.assert().isEmpty()
             descriptor.record.search!!.fields.assert().doesNotContain("state.secret").contains("state.name")
         }
-        describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy.DEFAULT).record.search!!.modes.assert()
-            .containsExactly(SearchMode.TERMS)
+        describe(SensitivityLevel.DISPLAY, QuerySensitivityPolicy(displayComparable = true))
+            .record.search!!.modes.assert().containsExactly(SearchMode.TERMS)
     }
 
     private fun maskedFixture(level: SensitivityLevel) = QueryValueSchema(

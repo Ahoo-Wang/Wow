@@ -149,7 +149,7 @@ data class OrderState(
 | `@QueryReference` | 另一个聚合的 ID |
 | `@QueryAlias` | 查询可以用于这个字段的其他路径，例如它改名之前的名字；只用于输入，响应把字段放在它自己的路径下，所以改名本身仍然[破坏状态的读者](./manifest#the-compatibility-check)。别名是完整路径，归属于路径的根所指的模型（`state.…` 归快照模型，`events.…` 归事件模型；状态与事件共用的类可以带 `state.…` 别名而不影响事件模型）：在所属模型内，如果声明它的类出现在两处（一个状态或一个事件的两个属性，或两个事件以不同名字持有它），或者位于映射的值之下，或者别名就是某个字段的路径（另一个字段的、它自己的或系统字段的），或者它不是查询路径，构建会拒绝它，并指出这些位置 |
 | `@QueryText` | 供人按词检索的文字，例如名称或描述：`search` 可以指定它，不指定字段的 `search` 也会读它（[Elasticsearch 上](../operate/elasticsearch#full-text-search)） |
-| `@Sensitive` | 在每个结果中脱敏的字符串：`DISPLAY` 仍可以过滤和排序，`CONFIDENTIAL` 永远不可以 |
+| `@Sensitive` | 在每个结果中脱敏的字符串：默认 `DISPLAY` 与 `CONFIDENTIAL` 都不参与比较；开启 `wow.query.sensitivity.display-comparable: true` 可允许 `DISPLAY` 过滤和排序，`CONFIDENTIAL` 永远不可以（且纯 `CONFIDENTIAL` 数组与映射在读响应中折叠为 `[]` / `{}`） |
 
 之后的 10.x 版本新增的级别，保护程度不超过脱敏：保护程度高于 `CONFIDENTIAL` 的级别只会随大版本出现，因为每个节点都得先能读懂它。所以节点在另一个服务的目录行里遇到不认识的级别时，会把它当作 `CONFIDENTIAL`：脱敏且永不比较，绝不会比该级别要求的保护得更少。在 Manifest 的 schema 里（`x-wow-sensitive`），这样的级别则会被拒绝：节点自己的片段让它启动失败，这种 schema 的定时命令答为 `null`。
 
@@ -186,11 +186,11 @@ sms.send(customer.state.phone, text)
 - **对端。** 处理函数的 `revealed()` 查询也会向对端要 `DISPLAY` 值（`Wow-Reveal`，在对端的内部端口上）。对端返回原值，除非它关掉了 `wow.query.sensitivity.display-shared`，那时它以 403 拒绝，而不是返回脱敏值；以用户模式访问的对端是为终端用户读取，会拒绝。Wow 不在内部端口上认证服务，所以能访问它的任何工作负载都能这样要（[内部端口上的 `DISPLAY` 值](../operate/security#display-values-on-the-internal-port)）。
 - **审计。** 每次揭示读取都会被记录：它的审计把原样返回的字段（`revealedFields`）与脱敏的字段分开列出，字段取自遮蔽它们的 schema：该类型快照查询的 schema，快照不被查询的类型则是 Manifest 的。状态读取列出状态的字段（`state.<path>`），轨迹列出其状态的字段和事件体的字段（`events.body.<path>`，与事件模型的命名一致）。事件查询和轨迹还会列出它们返回的每个定时命令的字段（`events.body.command.<path>`），字段取自定时所指命令类型的 schema。
 
-遮蔽 `DISPLAY` 值是一种显示控制，不是保密：过滤条件默认就会比较它的原值，`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。Java 代码写作 `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`。
+遮蔽 `DISPLAY` 值是一种显示控制，不是保密：默认过滤条件和排序不会比较它的原值，开启 `wow.query.sensitivity.display-comparable` 后才允许比较（此时范围条件可逐步逼近原值）；`@Sensitive` 管的是查询和读取返回什么，不管 Wow 存储什么（[脱敏止步之处](#where-masking-stops)）。即便如此仍必须明确说出来，原因是：受信读取的结果常常直接写进响应，默认揭示的读取会在某个字段被标为 `DISPLAY` 的那天把它泄露出去。不要把揭示查询的结果返回给调用方。Java 代码写作 `JavaQueryApi.of(nodeQueryApi).trusted().revealed()`。
 
 ### 服务需要读回的密钥 {#a-secret-a-service-reads-back}
 
-`CONFIDENTIAL` 值对每个读取方都脱敏，服务自己也不例外：进程内的读取，`of(caller)`、`trusted()` 及其 `unbounded()` 或 `revealed()`、订阅处理函数的 `context.queries`，都无法解除，也没有任何设置能解除。原始值只出现在 Wow 把状态本身交给代码的地方，而不是对它的查询：decide 函数持有的状态，以及订阅处理函数收到的 `StateEvent`。
+`CONFIDENTIAL` 值对每个读取方都脱敏，服务自己也不例外：进程内的读取，`of(caller)`、`trusted()` 及其 `unbounded()` 或 `revealed()`、订阅处理函数的 `context.queries`，都无法解除，也没有任何设置能解除。全部叶子字段均为 `CONFIDENTIAL` 的数组或映射在脱敏读取与发布流中统一折叠为空数组 `[]` 或空对象 `{}`，不暴露元素个数与是否为空；同时包含公开字段或 `DISPLAY` 字段的混合容器仍保留元素并逐字段脱敏。原始值只出现在 Wow 把状态本身交给代码的地方，而不是对它的查询：decide 函数持有的状态，以及订阅处理函数收到的 `StateEvent`。
 
 所以服务必须读回的密钥，比如它向第三方出示的 API key，不是状态里的 `@Sensitive` 字段。状态里只放一个引用，即查找密钥所用的名字，密钥本身另存：放在服务能读到的配置或密钥库里，或者以密文放在不是 `@Sensitive` 的字段里，由服务解密。Wow 按写入时的样子保存状态与事件，不对它们加密，所以状态里的原始密钥会留在日志和每一份快照里，不论查询在上面加了什么遮蔽。
 

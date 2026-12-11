@@ -61,7 +61,7 @@ class HostQueryIndexesTest {
         policy.http.countLimit.assert().isEqualTo(QueryBudget.DEFAULT_COUNT_LIMIT)
         policy.http.allowExactCount.assert().isFalse()
         policy.inProcessTimeout.assert().isEqualTo(QueryBudget.DEFAULT_TIMEOUT)
-        properties.sensitivity.policy().displayComparable.assert().isTrue()
+        properties.sensitivity.policy().displayComparable.assert().isFalse()
         // Unset: on wherever the store is in memory.
         properties.memory.enabled.assert().isTrue()
         properties.budgets.http.defaultListSize.assert().isEqualTo(HttpQueries.DEFAULT_LIST_SIZE)
