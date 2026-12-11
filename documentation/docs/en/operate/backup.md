@@ -30,6 +30,7 @@ The snapshots live in the same database, and a database backup takes them too: r
 - **Projections' views** in a store of their own: their subscription writes them again from the log.
 - **Snapshots** kept elsewhere, such as on [Elasticsearch](./elasticsearch): rebuilt from the log.
 - **The warehouse**: the ClickHouse sink writes it again from the log ([ClickHouse](./clickhouse)).
+- **State view caches** (`wow-cocache`, in Redis): derived from the owner's states; misses load from the owner and the owner's sink writes new commits, though a database restore must clear them ([Restore a database](#restore-a-database)).
 - **Kafka topics** a service publishes: they carry copies of its commits for other contexts.
 
 Rebuilding is slower than restoring, so a large read model may still deserve a backup of its own for speed. Its correctness never depends on one.
@@ -40,7 +41,8 @@ A projection's view, a snapshot table or a search index that is lost or wrong is
 
 - a projection: deploy it under a new subscription name, which starts from the beginning of the log, and switch readers to its new view once it has caught up;
 - snapshots: rebuild them from the log, for chosen aggregates or for a new store; a table deleted or dropped under its record is served no more until its generation is raised, which fills it again from the log's beginning ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation));
-- the warehouse and the search index: empty them and raise their sink's generation, which fills them again from the beginning of the log ([ClickHouse](./clickhouse#rebuild-the-warehouse), [Elasticsearch](./elasticsearch#rebuild)).
+- the warehouse and the search index: empty them and raise their sink's generation, which fills them again from the beginning of the log ([ClickHouse](./clickhouse#rebuild-the-warehouse), [Elasticsearch](./elasticsearch#rebuild));
+- state view caches (`wow.cocache.publish`, and any other aggregate types readers cache via `StateViewCache`): drop stale entries so readers load them again from the owner, and let the owner's sink write subsequent commits ([Drop a state from the cache](../guide/extensions/cocache#drop-a-state-from-the-cache)).
 
 The service keeps serving commands meanwhile.
 
@@ -50,8 +52,9 @@ When a service's database is lost:
 
 1. **Stop every node of the service.** No node may write to a database that is being restored.
 2. **Restore the latest consistent backup** of the database.
-3. **Start the nodes.** Subscriptions continue from the restored checkpoints, timers fire, parked aggregates wait in the ledger.
-4. **Rebuild the read models kept outside the database.** A view or an index written from commits the restored log no longer has is ahead of it; rebuild it as above.
+3. **Clear the service's `wow-cocache` state view caches in Redis before starting the nodes** (every aggregate type listed in `wow.cocache.publish`, and any other of its aggregate types readers cache via `StateViewCache`). Because `StateViewWriter` (`putIfNewer` / `invalidateIfNewer`) and `StateViewLoader` write each state and deletion tombstone only over an older aggregate version, an entry written by the lost history causes commits on the restored log at versions up to and including the cached version to be ignored — and a deletion tombstone from the lost history continues to hide a live aggregate — until its TTL expires or the entry and its version are dropped. Deleting the keys in Redis while the nodes are stopped prevents the service's sink from dropping new commits against stale version barriers and keeps its own local L2 tier clean ([After a restore](../guide/extensions/cocache#after-a-restore)).
+4. **Start the nodes.** Subscriptions continue from the restored checkpoints, timers fire, parked aggregates wait in the ledger.
+5. **Rebuild the read models kept outside the database, and clear local L2 state view caches.** A view or an index written from commits the restored log no longer has is ahead of it; rebuild it as above. Clear the local L2 tier of every reader node — and of any node of the restored service that was already running when the Redis keys were deleted — by restarting it or calling CoCache's local-clear endpoint ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
 Commits made after the backup are lost with it. Callers that sent them got a success, and other contexts may already have read them from the published streams, so a restore to an earlier point is a decision with consequences beyond the service: restore to the latest point the database offers, using its continuous archiving where it has one, and tell the owners of the contexts that read the service's streams.
 
@@ -63,8 +66,8 @@ A node refuses to start on that state: it logs an `ERROR` naming the subscriptio
 
 To recover, with every node of the service stopped:
 
-1. **Prefer a consistent restore**: restore the log and its checkpoints together from one consistent backup of the database, then start the nodes and rebuild external read models.
-2. **If no matching checkpoint backup exists**: delete the stale checkpoints for the affected group so subscriptions start against the restored log, start the nodes, and rebuild derived read models that may still reflect commits the restored log no longer holds.
+1. **Prefer a consistent restore**: restore the log and its checkpoints together from one consistent backup of the database, clear the service's state view caches in Redis, then start the nodes, rebuild external read models and clear readers' local L2 caches.
+2. **If no matching checkpoint backup exists**: delete the stale checkpoints for the affected group so subscriptions start against the restored log, clear the service's state view caches in Redis, start the nodes, and rebuild derived read models (including clearing local L2 caches) that may still reflect commits the restored log no longer holds.
 
 ## Test the restore
 

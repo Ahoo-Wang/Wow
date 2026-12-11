@@ -144,6 +144,23 @@ curl -X DELETE "http://<node>/actuator/cocache/wow.eshop-ordering.order/<tenantI
 
 The owner's next commit of the aggregate writes the state again either way. A state view is derived: the cache rebuilds from the owner, and nothing is lost by dropping it.
 
+### After a restore {#after-a-restore}
+
+Restoring the owner's database to an earlier point in time ([Restore a database](../../operate/backup#restore-a-database)) rolls the log back, while Redis and readers' local L2 copies may still hold entries written by the lost history. Because `StateViewWriter` (`putIfNewer` / `invalidateIfNewer`) and `StateViewLoader` write each state and each deletion tombstone only over an older aggregate version:
+
+- An entry written by the lost history stays ahead of the restored log: new commits on the restored log at versions up to and including the cached version are ignored instead of replacing it, so readers keep seeing the lost state until the entry's lifetime (`wow.cocache.ttl` or the cache's `ttl`) ends or it is dropped.
+- A deletion committed in the lost history leaves a tombstone at that higher version, which makes a live aggregate in the restored log read as absent (`null`) until the tombstone expires or is dropped.
+- Plain `evict` (`DELETE /actuator/cocache/<cache>/<key>`) keeps the version in Redis, so it does not lift the version fence left by the lost history; clearing an entry after a restore must drop its version too.
+
+Clear the affected caches as part of the restore:
+
+- **A few known aggregates:** drop each key with `?purge=true` on CoCache's actuator endpoint (`DELETE /actuator/cocache/wow.<context>.<aggregate>/<tenantId>/<id>?purge=true`, with `management.endpoint.cocache.allow-purge: true`), which removes both the entry and its version from Redis and invalidates every node's local L2 copy.
+- **A full-database point-in-time restore:** CoCache's actuator endpoint removes Redis entries one key at a time (`DELETE /actuator/cocache/<cache>` clears only that node's local L2 tier and leaves Redis untouched). For every aggregate type the restored service lists in `wow.cocache.publish` (and any other of its aggregate types readers cache via `StateViewCache`):
+  1. Delete the cache's keys in Redis **before** starting the restored service's nodes, under `<keyPrefix>wow.<context>.<aggregate>:*` (by default `cocache:wow.<context>.<aggregate>:*`, or the prefix set by `cocache.key-prefix` / per-cache `key-prefix`). Removing those keys while the restored service is stopped drops the cached views, tombstones and versions together, so the service's sink does not drop new commits against stale version barriers and its own local L2 tier does not load stale entries.
+  2. Clear local L2 copies on every node that reads the cache, because deleting keys directly in Redis does not broadcast invalidations: restart each running reader node or call `DELETE /actuator/cocache/wow.<context>.<aggregate>` on it. If any node — including the restored service's own nodes — was already running when the Redis keys were deleted, restart it or call `DELETE /actuator/cocache/wow.<context>.<aggregate>` on it as well.
+
+Once cleared, misses load the restored state from the owner, and the owner's sink (`wow.cocache-sink.<aggregate>`) writes new commits as usual.
+
 ## A trusted read
 
 The cache holds the full view as the service's identity sees it, for every tenant and owner, its `@Sensitive` fields masked as in every read. It is a read for trusted code: a Saga, a name in a message, an internal computation. Never return it to an end user as it is: a user reads the owner's routes, which apply the user's scope.
