@@ -106,10 +106,11 @@ class MongoStoreRegistryTest {
         val context = MongoLogFixture.newContext("timer-registry")
         val order = AggregateType(context, ORDER)
         val auto = MongoTimerStore(client, database, context, PARTITIONS).also { it.createSchema() }
+        // Under validate, a start checks for unrecorded collections (#8748): start before the unrecorded one appears.
+        val store = MongoTimerStore(client, database, context, PARTITIONS, ddl = ddl).also { it.createSchema() }
         auto.put(timer(order.ref("t", "o-1"))).assert().isTrue()
         client.getDatabase(database).getCollection(TIMERS)
             .deleteOne(Filters.eq("_id", auto.collectionName(ORDER)))
-        val store = MongoTimerStore(client, database, context, PARTITIONS, ddl = ddl).also { it.createSchema() }
         store.put(timer(order.ref("t", "o-2"))).assert().isTrue()
 
         store.due((0 until PARTITIONS).toSet(), Long.MAX_VALUE, 10).map { it.owner }

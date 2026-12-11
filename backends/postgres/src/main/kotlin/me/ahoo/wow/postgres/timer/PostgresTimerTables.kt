@@ -58,6 +58,20 @@ internal class PostgresTimerTables(private val context: String) {
     /** The aggregates of the context that have timer tables. */
     val registered = "SELECT aggregate FROM $REGISTRY WHERE context = ? ORDER BY aggregate"
 
+    /** The prefix passed to [unregistered] to narrow the scan of `pg_class` to tables of [context]. */
+    val scanPrefix: String = PostgresIdentifiers.scanPrefix(PREFIX, context)
+
+    /** Whether [tableName] has the shape of a timer table of [context]. */
+    fun matchesContext(tableName: String): Boolean = PostgresIdentifiers.matchesContext(PREFIX, context, tableName)
+
+    /**
+     * Existing timer tables in the current schema whose name begins with [scanPrefix] and that no row of [REGISTRY]
+     * lists (for any context): filtered by [matchesContext] to catch lost registry rows at startup (#8748).
+     */
+    val unregistered = "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND starts_with(c.relname, ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM $REGISTRY r WHERE r.timer_table = c.relname) ORDER BY c.relname"
+
     /**
      * The due timers across [tables], in one statement: how many tables the registry holds for the context (`registered`,
      * on every row, and on one row with no timer when none is due), and the first `limit` due timers of each partition,

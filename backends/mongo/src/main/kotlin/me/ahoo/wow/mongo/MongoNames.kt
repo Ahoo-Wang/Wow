@@ -24,6 +24,8 @@ internal object MongoNames {
     /** The longest name, PostgreSQL's identifier limit. */
     const val MAX_LENGTH = 63
     private const val HASH_LENGTH = 8
+    private const val TRUNCATED_BASE_LENGTH = MAX_LENGTH - HASH_LENGTH - 1
+    private val HEX_HASH = Regex("[0-9a-f]{$HASH_LENGTH}")
 
     /** [name] as a part of a storage name: the one fold of every store, [NameRules.storagePart]. */
     fun part(name: String): String = NameRules.storagePart(name)
@@ -34,6 +36,18 @@ internal object MongoNames {
     /** `<prefix>__<context>__<aggregate>`, each part as [part] makes it, within [MAX_LENGTH] as [limited] makes it. */
     fun of(prefix: String, context: String, aggregate: String): String =
         limited(prefix + "__" + part(context) + "__" + part(aggregate))
+
+    /**
+     * Whether [name] has the shape of a per-aggregate collection of [context] under [prefix] (`of(prefix, context, ...)`),
+     * including a long name cut and hashed at [MAX_LENGTH].
+     */
+    fun matchesContext(prefix: String, context: String, name: String): Boolean {
+        val raw = "${prefix}__${part(context)}__"
+        if (name.startsWith(raw)) return true
+        if (raw.length < TRUNCATED_BASE_LENGTH) return false
+        val truncated = "${prefix}__${part(context)}".take(TRUNCATED_BASE_LENGTH).trimEnd('_') + "_"
+        return name.startsWith(truncated) && HEX_HASH.matches(name.removePrefix(truncated))
+    }
 
     /**
      * [name] within [MAX_LENGTH]: a longer one is cut and gets `_` and the first 8 hex digits of the SHA-256 of the

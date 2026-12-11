@@ -44,6 +44,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
+import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
 /**
@@ -76,18 +77,18 @@ class PostgresTimerStore(
     /** The timer tables whose creation and registration this store has made sure of. */
     private val ensured = PostgresEnsuredTables<String, AggregateTimerTable>()
 
-    /** The timer tables of the context, as of the last read of the registry. */
-    @Volatile
-    private var registered: List<AggregateTimerTable>? = null
+    /** The timer tables of the context, as of the last read of the registry (keeping tables already in hand). */
+    private val registered = AtomicReference<List<AggregateTimerTable>?>(null)
 
     /**
      * Creates the registry of timer tables when missing; refuses one recorded in another format. Under a `ddl` that
-     * checks, then makes sure of each table the registry lists as its first use would ([ensure]), so a key or an index
-     * of one that differs refuses the start (#7686): those are the tables the due read reads. An aggregate type the
-     * registry does not list yet has its table made sure of at its first use.
+     * checks, refuses when any timer table of this context exists without a record in `wow_timer_aggregate` (#8748),
+     * then makes sure of each table the registry lists as its first use would ([ensure]), so a key or an index of one
+     * that differs refuses the start (#7686): those are the tables the due read reads. An aggregate type the registry
+     * does not list yet has its table made sure of at its first use.
      */
     fun createSchema() {
-        registered = null
+        registered.set(null)
         dataSource.autoCommitted { connection ->
             PostgresFormat.schema(
                 connection,
@@ -96,10 +97,39 @@ class PostgresTimerStore(
                 tables.ddl(),
             )
             if (ddl.checks) {
-                register(connection).forEach { listed ->
-                    ensured.getIfPresent(listed.aggregate) { ensure(connection, listed) }
+                val listed = register(connection)
+                checkUnregistered(connection)
+                listed.forEach { table ->
+                    ensured.getIfPresent(table.aggregate) { ensure(connection, table) }
                 }
             }
+        }
+    }
+
+    /**
+     * Refuses startup when any timer table of [ownerContext] exists in the current schema without a record in
+     * `wow_timer_aggregate`, naming every such table (#8748): without its record, `due` and `parked` would never read
+     * it.
+     */
+    private fun checkUnregistered(connection: Connection) {
+        val missing = connection.prepareStatement(tables.unregistered).use { query ->
+            query.setString(1, tables.scanPrefix)
+            query.executeQuery().use { rows ->
+                buildList {
+                    while (rows.next()) {
+                        val name = rows.getString(1)
+                        if (tables.matchesContext(name)) {
+                            add(name)
+                        }
+                    }
+                }
+            }
+        }
+        check(missing.isEmpty()) {
+            "The timer store of $ownerContext found timer table(s) not listed in ${PostgresTimerTables.REGISTRY}: " +
+                "${missing.joinToString(", ")}. Their timers would not be read as due or parked. Restore their " +
+                "record(s) in ${PostgresTimerTables.REGISTRY} (context, aggregate, timer_table), or drop unused " +
+                "table(s)."
         }
     }
 
@@ -186,7 +216,7 @@ class PostgresTimerStore(
             query.executeQuery().use { rows -> if (rows.next()) rows.getString(1) to rows.getString(2) else null }
         }
 
-    /** Reads the registry again: the timer tables of the context. */
+    /** Reads the registry again, keeping any timer table this store already had in hand (#8748). */
     private fun register(connection: Connection): List<AggregateTimerTable> {
         val names = connection.prepareStatement(tables.registered).use { query ->
             query.setString(1, ownerContext)
@@ -198,7 +228,8 @@ class PostgresTimerStore(
                 }
             }
         }
-        return names.map(tables::aggregate).also { registered = it }
+        val read = names.map(tables::aggregate)
+        return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.base } }!!
     }
 
     override suspend fun put(timer: Timer): Boolean = jdbc { connection ->
@@ -385,17 +416,17 @@ class PostgresTimerStore(
             if (count == known.size) {
                 return rows
             }
-            val read = register(connection)
-            if (read.map { it.base }.toSet() == known.map { it.base }.toSet()) {
+            val refreshed = (register(connection) + ensured.values).distinctBy { it.base }
+            if (refreshed.map { it.base }.toSet() == known.map { it.base }.toSet()) {
                 return rows
             }
-            known = read
+            known = refreshed
         }
     }
 
     /** The tables this store knows: the registry as last read, and the ones it made sure of since. */
     private fun known(connection: Connection): List<AggregateTimerTable> =
-        ((registered ?: register(connection)) + ensured.values).distinctBy { it.base }
+        ((registered.get() ?: register(connection)) + ensured.values).distinctBy { it.base }
 
     private fun read(
         connection: Connection,

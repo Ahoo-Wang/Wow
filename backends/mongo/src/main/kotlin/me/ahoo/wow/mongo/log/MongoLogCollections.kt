@@ -219,6 +219,7 @@ internal class MongoLogCollections(
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
+        val created = ddl.creates && !MongoFormat.collectionExists(database, collection.name)
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }
@@ -233,7 +234,7 @@ internal class MongoLogCollections(
             MongoShards.checkLog(log)
             MongoShards.checkClaims(database, collection.claims)
         }
-        record(collection, aggregate)
+        record(collection, aggregate, created)
         return collection
     }
 
@@ -249,13 +250,14 @@ internal class MongoLogCollections(
      *
      * The record is read first and written only when missing ([insert]), as the timer store's is: MongoDB checks an
      * account's privilege before the key, so an insert of a record already there by an account that may only read the
-     * registry is refused as unauthorized, not answered as a duplicate (#7230). Only a creation records the
-     * collection's access walk as done: a collection recorded after it existed may hold streams a walk has to stamp.
+     * registry is refused as unauthorized, not answered as a duplicate (#7230). Only a newly created collection
+     * ([created]) records its access walk as done (#8765): a collection recorded after it already existed may hold
+     * streams a walk has to stamp.
      */
-    private fun record(collection: AggregateCollection, aggregate: String) {
+    private fun record(collection: AggregateCollection, aggregate: String, created: Boolean) {
         val holder = holderOf(collection.name) ?: run {
             val registered = Document(ID, collection.name).append(CONTEXT, context).append(AGGREGATE, aggregate)
-            if (ddl.creates) {
+            if (created) {
                 // The walk its creation records: kept with the document, so one registered before keeps its own.
                 served[aggregate]?.let {
                     registered.append(ACCESS_WALK, MongoLogAccess.documentOf(AccessWalk.created(it)))

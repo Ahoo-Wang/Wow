@@ -276,19 +276,22 @@ class PostgresStoreDdlTest {
             val context = PostgresFixture.newContext("ddl")
             val base = PostgresTimerTables(context).aggregate("order").base
             val owner = AggregateType(context, "order").ref("tenant", "o-1")
-            PostgresTimerStore(dataSource, context).also { it.createSchema() }.put(timer(owner, "first"))
-            deleteRecords(PostgresTimerTables.REGISTRY, context)
+            val setup = PostgresTimerStore(dataSource, context).also { it.createSchema() }
+            setup.put(timer(owner, "first"))
             val account = accountWithout(PostgresTimerTables.REGISTRY)
-            fun validating() = PostgresTimerStore(account, context, ddl = Ddl.VALIDATE).also { it.createSchema() }
+            // Start under validate without ensuring order, then lose order's registry row before its first use (#8748).
+            val validating = PostgresTimerStore(account, context, ddl = Ddl.VALIDATE)
+            deleteRecords(PostgresTimerTables.REGISTRY, context)
 
-            assertThrows<IllegalStateException> { runBlocking { validating().find(owner, "first") } }.message.assert()
+            assertThrows<IllegalStateException> { runBlocking { validating.find(owner, "first") } }.message.assert()
                 .contains(
                     "The timer table $base of order in $context has no record in wow_timer_aggregate",
                     "ddl validate could not write it",
                     "Grant INSERT on wow_timer_aggregate, or insert its record: ('$context', 'order', '$base').",
                 )
             PostgresTimerStore(dataSource, context).find(owner, "first")
-            validating().find(owner, "first")?.key.assert().isEqualTo("first")
+            PostgresTimerStore(account, context, ddl = Ddl.VALIDATE).also { it.createSchema() }
+                .find(owner, "first")?.key.assert().isEqualTo("first")
         }
 
     @Test

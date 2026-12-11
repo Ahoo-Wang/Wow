@@ -157,6 +157,10 @@ object MongoFormat {
         return true
     }
 
+    /** Whether the collection [name] already exists in [database], checked within the DDL timeout. */
+    internal fun collectionExists(database: MongoDatabase, name: String): Boolean =
+        MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() != null
+
     /** The index [definition] of [collection], as a refusal names it. */
     internal fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =
         "The index ${definition.name} of ${collection.namespace.collectionName}"
