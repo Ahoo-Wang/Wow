@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper
 /**
  * A state view [viewType] as its JSON: Wow's JSON, read as a reader of another context's state reads it.
  *
- * ## Cross-minor evolution contract (WR-16)
+ * ## Cross-minor evolution contract
  * - Additive properties the owner adds later are ignored (`FAIL_ON_UNKNOWN_PROPERTIES` is disabled) and are never
  *   stripped from the shared cache because the shared cache stores raw masked JSON ([RawStateCodec]).
  * - Framework open enumerations ([me.ahoo.wow.spi.json.WowEnums]) map unknown wire names to `UNKNOWN`, and domain
@@ -32,7 +32,7 @@ import tools.jackson.databind.json.JsonMapper
  *   unknown constants or subtypes on an older minor: adding a new constant or subtype requires upgrading readers
  *   before the owner writes it (or declaring a default fallback).
  *
- * ## Shared cache format contract (WR-17)
+ * ## Shared cache format contract
  * - The shared cache `wow.<context>.<aggregate>` is permanently bound to Format 1: percent-escaped `<tenantId>/<id>`
  *   keys ([StateViewCaches.textOf]) and raw masked UTF-8 `WowJson` state JSON values under CoCache 8.x's versioned
  *   protocol. Any future incompatible value encoding (compression, binary framing, envelope) or incompatible CoCache

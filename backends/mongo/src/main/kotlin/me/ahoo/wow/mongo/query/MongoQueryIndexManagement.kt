@@ -121,6 +121,9 @@ internal object MongoQueryIndexManagement {
      * Under `auto`, once every one of [indexes] is valid and no build runs on [collection], drops each managed index
      * of [collection] they do not name, each waiting at most [DROP_LOCK_WAIT] for the collection's lock. Answers the
      * names dropped.
+     *
+     * Never invoke this on an older-minor node while newer-minor nodes are running in a mixed rollout: the older node
+     * does not plan indexes introduced by the newer minor and would drop them.
      */
     fun dropUnplanned(
         database: MongoDatabase,

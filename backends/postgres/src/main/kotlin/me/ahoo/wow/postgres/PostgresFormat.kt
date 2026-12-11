@@ -23,6 +23,16 @@ import java.sql.Connection
  * the first claim records it, a structure recorded under another version is refused, and so is a table that exists
  * without a record (Wow did not record its layout), so this version of Wow never reads or writes a layout it does not
  * know. Nothing is converted from one version to another.
+ *
+ * **Adjacent-minor schema rules**:
+ * - **Additive columns within a format**: a column added within the same `wow_format` must allow `NULL` or define a
+ *   default, be added with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and be declared in the store's schema
+ *   statements so [PostgresKeys.additive] creates and validates it. Never change an existing column's type or
+ *   collation, tighten a `NOT NULL` or `CHECK` constraint, or alter a `PRIMARY KEY` or `UNIQUE` key within the same
+ *   `wow_format`—any such change requires incrementing `wow_format` and rolling out in two minors.
+ * - **Indexes and new tables**: a newer minor may add a new table or a new non-unique index under a distinct name
+ *   (built `CONCURRENTLY` on live tables), but must never rename, alter or drop an existing index that older minors
+ *   validate at startup.
  */
 @InternalWowApi
 object PostgresFormat {

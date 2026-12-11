@@ -34,6 +34,10 @@ import java.io.StringReader
  * Both mappings are read through the client's model and written back as JSON before they are compared, so a value
  * Elasticsearch answers in another spelling than the declaration's (`"false"` for `false`, an object property without
  * its `"type": "object"`) compares as the same.
+ *
+ * **Adjacent-minor mapping rule**: within the same `wow_format`, newer minors may only append new top-level properties
+ * and new `dynamic_templates` entries (keeping existing templates in their declared relative order); existing field
+ * types, analyzers and `ignore_above` limits must not change.
  */
 internal object ElasticsearchMappingShape {
     private val MAPPER: JsonpMapper = JacksonJsonpMapper()

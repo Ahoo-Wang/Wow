@@ -50,7 +50,13 @@ data class TopicRequirement(val topic: String, val partitions: Int, val count: C
     }
 }
 
-/** Validates or creates a node's topics at its start, as [SourceTopics.ddl] says. */
+/**
+ * Validates or creates a node's topics at its start, as [SourceTopics.ddl] says.
+ *
+ * **Adjacent-minor partition-count invariants**: published state-topic partition counts must remain a power of two
+ * dividing `4096` ([Partitioner.MAX_PARTITIONS], at least the context's log partition count); command-topic partition
+ * counts must equal the context's log partition count and never change over the cluster's lifetime.
+ */
 internal object NodeTopics {
     private val logger = KotlinLogging.logger {}
 

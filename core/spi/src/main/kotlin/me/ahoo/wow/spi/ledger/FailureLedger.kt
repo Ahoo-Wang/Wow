@@ -59,6 +59,16 @@ import kotlin.time.Duration.Companion.minutes
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
  * with the entries that are not due, nor with the nodes of the service. A listing of one tenant's entries
  * ([list] with a tenant) is answered from an index too.
+ *
+ * **Adjacent-minor format rules**:
+ * - [Recoverable] is a closed enumeration within 10.x: never persist a new wire value.
+ * - [LedgerRequest] is an open enumeration: an older minor keeps an unrecognized stored wire name in
+ *   [ParkedAggregate.unknownRequest] and skips automatic scheduling and retries rather than folding it to absent, so
+ *   any new request waits for an upgraded owner to handle it.
+ * - Within the same `wow_format`, read-modify-write paths ([amend], [amendByRevision], [repark]) must preserve
+ *   unrecognized sub-fields of `retry_spec` when `retry_spec` is unchanged; any new field added to `retry_spec` must
+ *   also tolerate being overwritten by an older node's explicit retry-spec update until the rollout completes (or wait
+ *   for a `wow_format` increment).
  */
 @WowSpi
 interface FailureLedger {
@@ -418,7 +428,9 @@ class ParkedAggregate @InternalWowApi constructor(
  * ([ParkedAmendment.ClaimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
  * turns automatic retries off.
  *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`,
+ * any new persisted field on `retry_spec` must be optional/defaulted and tolerate being overwritten when an older node
+ * replaces `retry_spec` during a mixed-minor rollout (or wait for a `wow_format` increment).
  */
 @WowSpi
 class ParkedRetrySpec @InternalWowApi constructor(

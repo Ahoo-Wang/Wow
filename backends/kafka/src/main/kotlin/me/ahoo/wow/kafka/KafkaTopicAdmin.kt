@@ -51,6 +51,10 @@ import kotlin.time.toJavaDuration
  * credentials, fails a call as a [me.ahoo.wow.spi.transport.TransportUnavailableException] ([KafkaFailures]). [close]
  * closes the admin client, waiting at most [closeTimeout] ([KafkaOptions.CLOSE_TIMEOUT]) for its calls in flight; past
  * it, the client fails them, and a warning says so.
+ *
+ * **Adjacent-minor partition-count invariants**: published state-topic partition counts must remain a power of two
+ * dividing `4096` (at least the context's log partition count); command-topic partition counts must equal the context's
+ * log partition count and never change over the cluster's lifetime.
  */
 @InternalWowApi
 class KafkaTopicAdmin(

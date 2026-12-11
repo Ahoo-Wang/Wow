@@ -75,6 +75,21 @@ import tools.jackson.module.kotlin.KotlinModule
  *   `MutableMap` `val`) reads back filled, and a value set at construction (`val label = ""`) reads back as written.
  *   Jackson 3 would leave either as the class built it. A computed property, a getter with no field behind it, is
  *   written and not read.
+ *
+ * **Adjacent-minor stored-format rules**:
+ * - **Additive fields are optional**: any column, BSON field or JSON property added within the same `wow_format` must
+ *   allow `null` or omission with a safe default so an older minor ignoring it preserves valid behaviour.
+ * - **Never write `null` to a non-null primitive**: [StrictReads] enables `FAIL_ON_NULL_FOR_PRIMITIVES`, so a newer
+ *   minor must never persist `null` for a field an older minor declares as a non-null primitive.
+ * - **Closed and open enumerations**: closed enumerations (`Recoverable`, `SnapshotFill`, and any closed enum in
+ *   [WowEnums]) never gain new stored values within 10.x. Non-lenient stored enumerations without an `UNKNOWN`
+ *   fallback (`TimerStatus`, `Misfire`) require a two-minor rollout (readers first, writers in a later minor) so no
+ *   running node sees an unrecognized value. Open lenient enumerations (`LedgerRequest`, `CommandResult.Status`,
+ *   `Stage`, `FunctionKind`) may gain values only when older minors degrade safely on `UNKNOWN` or preserve the
+ *   unrecognized wire name.
+ * - **Access attribute scalars are locked**: within the same `wow_format`, stored `access` attributes
+ *   ([me.ahoo.wow.spi.access.AccessValues]) allow only `String`, `Long`, `Boolean` and arrays of those scalars—never
+ *   floating-point numbers, objects or new value kinds.
  */
 object WowJson {
     /** A new builder with Wow's configuration, for a reader or writer that adds settings of its own. */

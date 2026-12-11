@@ -29,6 +29,11 @@ import java.sql.Connection
  * `CREATE TABLE`, where it is checked, never as a `CREATE UNIQUE INDEX` of its own. A column added within a format
  * (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, [additive]) must exist: `auto` adds a missing one, and `validate`
  * refuses it.
+ *
+ * **Adjacent-minor schema rules**: within the same `wow_format`, every added column must be nullable or defaulted and
+ * go through `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` ([additive]); existing column definitions, `NOT NULL`/`CHECK`
+ * constraints, `PRIMARY KEY`/`UNIQUE` keys and named indexes validated by older minors must not be altered, tightened
+ * or renamed. New non-unique indexes must use non-conflicting names and be created `CONCURRENTLY` on live tables.
  */
 internal object PostgresKeys {
     /** A unique key of [table] over [columns], as its statement wrote it ([declared]). */

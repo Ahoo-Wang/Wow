@@ -29,6 +29,15 @@ import org.bson.Document
  * under another version is refused, and so is a collection that exists without a record (Wow did not record its
  * layout), so this version of Wow never reads or writes a layout it does not know. Nothing is converted from one
  * version to another.
+ *
+ * **Adjacent-minor schema rules**:
+ * - **Indexes are additive-only**: within the same `wow_format`, a newer minor may add an index only under a new name
+ *   and must never alter the key specification, `unique`/`sparse` options, collation or `partialFilterExpression` of
+ *   an existing named index that older minors validate. During a mixed-minor rollout, never invoke `dropUnplanned` on
+ *   an older-minor node (it does not plan the newer minor's indexes and would drop them).
+ * - **Log block protocol frozen within a format**: the partition-counter block state machine (`counters.blocks`,
+ *   `sealed`, `next`) and the log collections' unique-key layout are frozen within a `wow_format`; any change
+ *   requires incrementing `wow_format`.
  */
 @InternalWowApi
 object MongoFormat {

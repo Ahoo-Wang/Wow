@@ -40,6 +40,16 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   moves [Timer.dueAt] only: the slot keeps its [Timer.slotDueAt]. A recurring timer is never FIRED while its rule
  *   has a next time: its outcome moves it to that slot, PENDING; a claim of a slot long overdue may move it to the
  *   latest slot due, the ones between counted in [Timer.skipped].
+ * - **Adjacent-minor format rules**:
+ *   - [TimerStatus] has no `UNKNOWN` fallback and is not read leniently: never persist a new status value while older
+ *     minors still read the store (keep the stored status set unchanged within a mixed-minor rollout, and roll out any
+ *     new status in two minors—readers first, writers next).
+ *   - Introducing a new `ScheduleRule` subtype or `Misfire` policy requires a two-minor rollout: first upgrade every
+ *     node so it can decode and evaluate the new kind, and only enable writing it in a later minor. Older nodes
+ *     isolate and skip unrecognized rules rather than failing the whole partition, so writing a new rule before every
+ *     node is upgraded would leave affected schedules inactive while older nodes own their partitions.
+ *   - Within the same `wow_format`, any additive field on a stored timer must be optional/defaulted and tolerate being
+ *     omitted or overwritten by an older node's [settle] read-modify-write (or wait for a `wow_format` increment).
  */
 @WowSpi
 interface TimerStore {

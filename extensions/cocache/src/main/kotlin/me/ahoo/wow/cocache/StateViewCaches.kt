@@ -71,7 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   `cocache.defaults.cache.refresh-window` off these caches; `cocache.caches.[wow.<context>.<aggregate>].refresh-window`
  *   still turns it on for one.
  *
- * ## Cross-minor shared cache contract (WR-16, WR-17)
+ * ## Cross-minor shared cache contract
  * - **Namespace & format**: `wow.<context>.<aggregate>` is permanently bound to Format 1 (percent-escaped
  *   `<tenantId>/<id>` keys, raw masked UTF-8 `WowJson` state JSON values, CoCache 8.x versioned wire protocol). Any
  *   future incompatible value encoding or CoCache major version must move to a new namespace (e.g.,

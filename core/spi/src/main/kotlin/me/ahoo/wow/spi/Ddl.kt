@@ -21,6 +21,12 @@ import me.ahoo.wow.api.annotation.WowSpi
  * indexes the Manifest declares, the Kafka topics and the ClickHouse tables. One setting, `wow.ddl`, overridden by
  * `wow.stores.<store>.ddl`, `wow.kafka.ddl` and `wow.clickhouse.ddl`; each mode means the same everywhere.
  *
+ * **Stored-format upgrade rule**: any breaking structural change (dropping, renaming or narrowing a column or field,
+ * tightening a constraint, or changing stored semantics) must increment the structure's `wow_format` and roll out in
+ * two minors—first a minor that reads both formats while still writing the old one, and only after every node runs it
+ * a minor that writes the new format. Even under [NONE], stores still verify `wow_format` on existing structures and
+ * refuse any format version this version of Wow cannot read.
+ *
  * No case is added within 10.x, so a `when` over it may name every case.
  */
 @WowSpi

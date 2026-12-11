@@ -43,6 +43,14 @@ import kotlin.time.TimeSource
  * refused (`404`) instead of having Elasticsearch create an index of that name with a mapping it guesses, whatever
  * made it missing: never created under `none` or `validate`, or deleted under a running node. The `--1` is room for a
  * later version to reindex into another index behind the same alias; nothing in 10.0 moves it.
+ *
+ * **Adjacent-minor mapping and alias rules**:
+ * - **Additive mappings only**: within the same `wow_format`, a newer minor may append new top-level properties
+ *   (registered in [ADDED]) or append new `dynamic_templates` entries (preserving the relative order of existing
+ *   templates), but must never change an existing field's type, analyzer or `ignore_above`.
+ * - **Stable `_meta` and alias semantics**: within the same `wow_format`, never change `_meta.wow_index`, alter an
+ *   existing alias's write-index semantics, rename built-in fields, or rely on an older minor's document replacement
+ *   (`replacement()`) or `STAMP_SCRIPT` to preserve unrecognized top-level fields.
  */
 internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient) {
     /**

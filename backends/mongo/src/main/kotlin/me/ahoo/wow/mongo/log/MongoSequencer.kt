@@ -60,6 +60,10 @@ import kotlin.time.TimeSource
  *
  * [node] identifies this log's process for its blocks only; a restarted node has another, so its former blocks are
  * sealed like any stopped node's.
+ *
+ * **Adjacent-minor format rule**: within the same `wow_format`, the `counters.blocks` / `sealed` / `next`
+ * block-allocation state machine and the log collections' unique-key layout are frozen so adjacent minors share one
+ * log safely; changing them requires incrementing `wow_format`.
  */
 internal class MongoSequencer(
     /** The partition counters, written with a majority's acknowledgement; a reservation within its append's bound. */

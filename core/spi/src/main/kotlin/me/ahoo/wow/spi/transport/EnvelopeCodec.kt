@@ -47,6 +47,13 @@ import tools.jackson.databind.JsonNode
  *   accessVersion, causation, headers, operator, imported}` (`imported` only when true; `access` in its stored form,
  *   [AccessValues], or null when not stamped; `accessVersion` the version it is of, null with it) with each event
  *   `{name, revision, body}` and the state `{version, schemaFingerprint, state}` or null.
+ * - **Adjacent-minor topic writer rules**:
+ *   - Every Kafka record produced by Wow must carry the `wow-format` and `wow-kind` headers ([EnvelopeHeaders]) and a
+ *     valid, parseable [AggregateRef] message key so older minors can recognize an undecodable or newer-format record
+ *     as a Wow envelope and park it per aggregate rather than stalling the partition.
+ *   - Command bodies are validated strictly and refuse unknown properties (`unknown-property`): adding a field to an
+ *     existing command requires upgrading receiving/consuming nodes before senders write the new field. Any new
+ *     command or receipt metadata must degrade safely when omitted by an older minor relaying the message.
  */
 @InternalWowApi
 object EnvelopeCodec {
