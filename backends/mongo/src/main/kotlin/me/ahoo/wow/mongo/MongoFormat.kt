@@ -110,11 +110,8 @@ object MongoFormat {
         definition: MongoIndexDefinition,
         database: MongoDatabase? = null,
     ) {
-        if (database != null) {
-            val name = collection.namespace.collectionName
-            if (MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() == null) {
-                return
-            }
+        if (database != null && !collectionExists(database, collection.namespace.collectionName)) {
+            return
         }
         val bounded = MongoTimeouts.ddl(collection)
         val indexes = bounded.listIndexes().into(ArrayList())
@@ -156,6 +153,10 @@ object MongoFormat {
         }
         return true
     }
+
+    /** Whether the collection [name] already exists in [database], checked within the DDL timeout. */
+    internal fun collectionExists(database: MongoDatabase, name: String): Boolean =
+        MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() != null
 
     /** The index [definition] of [collection], as a refusal names it. */
     internal fun described(collection: MongoCollection<Document>, definition: MongoIndexDefinition): String =

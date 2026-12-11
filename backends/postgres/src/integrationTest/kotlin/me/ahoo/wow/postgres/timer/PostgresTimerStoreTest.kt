@@ -75,7 +75,8 @@ class PostgresTimerStoreTest : TimerStoreSpec() {
             connection.createStatement().use { it.execute("SET enable_seqscan = off") }
             connection.prepareStatement("EXPLAIN (FORMAT JSON) ${tables.due(known)}").use { query ->
                 query.setString(1, context)
-                var index = 2
+                query.setArray(2, connection.createArrayOf("text", known.map { it.base }.toTypedArray()))
+                var index = 3
                 known.forEach { _ ->
                     query.setArray(index, connection.createArrayOf("integer", arrayOf(0, 1, 2, 3)))
                     query.setLong(index + 1, Long.MAX_VALUE)

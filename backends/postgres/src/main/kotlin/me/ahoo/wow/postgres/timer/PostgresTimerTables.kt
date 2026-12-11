@@ -58,13 +58,30 @@ internal class PostgresTimerTables(private val context: String) {
     /** The aggregates of the context that have timer tables. */
     val registered = "SELECT aggregate FROM $REGISTRY WHERE context = ? ORDER BY aggregate"
 
+    /** The prefix passed to [unregistered] to narrow the scan of `pg_class` to tables of [context]. */
+    val scanPrefix: String = PostgresIdentifiers.scanPrefix(PREFIX, context)
+
+    /** Whether [tableName] has the shape of a timer table of [context]. */
+    fun matchesContext(tableName: String): Boolean = PostgresIdentifiers.matchesContext(PREFIX, context, tableName)
+
     /**
-     * The due timers across [tables], in one statement: how many tables the registry holds for the context (`registered`,
-     * on every row, and on one row with no timer when none is due), and the first `limit` due timers of each partition,
-     * merged by due time from each table's first `limit` of each partition, each partition's read over its table's
-     * partial index. Each timer's `branch` is the index of its table in [tables]. A `registered` other than the tables
-     * read tells the store to read the registry again.
-     * Parameters: the context, then per table the partitions (an `integer[]`), until, limit; then limit.
+     * Existing timer tables in the current schema whose name begins with [scanPrefix] and that no row of [REGISTRY]
+     * lists (for any context): filtered by [matchesContext] to catch lost registry rows at startup (#8748). Child
+     * partitions (`relispartition`) of operator-partitioned tables are excluded.
+     */
+    val unregistered = "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+        "WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition " +
+        "AND starts_with(c.relname, ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM $REGISTRY r WHERE r.timer_table = c.relname) ORDER BY c.relname"
+
+    /**
+     * The due timers across [tables], in one statement: how many tables the registry holds for the context that are
+     * not yet in [tables] (`unseen`, on every row, and on one row with no timer when none is due), and the first
+     * `limit` due timers of each partition, merged by due time from each table's first `limit` of each partition, each
+     * partition's read over its table's partial index. Each timer's `branch` is the index of its table in [tables]. A
+     * non-zero `unseen` tells the store to read the registry again.
+     * Parameters: the context, the table names in [tables] (a `text[]`), then per table the partitions (an
+     * `integer[]`), until, limit; then limit.
      */
     fun due(tables: List<AggregateTimerTable>): String = unioned(tables, perPartition = true) { table ->
         "SELECT due.* FROM unnest(?::integer[]) AS owned(partition) CROSS JOIN LATERAL (SELECT $COLUMNS " +
@@ -102,9 +119,9 @@ internal class PostgresTimerTables(private val context: String) {
         branch: (AggregateTimerTable) -> String,
     ): String {
         if (tables.isEmpty()) {
-            // No table to read: only the count, on one row with no timer.
-            return "SELECT count(*) AS registered, NULL::integer AS branch, NULL::text AS timer_id FROM $REGISTRY " +
-                "WHERE context = ?"
+            // No table to read: only the unseen count, on one row with no timer.
+            return "SELECT count(*) AS unseen, NULL::integer AS branch, NULL::text AS timer_id FROM $REGISTRY " +
+                "WHERE context = ? AND NOT (timer_table = ANY(?::text[]))"
         }
         val branches = tables.withIndex().joinToString(" UNION ALL ") { (index, table) ->
             "(SELECT $index AS branch, * FROM (${branch(table)}) AS timers)"
@@ -115,9 +132,9 @@ internal class PostgresTimerTables(private val context: String) {
         } else {
             "SELECT * FROM ($branches) AS merged ORDER BY due_at, timer_id LIMIT ?"
         }
-        return "SELECT counter.registered, timer.* FROM (SELECT count(*) AS registered FROM $REGISTRY " +
-            "WHERE context = ?) AS counter LEFT JOIN LATERAL ($merged) AS timer ON true " +
-            "ORDER BY timer.due_at, timer.timer_id"
+        return "SELECT counter.unseen, timer.* FROM (SELECT count(*) AS unseen FROM $REGISTRY " +
+            "WHERE context = ? AND NOT (timer_table = ANY(?::text[]))) AS counter LEFT JOIN LATERAL ($merged) " +
+            "AS timer ON true ORDER BY timer.due_at, timer.timer_id"
     }
 
     companion object {

@@ -207,13 +207,13 @@ internal class PostgresLogCatalog(
      * Returns `null` when [ddl] creates nothing and [table] does not exist, so [ensured] never caches it.
      */
     private fun ensure(connection: Connection, table: AggregateLogTable): AggregateLogTable? {
-        PostgresFormat.schema(
+        PostgresFormat.schemaCreated(
             connection,
             ddl,
             listOf(table.base to PostgresEventLogTables.FORMAT),
             listOf(table.ddl()),
-        ) {
-            record(connection, table)
+        ) { created ->
+            record(connection, table, created = table.base in created)
         }
         return if (!ddl.creates && !ensureRecord(connection, table)) null else table
     }
@@ -221,15 +221,21 @@ internal class PostgresLogCatalog(
     /**
      * Records [table] in the registry, keeping a record already there, and refuses a table name another aggregate
      * holds. The registry's keys, `(context, aggregate)` and the table name, make two nodes recording at once leave one
-     * record, which the check then reads.
+     * record, which the check then reads. Only a newly created table ([created]) records a completed access walk
+     * (#8765): re-recording an already-existing table leaves `access_walk` null so the walk stamps any unstamped
+     * history.
      */
-    private fun record(connection: Connection, table: AggregateLogTable) {
+    private fun record(connection: Connection, table: AggregateLogTable, created: Boolean) {
         connection.prepareStatement(tables.register).use { register ->
             register.setString(1, context)
             register.setString(2, table.aggregate)
             register.setString(3, table.base)
-            val created = served[table.aggregate]?.let { PostgresAccessWalks.textOf(AccessWalk.created(it)) }
-            register.setString(4, created)
+            val walk = if (created) {
+                served[table.aggregate]?.let { PostgresAccessWalks.textOf(AccessWalk.created(it)) }
+            } else {
+                null
+            }
+            register.setString(4, walk)
             register.executeUpdate()
         }
         checkHeld(table, holderOf(connection, table))
@@ -262,7 +268,7 @@ internal class PostgresLogCatalog(
             return true
         }
         try {
-            record(connection, table)
+            record(connection, table, created = false)
         } catch (failure: SQLException) {
             if (PostgresFailures.isTransient(failure)) throw failure
             throw IllegalStateException(

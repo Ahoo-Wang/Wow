@@ -34,6 +34,11 @@ object PostgresFormat {
      * recorded at another version, or when the table already exists without a record.
      */
     fun claim(connection: Connection, structure: String, version: Int) {
+        claimStructure(connection, structure, version)
+    }
+
+    /** [claim], returning whether [structure] did not yet exist as a table before this step. */
+    private fun claimStructure(connection: Connection, structure: String, version: Int): Boolean {
         PostgresSchema.execute(connection, listOf(FORMAT_TABLE))
         val exists = tableOrMissing(connection, structure)
         val stored = recorded(connection, structure) ?: run {
@@ -55,6 +60,7 @@ object PostgresFormat {
             "$structure is stored in format $stored; this version of Wow reads format $version. " +
                 "Open it with the version of Wow that wrote it, or start from an empty store."
         }
+        return !exists
     }
 
     /**
@@ -72,14 +78,30 @@ object PostgresFormat {
         statements: List<String>,
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
         create: () -> Unit = {},
+    ) = schemaCreated(connection, ddl, structures, statements, wait) { create() }
+
+    /**
+     * [schema], telling [create] which of [structures] did not exist before [statements] ran (inside [creating]'s
+     * advisory lock), so callers can tell a newly created table from an already-existing one whose registry row is
+     * being re-recorded (#8765).
+     */
+    internal fun schemaCreated(
+        connection: Connection,
+        ddl: Ddl,
+        structures: List<Pair<String, Int>>,
+        statements: List<String>,
+        wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
+        create: (created: Set<String>) -> Unit,
     ) {
         ddl.ensure(
             structures.joinToString { it.first },
             create = {
                 creating(connection, structures.first().first, wait) {
-                    structures.forEach { (structure, version) -> claim(connection, structure, version) }
+                    val created = structures.mapNotNullTo(HashSet()) { (structure, version) ->
+                        structure.takeIf { claimStructure(connection, structure, version) }
+                    }
                     PostgresSchema.execute(connection, statements)
-                    create()
+                    create(created)
                 }
             },
         ) {
