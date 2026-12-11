@@ -26,6 +26,8 @@ import java.sql.ResultSet
 /**
  * The snapshot of [ref] in [store] and its tail, read with [sql] ([AggregateLogTable.tailWithSnapshot]):
  * the tail's streams decoded by [streamOf], the request keys before the snapshot taken at most [earlier].
+ * Returns null when a snapshot row was present but unreadable on this version (its tail only covers versions from the
+ * snapshot onward, so the caller replays from version 1).
  */
 internal fun Connection.readSnapshotTail(
     sql: String,
@@ -33,7 +35,7 @@ internal fun Connection.readSnapshotTail(
     ref: AggregateRef,
     earlier: Int,
     streamOf: (ResultSet) -> EventStreamRecord,
-): SnapshotTail = prepareStatement(sql).use { query ->
+): SnapshotTail? = prepareStatement(sql).use { query ->
     query.setString(1, ref.tenantId)
     query.setString(2, ref.id)
     query.setString(3, ref.id)
@@ -45,13 +47,17 @@ internal fun Connection.readSnapshotTail(
         val streams = ArrayList<EventStreamRecord>()
         val keys = ArrayList<CommittedRequest>()
         var loaded: SnapshotRecord? = null
+        var sawSnapshot = false
         while (rows.next()) {
             when (rows.getInt("part")) {
                 0 -> streams += streamOf(rows)
                 1 -> keys += CommittedRequest(rows.getInt("version"), rows.getString("request_id"), rows.getString("command_type"))
-                else -> loaded = store.snapshotOf(ref.type, rows, "s_")
+                else -> {
+                    sawSnapshot = true
+                    loaded = store.snapshotOf(ref.type, rows, "s_")
+                }
             }
         }
-        SnapshotTail(loaded, AggregateTail(streams, keys.asReversed()))
+        if (sawSnapshot && loaded == null) null else SnapshotTail(loaded, AggregateTail(streams, keys.asReversed()))
     }
 }

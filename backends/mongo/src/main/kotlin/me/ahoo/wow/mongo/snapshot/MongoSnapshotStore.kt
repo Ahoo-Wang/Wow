@@ -50,6 +50,7 @@ import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
+import me.ahoo.wow.mongo.UnknownStoredValues
 import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.mongoRead
@@ -74,6 +75,7 @@ import org.bson.BsonMinKey
 import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
+import tools.jackson.core.JacksonException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
@@ -486,7 +488,7 @@ class MongoSnapshotStore(
                 val asked = theirs.toSet()
                 collection.find(Filters.`in`(ID, theirs.map(::keyOf))).forEach { document ->
                     val ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID))
-                    if (ref in asked) found[ref] = snapshotOf(type, document)
+                    if (ref in asked) snapshotOf(type, document)?.let { found[ref] = it }
                 }
             }
             found
@@ -498,7 +500,27 @@ class MongoSnapshotStore(
         Filters.eq(AGGREGATE_ID, ref.id),
     )
 
-    private fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord {
+    /**
+     * The snapshot of [document], or null when its schedules hold a rule or misfire this version of Wow cannot read
+     * (a later version's): warned of once per value and skipped whole so the caller replays from the log instead of
+     * poisoning a batch or overwriting the schedule.
+     */
+    internal fun snapshotOf(type: AggregateType, document: Document): SnapshotRecord? {
+        val schedules = document.get(SCHEDULES, Document::class.java)?.let { stored ->
+            try {
+                stored.keys.associateWith { key ->
+                    val rule = stored.get(key) as? Document ?: run {
+                        unknown.warn(SCHEDULES, "unexpected")
+                        return null
+                    }
+                    MongoRules.of(rule)
+                }
+            } catch (failure: JacksonException) {
+                val (field, value) = MongoRules.unreadableForWarning(failure, SCHEDULES)
+                unknown.warn(field, value)
+                return null
+            }
+        }.orEmpty()
         return SnapshotRecord(
             ref = type.ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
             version = document.getInteger(VERSION),
@@ -511,9 +533,7 @@ class MongoSnapshotStore(
             access = AccessValues.normalized(document.get(ACCESS, Document::class.java)),
             operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),
             firstOperator = MongoOperators.of(document.get(FIRST_OPERATOR, Document::class.java)),
-            schedules = document.get(SCHEDULES, Document::class.java)?.let { schedules ->
-                schedules.keys.associateWith { MongoRules.of(schedules.get(it, Document::class.java)) }
-            }.orEmpty(),
+            schedules = schedules,
             stateRevision = document.getInteger(STATE_REVISION),
         )
     }
@@ -521,6 +541,9 @@ class MongoSnapshotStore(
     internal companion object {
         /** The version of this layout. */
         const val FORMAT = 1
+
+        /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
+        internal val unknown = UnknownStoredValues("the snapshots")
 
         /** [catchUpWritesInFlight] with a pool of 64 connections or more, or an unknown one. */
         const val CATCH_UP_WRITES_IN_FLIGHT = 16

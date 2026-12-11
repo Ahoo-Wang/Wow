@@ -18,13 +18,17 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.ElasticsearchOperators
+import me.ahoo.wow.elasticsearch.UnknownStoredValues
 import me.ahoo.wow.elasticsearch.renamePath
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.exc.InvalidFormatException
+import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 
@@ -84,6 +88,11 @@ internal object ElasticsearchSnapshotDocuments {
 
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
+    private val reader = WowJson.readerBuilder().build()
+
+    /** The schedule values of a later version this JVM's Elasticsearch snapshot stores read, each warned of once. */
+    internal val unknown = UnknownStoredValues("the snapshots")
+
     /** [path], a logical path of the snapshot model, where the document stores it. */
     fun physical(path: QueryPathTemplate): QueryPathTemplate =
         renamePath(path, PHYSICAL, LOGICAL_OPERATORS, ElasticsearchOperators.PHYSICAL)
@@ -119,8 +128,23 @@ internal object ElasticsearchSnapshotDocuments {
         staleVersion?.let { put(STALE_VERSION, it) }
     }
 
-    /** The snapshot of [type] that [document] holds. */
-    fun snapshot(type: AggregateType, document: ObjectNode): SnapshotRecord {
+    /**
+     * The snapshot of [type] that [document] holds, or null when its schedules hold a rule or misfire this version of
+     * Wow cannot read (a later version's): warned of once per value without quoting raw rule text, and skipped whole so
+     * the caller replays from the log instead of poisoning a batch or overwriting the schedule.
+     */
+    fun snapshot(type: AggregateType, document: ObjectNode): SnapshotRecord? {
+        val schedules = try {
+            document.path(SCHEDULES).let { rules ->
+                rules.propertyNames().associateWith { key ->
+                    reader.treeToValue(rules.path(key), ScheduleRule::class.java)
+                }
+            }
+        } catch (failure: JacksonException) {
+            val (field, value) = unreadableSchedule(failure)
+            unknown.warn(field, value)
+            return null
+        }
         return SnapshotRecord(
             ref = type.ref(document.path(TENANT_ID).stringValue(), document.path(AGGREGATE_ID).stringValue()),
             version = document.path(VERSION).intValue(),
@@ -134,13 +158,25 @@ internal object ElasticsearchSnapshotDocuments {
             access = AccessValues.of(document.get(ACCESS)).orEmpty(),
             operator = ElasticsearchOperators.of(document.path(OPERATOR)),
             firstOperator = ElasticsearchOperators.of(document.path(FIRST_OPERATOR)),
-            schedules = document.path(SCHEDULES).let { rules ->
-                rules.propertyNames().associateWith { key ->
-                    WowJson.mapper.treeToValue(rules.path(key), ScheduleRule::class.java)
-                }
-            },
+            schedules = schedules,
             stateRevision = stateRevisionOf(document),
         )
+    }
+
+    /**
+     * The field and value of a stored snapshot's schedules that [failure] says this version cannot read, for WARN logs
+     * without quoting raw rule text: a later version's rule type (`schedules.type`), an unknown enumeration value
+     * (`schedules.misfire`), or the exception's simple name.
+     */
+    fun unreadableSchedule(failure: JacksonException): Pair<String, String> = when (failure) {
+        is InvalidTypeIdException -> "$SCHEDULES.type" to failure.typeId.toString()
+        is InvalidFormatException -> {
+            val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
+            val field = if (path.isEmpty()) SCHEDULES else "$SCHEDULES.$path"
+            val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
+            field to value
+        }
+        else -> SCHEDULES to failure.javaClass.simpleName
     }
 
     /** The version of the snapshot [document] holds. */
