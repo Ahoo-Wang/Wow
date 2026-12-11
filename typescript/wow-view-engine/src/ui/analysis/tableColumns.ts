@@ -13,8 +13,13 @@
 
 import { rowCurrency, type AnalysisColumnView } from '../../analysis/index.js';
 import { useState } from 'react';
-import { isDateCell, type RecordData } from '../../model/index.js';
+import {
+  isDateCell,
+  isExactNumberText,
+  type RecordData,
+} from '../../model/index.js';
 import type { RecordColumnView } from '../../record/index.js';
+import type { CsvCell } from '../../record/export.js';
 import { bandText } from '../kit/band.js';
 import {
   displayValue,
@@ -62,38 +67,68 @@ export function analysisCellText(
   display: DisplayContext,
   row?: RecordData,
 ): string {
+  return analysisCsvCell(value, column, messages, display, row).text;
+}
+
+/** `analysisCellText` paired with whether its text is the number's own reading (`CsvCell.numeric`). */
+export function analysisCsvCell(
+  value: unknown,
+  column: AnalysisColumnView,
+  messages: MessageFormatters,
+  display: DisplayContext,
+  row?: RecordData,
+): CsvCell {
   const currency = rowCurrency(row, column);
-  const text = cellReading(value, column, messages, display, currency);
+  const cell = cellReading(value, column, messages, display, currency);
   // The period still under way says so, as a chart marks its axis's end:
   // 「2026年9月（进行中）」, not half a month read as a month.
   return column.unfinished !== undefined && value === column.unfinished
-    ? messages.label('label.chart.ongoing', { period: text })
-    : text;
+    ? {
+        value,
+        text: messages.label('label.chart.ongoing', { period: cell.text }),
+        numeric: false,
+      }
+    : cell;
 }
 
-/** `analysisCellText` before an ongoing period is marked. */
+/** `analysisCsvCell` before an ongoing period is marked. */
 function cellReading(
   value: unknown,
   column: AnalysisColumnView,
   messages: MessageFormatters,
   display: DisplayContext,
   currency: ReturnType<typeof rowCurrency>,
-): string {
-  return (
-    (currency?.type === 'mixed' || column.currency?.writes
-      ? currencyText(
-          value,
-          currency,
-          column.numberFormat,
-          messages,
-          display.locale,
-        )
-      : undefined) ??
+): CsvCell {
+  if (currency?.type === 'mixed' || column.currency?.writes) {
+    const text = currencyText(
+      value,
+      currency,
+      column.numberFormat,
+      messages,
+      display.locale,
+    );
+    if (text !== undefined)
+      return {
+        value,
+        text,
+        numeric: currency?.type === 'one' && typeof value === 'number',
+      };
+  }
+  const text =
     missingText(value, column, messages) ??
     bandText(value, column, messages, display) ??
-    displayValue(value, column, display) ??
-    valueText(value, messages, column.numberFormat, display.locale)
-  );
+    displayValue(value, column, display);
+  if (text !== undefined) return { value, text, numeric: false };
+  return {
+    value,
+    text: valueText(value, messages, column.numberFormat, display.locale),
+    numeric:
+      typeof value === 'number' ||
+      typeof value === 'bigint' ||
+      (typeof value === 'string' &&
+        column.numberFormat !== undefined &&
+        isExactNumberText(value)),
+  };
 }
 
 /**

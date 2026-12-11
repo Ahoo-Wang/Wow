@@ -162,15 +162,72 @@ describe('formulas in an exported file', () => {
     expect(cell('x-1')).toBe('x-1');
   });
 
-  it('never touches a number, however its reading starts', () => {
-    // A negative amount formatted with separators and a currency is still a
-    // number: the value it was read from decides, not its text.
+  it('leaves a formatted number alone, and neutralizes a formula even when the value is a number', () => {
+    // A negative amount formatted with separators, currency, percent, compact
+    // suffix, scientific notation or unit stays as written.
     const csv = serializeCsv([{ note: -1204.5 }, { note: -12 }], TEXT, value =>
       value === -12 ? '-$12.00' : '-1,204.50',
     );
     expect(lines(csv)).toEqual(['Note', '"-1,204.50"', '-$12.00', '']);
     expect(cell(-5)).toBe('-5');
     expect(cell(BigInt(-5))).toBe('-5');
+
+    for (const [value, formatted, expected] of [
+      [-12, '-$12.00', '-$12.00'],
+      [5.5, '+$5.50', '+$5.50'],
+      [0.035, '+3.5%', '+3.5%'],
+      [-0.035, '-3.5%', '-3.5%'],
+      [-120, '-¥120.00', '-¥120.00'],
+      [-1204.5, '-CN¥1,204.50', '"-CN¥1,204.50"'],
+      [-1204.5, '-USD\u00A01,204.50', '"-USD\u00A01,204.50"'],
+      [-1204.5, '-1.204,50\u00A0€', '"-1.204,50\u00A0€"'],
+      [-1204.5, '-1\u202F204,50\u00A0€', '"-1\u202F204,50\u00A0€"'],
+      [-1200, '-1.2K', '-1.2K'],
+      [-12000, '-1.2万', '-1.2万'],
+      [-0.000012, '-1.2e-5', '-1.2e-5'],
+      [-12.5, '-12.5 ms', '-12.5 ms'],
+      [-12.5, '-12.5 km/h', '-12.5 km/h'],
+    ] as const) {
+      expect(
+        lines(serializeCsv([{ note: value }], TEXT, () => formatted))[1],
+      ).toBe(expected);
+    }
+
+    // A numeric id or code whose formatted text is a formula is still
+    // neutralized (#8455).
+    for (const [value, text, expected] of [
+      [
+        42,
+        '=HYPERLINK("https://x/?"&A2,"open")',
+        '"\'=HYPERLINK(""https://x/?""&A2,""open"")"',
+      ],
+      [42, '=1+1', "'=1+1"],
+      [42, "+cmd|' /C calc'!A0", "'+cmd|' /C calc'!A0"],
+      [42, "-cmd|' /C calc'!A0", "'-cmd|' /C calc'!A0"],
+      [42, '-2+3', "'-2+3"],
+      [42, '+1+1', "'+1+1"],
+      [42, '-1-1', "'-1-1"],
+      [42, '-2*3', "'-2*3"],
+      [42, '+10/2', "'+10/2"],
+      [42, '@SUM(A1:A2)', "'@SUM(A1:A2)"],
+      [42, '\t=1+2', "'\t=1+2"],
+      [42, '\r=1+2', '"\'\r=1+2"'],
+      [42, '+SUM(A1)', "'+SUM(A1)"],
+      [42, '-SUM(A1)', "'-SUM(A1)"],
+      [42, '+A1', "'+A1"],
+      [42, '-A1', "'-A1"],
+      [42, '-$A$1', "'-$A$1"],
+      [42, '- 1', "'- 1"],
+      [
+        BigInt(42),
+        '=HYPERLINK("http://x","y")',
+        '"\'=HYPERLINK(""http://x"",""y"")"',
+      ],
+    ] as const) {
+      expect(lines(serializeCsv([{ note: value }], TEXT, () => text))[1]).toBe(
+        expected,
+      );
+    }
   });
 
   it('leaves a text alone that is a plain number, a text field’s "-12.5"', () => {
@@ -206,14 +263,23 @@ describe('formulas in an exported file', () => {
 
   it('is the same rule for cells already read (writeCsv)', () => {
     const csv = writeCsv(
-      ['@Group', 'Sum'],
+      ['@Group', 'Sum', 'Customer', 'Guarded'],
       [
         [
           { value: '=cmd', text: '=cmd' },
-          { value: -3, text: '-3.00' },
+          { value: -3, text: '-3.00', numeric: true },
+          // A numeric id whose text came from data is neutralized even when
+          // the text looks like formatted money.
+          { value: 42, text: '-$12.00', numeric: false },
+          // Even when marked numeric, a formula text is never exempted.
+          { value: 42, text: '=1+1', numeric: true },
         ],
       ],
     );
-    expect(lines(csv)).toEqual(["'@Group,Sum", "'=cmd,-3.00", '']);
+    expect(lines(csv)).toEqual([
+      "'@Group,Sum,Customer,Guarded",
+      "'=cmd,-3.00,'-$12.00,'=1+1",
+      '',
+    ]);
   });
 });

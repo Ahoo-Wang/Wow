@@ -18,7 +18,8 @@ import {
   type RuntimeLimits,
 } from '../../model/index.js';
 import { isCurrencyCode } from '../../model/currency.js';
-import { serializeCsv, type RecordColumnView } from '../../record/index.js';
+import { recordValue, type RecordColumnView } from '../../record/index.js';
+import { writeCsv } from '../../record/export.js';
 import type { RecordViewRuntime } from '../../runtime/index.js';
 import { exportPlan } from '../../runtime/exportRows.js';
 import {
@@ -27,7 +28,7 @@ import {
   type RecordExportExtent,
   type RecordTableController,
 } from '../../react/index.js';
-import { csvCellText } from '../kit/display.js';
+import { csvCell } from '../kit/display.js';
 import { isoDay } from '../kit/displayTime.js';
 import { currencyCsvText } from '../kit/currency.js';
 import { downloadFile, fileName } from '../kit/download.js';
@@ -155,17 +156,23 @@ export function useExportOffer({
   const neutralizeFormulas = neutralizesFormulas(runtime.limits);
   const deliver = useCallback(
     (rows: readonly RecordData[], scope: RecordExportExtent, name: string) => {
-      const text = serializeCsv(
-        rows,
-        fileColumns(columns, messages),
-        (value, column) =>
-          column.currencyOf
-            ? currencyCsvText(
+      const exported = fileColumns(columns, messages);
+      const text = writeCsv(
+        exported.map(column => column.label),
+        rows.map(row =>
+          exported.map(column => {
+            const value = recordValue(row, column.field);
+            if (column.currencyOf) {
+              const code = currencyCsvText(
                 column.currencyOf.numeric,
                 currencyOfValue(value),
                 messages,
-              )
-            : csvCellText(value, column, messages, display),
+              );
+              return { value: code, text: code, numeric: false };
+            }
+            return csvCell(value, column, messages, display);
+          }),
+        ),
         { neutralizeFormulas },
       );
       downloadFile({ name, content: text, type: CSV_TYPE });
