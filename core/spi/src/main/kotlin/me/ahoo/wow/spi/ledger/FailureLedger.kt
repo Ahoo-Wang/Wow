@@ -241,6 +241,13 @@ class ParkedAggregate @InternalWowApi constructor(
     val nextAttemptAt: Long? = null,
     val revision: Long = 0,
     val fromIncarnation: String? = null,
+    /**
+     * The wire name of a request stored by a later version that this node does not recognize (`null` when there is
+     * none or [request] holds the known value): kept apart from [request] so an unrecognized request is never
+     * treated as absent.
+     */
+    @property:InternalWowApi
+    val unknownRequest: String? = null,
 ) {
     init {
         require(partition >= 0) { "A partition is never negative." }
@@ -248,6 +255,9 @@ class ParkedAggregate @InternalWowApi constructor(
         require(fromPosition == null || fromPosition >= 0) { "A source position is never negative." }
         require(retries >= 0) { "The retries of a parked aggregate are never negative." }
         require(revision >= 0) { "A ledger revision is never negative." }
+        require(request == null || unknownRequest == null) {
+            "A parked entry cannot carry both a known request ($request) and an unknown one ($unknownRequest)."
+        }
     }
 
     /** Whether [spec]'s retries are spent: the entry is not retried automatically any more (9.x: not retryable). */
@@ -294,6 +304,7 @@ class ParkedAggregate @InternalWowApi constructor(
         nextAttemptAt: Long? = this.nextAttemptAt,
         revision: Long = this.revision,
         fromIncarnation: String? = this.fromIncarnation,
+        unknownRequest: String? = this.unknownRequest,
     ): ParkedAggregate =
         ParkedAggregate(
             subscription,
@@ -312,6 +323,7 @@ class ParkedAggregate @InternalWowApi constructor(
             nextAttemptAt,
             revision,
             fromIncarnation,
+            unknownRequest,
         )
 
     override fun equals(other: Any?): Boolean =
@@ -323,7 +335,8 @@ class ParkedAggregate @InternalWowApi constructor(
         "ParkedAggregate(subscription=$subscription, ref=$ref, partition=$partition, fromVersion=$fromVersion, " +
             "reason=$reason, failedAt=$failedAt, fromPosition=$fromPosition, skipOnly=$skipOnly, retries=$retries, " +
             "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, request=$request, " +
-            "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation)"
+            "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation" +
+            (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) + ")"
 
     private fun valueFields(): List<Any?> = listOf(
         subscription,
@@ -342,6 +355,7 @@ class ParkedAggregate @InternalWowApi constructor(
         nextAttemptAt,
         revision,
         fromIncarnation,
+        unknownRequest,
     )
 
     companion object {
@@ -490,9 +504,10 @@ fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
         is ParkedAmendment.MarkRecoverable ->
             copyWith(recoverable = amendment.recoverable, nextAttemptAt = null, revision = next)
         is ParkedAmendment.ApplyRetrySpec -> copyWith(retrySpec = amendment.spec, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.Request -> copyWith(request = amendment.request, nextAttemptAt = null, revision = next)
+        is ParkedAmendment.Request ->
+            copyWith(request = amendment.request, unknownRequest = null, nextAttemptAt = null, revision = next)
         is ParkedAmendment.Schedule -> copyWith(nextAttemptAt = amendment.at, revision = next)
-        is ParkedAmendment.TakeRequest -> copyWith(request = null, revision = next)
+        is ParkedAmendment.TakeRequest -> copyWith(request = null, unknownRequest = null, revision = next)
         is ParkedAmendment.ClaimRequest -> copyWith(nextAttemptAt = amendment.until, revision = next)
         is ParkedAmendment.Restate -> copyWith(
             reason = amendment.reason,
@@ -565,6 +580,7 @@ suspend fun amendByRevision(
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(
     request = request.takeIf { entry.failedAt == failedAt },
+    unknownRequest = unknownRequest.takeIf { entry.failedAt == failedAt },
     partition = entry.partition,
     fromVersion = entry.fromVersion,
     reason = entry.reason,

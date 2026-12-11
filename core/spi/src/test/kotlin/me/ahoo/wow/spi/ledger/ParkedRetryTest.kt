@@ -161,6 +161,37 @@ class ParkedRetryTest {
         )
     }
 
+    @Test
+    fun `an unknown request stays distinct from absent, survives non-request amendments, and clears on request changes`() {
+        val withUnknown = entry.copyWith(unknownRequest = "later-request")
+        withUnknown.request.assert().isNull()
+        withUnknown.unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.assert().isNotEqualTo(entry)
+        withUnknown.toString().assert().contains("unknownRequest=later-request")
+        assertThrownBy<IllegalArgumentException> {
+            entry.copyWith(request = LedgerRequest.RETRY, unknownRequest = "later-request")
+        }
+
+        withUnknown.amended(ParkedAmendment.ApplyRetrySpec(spec))!!.unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.amended(ParkedAmendment.MarkRecoverable(Recoverable.UNRECOVERABLE))!!
+            .unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.amended(ParkedAmendment.Schedule(0, 123L))!!.unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.amended(ParkedAmendment.Request(LedgerRequest.SKIP))!!.let {
+            it.request.assert().isEqualTo(LedgerRequest.SKIP)
+            it.unknownRequest.assert().isNull()
+        }
+        withUnknown.amended(ParkedAmendment.TakeRequest(0))!!.let {
+            it.request.assert().isNull()
+            it.unknownRequest.assert().isNull()
+        }
+
+        // Same parking failure time keeps the unknown request; a new failure time clears it.
+        withUnknown.placedAs(entry.copyWith(partition = 1, failedAt = FAILED_AT))
+            .unknownRequest.assert().isEqualTo("later-request")
+        withUnknown.placedAs(entry.copyWith(partition = 1, failedAt = FAILED_AT + 1))
+            .unknownRequest.assert().isNull()
+    }
+
     private companion object {
         const val FAILED_AT = 1_700_000_000_000L
     }

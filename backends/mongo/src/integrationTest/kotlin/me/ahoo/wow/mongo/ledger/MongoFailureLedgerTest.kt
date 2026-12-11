@@ -25,10 +25,12 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.ledger.FailureLedgerSpec
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
 
 class MongoFailureLedgerTest : FailureLedgerSpec() {
     override fun createLedger(): FailureLedger = ledger()
@@ -121,7 +123,11 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
             val read = ledger.parked(subscription, ref)!!
             read.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
             read.request.assert().isNull()
-            ledger.list(subscription).single().request.assert().isNull()
+            read.unknownRequest.assert().isEqualTo("later-request")
+            ledger.list(subscription).single().let {
+                it.request.assert().isNull()
+                it.unknownRequest.assert().isEqualTo("later-request")
+            }
             MongoFailureLedger.unknown.seen.assert().contains("recoverable=later-mark", "request=later-request")
             // Each warned of once: a later read finds it warned already.
             MongoFailureLedger.unknown.warn("request", "later-request").assert().isFalse()
@@ -131,6 +137,48 @@ class MongoFailureLedgerTest : FailureLedgerSpec() {
             val document = stored.find(Filters.eq("subscription", subscription.name)).single()
             document.getString("recoverable").assert().isEqualTo("later-mark")
             document.getString("request").assert().isEqualTo("later-request")
+        }
+
+    @Test
+    fun `extra fields inside retry_spec survive a generic amendment and clearing sets retry_spec null`(): Unit =
+        runBlocking {
+            val collection = "ledger_later_retry_spec"
+            val ledger = ledger(collection)
+            val subscription = SubscriptionId("ledger", "later-spec-" + System.nanoTime())
+            val ref = AggregateType("ledger", "order").ref("t", "spec")
+            ledger.park(
+                ParkedAggregate(
+                    subscription,
+                    ref,
+                    0,
+                    3,
+                    "boom",
+                    7,
+                    retrySpec = ParkedRetrySpec(3, 1.seconds, 5.seconds),
+                ),
+            ).assert().isTrue()
+            val stored = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection)
+            stored.updateOne(
+                Filters.eq("subscription", subscription.name),
+                Updates.set("retry_spec.max_backoff_millis", 60_000L),
+            ).modifiedCount.assert().isEqualTo(1L)
+
+            // Updating the known retry_spec fields through amendByRevision keeps 10.1 subfields intact.
+            ledger.amend(
+                subscription,
+                ref,
+                ParkedAmendment.ApplyRetrySpec(ParkedRetrySpec(5, 2.seconds, 10.seconds)),
+            ).assert().isNotNull()
+            val updated = stored.find(Filters.eq("subscription", subscription.name)).single()
+                .get("retry_spec", Document::class.java)
+            updated.getInteger("max_retries").assert().isEqualTo(5)
+            updated.getLong("initial_backoff_millis").assert().isEqualTo(2_000L)
+            updated.getLong("claim_ttl_millis").assert().isEqualTo(10_000L)
+            updated.getLong("max_backoff_millis").assert().isEqualTo(60_000L)
+
+            // Explicitly clearing retry_spec still sets it to null.
+            ledger.amend(subscription, ref, ParkedAmendment.ApplyRetrySpec(null)).assert().isNotNull()
+            stored.find(Filters.eq("subscription", subscription.name)).single().get("retry_spec").assert().isNull()
         }
 
     /** "￿" sorts before "😀" (U+1F600) by code point but after it by UTF-16 unit, as Java orders strings. */

@@ -95,15 +95,48 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     """.trimIndent()
 
     /**
-     * Takes the key over from an expired pending reservation: only while exactly that reservation, the same owner with
-     * the same expiry and the same holds, still holds it and has expired. Returns a row only when it took the key.
+     * Takes the key over from another owner's expired pending reservation: only while that reservation — the same
+     * owner, the same expiry and holds matching on the four known fields (ignoring any extra fields a later version
+     * added to a hold) — still holds it and has expired. Returns a row only when it took the key.
      *
-     * Parameters: the owner's two columns, the expiry, the holds (`jsonb`), the key's three columns, the expired
-     * reservation's owner (two), expiry and holds (`jsonb`), then now.
+     * Parameters: the new owner's two columns, the expiry, the new hold (`jsonb`), the key's three columns, the
+     * expired reservation's owner (two), expiry and known-field holds (`jsonb`), then now.
      */
     val takeOver = """
-        UPDATE $table SET aggregate_tenant_id = ?, aggregate_id = ?, expires_at = ?, holds = ?::jsonb, version = 0
-        WHERE $KEY AND $OWNER AND expires_at = ? AND holds = ?::jsonb AND expires_at <= ?
+        UPDATE $table SET aggregate_tenant_id = ?, aggregate_id = ?, expires_at = ?,
+            holds = jsonb_build_array(?::jsonb), version = 0
+        WHERE $KEY AND $OWNER AND expires_at = ? AND $KNOWN_HOLDS = ?::jsonb AND expires_at <= ?
+        RETURNING $OWNER_COLUMNS
+    """.trimIndent()
+
+    /**
+     * Renews an owner's own expired pending reservation for an attempt that committed: keeps every existing hold
+     * verbatim (including any extra fields a later version added to a hold), merging the renewed hold's known fields
+     * into its existing element or appending it when not present. Only while that reservation — the same owner, the
+     * same expiry and holds matching on the four known fields — still holds the key and has expired.
+     *
+     * Parameters: the hold (`jsonb`), the expiry, the key's three columns, the expired reservation's owner (two),
+     * expiry and known-field holds (`jsonb`), then now.
+     */
+    val renew = """
+        WITH incoming AS (SELECT ?::jsonb AS hold)
+        UPDATE $table AS held
+        SET expires_at = ?,
+            holds = CASE
+                WHEN jsonb_path_exists(held.holds, '$[*] ? (@.attempt == ${'$'}a)',
+                    jsonb_build_object('a', incoming.hold -> 'attempt'))
+                THEN (
+                    SELECT jsonb_agg(CASE
+                        WHEN h -> 'attempt' = incoming.hold -> 'attempt' THEN h || incoming.hold
+                        ELSE h
+                    END ORDER BY o)
+                    FROM jsonb_array_elements(held.holds) WITH ORDINALITY AS e(h, o)
+                )
+                ELSE held.holds || jsonb_build_array(incoming.hold)
+            END,
+            version = 0
+        FROM incoming
+        WHERE $KEY AND $OWNER AND held.expires_at = ? AND $KNOWN_HOLDS = ?::jsonb AND held.expires_at <= ?
         RETURNING $OWNER_COLUMNS
     """.trimIndent()
 
@@ -187,5 +220,17 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
         private const val OWNER = "aggregate_tenant_id = ? AND aggregate_id = ?"
         private const val SAME_OWNER =
             "(held.aggregate_tenant_id = excluded.aggregate_tenant_id AND held.aggregate_id = excluded.aggregate_id)"
+
+        /**
+         * The `holds` column projected to the four fields this version knows (`attempt`, `request_id`, `version`,
+         * `expires_at`), preserving order, so CAS matching ignores extra fields a later version added to a hold.
+         */
+        private const val KNOWN_HOLDS =
+            "COALESCE((SELECT jsonb_agg(jsonb_build_object(" +
+                "'attempt', h -> 'attempt', " +
+                "'request_id', h -> 'request_id', " +
+                "'version', h -> 'version', " +
+                "'expires_at', h -> 'expires_at'" +
+                ") ORDER BY o) FROM jsonb_array_elements(holds) WITH ORDINALITY AS e(h, o)), '[]'::jsonb)"
     }
 }

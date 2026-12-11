@@ -46,7 +46,7 @@ internal object MongoCursorCodec : CursorPositionCodec {
     override fun decode(payload: ByteArray, size: Int): CursorPosition {
         require(size in 1..Sort.MAX_FIELDS)
         val document = RawBsonDocument(payload).decode(documentCodec)
-        require(document.keys == setOf(VALUES))
+        require(VALUES in document)
         val values = document[VALUES] as? List<*> ?: throw IllegalArgumentException("Cursor values are missing.")
         require(values.size == size && values.all(Any?::isMongoCursorScalar))
         return CursorPosition(values.toList())

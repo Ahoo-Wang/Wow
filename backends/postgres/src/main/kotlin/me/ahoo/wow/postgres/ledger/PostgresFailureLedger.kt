@@ -307,7 +307,7 @@ class PostgresFailureLedger(
         setNullableLong(first + 1, entry.lastRetryAt)
         setSpec(first + 2, entry.retrySpec)
         setString(first + 2 + SPEC_COLUMNS, WireNames.of(entry.recoverable))
-        setString(first + 3 + SPEC_COLUMNS, entry.request?.let(WireNames::of))
+        setString(first + 3 + SPEC_COLUMNS, entry.request?.let(WireNames::of) ?: entry.unknownRequest)
         setNullableLong(first + 4 + SPEC_COLUMNS, entry.nextAttemptAt)
     }
 
@@ -373,37 +373,44 @@ class PostgresFailureLedger(
 
         fun ResultSet.nullableLong(column: String): Long? = getLong(column).takeUnless { wasNull() }
 
-        fun entryOf(row: ResultSet) = ParkedAggregate(
-            subscription = SubscriptionId(row.getString("subscription_context"), row.getString("subscription")),
-            ref = AggregateType(row.getString("context"), row.getString("aggregate"))
-                .ref(row.getString("tenant_id"), row.getString("aggregate_id")),
-            partition = row.getInt("partition"),
-            fromVersion = row.getInt("from_version"),
-            reason = row.getString("reason"),
-            failedAt = row.getLong("failed_at"),
-            fromPosition = row.nullableLong("from_position"),
-            skipOnly = row.getBoolean("skip_only"),
-            retries = row.getInt("retries"),
-            lastRetryAt = row.nullableLong("last_retry_at"),
-            retrySpec = row.getInt("retry_max_retries").takeUnless { row.wasNull() }?.let { maxRetries ->
-                ParkedRetrySpec(
-                    maxRetries = maxRetries,
-                    initialBackoff = row.getLong("retry_initial_backoff_millis").milliseconds,
-                    claimTtl = row.getLong("retry_claim_ttl_millis").milliseconds,
-                )
-            },
-            // Read by their wire names; one this node does not know (a later version's) keeps the row, read as nobody
-            // said and as no request, kept as it is by the write of the whole entry that writes back what was read
-            // (replace: KEPT_RECOVERABLE, KEPT_REQUEST), and warned of once.
-            recoverable = row.getString("recoverable").let { stored ->
-                WireNames.entryOf<Recoverable>(stored) ?: Recoverable.UNKNOWN.also { unknown.warn("recoverable", stored) }
-            },
-            request = row.getString("request")?.let { stored ->
+        fun entryOf(row: ResultSet): ParkedAggregate {
+            val storedRequest = row.getString("request")
+            val request = storedRequest?.let { stored ->
                 WireNames.entryOf<LedgerRequest>(stored).also { if (it == null) unknown.warn("request", stored) }
-            },
-            nextAttemptAt = row.nullableLong("next_attempt_at"),
-            revision = row.getLong("revision"),
-            fromIncarnation = row.getString("from_incarnation"),
-        )
+            }
+            return ParkedAggregate(
+                subscription = SubscriptionId(row.getString("subscription_context"), row.getString("subscription")),
+                ref = AggregateType(row.getString("context"), row.getString("aggregate"))
+                    .ref(row.getString("tenant_id"), row.getString("aggregate_id")),
+                partition = row.getInt("partition"),
+                fromVersion = row.getInt("from_version"),
+                reason = row.getString("reason"),
+                failedAt = row.getLong("failed_at"),
+                fromPosition = row.nullableLong("from_position"),
+                skipOnly = row.getBoolean("skip_only"),
+                retries = row.getInt("retries"),
+                lastRetryAt = row.nullableLong("last_retry_at"),
+                retrySpec = row.getInt("retry_max_retries").takeUnless { row.wasNull() }?.let { maxRetries ->
+                    ParkedRetrySpec(
+                        maxRetries = maxRetries,
+                        initialBackoff = row.getLong("retry_initial_backoff_millis").milliseconds,
+                        claimTtl = row.getLong("retry_claim_ttl_millis").milliseconds,
+                    )
+                },
+                // Read by their wire names; one this node does not know (a later version's) keeps the row, read as
+                // nobody said and as an unknown request (null in request, raw wire name in unknownRequest), kept as
+                // it is by the write of the whole entry that writes back what was read (replace: KEPT_RECOVERABLE,
+                // KEPT_REQUEST), and warned of once.
+                recoverable = row.getString("recoverable").let { stored ->
+                    WireNames.entryOf<Recoverable>(stored)
+                        ?: Recoverable.UNKNOWN.also { unknown.warn("recoverable", stored) }
+                },
+                request = request,
+                nextAttemptAt = row.nullableLong("next_attempt_at"),
+                revision = row.getLong("revision"),
+                fromIncarnation = row.getString("from_incarnation"),
+                unknownRequest = storedRequest?.takeIf { request == null },
+            )
+        }
     }
 }

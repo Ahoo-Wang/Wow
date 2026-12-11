@@ -74,6 +74,11 @@ class MongoQueryPartsTest {
         assertThrownBy<IllegalArgumentException> {
             MongoCursorCodec.decode(ByteArray(bytes.remaining()).also { bytes.get(it) }, 1)
         }
+        // A later minor version may attach optional metadata keys alongside "values".
+        val extended = BsonDocument.parse("""{"values": ["a", 1], "format": 1, "hint": "v10.1"}""")
+        val extendedBytes = org.bson.RawBsonDocument(extended, org.bson.codecs.BsonDocumentCodec()).byteBuffer.asNIO()
+        MongoCursorCodec.decode(ByteArray(extendedBytes.remaining()).also { extendedBytes.get(it) }, 2)
+            .assert().isEqualTo(CursorPosition(listOf("a", 1)))
     }
 
     @Test

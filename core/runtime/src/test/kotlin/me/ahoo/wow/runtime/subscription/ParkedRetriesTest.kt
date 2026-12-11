@@ -446,6 +446,62 @@ class ParkedRetriesTest {
         }
     }
 
+    @Test
+    fun `an unknown request is neither scheduled as NEVER nor automatically retried while other entries proceed`(): Unit =
+        runBlocking {
+            val subscriptionId = SubscriptionId("shop", NAME)
+            val unknownOnlyRef = cart("u-never")
+            val unknownDueRef = cart("u-due")
+            val normalRef = cart("x")
+            // Park all three aggregates via a fresh in-memory ledger: two carry a 10.1 unknown request.
+            val unretryable = ParkedAggregate(
+                subscription = subscriptionId,
+                ref = unknownOnlyRef,
+                partition = 0,
+                fromVersion = 1,
+                reason = "boom",
+                failedAt = clock.millis(),
+                recoverable = Recoverable.UNRECOVERABLE,
+                nextAttemptAt = null,
+                unknownRequest = "later-request",
+            )
+            val retryDue = ParkedAggregate(
+                subscription = subscriptionId,
+                ref = unknownDueRef,
+                partition = 0,
+                fromVersion = 1,
+                reason = "boom",
+                failedAt = clock.millis() - 10_000,
+                nextAttemptAt = null,
+                unknownRequest = "later-request",
+            )
+            ledger.park(unretryable).assert().isTrue()
+            ledger.park(retryDue).assert().isTrue()
+
+            failures.set(1)
+            val runtime = runtime()
+            parkX(runtime)
+            // Advance past normal x's first retry backoff so both u-due and x would be due for automatic retry.
+            clock.advance(2.seconds)
+            eventually { ledger.parked(subscriptionId, normalRef) == null }
+            val from = scans.get()
+            eventually { scans.get() >= from + 3 }
+
+            // Neither unknown-request entry was scheduled (e.g. NEVER) or automatically retried/reparked.
+            val keptUnretryable = ledger.parked(subscriptionId, unknownOnlyRef)!!
+            keptUnretryable.nextAttemptAt.assert().isNull()
+            keptUnretryable.retries.assert().isEqualTo(0)
+            keptUnretryable.revision.assert().isEqualTo(0L)
+            keptUnretryable.unknownRequest.assert().isEqualTo("later-request")
+
+            val keptDue = ledger.parked(subscriptionId, unknownDueRef)!!
+            keptDue.nextAttemptAt.assert().isNull()
+            keptDue.retries.assert().isEqualTo(0)
+            keptDue.revision.assert().isEqualTo(0L)
+            keptDue.unknownRequest.assert().isEqualTo("later-request")
+            runtime.stop()
+        }
+
     private companion object {
         const val NAME = "retrying"
     }

@@ -134,16 +134,29 @@ class PostgresReservationStore(
         val expiresAt = expired.expiresAt ?: return null
         return jdbc { connection ->
             val now = clock.millis()
-            connection.prepareStatement(tablesOf(connection, scope.type).takeOver).use { takeOver ->
-                var index = takeOver.setOwner(1, owner)
-                val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
-                takeOver.setLong(index++, hold.expiresAt)
-                takeOver.setString(index++, holdsJson(expired.holdsTakenOverBy(owner, hold)))
-                index = takeOver.setOwner(takeOver.setKey(index, scope, key), expired.owner)
-                takeOver.setLong(index++, expiresAt)
-                takeOver.setString(index++, holdsJson(expired.holds))
-                takeOver.setLong(index, now)
-                takeOver.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
+            val tables = tablesOf(connection, scope.type)
+            val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+            if (owner == expired.owner) {
+                connection.prepareStatement(tables.renew).use { renew ->
+                    renew.setString(1, holdJson(hold))
+                    renew.setLong(2, hold.expiresAt)
+                    var index = renew.setOwner(renew.setKey(3, scope, key), expired.owner)
+                    renew.setLong(index++, expiresAt)
+                    renew.setString(index++, holdsJson(expired.holds))
+                    renew.setLong(index, now)
+                    renew.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
+                }
+            } else {
+                connection.prepareStatement(tables.takeOver).use { takeOver ->
+                    var index = takeOver.setOwner(1, owner)
+                    takeOver.setLong(index++, hold.expiresAt)
+                    takeOver.setString(index++, holdJson(hold))
+                    index = takeOver.setOwner(takeOver.setKey(index, scope, key), expired.owner)
+                    takeOver.setLong(index++, expiresAt)
+                    takeOver.setString(index++, holdsJson(expired.holds))
+                    takeOver.setLong(index, now)
+                    takeOver.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
+                }
             }
         }
     }
