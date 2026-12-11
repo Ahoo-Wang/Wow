@@ -34,6 +34,8 @@ import org.springframework.web.server.MissingRequestValueException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebInputException
 import reactor.netty.channel.AbortedException
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -301,19 +303,67 @@ class FailureProblems(
         /** The path of the violation of a body that cannot be read. */
         const val BODY: String = "body"
 
+        /** The longest property segment [pathOf] accepts before falling back to [BODY]. */
+        private const val MAX_SEGMENT_LENGTH = 128
+
+        /** The longest formatted member path [pathOf] emits before falling back to [BODY]. */
+        private const val MAX_PATH_LENGTH = 512
+
+        /** Placeholder segment for a [Map] or [JsonNode] entry whose key is user data, never echoed back. */
+        private const val MAP_KEY = "{key}"
+
         /**
          * What [failure] could not read: the parameter (a query parameter, a header, a path variable) by its name, or
-         * the body ([BODY]) a codec could not read, on an annotated route (`@RequestBody`) or a functional one; null
-         * when Spring names neither.
+         * the body a codec could not read — the Jackson member path ([databindPathOf], #8049) when a
+         * [DatabindException] in the cause chain names one, else [BODY] — on an annotated route (`@RequestBody`) or a
+         * functional one; null when Spring names neither.
          */
         private fun inputOf(failure: ServerWebInputException): String? {
             if (failure is MissingRequestValueException) return failure.name
             val parameter = failure.methodParameter
             return when {
                 parameter != null && !parameter.hasParameterAnnotation(RequestBody::class.java) -> parameter.parameterName
-                parameter != null || causesOf(failure).any { it is CodecException } -> BODY
+                parameter != null || causesOf(failure).any { it is CodecException } ->
+                    databindPathOf(failure) ?: BODY
                 else -> null
             }
+        }
+
+        /**
+         * The member path of the first Jackson [DatabindException] in [failure]'s cause chain that carries usable
+         * segments, formatted in `wow.request.invalid`'s notation (`orderItems[0].deliveryTime.deliveryCycle.end`,
+         * `[0].count`, with `{key}` for map entries); null when none does or any segment breaks the safety bounds.
+         */
+        private fun databindPathOf(failure: Throwable): String? =
+            causesOf(failure).filterIsInstance<DatabindException>().firstNotNullOfOrNull(::pathOf)
+
+        private fun pathOf(failure: DatabindException): String? {
+            val formatted = buildString {
+                failure.path.forEach { reference ->
+                    val name = reference.propertyName
+                    when {
+                        name != null && isDataContainer(reference.from()) -> {
+                            if (isNotEmpty()) append('.')
+                            append(MAP_KEY)
+                        }
+                        !name.isNullOrBlank() -> {
+                            if (name.length > MAX_SEGMENT_LENGTH || name.any(Char::isISOControl)) return null
+                            if (isNotEmpty()) append('.')
+                            append(name)
+                        }
+                        reference.index >= 0 -> append('[').append(reference.index).append(']')
+                    }
+                    if (length > MAX_PATH_LENGTH) return null
+                }
+            }
+            return formatted.takeIf { it.isNotEmpty() }
+        }
+
+        /** Whether [from], the container a reference points into, holds user-keyed data ([Map] or [JsonNode]). */
+        private fun isDataContainer(from: Any?): Boolean = when (from) {
+            is Map<*, *>, is JsonNode -> true
+            is Class<*> -> Map::class.java.isAssignableFrom(from) || JsonNode::class.java.isAssignableFrom(from)
+            else -> false
         }
     }
 }

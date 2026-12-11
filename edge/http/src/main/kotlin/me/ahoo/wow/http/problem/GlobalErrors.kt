@@ -45,7 +45,8 @@ import reactor.core.publisher.Mono
  * - a [StorageUnavailableException] as 503 `wow.storage.unavailable` with `Retry-After`, a body larger than the
  *   codecs take as 413, as on the framework routes;
  * - a request that cannot be read (a body the codecs cannot read, a parameter missing or of the wrong type) as
- *   `wow.request.malformed`, its violation naming the parameter or the body;
+ *   `wow.request.malformed`, its violation naming the parameter, the body's Jackson member path (with `{key}` for map
+ *   entries), or `body` when no usable member path is available;
  * - any other [ResponseStatusException] (no route, a method or media type not served, the application's own) as the
  *   problem of its status alone (`about:blank`), with the headers it carries (a 405's `Allow`, a 415's `Accept`), its
  *   reason as the detail for a 4xx; no route's detail is the method and path, not the request's URL;

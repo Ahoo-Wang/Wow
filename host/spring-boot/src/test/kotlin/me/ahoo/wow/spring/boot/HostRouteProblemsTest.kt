@@ -155,6 +155,23 @@ class HostRouteProblemsTest {
         postJson("/app/fn/items", """{"name":""").assertMalformed("body", "Failed to read HTTP message")
     }
 
+    @Test
+    fun `a body with a Jackson member error names that member path without leaking values or class names (#8049)`() {
+        val nested = """{"orderItems":[{"deliveryTime":{"deliveryCycle":{"start":1}}}]}"""
+        listOf("/app/orders", "/app/fn/orders").forEach { path ->
+            val answer = postJson(path, nested)
+            answer.assertMalformed("orderItems[0].deliveryTime.deliveryCycle.end", "Failed to read HTTP message")
+            answer.body.toString().assert().doesNotContain("ProblemOrder", "ProblemDeliveryCycle")
+        }
+        val wrongScalar = postJson("/app/items", """{"name":"apple","quantity":"not-a-number"}""")
+        wrongScalar.assertMalformed("quantity", "Failed to read HTTP message")
+        wrongScalar.body.toString().assert().doesNotContain("not-a-number", "ProblemItem")
+
+        val rootArray = postJson("/app/items/batch", """[{"name":"apple","quantity":"bad-qty"}]""")
+        rootArray.assertMalformed("[0].quantity", "Failed to read HTTP message")
+        rootArray.body.toString().assert().doesNotContain("bad-qty", "ProblemItem")
+    }
+
     /**
      * #7053: a command route takes no query parameter, so one (a client's typo, or a parameter a proxy appends to the
      * URL) is refused naming it on the real server, and the command does not run; before, it was dropped and the
@@ -210,6 +227,14 @@ class HostRouteProblemsTest {
 /** A body the application's routes read, with its constraints. */
 data class ProblemItem(@field:NotBlank val name: String, @field:Min(1) val quantity: Int)
 
+data class ProblemDeliveryCycle(val start: Int, val end: Int)
+
+data class ProblemDeliveryTime(val deliveryCycle: ProblemDeliveryCycle)
+
+data class ProblemOrderItem(val deliveryTime: ProblemDeliveryTime)
+
+data class ProblemOrder(val orderItems: List<ProblemOrderItem>)
+
 /** A service whose method checks its arguments (`@Validated`): a violation is its own contract's. */
 @Validated
 open class ProblemLimits {
@@ -224,6 +249,12 @@ class ProblemController(private val limits: ProblemLimits) {
 
     @PostMapping("/app/items", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun items(@Valid @RequestBody item: ProblemItem): ProblemItem = item
+
+    @PostMapping("/app/orders", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun orders(@RequestBody order: ProblemOrder): ProblemOrder = order
+
+    @PostMapping("/app/items/batch", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun batch(@RequestBody items: List<ProblemItem>): List<ProblemItem> = items
 
     @GetMapping("/app/limit")
     fun limit(@RequestParam @Min(1) limit: Int): Int = limit
@@ -250,5 +281,6 @@ class ProblemRoutesApp {
     @Bean
     fun problemFunctionalRoutes(): RouterFunction<ServerResponse> = coRouter {
         POST("/app/fn/items") { request -> ServerResponse.ok().bodyValueAndAwait(request.awaitBody<ProblemItem>()) }
+        POST("/app/fn/orders") { request -> ServerResponse.ok().bodyValueAndAwait(request.awaitBody<ProblemOrder>()) }
     }
 }
