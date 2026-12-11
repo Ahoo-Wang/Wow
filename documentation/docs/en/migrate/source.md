@@ -348,7 +348,7 @@ In 9.x, sibling `whenCommand` calls inside one `on { … }` or `givenEvent(…) 
 | --- | --- |
 | `expectNoError()` | `expectNoError()` |
 | `expect { … }` over the 9.x `ExpectedResult` | The expectations of this table; `error` and `results` for what they do not cover |
-| `expectError()`, `expectError { … }`, `expectErrorType(X::class)` | `expectError<X> { … }`, for an exception the decide function throws; `expectRejected(code)` for a rejection it returns or throws (`reject`, `require`, `check`) |
+| `expectError()`, `expectError { … }`, `expectErrorType(X::class)` | `expectError<X> { … }`, for an exception the decide function throws; `expectRejected(code)` for a rejection it returns or throws (`reject`, or a domain-originated `require`) |
 | `expectEventType(A::class, B::class)` | `expectEventTypes(A::class, B::class)` |
 | `expectEventCount(n)` | `expectEventCount(n)` |
 | `expectEvent<E> { … }`, `expectEventBody<E> { … }`: the first event of that type | `expectEvent<E> { … }`: exactly one event, an `E`; `expectEvents(…)` for several, by value |

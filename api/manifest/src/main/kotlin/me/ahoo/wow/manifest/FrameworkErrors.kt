@@ -178,7 +178,9 @@ object FrameworkErrors {
         ErrorManifest(
             FrameworkCodes.COMMAND_REFUSED,
             409,
-            "The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+            "The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); " +
+                "domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command " +
+                "with wow.command.failed.",
         ),
         ErrorManifest(
             FrameworkCodes.COMMAND_UNDECLARED_EVENT,

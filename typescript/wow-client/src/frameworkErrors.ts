@@ -61,7 +61,7 @@ export const FrameworkErrorCodes = {
   COMMAND_FAILED: 'wow.command.failed',
   /** 504 Decision timed out: The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. */
   COMMAND_DECIDE_TIMEOUT: 'wow.command.decide-timeout',
-  /** 409 Command refused: The aggregate's current state refuses the command (a check of its decide function); the message says why. */
+  /** 409 Command refused: The command was refused (reserved framework code, relayed from a peer's CommandRejectedException); domains reject with their own @ErrorCode, while check()/IllegalStateException fails the command with wow.command.failed. */
   COMMAND_REFUSED: 'wow.command.refused',
   /** 500 Undeclared event: The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing. */
   COMMAND_UNDECLARED_EVENT: 'wow.command.undeclared-event',

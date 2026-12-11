@@ -348,7 +348,7 @@ fun orderAccess(): AccessPolicy<OrderState> = accessPolicy {
 | --- | --- |
 | `expectNoError()` | `expectNoError()` |
 | 基于 9.x `ExpectedResult` 的 `expect { … }` | 本表中的各个期望；它们没有覆盖的，用 `error` 和 `results` |
-| `expectError()`、`expectError { … }`、`expectErrorType(X::class)` | `expectError<X> { … }`，用于 decide 函数抛出的异常；`expectRejected(code)` 用于它返回或抛出的拒绝（`reject`、`require`、`check`） |
+| `expectError()`、`expectError { … }`、`expectErrorType(X::class)` | `expectError<X> { … }`，用于 decide 函数抛出的异常；`expectRejected(code)` 用于它返回或抛出的拒绝（`reject`，或领域自身抛出的 `require`） |
 | `expectEventType(A::class, B::class)` | `expectEventTypes(A::class, B::class)` |
 | `expectEventCount(n)` | `expectEventCount(n)` |
 | `expectEvent<E> { … }`、`expectEventBody<E> { … }`：该类型的第一个事件 | `expectEvent<E> { … }`：恰好一个事件，且是 `E`；多个事件按值用 `expectEvents(…)` |
