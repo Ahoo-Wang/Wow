@@ -88,6 +88,10 @@ class PostgresShapeTest {
             .assert().isEqualTo("""pg_temp, "my,schema", public""")
         PostgresShape.localSearchPath("pg_temp_3, public").assert().isEqualTo("pg_temp, public")
         PostgresShape.localSearchPath("pg_temp").assert().isEqualTo("pg_temp")
+        PostgresShape.localSearchPath(""""my""schema", , public, """)
+            .assert().isEqualTo("""pg_temp, "my""schema", public""")
+        PostgresShape.localSearchPath(""""quoted_at_end"""")
+            .assert().isEqualTo("""pg_temp, "quoted_at_end"""")
     }
 
     @Test
@@ -138,5 +142,11 @@ class PostgresShapeTest {
             """CREATE TEMP TABLE wow_y (id text NOT NULL)""",
             """ALTER TABLE "wow_y" ADD COLUMN IF NOT EXISTS note text""",
         )
+
+        // When current_setting('search_path') returns no rows, localSearchPath still installs pg_temp.
+        every { statement.executeQuery("SELECT current_setting('search_path')") } returns emptyRows
+        setPathValues.clear()
+        PostgresShape.differences(connection, listOf("""CREATE TABLE IF NOT EXISTS wow_z (id text NOT NULL)"""))
+        setPathValues.assert().containsExactly("pg_temp")
     }
 }

@@ -428,9 +428,20 @@ class StateViewCachesTest {
     @Test
     fun `public specOf remains usable and RawStateCodec rejects empty or null payloads`() = runBlocking<Unit> {
         coEvery { snapshots.state("o-1") } returns stateOf("o-1", 2, "notebook")
+        coEvery { snapshots.state("o-missing") } returns null
+        coEvery { snapshots.state("o-deleted") } returns stateOf("o-deleted", 3, "gone", deleted = true)
+        every { snapshots.list(any()) } returns flowOf(
+            stateOf("b-1", 4, "batch-item"),
+            stateOf("b-2", 5, "batch-gone", deleted = true),
+        )
         val spec = StateViewCaches.specOf(OrderView::class.java) { api }
         val typedCache = CoCacheFactory(reader).create(spec).suspending()
         typedCache.get(key).assert().isEqualTo(OrderView("notebook"))
+        typedCache.get(StateKey("t", "o-missing")).assert().isNull()
+        typedCache.get(StateKey("t", "o-deleted")).assert().isNull()
+        val batch = typedCache.getAll(listOf(StateKey("t", "b-1"), StateKey("t", "b-2")))
+        batch[StateKey("t", "b-1")].assert().isEqualTo(OrderView("batch-item"))
+        batch[StateKey("t", "b-2")].assert().isNull()
         assertThrownBy<IllegalArgumentException> { RawStateCodec.decode(ByteArray(0)) }
         assertThrownBy<IllegalArgumentException> { RawStateCodec.decode("null".toByteArray()) }
         RawStateCodec.toString().assert().isEqualTo("RawStateCodec")

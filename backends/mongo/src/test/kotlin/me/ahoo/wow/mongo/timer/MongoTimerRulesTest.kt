@@ -29,6 +29,10 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.schedule.Misfire
+import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoRules
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.UnknownStoredValues
@@ -38,6 +42,7 @@ import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.exc.InvalidFormatException
 
 /** How the timer store names a stored rule it cannot read. */
 class MongoTimerRulesTest {
@@ -185,6 +190,7 @@ class MongoTimerRulesTest {
                     timerDoc("t-bad-rule", futureRule, "pending", 20L),
                     timerDoc("t-bad-misfire", futureMisfire, "pending", 30L),
                     timerDoc("t-bad-status", at40, "mg_future_status_101", 40L),
+                    timerDoc("t-non-doc-rule", "not-a-document-$secret", "pending", 45L),
                     timerDoc("t-2", Document.parse("""{"type":"after","millis":50}"""), "pending", 50L),
                 ),
             )
@@ -198,6 +204,7 @@ class MongoTimerRulesTest {
                     .contains("rule.type=mg_due_future_101")
                     .contains("rule.misfire=mg_due_misfire_101")
                     .contains("status=mg_future_status_101")
+                    .contains("rule=unexpected")
                 appender.list.forEach { event ->
                     event.formattedMessage.contains(secret).assert().isFalse()
                 }
@@ -205,4 +212,79 @@ class MongoTimerRulesTest {
                 logger.detachAppender(appender)
             }
         }
+
+    @Test
+    fun `unreadableForWarning handles empty, named, and indexed paths with enum, non-enum, and null targets`() {
+        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
+        MongoRules.unreadableForWarning(emptyPathEnum, "rule").assert().isEqualTo("rule" to "FUTURE_POLICY")
+
+        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", "secret-val", Long::class.java).apply {
+            prependPath(Any(), "epochMillis")
+        }
+        MongoRules.unreadableForWarning(namedPathNonEnum, "rule").assert()
+            .isEqualTo("rule.epochMillis" to "InvalidFormatException")
+
+        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", "secret-item", null).apply {
+            prependPath(listOf<Any>(), 0)
+        }
+        MongoRules.unreadableForWarning(indexedPathNullTarget, "rule").assert()
+            .isEqualTo("rule.0" to "InvalidFormatException")
+    }
+
+    @Test
+    fun `find refuses a timer with an unknown status and reads one with a known status`(): Unit = runBlocking {
+        val owner = AggregateType("shop", "order").ref("t", "o-1")
+        val rule = Document.parse("""{"type":"at","epochMillis":40}""")
+        val unknownStatusDoc = timerDoc("t-bad-status", rule, "mg_find_future_status_101", 40L)
+        val knownStatusDoc = timerDoc("t-ok", rule, "pending", 40L)
+        var currentDoc: Document = unknownStatusDoc
+
+        val emptyFind = mockk<FindIterable<Document>>(relaxed = true) {
+            every { first() } returns null
+        }
+        val formatCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find(any<Bson>()) } returns emptyFind
+        }
+        val registryDoc = Document(MongoTimerStore.REGISTRY_ID, "wow_timer__shop__order")
+            .append(MongoTimerStore.CONTEXT, "shop")
+            .append(MongoTimerStore.AGGREGATE, "order")
+        val registryFind = mockk<FindIterable<Document>>(relaxed = true) {
+            every { first() } returns registryDoc
+        }
+        val registryCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { find(any<Bson>()) } returns registryFind
+        }
+        val timerFind = mockk<FindIterable<Document>>(relaxed = true) {
+            every { first() } answers { currentDoc }
+        }
+        val timerCollection = mockk<MongoCollection<Document>>(relaxed = true) {
+            every { namespace } returns MongoNamespace("wow", "wow_timer__shop__order")
+            every { find(any<Bson>()) } returns timerFind
+        }
+        val database = mockk<MongoDatabase>(relaxed = true) {
+            every { withReadConcern(any()) } returns this
+            every { withWriteConcern(any()) } returns this
+            every { withReadPreference(any()) } returns this
+            every { withTimeout(any(), any()) } returns this
+            every { getCollection(MongoFormat.COLLECTION) } returns formatCollection
+            every { getCollection(MongoTimerStore.REGISTRY) } returns registryCollection
+            every { getCollection("wow_timer__shop__order") } returns timerCollection
+        }
+        val client = mockk<MongoClient>(relaxed = true) { every { getDatabase("wow") } returns database }
+        val store = MongoTimerStore(
+            client = client,
+            databaseName = "wow",
+            context = "shop",
+            partitions = 4,
+            ddl = Ddl.NONE,
+            sharding = MongoSharding.NONE,
+        )
+
+        assertThrownBy<IllegalStateException> {
+            runBlocking { store.find(owner, "k") }
+        }.hasMessageContaining("mg_find_future_status_101").hasMessageContaining("is not one this version of Wow reads")
+
+        currentDoc = knownStatusDoc
+        store.find(owner, "k")?.id.assert().isEqualTo("t-ok")
+    }
 }

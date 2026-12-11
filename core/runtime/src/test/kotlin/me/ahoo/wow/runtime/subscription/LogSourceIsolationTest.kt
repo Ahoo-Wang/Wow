@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -32,6 +36,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -156,6 +161,26 @@ class LogSourceIsolationTest {
         }
         assertThrows<StorageTimeoutException> {
             LogSource(timedOut).tail(0, null).first()
+        }
+
+        fun logWithEntryThrowing(failure: Throwable): EventLog {
+            val entry = mockk<LogEntry> {
+                every { position } returns LogPosition(0, 1L)
+                every { stream } returns record("a", 1)
+                every { decodedTransport } throws failure
+            }
+            return object : EventLog by log {
+                override fun tail(partition: Int, after: Long?): Flow<LogEntry> = flowOf(entry)
+            }
+        }
+        assertThrows<CancellationException> {
+            LogSource(logWithEntryThrowing(CancellationException("stop"))).tail(0, null).first()
+        }
+        assertThrows<StorageUnavailableException> {
+            LogSource(logWithEntryThrowing(StorageUnavailableException("db down"))).tail(0, null).first()
+        }
+        assertThrows<StorageTimeoutException> {
+            LogSource(logWithEntryThrowing(StorageTimeoutException(Duration.ofSeconds(1)))).tail(0, null).first()
         }
     }
 }

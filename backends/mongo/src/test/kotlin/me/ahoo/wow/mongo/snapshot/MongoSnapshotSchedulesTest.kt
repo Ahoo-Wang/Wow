@@ -146,6 +146,7 @@ class MongoSnapshotSchedulesTest {
                 listOf(
                     snapshotDoc("o-1", 1, readableSchedule),
                     snapshotDoc("o-bad", 2, unreadableSchedule),
+                    snapshotDoc("o-unasked", 1, readableSchedule),
                     snapshotDoc("o-2", 3, null),
                 ),
             )

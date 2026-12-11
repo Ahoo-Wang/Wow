@@ -147,4 +147,21 @@ class ElasticsearchMappingShapeTest {
         ElasticsearchMappingShape.differences(declared, reordered).assert()
             .containsExactly("dynamic_templates.second appears before first, where this version orders it after")
     }
+
+    @Test
+    fun `missing dynamic_templates array on actual mapping should be reported`() {
+        val declared = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "first": { "path_match": "a.*", "mapping": { "type": "keyword" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val withoutTemplates = mapping("""{ "properties": {} }""")
+        ElasticsearchMappingShape.differences(declared, withoutTemplates).assert().containsExactly(
+            """dynamic_templates is not mapped, where this version maps [{"first":{"path_match":["a.*"],"mapping":{"type":"keyword"}}}]""",
+        )
+    }
 }

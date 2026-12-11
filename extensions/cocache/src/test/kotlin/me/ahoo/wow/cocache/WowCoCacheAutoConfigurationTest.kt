@@ -25,8 +25,11 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
+import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.sink.PublishedSinks
+import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.read.StateMasks
 import org.junit.jupiter.api.Test
@@ -227,7 +230,20 @@ class WowCoCacheAutoConfigurationTest {
             runCatching {
                 WowCoCacheAutoConfiguration.sinksOf(listOf(publish), null, shopManifest(), views, caches, NO_MASKS)
             }
-        sinksOf("shop.order", views).getOrThrow().toString().assert().isEqualTo("PublishedSinks(wow.cocache-sink)")
+        val published = sinksOf("shop.order", views).getOrThrow()
+        published.toString().assert().isEqualTo("PublishedSinks(wow.cocache-sink)")
+        val model = mockk<AggregateModel<Any>> {
+            every { type } returns ORDER
+        }
+        val contextNode = mockk<ContextNode>(relaxed = true) {
+            every { context } returns "shop"
+            every { models } returns listOf(model)
+            every { stateReader(any()) } answers {
+                val readerName = firstArg<String>()
+                mockk<SharedStateReader>(relaxed = true) { every { reader } returns readerName }
+            }
+        }
+        published.factory.subscriptions(contextNode).map { it.name }.assert().containsExactly("wow.cocache-sink.order")
         (sinksOf("shop.order", emptyMap()).exceptionOrNull() as WowConfigurationException).message.assert()
             .contains("no contract on the class path")
         (sinksOf("order", views).exceptionOrNull() as WowConfigurationException).message.assert()

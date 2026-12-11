@@ -105,6 +105,26 @@ class PostgresFormatGuardTest {
 
         val noFormatTable = connectionOf(setOf(table), emptyMap())
         PostgresFormat.schema(noFormatTable, Ddl.NONE, listOf(table to 1), emptyList())
+
+        PostgresFormat.checkRecorded(matching, emptyList()).assert().isEmpty()
+    }
+
+    @Test
+    fun `PostgresFormat validateRegistered handles empty list, missing wow_format, absent tables, and unrecorded tables`() {
+        val table = "wow_log__shop__order"
+        val emptyConn = connectionOf(emptySet(), emptyMap())
+        PostgresFormat.validateRegistered(emptyConn, Ddl.VALIDATE, emptyList()).assert().isEmpty()
+        PostgresFormat.validateRegistered(emptyConn, Ddl.VALIDATE, listOf(table to 1)).assert().isEmpty()
+
+        val unrecordedWithoutFormatTable = connectionOf(setOf(table), emptyMap())
+        assertThrownBy<IllegalStateException> {
+            PostgresFormat.validateRegistered(unrecordedWithoutFormatTable, Ddl.VALIDATE, listOf(table to 1))
+        }.hasMessageContaining("$table exists without a format record")
+
+        val unrecordedWithFormatTable = connectionOf(setOf(PostgresFormat.TABLE, table), emptyMap())
+        assertThrownBy<IllegalStateException> {
+            PostgresFormat.validateRegistered(unrecordedWithFormatTable, Ddl.VALIDATE, listOf(table to 1))
+        }.hasMessageContaining("$table exists without a format record")
     }
 
     @Test

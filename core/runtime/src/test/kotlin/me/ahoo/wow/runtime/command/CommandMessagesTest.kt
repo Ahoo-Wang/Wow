@@ -625,6 +625,22 @@ class CommandMessagesTest {
                 UndecodableMessage.isUndecodable(entry).assert().isTrue()
                 entry.stream.ref.assert().isEqualTo(execution.ref)
             }
+
+            // Missing result, omitted result.format, and string-encoded higher result.format are handled cleanly.
+            val missingResult = receiptWith(CommandMessages.receipt(committed()).value) { remove("result") }
+            assertThrows<Exception> { CommandMessages.committedOf(missingResult) }
+
+            val omittedFormat = receiptWith(CommandMessages.receipt(committed()).value) {
+                (get("result") as tools.jackson.databind.node.ObjectNode).remove("format")
+            }
+            CommandMessages.committedOf(omittedFormat).result.format.assert().isEqualTo(CommandResult.FORMAT)
+
+            val stringHigherFormat = receiptWith(CommandMessages.receipt(committed()).value) {
+                (get("result") as tools.jackson.databind.node.ObjectNode).put("format", "2")
+            }
+            assertThrows<tools.jackson.core.JacksonException> {
+                CommandMessages.committedOf(stringHigherFormat)
+            }
         }
 
     private fun receiptWith(

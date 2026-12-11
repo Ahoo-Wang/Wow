@@ -182,6 +182,10 @@ class StateViewSinkTest {
             // Mismatched fingerprint evicts stale v1 so readers load v2 from owner instead of reading truncated/stale state.
             autoSink.write(listOf(recordOf(2, """{"item":"truncated"}""", schemaFingerprint = "fp-10.1")))
             nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-10.1"))
+            // A subsequent mismatched fingerprint still evicts without repeating the one-time warning.
+            coEvery { snapshots.state("o-1") } returns rawStateOf("o-1", 3, """{"item":"from-10.2"}""")
+            autoSink.write(listOf(recordOf(3, """{"item":"truncated-again"}""", schemaFingerprint = "fp-10.2")))
+            nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-10.2"))
         }
     }
 }

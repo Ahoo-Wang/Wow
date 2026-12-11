@@ -502,6 +502,34 @@ class ParkedRetriesTest {
             runtime.stop()
         }
 
+    @Test
+    fun `an already due entry carrying an unknown request is left untouched by retry dispatch`(): Unit = runBlocking {
+        val subscriptionId = SubscriptionId("shop", NAME)
+        val unknownScheduledRef = cart("u-scheduled")
+        val scheduledDue = ParkedAggregate(
+            subscription = subscriptionId,
+            ref = unknownScheduledRef,
+            partition = 0,
+            fromVersion = 1,
+            reason = "boom",
+            failedAt = clock.millis() - 10_000,
+            nextAttemptAt = clock.millis() - 1_000,
+            unknownRequest = "later-request",
+        )
+        ledger.park(scheduledDue).assert().isTrue()
+
+        val runtime = runtime()
+        runtime.start(all)
+        val from = scans.get()
+        eventually { scans.get() >= from + 3 }
+
+        val kept = ledger.parked(subscriptionId, unknownScheduledRef)!!
+        kept.retries.assert().isEqualTo(0)
+        kept.revision.assert().isEqualTo(0L)
+        kept.unknownRequest.assert().isEqualTo("later-request")
+        runtime.stop()
+    }
+
     private companion object {
         const val NAME = "retrying"
     }

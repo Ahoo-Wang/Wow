@@ -180,7 +180,15 @@ class EnvelopeCodecTest {
         // A 9.x state event: its event stream with the state, and no format.
         val nineX = """{"id":"s-1","contextName":"shop","aggregateName":"order","aggregateId":"o-1","version":1,""" +
             """"body":[{"name":"order_paid","revision":"0.0.1","body":{}}],"state":{},"deleted":false}"""
-        listOf(nineX, """{"format":"1","kind":"state-event"}""", """{"format":1}""", "[1]", "not json", "")
+        listOf(
+            nineX,
+            """{"format":"1","kind":"state-event"}""",
+            """{"format":1}""",
+            """{"format":1,"kind":123}""",
+            "[1]",
+            "not json",
+            "",
+        )
             .forEach { EnvelopeCodec.isEnvelope(it.toByteArray()).assert().describedAs(it).isFalse() }
     }
 
@@ -275,6 +283,18 @@ class EnvelopeCodecTest {
         assertThrows<IllegalArgumentException> {
             EnvelopeCodec.decode("[1,2,3]".toByteArray())
         }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"kind":"command","id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":"1","kind":"command","id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":1,"id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":1,"kind":123,"id":"c","type":"t","payload":{}}""".toByteArray())
+        }
         assertThrows<IllegalArgumentException> {
             EnvelopeCodec.stateEventOf(Envelope(EnvelopeKind.COMMAND_RECEIPT, "c", "t", tree("{}")))
         }
@@ -284,6 +304,7 @@ class EnvelopeCodecTest {
     fun `envelope header helpers should recognise Wow headers and refuse higher format or unknown kind`() {
         EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "2")).assert().isTrue()
         EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.KIND to "future-kind")).assert().isTrue()
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.KIND to "   ")).assert().isFalse()
         EnvelopeCodec.hasEnvelopeHeader(emptyMap()).assert().isFalse()
         EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "not-a-number")).assert().isFalse()
         EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "0")).assert().isFalse()

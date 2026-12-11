@@ -306,8 +306,25 @@ class TimersSubscriptionTest {
                 badMisfire.key.assert().isEqualTo("monthly")
                 badMisfire.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
 
+                val nonStringKey = assertThrows<UnreadableScheduleRuleException> {
+                    handle(
+                        stream(
+                            3,
+                            EventRecord(Schedules.SCHEDULE_SET, 1, """{"key":123,"rule":{"type":"future_rule_101"}}"""),
+                        ),
+                    )
+                }
+                nonStringKey.key.assert().isEmpty()
+                nonStringKey.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
+                val malformedJson = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(4, EventRecord(Schedules.SCHEDULE_SET, 1, """{"key":"broken", not-json""")))
+                }
+                malformedJson.key.assert().isEmpty()
+                malformedJson.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
                 logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }.assert().isEmpty()
-                logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(2)
+                logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(4)
             }
         }
 

@@ -20,7 +20,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.spi.Ddl
@@ -28,6 +30,7 @@ import me.ahoo.wow.spi.timer.Timer
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
+import tools.jackson.databind.exc.InvalidFormatException
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -83,6 +86,21 @@ class PostgresTimerRulesTest {
         val (malformedField, malformedValue) = PostgresTimerStore.unreadableForWarning(failureOf(truncated))
         malformedField.assert().isEqualTo("rule")
         malformedValue.contains(secret).assert().isFalse()
+
+        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
+        PostgresTimerStore.unreadableForWarning(emptyPathEnum).assert().isEqualTo("rule" to "FUTURE_POLICY")
+
+        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", secret, Long::class.java).apply {
+            prependPath(Any(), "epochMillis")
+        }
+        PostgresTimerStore.unreadableForWarning(namedPathNonEnum).assert()
+            .isEqualTo("rule.epochMillis" to "InvalidFormatException")
+
+        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", secret, null).apply {
+            prependPath(listOf<Any>(), 0)
+        }
+        PostgresTimerStore.unreadableForWarning(indexedPathNullTarget).assert()
+            .isEqualTo("rule.0" to "InvalidFormatException")
     }
 
     private data class DueRowFixture(val id: String, val rule: String, val status: String, val dueAt: Long)
@@ -201,6 +219,20 @@ class PostgresTimerRulesTest {
             .containsExactly("z", "￿", "😀")
         PostgresTimerStore.codePoints("a", "ab").assert().isNegative()
         PostgresTimerStore.codePoints("ab", "ab").assert().isZero()
+    }
+
+    @Test
+    fun `find refuses a timer row with an unknown status and reads one with a known status`(): Unit = runBlocking {
+        val owner = AggregateType("shop", "order").ref("t", "o-1")
+        val badRow = DueRowFixture("t-bad", """{"type":"at","epochMillis":40}""", "pg_find_future_status_101", 40L)
+        val badStore = dueStore(listOf(badRow))
+        assertThrownBy<IllegalStateException> {
+            runBlocking { badStore.find(owner, "k") }
+        }.hasMessageContaining("pg_find_future_status_101").hasMessageContaining("is not one this version of Wow reads")
+
+        val okRow = DueRowFixture("t-ok", """{"type":"at","epochMillis":40}""", "pending", 40L)
+        val okStore = dueStore(listOf(okRow))
+        okStore.find(owner, "k")?.id.assert().isEqualTo("t-ok")
     }
 
     private fun timer(id: String, dueAt: Long): Timer {

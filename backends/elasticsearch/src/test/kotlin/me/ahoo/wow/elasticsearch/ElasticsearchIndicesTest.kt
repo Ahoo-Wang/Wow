@@ -147,6 +147,32 @@ class ElasticsearchIndicesTest {
             ).assert().isTrue()
         }
 
+    @Test
+    fun `ensure under ddl none rethrows non-404 ElasticsearchException from getMapping`(): Unit = runBlocking {
+        val refused = ElasticsearchException(
+            "indices.get_mapping",
+            ErrorResponse.of {
+                it.status(FORBIDDEN).error { error ->
+                    error.type("security_exception").reason("no read of the mapping")
+                }
+            },
+        )
+        val indices = mockk<ElasticsearchIndicesAsyncClient> {
+            every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.failedFuture(refused)
+        }
+        val client = mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
+        val failure = runCatching {
+            ElasticsearchIndices(client).ensure(
+                "wow_snapshot__shop__order",
+                ElasticsearchSnapshotIndex.KIND,
+                ElasticsearchSnapshotIndex.FORMAT,
+                ElasticsearchSnapshotIndex.DEFINITION,
+                Ddl.NONE,
+            )
+        }.exceptionOrNull()
+        failure.assert().isSameAs(refused)
+    }
+
     private companion object {
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404

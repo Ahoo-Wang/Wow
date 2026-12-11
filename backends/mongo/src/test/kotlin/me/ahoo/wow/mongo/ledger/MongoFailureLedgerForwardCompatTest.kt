@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -120,5 +121,28 @@ class MongoFailureLedgerForwardCompatTest {
         retrySpecExpr.assert().contains("\$mergeObjects", "\$retry_spec")
         val requestExpr = setStage.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
         requestExpr.assert().contains("\$in", "\$request", "later-request")
+    }
+
+    @Test
+    fun `amend preserves a known request wire name on replace`(): Unit = runBlocking {
+        val document = storedDocument(request = "retry")
+        val pipeline = slot<List<Document>>()
+        val collection: MongoCollection<Document> = mockk {
+            val found: FindIterable<Document> = mockk { every { first() } returns document }
+            every { find(any<Bson>()) } returns found
+            every { updateOne(any<Bson>(), capture(pipeline)) } returns UpdateResult.acknowledged(1L, 1L, null)
+        }
+
+        val store = ledger(collection)
+        val amended = store.amend(
+            subscription,
+            ref,
+            ParkedAmendment.ApplyRetrySpec(ParkedRetrySpec(5, 2.seconds, 10.seconds)),
+        )!!
+        amended.request.assert().isEqualTo(LedgerRequest.RETRY)
+        amended.unknownRequest.assert().isNull()
+        val setStage = pipeline.captured.single().get("\$set", Document::class.java)
+        val requestExpr = setStage.get(MongoFailureLedger.REQUEST, Document::class.java).toJson()
+        requestExpr.assert().contains("\$in", "\$request", "\"retry\"")
     }
 }

@@ -27,6 +27,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.UnknownStoredValues
@@ -35,6 +36,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.exc.InvalidFormatException
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
 
@@ -146,4 +148,23 @@ class ElasticsearchSnapshotSchedulesTest {
             loaded.getValue(good2).schedules.assert().isEmpty()
             ElasticsearchSnapshotDocuments.unknown.seen.assert().contains("schedules.type=es_batch_future_101")
         }
+
+    @Test
+    fun `unreadableSchedule formats empty, property, and indexed paths for enum, non-enum, and null targets`() {
+        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
+        ElasticsearchSnapshotDocuments.unreadableSchedule(emptyPathEnum).assert()
+            .isEqualTo("schedules" to "FUTURE_POLICY")
+
+        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", "secret-val", Long::class.java).apply {
+            prependPath(Any(), "epochMillis")
+        }
+        ElasticsearchSnapshotDocuments.unreadableSchedule(namedPathNonEnum).assert()
+            .isEqualTo("schedules.epochMillis" to "InvalidFormatException")
+
+        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", "secret-item", null).apply {
+            prependPath(listOf<Any>(), 0)
+        }
+        ElasticsearchSnapshotDocuments.unreadableSchedule(indexedPathNullTarget).assert()
+            .isEqualTo("schedules.0" to "InvalidFormatException")
+    }
 }

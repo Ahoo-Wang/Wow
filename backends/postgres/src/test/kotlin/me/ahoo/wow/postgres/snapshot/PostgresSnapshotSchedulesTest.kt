@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.readSnapshotTail
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.exc.InvalidFormatException
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -50,6 +52,7 @@ class PostgresSnapshotSchedulesTest {
         val version: Int,
         val schedules: String?,
         val part: Int = 2,
+        val access: String? = "{}",
     )
 
     private fun resultSetOf(rows: List<SnapshotRow>, prefix: String = ""): ResultSet {
@@ -70,7 +73,7 @@ class PostgresSnapshotSchedulesTest {
             every { getBoolean(prefix + "deleted") } answers { false }
             every { getLong(prefix + "first_event_time") } answers { 10L }
             every { getLong(prefix + "last_event_time") } answers { 20L }
-            every { getString(prefix + "access") } answers { "{}" }
+            every { getString(prefix + "access") } answers { rows[index].access }
             every { getString(prefix + "operator") } answers { null }
             every { getString(prefix + "first_operator") } answers { null }
             every { getString(prefix + "schedules") } answers { rows[index].schedules }
@@ -155,7 +158,7 @@ class PostgresSnapshotSchedulesTest {
                 listOf(
                     SnapshotRow("o-1", 1, readableSchedule),
                     SnapshotRow("o-bad", 2, unreadableSchedule),
-                    SnapshotRow("o-2", 3, null),
+                    SnapshotRow("o-2", 3, null, access = null),
                 ),
             )
             val store = PostgresSnapshotStore(dataSourceFor(rows), context = "shop", ddl = Ddl.NONE)
@@ -166,8 +169,27 @@ class PostgresSnapshotSchedulesTest {
             loaded.keys.assert().containsExactly(order.ref("t", "o-1"), order.ref("t", "o-2"))
             loaded.getValue(order.ref("t", "o-1")).schedules.assert().isEqualTo(mapOf("pay" to ScheduleRule.At(5000)))
             loaded.getValue(order.ref("t", "o-2")).schedules.assert().isEmpty()
+            loaded.getValue(order.ref("t", "o-2")).access.assert().isEmpty()
             PostgresSnapshotStore.unknown.seen.assert().contains("schedules.type=pg_batch_future_101")
         }
+
+    @Test
+    fun `unreadableSchedule handles empty, named, and indexed paths for enum, non-enum, and null targets`() {
+        val emptyPathEnum = InvalidFormatException.from(null, "bad enum", "FUTURE_POLICY", Misfire::class.java)
+        PostgresSnapshotStore.unreadableSchedule(emptyPathEnum).assert().isEqualTo("schedules" to "FUTURE_POLICY")
+
+        val namedPathNonEnum = InvalidFormatException.from(null, "bad long", "secret-val", Long::class.java).apply {
+            prependPath(Any(), "epochMillis")
+        }
+        PostgresSnapshotStore.unreadableSchedule(namedPathNonEnum).assert()
+            .isEqualTo("schedules.epochMillis" to "InvalidFormatException")
+
+        val indexedPathNullTarget = InvalidFormatException.from(null, "bad item", "secret-item", null).apply {
+            prependPath(listOf<Any>(), 0)
+        }
+        PostgresSnapshotStore.unreadableSchedule(indexedPathNullTarget).assert()
+            .isEqualTo("schedules.0" to "InvalidFormatException")
+    }
 
     @Test
     fun `readSnapshotTail returns null when the joined snapshot row has an unreadable schedule so caller replays from v1`() {
