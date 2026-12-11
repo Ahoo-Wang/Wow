@@ -18,6 +18,8 @@ import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.FrameworkCodes
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 private val logger = KotlinLogging.logger {}
@@ -148,6 +150,9 @@ internal object ThrownRejections {
     /** Standard Wow module layer segments whose prefix captures sibling packages within a service's layer. */
     private val LAYER_SEGMENTS: Set<String> = setOf("domain", "api")
 
+    /** Synthetic stack-frame prefix inserted by `kotlinx.coroutines` stack-trace recovery (#8850). */
+    private const val COROUTINE_FRAME_PREFIX = "_COROUTINE."
+
     /** The underlying domain handler class of [handler], unwrapping any internal [OriginCarrier]. */
     fun originClassOf(handler: Any): Class<*> = (handler as? OriginCarrier)?.originClass ?: handler.javaClass
 
@@ -198,7 +203,29 @@ internal object ThrownRejections {
         )
 
     /**
-     * Whether [thrown]'s top stack frame lies within the domain package roots derived from [handlerClass],
+     * The throw-site stack frame of [thrown], unwrapping `kotlinx.coroutines` stack-trace recovery copies whose top
+     * frame is synthetic (`_COROUTINE.*`) and whose [Throwable.cause] is the same exception class carrying the
+     * original stack trace (#8850).
+     */
+    internal fun originFrameOf(thrown: Throwable): StackTraceElement? {
+        var current = thrown
+        var visited: MutableSet<Throwable>? = null
+        while (true) {
+            val top = current.stackTrace.firstOrNull() ?: return null
+            if (!top.className.startsWith(COROUTINE_FRAME_PREFIX)) return top
+            val cause = current.cause
+            if (cause == null || cause.javaClass != current.javaClass) return top
+            val seen = visited ?: Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>()).also {
+                it.add(current)
+                visited = it
+            }
+            if (!seen.add(cause)) return top
+            current = cause
+        }
+    }
+
+    /**
+     * Whether [thrown]'s origin stack frame lies within the domain package roots derived from [handlerClass],
      * [stateClass], and [commandClass].
      */
     internal fun isFromDomain(
@@ -207,7 +234,7 @@ internal object ThrownRejections {
         stateClass: Class<*>,
         commandClass: Class<*>? = null,
     ): Boolean {
-        val top = thrown.stackTrace.firstOrNull() ?: return false
+        val top = originFrameOf(thrown) ?: return false
         val handlerPkg = validPackageOf(handlerClass)
         val statePkg = validPackageOf(stateClass)
         val commandPkg = commandClass
@@ -311,7 +338,7 @@ internal object ThrownRejections {
         (first.length == 2 && second in SECOND_LEVEL_TLDS) || two in NON_REVERSED_TWO_LABEL_TLDS
 
     private fun logFailure(thrown: Throwable) {
-        val top = thrown.stackTrace.firstOrNull()
+        val top = originFrameOf(thrown)
         val origin = top?.let { "${it.className}.${it.methodName}" } ?: "<unknown>"
         logger.warn { "Treating ${thrown.javaClass.name} from $origin as a command failure rather than a refusal." }
     }
