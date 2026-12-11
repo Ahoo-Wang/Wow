@@ -256,12 +256,16 @@ class OpsConsoleViewStoreTest {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/") { exchange ->
             exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-            if (exchange.requestMethod == "HEAD") {
-                exchange.sendResponseHeaders(OK, -1)
-            } else {
-                val payload = largeBody.toByteArray()
-                exchange.sendResponseHeaders(OK, payload.size.toLong())
-                exchange.responseBody.use { it.write(payload) }
+            when {
+                exchange.requestMethod == "HEAD" -> exchange.sendResponseHeaders(OK, -1)
+                exchange.requestURI.rawPath == "/view-store/not-modified" ->
+                    exchange.sendResponseHeaders(NOT_MODIFIED, -1)
+
+                else -> {
+                    val payload = largeBody.toByteArray()
+                    exchange.sendResponseHeaders(OK, payload.size.toLong())
+                    exchange.responseBody.use { it.write(payload) }
+                }
             }
             exchange.close()
         }
@@ -288,8 +292,57 @@ class OpsConsoleViewStoreTest {
                 )
                 headRes.statusCode().assert().isEqualTo(OK)
                 headRes.body().assert().isEmpty()
+
+                val notModified = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(URI.create("${ops.server.http.base}/view-store/not-modified"))
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                notModified.statusCode().assert().isEqualTo(NOT_MODIFIED)
+                notModified.body().assert().isEmpty()
             }
         } finally {
+            upstream.stop(0)
+        }
+    }
+
+    @Test
+    fun `relay should abort a streaming upstream that stalls mid-body past the total timeout`() {
+        val release = CountDownLatch(1)
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        upstream.createContext("/") { exchange ->
+            exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+            exchange.sendResponseHeaders(OK, 0)
+            runCatching {
+                exchange.responseBody.use { out ->
+                    out.write("""{"partial":true""".toByteArray())
+                    out.flush()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            startOps(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:${upstream.address.port}/",
+                "wow.console.view-store.timeout" to "200ms",
+            ).use { ops ->
+                val result = runCatching {
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build().send(
+                        HttpRequest.newBuilder(URI.create("${ops.server.http.base}/view-store/slow-stream"))
+                            .timeout(Duration.ofSeconds(5))
+                            .GET()
+                            .build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
+                }
+                result.isFailure.assert().isTrue()
+            }
+        } finally {
+            release.countDown()
             upstream.stop(0)
         }
     }
@@ -309,10 +362,11 @@ class OpsConsoleViewStoreTest {
                 startOps(
                     "wow.console.view-store.enabled" to true,
                     "wow.console.view-store.upstream-url" to "http://127.0.0.1:${stub.localPort}/",
-                    "wow.console.view-store.timeout" to "200ms",
+                    "wow.console.view-store.timeout" to "500ms",
                 ).use { ops ->
-                    val failed = ops.get("/view-store/views/v-1", Who.OPERATOR)
+                    val answering = CompletableFuture.supplyAsync { ops.get("/view-store/views/v-1", Who.OPERATOR) }
                     accepted.get(5, TimeUnit.SECONDS)
+                    val failed = answering.get(5, TimeUnit.SECONDS)
                     failed.status.assert().isEqualTo(BAD_GATEWAY)
                     failed.header(HttpHeaders.CONTENT_TYPE).assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
                     failed.json["status"].asInt().assert().isEqualTo(BAD_GATEWAY)
@@ -422,6 +476,7 @@ class OpsConsoleViewStoreTest {
         const val TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
         const val OK = 200
         const val NO_CONTENT = 204
+        const val NOT_MODIFIED = 304
         const val BAD_REQUEST = 400
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404

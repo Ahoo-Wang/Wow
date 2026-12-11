@@ -141,12 +141,21 @@ internal class ViewStoreRelay(
         spec: WebClient.RequestHeadersSpec<*>,
         method: HttpMethod,
         rawPath: String,
-    ): Mono<ServerResponse> =
-        spec.retrieve()
+    ): Mono<ServerResponse> {
+        val deadlineNanos = System.nanoTime() + timeout.toNanos()
+        val remaining: () -> Mono<Long> = {
+            val leftNanos = deadlineNanos - System.nanoTime()
+            if (leftNanos <= 0L) {
+                Mono.error(TimeoutException("The view store service timed out."))
+            } else {
+                Mono.delay(Duration.ofNanos(leftNanos))
+            }
+        }
+        return spec.retrieve()
             .onStatus({ true }) { Mono.empty() }
             .toEntityFlux(DataBuffer::class.java)
-            .timeout(timeout)
-            .flatMap { upstream -> toServerResponse(method, upstream) }
+            .timeout(Mono.defer(remaining))
+            .flatMap { upstream -> toServerResponse(method, rawPath, upstream, remaining) }
             .onErrorResume { failure ->
                 logger.warn(failure) { "View store relay failed for $method $rawPath" }
                 val detail = if (failure is TimeoutException) {
@@ -156,21 +165,27 @@ internal class ViewStoreRelay(
                 }
                 problemResponse(HttpStatus.BAD_GATEWAY, detail)
             }
+    }
 
     private fun toServerResponse(
         method: HttpMethod,
+        rawPath: String,
         upstream: ResponseEntity<Flux<DataBuffer>>,
+        remaining: () -> Mono<Long>,
     ): Mono<ServerResponse> {
         val status = upstream.statusCode
         val builder = ServerResponse.status(status)
             .headers { copyResponseHeaders(upstream.headers, it) }
         val body = upstream.body
         if (body == null || hasNoResponseBody(method, status)) {
-            return (body?.doOnNext(DataBufferUtils::release)?.then() ?: Mono.empty())
+            return (body?.doOnNext(DataBufferUtils::release)?.then()?.timeout(Mono.defer(remaining)) ?: Mono.empty())
                 .then(builder.build())
         }
         val bounded = body
-            .timeout(timeout)
+            .timeout(Mono.defer(remaining)) { Mono.defer(remaining) }
+            .doOnError { failure ->
+                logger.warn(failure) { "View store relay stream failed for $method $rawPath" }
+            }
             .doOnDiscard(DataBuffer::class.java, DataBufferUtils::release)
         return builder.body(BodyInserters.fromDataBuffers(bounded))
     }
