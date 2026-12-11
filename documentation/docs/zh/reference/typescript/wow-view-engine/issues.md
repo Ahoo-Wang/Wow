@@ -192,6 +192,7 @@ export type IssuePath = (string | number)[];
 | `chart.derived.kind-unknown` | 没有这种算出的线。 |
 | `chart.derived.metric-not-drawn` | 算出的线跟的是「{metric}」，图上没有画它。 |
 | `chart.derived.window` | 移动平均的期数要在 2 到 {max} 之间。 |
+| `chart.derived.windows` | 这张图里算出的线超出了数据源单次查询最多算 {max} 个窗口的上限。 |
 | `chart.family.missing` | {type} 图还没有 {family} 设置。 |
 | `chart.funnel.duplicate-stage` | 漏斗的某个阶段列了两次。 |
 | `chart.funnel.metrics-need-no-group` | 按指标分阶段的漏斗不能再有维度。 |

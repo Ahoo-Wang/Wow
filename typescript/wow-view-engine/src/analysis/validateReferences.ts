@@ -11,15 +11,20 @@
  * limitations under the License.
  */
 
+import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
 import {
   DERIVED_KINDS,
   MAX_MOVING_WINDOW,
   REFERENCE_STATISTICS,
+  type AnalysisViewConfig,
   type CartesianSpec,
   type Issue,
   type IssuePath,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
+import type { ChartContext } from './chartRefs.js';
+import { movingWindow } from './derived.js';
+import { serverLineWindowOverflows } from './serverLines.js';
 
 /**
  * What a cartesian chart draws over its marks, checked for shape (batch B):
@@ -27,14 +32,20 @@ import { issue } from '../filter/index.js';
  * series, a line stands at a number or at a statistic of a metric drawn on
  * its axis, a band runs from a number up to a larger one, and a derived
  * series is a known kind over a metric drawn, a moving average over a
- * window of two points or more.
+ * window of two points or more, and the chart's server-computed lines stay
+ * within Wow's `MAX_WINDOWS` (#8009, D532 ④).
  *
  * What depends on the rows — a running total over rows cut short, a
  * statistic over a split — is no finding here: the config is sound, the
  * result is not whole, and the kernel leaves the line out and says why
  * (`derivedGap`, `placeLines`).
  */
-export function referenceIssues(spec: CartesianSpec, path: IssuePath): Issue[] {
+export function referenceIssues(
+  spec: CartesianSpec,
+  path: IssuePath,
+  config?: AnalysisViewConfig,
+  context?: Pick<ChartContext, 'windows' | 'money'>,
+): Issue[] {
   const issues: Issue[] = [];
   const axes = new Set(spec.series.map(series => series.axis ?? 'left'));
   const drawnOn = (metric: string | undefined, axis: 'left' | 'right') =>
@@ -102,5 +113,20 @@ export function referenceIssues(spec: CartesianSpec, path: IssuePath): Issue[] {
         }),
       );
   });
+
+  if (config && context && context.windows.length > 0) {
+    for (const index of serverLineWindowOverflows(
+      context.windows,
+      config,
+      line => movingWindow(config, line),
+      context.money,
+    )) {
+      issues.push(
+        issue('chart.derived.windows', [...path, 'derived', index], {
+          max: AGGREGATION_LIMITS.MAX_WINDOWS,
+        }),
+      );
+    }
+  }
   return issues;
 }

@@ -24,6 +24,7 @@ import {
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { analysisScope } from './capability.js';
+import { checkedMoney } from './currency.js';
 import { chartUnfit } from './fitCharts.js';
 import { momentMetrics } from './metricFormat.js';
 import { validateChart } from './validateChart.js';
@@ -100,7 +101,7 @@ export function validateAnalysis(
   issues.push(...validateTop(config, capability, moments));
   issues.push(...validateSortAndColumns(config, capability));
   issues.push(...validateLimits(config, capability, limits));
-  issues.push(...chartFindings(config, moments));
+  issues.push(...chartFindings(definition, config, moments));
   return issues;
 }
 
@@ -123,6 +124,7 @@ export function validateAnalysis(
  *   rules (`validateChart`), and one that is set up wrong is refused.
  */
 function chartFindings(
+  definition: DataViewDefinition,
   config: AnalysisViewConfig,
   moments: ReadonlySet<string>,
 ): Issue[] {
@@ -137,5 +139,12 @@ function chartFindings(
         'note',
       ),
     ];
-  return validateChart(config, moments);
+  const windows = definition.analysis?.windows;
+  return validateChart(config, moments, {
+    windows,
+    money:
+      windows && windows.length > 0 && config.chart.cartesian?.derived?.length
+        ? checkedMoney(definition, config)
+        : undefined,
+  });
 }

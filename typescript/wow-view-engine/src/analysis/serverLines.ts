@@ -96,6 +96,114 @@ export function hiddenMetricRoom(
   );
 }
 
+interface PlannedServerLine {
+  line: DerivedSeries;
+  order: FieldSort;
+  window: number | undefined;
+  alias: string;
+  companion: string | undefined;
+}
+
+interface PlannedServerLines {
+  accepted: PlannedServerLine[];
+  /** Indices in `spec.derived` that would exceed `AGGREGATION_LIMITS.MAX_WINDOWS`. */
+  overflows: number[];
+}
+
+/**
+ * Walks the chart's derived lines in order and decides which ones spend
+ * Wow server windows, keeping both `serverLineMetrics` (compilation) and
+ * `serverLineWindowOverflows` (admission, #8009) on one window count.
+ *
+ * Does not call `aggregation.derived`, so admission can inspect unvalidated
+ * configs (invalid aliases or fractional moving windows) without throwing.
+ */
+function planServerLines(
+  offeredWindows: readonly string[],
+  config: AnalysisViewConfig,
+  windowOf: (line: DerivedSeries) => number,
+  money: ReadonlySet<string>,
+  room: number,
+): PlannedServerLines {
+  const offered = new Set<string>(offeredWindows);
+  const spec = config.chart.cartesian;
+  if (
+    offered.size === 0 ||
+    !spec?.derived ||
+    spec.splitBy !== undefined ||
+    config.groups.length !== 1
+  )
+    return { accepted: [], overflows: [] };
+  const time = timeGroup(config, spec.x) !== undefined;
+  const taken = new Set([
+    ...config.groups.map(group => group.alias),
+    ...config.metrics.map(metric => metric.alias),
+  ]);
+  let windows = 0;
+  let count = 0;
+  const accepted: PlannedServerLine[] = [];
+  const overflows: number[] = [];
+  for (let index = 0; index < spec.derived.length; index += 1) {
+    const line = spec.derived[index];
+    if (line.kind === 'trend') continue;
+    const needs: readonly string[] | undefined = NEEDS[line.kind];
+    if (!needs) continue;
+    const metric = config.metrics.find(one => one.alias === line.metric);
+    const window = line.kind === 'moving-average' ? windowOf(line) : undefined;
+    const alias = serverLineAlias(line, window);
+    const companion =
+      isPrevious(line.kind) && money.has(line.metric)
+        ? previousCompanion(alias)
+        : undefined;
+    const adds = 1 + (companion ? 1 : 0);
+    const spends = needs.length + (companion ? 1 : 0);
+    const order = orderOf(config, line, time);
+    const reads =
+      line.kind === 'moving-average' || isPrevious(line.kind)
+        ? time && WINDOWED.has(metric?.type ?? '')
+        : isAdditiveMetric(metric);
+    if (
+      !reads ||
+      order === undefined ||
+      !needs.every(fn => offered.has(fn)) ||
+      taken.has(alias) ||
+      (companion !== undefined && taken.has(companion))
+    )
+      continue;
+    if (windows + spends > AGGREGATION_LIMITS.MAX_WINDOWS) {
+      overflows.push(index);
+      continue;
+    }
+    if (count + adds > room) continue;
+    taken.add(alias);
+    if (companion !== undefined) taken.add(companion);
+    windows += spends;
+    count += adds;
+    accepted.push({ line, order, window, alias, companion });
+  }
+  return { accepted, overflows };
+}
+
+/**
+ * The indices in `config.chart.cartesian.derived` whose server window lines
+ * would exceed Wow's `AGGREGATION_LIMITS.MAX_WINDOWS`, counted in the order
+ * the chart lists them (#8009, D532 ④).
+ */
+export function serverLineWindowOverflows(
+  offeredWindows: readonly string[],
+  config: AnalysisViewConfig,
+  windowOf: (line: DerivedSeries) => number,
+  money: ReadonlySet<string> = new Set(),
+): number[] {
+  return planServerLines(
+    offeredWindows,
+    config,
+    windowOf,
+    money,
+    Number.POSITIVE_INFINITY,
+  ).overflows;
+}
+
 /**
  * The hidden metrics `compileAnalysis` adds for the chart's derived lines
  * the source computes. A line gets none — and is computed over the rows, as
@@ -104,6 +212,10 @@ export function hiddenMetricRoom(
  * line along categories the result is not sorted by), when its metric is
  * not one a window reads, when its alias is taken, or past Wow's
  * `MAX_WINDOWS` or the query's remaining `maxMetrics` (`room`, #8014).
+ * Admission refuses a chart past `MAX_WINDOWS` with `chart.derived.windows`
+ * (`serverLineWindowOverflows`, #8009); keeping the cap here guarantees a
+ * table view with a saved over-limit chart or an unvalidated direct compile
+ * still produces a valid query.
  * `offeredWindows` are the functions the source lists
  * (`AnalysisCapability.windows`); `windowOf` is the moving average's window
  * (`movingWindow`).
@@ -125,57 +237,20 @@ export function serverLineMetrics(
   money: ReadonlySet<string> = new Set(),
   room: number = Number.POSITIVE_INFINITY,
 ): AggregationMetric[] {
-  const offered = new Set<string>(offeredWindows);
-  const spec = config.chart.cartesian;
-  if (
-    offered.size === 0 ||
-    !spec?.derived ||
-    spec.splitBy !== undefined ||
-    config.groups.length !== 1
-  )
-    return [];
-  const time = timeGroup(config, spec.x) !== undefined;
-  const taken = new Set([
-    ...config.groups.map(group => group.alias),
-    ...config.metrics.map(metric => metric.alias),
-  ]);
-  let windows = 0;
+  const { accepted } = planServerLines(
+    offeredWindows,
+    config,
+    windowOf,
+    money,
+    room,
+  );
   const metrics: AggregationMetric[] = [];
-  for (const line of spec.derived) {
-    if (line.kind === 'trend') continue;
-    const metric = config.metrics.find(one => one.alias === line.metric);
-    const needs = NEEDS[line.kind];
-    const window = line.kind === 'moving-average' ? windowOf(line) : undefined;
-    const alias = serverLineAlias(line, window);
-    const companion =
-      isPrevious(line.kind) && money.has(line.metric)
-        ? previousCompanion(alias)
-        : undefined;
-    const adds = 1 + (companion ? 1 : 0);
-    const spends = needs.length + (companion ? 1 : 0);
-    const order = orderOf(config, line, time);
-    const reads =
-      line.kind === 'moving-average' || isPrevious(line.kind)
-        ? time && WINDOWED.has(metric?.type ?? '')
-        : isAdditiveMetric(metric);
-    if (
-      !reads ||
-      order === undefined ||
-      !needs.every(fn => offered.has(fn)) ||
-      taken.has(alias) ||
-      (companion !== undefined && taken.has(companion)) ||
-      windows + spends > AGGREGATION_LIMITS.MAX_WINDOWS ||
-      metrics.length + adds > room
-    )
-      continue;
-    taken.add(alias);
-    windows += spends;
+  for (const { line, order, window, alias, companion } of accepted) {
     metrics.push(
       aggregation.derived(d => expressionOf(d, line, order, window), alias),
     );
     if (companion !== undefined) {
       const count = companionAliases(line.metric).count;
-      taken.add(companion);
       metrics.push(
         aggregation.derived(
           d => expressionOf(d, { ...line, metric: count }, order, window),

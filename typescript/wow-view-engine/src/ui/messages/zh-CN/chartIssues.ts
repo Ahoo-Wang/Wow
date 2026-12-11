@@ -118,6 +118,8 @@ export const chartIssuesZhCN = {
   'chart.derived.metric-not-drawn':
     '算出的线跟的是「{metric}」，图上没有画它。',
   'chart.derived.window': '移动平均的期数要在 2 到 {max} 之间。',
+  'chart.derived.windows':
+    '这张图里算出的线超出了数据源单次查询最多算 {max} 个窗口的上限。',
   'chart.scatter.same-metrics': '散点图需要两个不同的指标。',
   'chart.splitBy.needs-one-series': '拆分图只显示一个指标。',
   'chart.splitBy.same-as-x': '拆分不能重复横轴。',

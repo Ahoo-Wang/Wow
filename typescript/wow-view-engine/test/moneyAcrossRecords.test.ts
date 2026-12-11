@@ -554,7 +554,16 @@ describe('a chart edit that frees the windows a line and its companion need', ()
       { kind: 'cumulative', metric: 'orders' },
       { kind: 'previous', metric: 'total' },
     ] as DerivedSeries[];
-    const config = lines(before, [ORDERS, QTY, TOTAL]);
+    // Under chart layout, 9 windows is now refused at admission (#8009, D532 ④);
+    // under table layout (D20), the saved chart is not judged so the table runs
+    // with `serverLineMetrics` skipping `total__previous` and its companion.
+    // Dropping the running total and turning to the chart frees two windows,
+    // so `asksMore` asks for both — though without the companion the line alone
+    // would have looked within the eight.
+    const config = {
+      ...lines(before, [ORDERS, QTY, TOTAL]),
+      layout: 'table' as const,
+    };
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
       store: new MemoryViewStore({
@@ -589,6 +598,7 @@ describe('a chart edit that frees the windows a line and its companion need', ()
     const calls = asked().length;
     act(() =>
       engine.openRuntimes()[0].edit({
+        layout: 'chart',
         chart: {
           ...config.chart,
           cartesian: {

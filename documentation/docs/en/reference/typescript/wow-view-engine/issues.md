@@ -192,6 +192,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `chart.derived.kind-unknown` | This computed line is not available. |
 | `chart.derived.metric-not-drawn` | The computed line follows {metric}, which the chart does not draw. |
 | `chart.derived.window` | A moving average runs over 2 to {max} periods. |
+| `chart.derived.windows` | The chart’s computed lines need more than the {max} window calculations the data source runs in one query. |
 | `chart.family.missing` | The {type} chart has no {family} settings yet. |
 | `chart.funnel.duplicate-stage` | A funnel stage is listed twice. |
 | `chart.funnel.metrics-need-no-group` | A funnel staged by metrics can carry no dimension. |

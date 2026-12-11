@@ -2495,6 +2495,7 @@ const enCatalogue: {
     'chart.derived.kind-unknown': string;
     'chart.derived.metric-not-drawn': string;
     'chart.derived.window': string;
+    'chart.derived.windows': string;
     'chart.scatter.same-metrics': string;
     'chart.splitBy.needs-one-series': string;
     'chart.splitBy.same-as-x': string;

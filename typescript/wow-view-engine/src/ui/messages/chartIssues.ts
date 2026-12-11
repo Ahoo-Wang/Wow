@@ -155,6 +155,8 @@ export const chartIssueMessages = {
   'chart.derived.metric-not-drawn':
     'The computed line follows {metric}, which the chart does not draw.',
   'chart.derived.window': 'A moving average runs over 2 to {max} periods.',
+  'chart.derived.windows':
+    'The chart’s computed lines need more than the {max} window calculations the data source runs in one query.',
   'chart.scatter.same-metrics': 'A scatter plot needs two different metrics.',
   'chart.splitBy.needs-one-series': 'A split chart shows exactly one metric.',
   'chart.splitBy.same-as-x': 'The split cannot repeat the horizontal axis.',
