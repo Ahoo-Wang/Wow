@@ -189,28 +189,52 @@ export async function retryingRead(
   }
 }
 
+const DOCKER_HUB_HOST = 'registry-1.docker.io';
+const DOCKER_HUB_AUTH_ORIGIN = 'https://auth.docker.io';
+
 /**
- * An anonymous reader of OCI registries: each repository's pull token comes
- * from the realm the registry's own 401 names, as `docker pull` gets one.
+ * A reader of OCI registries: each repository's pull token comes from the
+ * realm the registry's own 401 names, as `docker pull` gets one. Reads are
+ * anonymous unless `dockerHub` (`{ username, token }`) is passed, in which
+ * case Basic auth is sent only on token requests for Docker Hub's own host
+ * and HTTPS token origin (`https://auth.docker.io`).
  */
 export function registryReader({
   fetch = globalThis.fetch,
   sleep = ms => new Promise(done => setTimeout(done, ms)),
+  dockerHub,
 } = {}) {
   const tokens = new Map();
+  const dockerHubAuth =
+    typeof dockerHub?.username === 'string' &&
+    dockerHub.username.trim().length > 0 &&
+    typeof dockerHub?.token === 'string' &&
+    dockerHub.token.trim().length > 0
+      ? `Basic ${Buffer.from(`${dockerHub.username}:${dockerHub.token}`).toString('base64')}`
+      : undefined;
 
   const read = (url, init) => retryingRead(url, init, { fetch, sleep });
 
-  async function token(challenge) {
+  async function token(host, challenge) {
     const { realm, service, scope } = challenge;
     const url = new URL(realm);
     if (service) url.searchParams.set('service', service);
     if (scope) url.searchParams.set('scope', scope);
-    const response = await read(url.href, {});
-    if (response.status !== 200)
+    const authenticated = Boolean(
+      dockerHubAuth &&
+      host === DOCKER_HUB_HOST &&
+      url.origin === DOCKER_HUB_AUTH_ORIGIN,
+    );
+    const init = authenticated
+      ? { headers: { authorization: dockerHubAuth } }
+      : {};
+    const response = await read(url.href, init);
+    if (response.status !== 200) {
+      await response.body?.cancel();
       throw new Error(
-        `${url.origin} refused an anonymous token for ${scope}: ${response.status}`,
+        `${url.origin} refused ${authenticated ? 'an authenticated' : 'an anonymous'} token for ${scope}: ${response.status}`,
       );
+    }
     const body = await response.json();
     return body.token ?? body.access_token;
   }
@@ -229,7 +253,7 @@ export function registryReader({
     const challenge = parseChallenge(response.headers.get('www-authenticate'));
     if (response.status === 401 && challenge) {
       await response.body?.cancel();
-      tokens.set(key, await token(challenge));
+      tokens.set(key, await token(host, challenge));
       response = await read(url, {
         method,
         headers: { ...headers, ...auth() },

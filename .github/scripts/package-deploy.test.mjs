@@ -355,6 +355,14 @@ test('the image push reads the registries first, and builds only when none holds
   assert.match(readStep, /^ {8}id: registries$/m);
   assert.match(
     readStep,
+    /DOCKERHUB_USERNAME: \$\{\{ secrets\.DOCKERHUB_USERNAME \}\}/,
+  );
+  assert.match(
+    readStep,
+    /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/,
+  );
+  assert.match(
+    readStep,
     /node \.github\/scripts\/registry-push\.mjs image "\$IMAGE" --version "\$VERSION"/,
   );
   // Everything that unpacks or builds runs after the read, and only on its `build`.
@@ -404,17 +412,28 @@ test('the image push reads the registries first, and builds only when none holds
       name,
     );
   }
+  assert.doesNotMatch(imageWorkflow['image-check'].body, /secrets\./);
 });
 
 test("the chart push reads the registries first, and copies GHCR's manifest where it is missing", () => {
-  const chart = workflowJobs('chart-deploy.yml')['chart-deploy'];
+  const chartWorkflow = workflowJobs('chart-deploy.yml');
+  const chart = chartWorkflow['chart-deploy'];
   const steps = namedSteps(chart.steps);
   const names = steps.map(([name]) => name);
   const step = name => steps.find(([named]) => named === name)?.[1] ?? '';
   const read = names.indexOf('Read what the registries hold');
   assert.ok(read >= 0, 'chart-deploy does not read the registries');
+  const readStep = step('Read what the registries hold');
   assert.match(
-    step('Read what the registries hold'),
+    readStep,
+    /DOCKERHUB_USERNAME: \$\{\{ secrets\.DOCKERHUB_USERNAME \}\}/,
+  );
+  assert.match(
+    readStep,
+    /DOCKERHUB_TOKEN: \$\{\{ secrets\.DOCKERHUB_TOKEN \}\}/,
+  );
+  assert.match(
+    readStep,
     /node \.github\/scripts\/registry-push\.mjs chart --version "\$\{TAG#v\}"/,
   );
   assert.ok(names.indexOf('Package the chart') > read);
@@ -449,6 +468,7 @@ test("the chart push reads the registries first, and copies GHCR's manifest wher
     'helm pushes to GHCR alone',
   );
   assert.doesNotMatch(chart.body, /helm pull /);
+  assert.doesNotMatch(chartWorkflow['chart-check'].body, /secrets\./);
 });
 
 test("one push of a tag's images, and of its chart, at a time, each in a group of its own", () => {

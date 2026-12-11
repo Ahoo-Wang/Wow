@@ -82,14 +82,17 @@ jobs:
         run: node .github/scripts/project-version.mjs check
 
       # A version, once pushed, is never replaced by other bytes (#8453). What
-      # each registry holds at the version, read anonymously as `helm pull`
-      # reads it: absent on both, package and push; on GHCR, copy GHCR's
-      # manifest where it is missing; on Docker Hub at another digest, or on
-      # Docker Hub but not on GHCR, refused.
+      # each registry holds at the version: absent on both, package and push;
+      # on GHCR, copy GHCR's manifest where it is missing; on Docker Hub at
+      # another digest, or on Docker Hub but not on GHCR, refused. Uses Docker
+      # Hub credentials for the Docker Hub token request so shared runners do
+      # not hit anonymous 429 rate limits (#8854).
       - name: Read what the registries hold
         id: registries
         env:
           TAG: ${{ github.ref_name }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: node .github/scripts/registry-push.mjs chart --version "${TAG#v}"
 
       - name: Set up Helm
