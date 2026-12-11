@@ -17,7 +17,13 @@ import { RouteError } from "@/app/ErrorBoundary.tsx";
 import CallerPage from "@/pages/CallerPage.tsx";
 import OverviewPage from "@/pages/OverviewPage.tsx";
 import ParkedPage from "@/pages/ParkedPage.tsx";
-import { CALLER_PATH, OVERVIEW_PATH, PARKED_PATH } from "@/views/bindings.ts";
+import TopologyPage from "@/pages/TopologyPage.tsx";
+import {
+  CALLER_PATH,
+  OVERVIEW_PATH,
+  PARKED_PATH,
+  TOPOLOGY_PATH,
+} from "@/views/bindings.ts";
 
 /**
  * The console's pages. The router is a hash router (`main.tsx`): the ops
@@ -33,6 +39,7 @@ export const ROUTES: RouteObject[] = [
       { index: true, element: <Navigate to={OVERVIEW_PATH} replace /> },
       { path: OVERVIEW_PATH.slice(1), element: <OverviewPage /> },
       { path: PARKED_PATH.slice(1), element: <ParkedPage /> },
+      { path: TOPOLOGY_PATH.slice(1), element: <TopologyPage /> },
       { path: CALLER_PATH.slice(1), element: <CallerPage /> },
       { path: "*", element: <Navigate to={OVERVIEW_PATH} replace /> },
     ],

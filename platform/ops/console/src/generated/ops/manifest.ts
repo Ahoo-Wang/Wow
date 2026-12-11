@@ -19,6 +19,13 @@ export const OpsManifest: RoutingManifest = {
             { name: 'wow.snapshot.RebuildSnapshot', routes: [{ method: 'POST', path: '/ops/parked/wow.snapshot.rebuild-snapshot' }] },
           ],
         },
+        {
+          name: 'topology',
+          commands: [
+            { name: 'RemoveTopology', routes: [{ method: 'POST', path: '/ops/topology/{id}/remove-topology' }] },
+            { name: 'wow.snapshot.RebuildSnapshot', routes: [{ method: 'POST', path: '/ops/topology/wow.snapshot.rebuild-snapshot' }] },
+          ],
+        },
       ],
     },
   ],

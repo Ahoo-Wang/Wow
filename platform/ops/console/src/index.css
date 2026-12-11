@@ -76,3 +76,156 @@
   isolation: isolate;
   min-height: 100svh;
 }
+
+.topo-dot-grid {
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--muted-foreground) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+
+.topo-dimmed {
+  opacity: 0.24;
+  transition: opacity 160ms ease;
+}
+
+.topo-dimmed .topo-dimmed {
+  opacity: 1;
+}
+
+.topo-highlighted {
+  box-shadow:
+    0 0 0 2px var(--primary),
+    0 6px 20px color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+.topo-tint-command {
+  background-color: color-mix(in srgb, var(--chart-1) 11%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-1) 40%, var(--border));
+}
+
+.topo-tint-aggregate {
+  background-color: color-mix(in srgb, var(--chart-3) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-3) 45%, var(--border));
+}
+
+.topo-tint-event {
+  background-color: color-mix(in srgb, var(--chart-4) 11%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-4) 42%, var(--border));
+}
+
+.topo-tint-saga {
+  background-color: color-mix(in srgb, var(--chart-5) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-5) 45%, var(--border));
+}
+
+.topo-tint-projection {
+  background-color: color-mix(in srgb, var(--chart-2) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-2) 45%, var(--border));
+}
+
+.topo-tint-reactor {
+  background-color: color-mix(in srgb, var(--chart-4) 12%, var(--card));
+  border-color: color-mix(in srgb, var(--chart-4) 45%, var(--border));
+}
+
+.topo-tint-external {
+  background-color: color-mix(in srgb, var(--muted-foreground) 7%, var(--card));
+  border-color: color-mix(in srgb, var(--muted-foreground) 35%, var(--border));
+}
+
+.topo-badge-command {
+  background-color: color-mix(in srgb, var(--chart-1) 18%, transparent);
+  color: var(--chart-1);
+}
+
+.topo-badge-aggregate {
+  background-color: color-mix(in srgb, var(--chart-3) 20%, transparent);
+  color: var(--chart-3);
+}
+
+.topo-badge-event {
+  background-color: color-mix(in srgb, var(--chart-4) 18%, transparent);
+  color: color-mix(in srgb, var(--chart-4) 72%, var(--foreground));
+}
+
+.topo-badge-saga {
+  background-color: color-mix(in srgb, var(--chart-5) 18%, transparent);
+  color: var(--chart-5);
+}
+
+.topo-badge-projection {
+  background-color: color-mix(in srgb, var(--chart-2) 18%, transparent);
+  color: var(--chart-2);
+}
+
+.topo-badge-reactor {
+  background-color: color-mix(in srgb, var(--chart-4) 18%, transparent);
+  color: color-mix(in srgb, var(--chart-4) 72%, var(--foreground));
+}
+
+.topo-badge-error {
+  background-color: color-mix(in srgb, var(--destructive) 18%, transparent);
+  color: var(--destructive);
+}
+
+@keyframes topo-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.topo-edge-base {
+  opacity: 0.42;
+  transition: opacity 160ms ease;
+}
+
+.topo-edge-base-active {
+  opacity: 0.72;
+}
+
+.topo-edge-flow {
+  stroke-dasharray: 7 17;
+  opacity: 0.9;
+  animation: topo-flow 1.8s linear infinite;
+  transition: opacity 160ms ease;
+}
+
+.topo-edge-dash-flow {
+  opacity: 0.82;
+  animation: topo-flow 1.8s linear infinite;
+  transition: opacity 160ms ease;
+}
+
+.topo-edge-flow-active {
+  opacity: 1;
+  animation-duration: 0.95s;
+}
+
+.topo-edge-flow-paused {
+  animation-play-state: paused;
+}
+
+.topo-edge-flow.topo-edge-flow-paused {
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topo-edge-flow,
+  .topo-edge-dash-flow {
+    animation: none;
+  }
+  .topo-edge-flow {
+    opacity: 0;
+  }
+  .topo-edge-base {
+    opacity: 0.82;
+  }
+  .topo-edge-base-active {
+    opacity: 1;
+  }
+}

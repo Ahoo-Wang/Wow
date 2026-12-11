@@ -156,12 +156,17 @@
   }, {
     "name" : "wow.ops",
     "type" : "me.ahoo.wow.spring.boot.node.OpsProperties",
-    "description" : "The operator's side of the parked entries: the webhook told when an entry parks, and the failure ledger published to the ops context. Their routes are the edge's, `wow.http.ops.enabled`.",
+    "description" : "The operator's side of the node: the webhook told when an entry parks, the failure ledger published to the ops context, and the static topology synced to the ops service on startup. Their routes are the edge's, `wow.http.ops.enabled`.",
     "sourceType" : "me.ahoo.wow.spring.boot.WowProperties"
   }, {
     "name" : "wow.ops.publish",
     "type" : "me.ahoo.wow.spring.boot.node.PublishProperties",
     "description" : "Publishing the failure ledger to the ops context.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.OpsProperties"
+  }, {
+    "name" : "wow.ops.topology",
+    "type" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "description" : "Syncing this service's static context topologies to the ops service over HTTP on startup.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.OpsProperties"
   }, {
     "name" : "wow.ops.webhook",
@@ -914,6 +919,47 @@
     "description" : "How often the node scans its ledger and publishes it; an entry is also published at once when it parks.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.PublishProperties",
     "defaultValue" : "PT30S"
+  }, {
+    "name" : "wow.ops.topology.context",
+    "type" : "java.lang.String",
+    "description" : "The ops context the topologies are synced to, a context name (`ops` by default).",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "ops"
+  }, {
+    "name" : "wow.ops.topology.enabled",
+    "type" : "me.ahoo.wow.spring.boot.WowProperties$Switch",
+    "description" : "Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs to url, to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer discovery (`wow.peers.<context>.url`, `wow.peer.discovery=dns` SRV lookup for service, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context); `false` never syncs.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "auto"
+  }, {
+    "name" : "wow.ops.topology.initial-backoff",
+    "type" : "java.time.Duration",
+    "description" : "The initial wait before retrying after a transient sync failure.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "PT5S"
+  }, {
+    "name" : "wow.ops.topology.max-backoff",
+    "type" : "java.time.Duration",
+    "description" : "The longest wait between transient sync retries.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "PT1M"
+  }, {
+    "name" : "wow.ops.topology.service",
+    "type" : "java.lang.String",
+    "description" : "The ops service's name (`spring.application.name`, `ops-service` by default), used by peer discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither url nor `wow.peers.<context>.url` is set.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "ops-service"
+  }, {
+    "name" : "wow.ops.topology.timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long one sync request may take.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties",
+    "defaultValue" : "PT5S"
+  }, {
+    "name" : "wow.ops.topology.url",
+    "type" : "java.net.URI",
+    "description" : "The ops service's internal port base URL (for example `http://ops-service:9098`).",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.TopologyProperties"
   }, {
     "name" : "wow.ops.webhook.events",
     "type" : "java.util.Set<me.ahoo.wow.runtime.subscription.ParkedNotice$Kind>",

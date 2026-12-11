@@ -118,6 +118,10 @@ function console_(
       store: new MemoryViewStore(),
     }),
     history,
+    topology: {
+      list: vi.fn(async () => []),
+      remove: vi.fn(async () => ({})),
+    },
   };
   const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
   render(

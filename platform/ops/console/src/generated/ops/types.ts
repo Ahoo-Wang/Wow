@@ -147,6 +147,15 @@ export interface ParkedState {
 
 
 /**
+ * Remove a bounded context from the topology
+ * - key: `ops.topology.RemoveTopology`
+ */
+export interface RemoveTopology {
+  reason?: string | null;
+}
+
+
+/**
  * Retry a parked entry
  * - key: `ops.parked.Retry`
  */
@@ -183,4 +192,49 @@ export interface Skip {
 export interface SkipRequested {
   failedAt: string;
   reason?: string | null;
+}
+
+
+/** - key: `ops.topology.TopologyContext` */
+export interface TopologyContext {
+  aggregates?: { commands?: { creation?: string; description?: string | null; internal?: boolean; mounted?: boolean; name: string; produces?: string[] | null; routes?: { method: string; path: string; }[]; system?: boolean; transformsTo?: string[] | null; }[]; description?: string | null; events?: { description?: string | null; name: string; revision?: number; }[]; name: string; ownership?: string; queries?: string[]; schedules?: string[] | null; }[];
+  description?: string | null;
+  name: string;
+  published?: { aggregate: string; includeState?: boolean; topic: string; }[];
+  subscriptions?: { calls?: string[] | null; committed?: string[] | null; derives?: string[] | null; function: string; job?: { cron: string; name: string; scope?: string; timeZone?: string; } | null; kind: string; name: string; processor: string; rejected?: string[] | null; schedules?: string[] | null; source?: { aggregates?: string[]; context?: string | null; events?: string[]; }; }[];
+}
+
+
+/**
+ * A bounded context was removed from the topology
+ * - key: `ops.topology.TopologyRemoved`
+ */
+export interface TopologyRemoved {
+  reason?: string | null;
+}
+
+
+/** - key: `ops.topology` */
+export interface TopologyState {
+  context: TopologyContext;
+  digest: string;
+  readonly removed: boolean;
+  removedReason?: string | null;
+  service: string;
+  status: string;
+  syncedAt: string;
+  version?: string | null;
+}
+
+
+/**
+ * A bounded context's static topology was synced
+ * - key: `ops.topology.TopologySynced`
+ */
+export interface TopologySynced {
+  context: TopologyContext;
+  digest: string;
+  service: string;
+  syncedAt: string;
+  version?: string | null;
 }

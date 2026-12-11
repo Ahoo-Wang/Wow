@@ -175,6 +175,86 @@
         } ]
       } ],
       "ownership" : "tenant"
+    }, {
+      "name" : "topology",
+      "description" : "A bounded context's static topology, synced from its owning service on startup",
+      "state" : {
+        "schema" : "#/$defs/ops.topology",
+        "fingerprint" : "be5ca919f3e5c245"
+      },
+      "snapshot" : {
+        "enabled" : true
+      },
+      "commands" : [ {
+        "name" : "RemoveTopology",
+        "aliases" : [ ],
+        "schema" : "#/$defs/ops.topology.RemoveTopology",
+        "creation" : "none",
+        "produces" : [ "TopologyRemoved" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/ops/topology/{id}/remove-topology"
+        } ],
+        "description" : "Remove a bounded context from the topology"
+      }, {
+        "name" : "SyncTopology",
+        "aliases" : [ ],
+        "schema" : "#/$defs/ops.topology.SyncTopology",
+        "creation" : "allowed",
+        "produces" : [ "TopologySynced" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/ops/topology/{id}/sync-topology"
+        }, {
+          "method" : "POST",
+          "path" : "/ops/topology/sync-topology"
+        } ],
+        "internal" : true,
+        "description" : "Sync a bounded context's static topology"
+      }, {
+        "name" : "wow.snapshot.RebuildSnapshot",
+        "aliases" : [ ],
+        "schema" : "#/$defs/wow.snapshot.RebuildSnapshot",
+        "creation" : "none",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/ops/topology/wow.snapshot.rebuild-snapshot"
+        } ],
+        "system" : true
+      } ],
+      "events" : [ {
+        "name" : "TopologyRemoved",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/ops.topology.TopologyRemoved",
+        "description" : "A bounded context was removed from the topology"
+      }, {
+        "name" : "TopologySynced",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/ops.topology.TopologySynced",
+        "description" : "A bounded context's static topology was synced"
+      } ],
+      "queries" : [ {
+        "model" : "snapshot",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/ops/topology/snapshot/query"
+        }, {
+          "method" : "GET",
+          "path" : "/ops/topology/snapshot/query"
+        } ]
+      }, {
+        "model" : "events",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/ops/topology/events/query"
+        }, {
+          "method" : "GET",
+          "path" : "/ops/topology/events/query"
+        } ]
+      } ],
+      "ownership" : "tenant"
     } ],
     "subscriptions" : [ {
       "name" : "ParkedOperationSaga.onActionRejected",
@@ -212,6 +292,10 @@
       "aggregate" : "parked",
       "topic" : "wow.ops.parked.state",
       "includeState" : true
+    }, {
+      "aggregate" : "topology",
+      "topic" : "wow.ops.topology.state",
+      "includeState" : true
     } ],
     "errors" : [ {
       "code" : "ops.parked.invalid",
@@ -229,6 +313,14 @@
       "code" : "ops.parked.stale",
       "status" : 409,
       "description" : "The action names a parking the entry no longer records: it was parked again since; read it again."
+    }, {
+      "code" : "ops.topology.invalid",
+      "status" : 422,
+      "description" : "The topology payload's fields are not valid."
+    }, {
+      "code" : "ops.topology.mismatched",
+      "status" : 409,
+      "description" : "The topology's context name does not match the aggregate id it is synced under."
     } ]
   } ],
   "errors" : [ {
@@ -918,6 +1010,343 @@
       "required" : [ "failedAt" ],
       "title" : "A skip was requested",
       "x-wow-class" : "me.ahoo.wow.ops.api.parked.SkipRequested"
+    },
+    "ops.topology" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "$ref" : "#/$defs/ops.topology.TopologyContext"
+        },
+        "digest" : {
+          "type" : "string"
+        },
+        "removed" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "removedReason" : {
+          "type" : [ "string", "null" ]
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "status" : {
+          "type" : "string"
+        },
+        "syncedAt" : {
+          "type" : "integer",
+          "format" : "int64",
+          "x-wow-temporal" : {
+            "unit" : "milliseconds"
+          }
+        },
+        "version" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "digest", "removed", "service", "status", "syncedAt" ],
+      "x-wow-class" : "me.ahoo.wow.ops.domain.topology.TopologyState"
+    },
+    "ops.topology.RemoveTopology" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "title" : "Remove a bounded context from the topology",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.RemoveTopology"
+    },
+    "ops.topology.SyncTopology" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "$ref" : "#/$defs/ops.topology.TopologyContext"
+        },
+        "digest" : {
+          "type" : "string",
+          "minLength" : 1
+        },
+        "service" : {
+          "type" : "string",
+          "minLength" : 1
+        },
+        "syncedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "version" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "digest", "service", "syncedAt" ],
+      "title" : "Sync a bounded context's static topology",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.SyncTopology"
+    },
+    "ops.topology.TopologyContext" : {
+      "type" : "object",
+      "properties" : {
+        "aggregates" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "commands" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "creation" : {
+                      "type" : "string"
+                    },
+                    "description" : {
+                      "type" : [ "string", "null" ]
+                    },
+                    "internal" : {
+                      "type" : "boolean"
+                    },
+                    "mounted" : {
+                      "type" : "boolean"
+                    },
+                    "name" : {
+                      "type" : "string"
+                    },
+                    "produces" : {
+                      "type" : [ "array", "null" ],
+                      "items" : {
+                        "type" : "string"
+                      }
+                    },
+                    "routes" : {
+                      "type" : "array",
+                      "items" : {
+                        "type" : "object",
+                        "properties" : {
+                          "method" : {
+                            "type" : "string"
+                          },
+                          "path" : {
+                            "type" : "string"
+                          }
+                        },
+                        "required" : [ "method", "path" ],
+                        "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyRoute"
+                      }
+                    },
+                    "system" : {
+                      "type" : "boolean"
+                    },
+                    "transformsTo" : {
+                      "type" : [ "array", "null" ],
+                      "items" : {
+                        "type" : "string"
+                      }
+                    }
+                  },
+                  "required" : [ "name" ],
+                  "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyCommand"
+                }
+              },
+              "description" : {
+                "type" : [ "string", "null" ]
+              },
+              "events" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "object",
+                  "properties" : {
+                    "description" : {
+                      "type" : [ "string", "null" ]
+                    },
+                    "name" : {
+                      "type" : "string"
+                    },
+                    "revision" : {
+                      "type" : "integer",
+                      "format" : "int32"
+                    }
+                  },
+                  "required" : [ "name" ],
+                  "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyEvent"
+                }
+              },
+              "name" : {
+                "type" : "string"
+              },
+              "ownership" : {
+                "type" : "string"
+              },
+              "queries" : {
+                "type" : "array",
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "schedules" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "required" : [ "name" ],
+            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyAggregate"
+          }
+        },
+        "description" : {
+          "type" : [ "string", "null" ]
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "published" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "aggregate" : {
+                "type" : "string"
+              },
+              "includeState" : {
+                "type" : "boolean"
+              },
+              "topic" : {
+                "type" : "string"
+              }
+            },
+            "required" : [ "aggregate", "topic" ],
+            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyPublished"
+          }
+        },
+        "subscriptions" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "calls" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "committed" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "derives" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "function" : {
+                "type" : "string"
+              },
+              "job" : {
+                "type" : [ "object", "null" ],
+                "properties" : {
+                  "cron" : {
+                    "type" : "string"
+                  },
+                  "name" : {
+                    "type" : "string"
+                  },
+                  "scope" : {
+                    "type" : "string"
+                  },
+                  "timeZone" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "cron", "name" ],
+                "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyJob"
+              },
+              "kind" : {
+                "type" : "string"
+              },
+              "name" : {
+                "type" : "string"
+              },
+              "processor" : {
+                "type" : "string"
+              },
+              "rejected" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "schedules" : {
+                "type" : [ "array", "null" ],
+                "items" : {
+                  "type" : "string"
+                }
+              },
+              "source" : {
+                "type" : "object",
+                "properties" : {
+                  "aggregates" : {
+                    "type" : "array",
+                    "items" : {
+                      "type" : "string"
+                    }
+                  },
+                  "context" : {
+                    "type" : [ "string", "null" ]
+                  },
+                  "events" : {
+                    "type" : "array",
+                    "items" : {
+                      "type" : "string"
+                    }
+                  }
+                },
+                "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySource"
+              }
+            },
+            "required" : [ "function", "kind", "name", "processor" ],
+            "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySubscription"
+          }
+        }
+      },
+      "required" : [ "name" ],
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyContext"
+    },
+    "ops.topology.TopologyRemoved" : {
+      "type" : "object",
+      "properties" : {
+        "reason" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "title" : "A bounded context was removed from the topology",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologyRemoved"
+    },
+    "ops.topology.TopologySynced" : {
+      "type" : "object",
+      "properties" : {
+        "context" : {
+          "$ref" : "#/$defs/ops.topology.TopologyContext"
+        },
+        "digest" : {
+          "type" : "string"
+        },
+        "service" : {
+          "type" : "string"
+        },
+        "syncedAt" : {
+          "type" : "integer",
+          "format" : "int64"
+        },
+        "version" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "context", "digest", "service", "syncedAt" ],
+      "title" : "A bounded context's static topology was synced",
+      "x-wow-class" : "me.ahoo.wow.ops.api.topology.TopologySynced"
     },
     "wow.snapshot.RebuildSnapshot" : {
       "type" : "object",

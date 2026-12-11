@@ -139,6 +139,8 @@ class KeyNamingTest {
         val SWITCHES: Map<String, String> = mapOf(
             "wow.ops.publish.enabled" to
                 "auto, the default, publishes the ledger once the ops service is deployed; true or false decide it",
+            "wow.ops.topology.enabled" to
+                "auto, the default, syncs the static topology when an ops URL is known or this node hosts ops; true or false decide it",
         )
 
         /** The retry keys named otherwise, each with why. */

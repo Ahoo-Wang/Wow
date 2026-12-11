@@ -24,7 +24,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/i18n.tsx";
 import { isOperator, OPERATOR_ROLE } from "@/services/caller.ts";
-import { CALLER_PATH, OVERVIEW_PATH, PARKED_PATH } from "@/views/bindings.ts";
+import { TOPOLOGY_WORDS } from "@/topology/topologyWords.ts";
+import {
+  CALLER_PATH,
+  OVERVIEW_PATH,
+  PARKED_PATH,
+  TOPOLOGY_PATH,
+} from "@/views/bindings.ts";
 import { OVERVIEW_WORDS } from "@/views/overview.ts";
 import { PARKED_WORDS } from "@/views/parked.ts";
 import { OpsHost } from "./OpsHost.tsx";
@@ -95,6 +101,7 @@ function CallerLink() {
 const PLACES = [
   [OVERVIEW_PATH, OVERVIEW_WORDS],
   [PARKED_PATH, PARKED_WORDS],
+  [TOPOLOGY_PATH, TOPOLOGY_WORDS],
 ] as const;
 
 /**

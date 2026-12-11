@@ -20,6 +20,9 @@ wow:
     # them to (platform), and only its callers, who alone hold the ops roles, act on them (#7510).
     "[ops.parked]":
       tenant: (platform)
+    # Every bounded context's static topology lives in the platform tenant too, readable by ops viewers and operators.
+    "[ops.topology]":
+      tenant: (platform)
   internal:
     port: 9098
   http:

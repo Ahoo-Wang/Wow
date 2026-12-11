@@ -16,6 +16,10 @@ import { TokenStorage } from "@ahoo-wang/cosec-fetcher";
 import type { ViewEngine } from "@ahoo-wang/wow-view-engine";
 import { historySource, type HistorySource } from "@/detail/entryHistory.ts";
 import {
+  topologyService,
+  type TopologyService,
+} from "@/topology/topologyService.ts";
+import {
   createOpsEngine,
   createOpsViewStore,
   parkedSource,
@@ -33,6 +37,8 @@ export interface OpsServices {
   engine: ViewEngine;
   /** An entry's event streams: its history. */
   history: HistorySource;
+  /** Active bounded-context static topologies and operator removal. */
+  topology: TopologyService;
 }
 
 /**
@@ -72,5 +78,6 @@ export function createOpsServices(
       ...(store ? { store } : {}),
     }),
     history: historySource(fetcher),
+    topology: topologyService(fetcher),
   };
 }

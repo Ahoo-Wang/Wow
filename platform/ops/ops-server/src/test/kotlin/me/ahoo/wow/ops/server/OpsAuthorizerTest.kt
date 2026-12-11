@@ -28,6 +28,8 @@ import me.ahoo.wow.ops.api.parked.MarkRecoverable
 import me.ahoo.wow.ops.api.parked.RecordParked
 import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.ops.api.parked.Skip
+import me.ahoo.wow.ops.api.topology.RemoveTopology
+import me.ahoo.wow.ops.api.topology.SyncTopology
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
@@ -59,11 +61,17 @@ class OpsAuthorizerTest {
             "ops.parked.Skip" to Skip::class.java,
             "ops.parked.MarkRecoverable" to MarkRecoverable::class.java,
             "ops.parked.ApplyRetrySpec" to ApplyRetrySpec::class.java,
+            "ops.topology.RemoveTopology" to RemoveTopology::class.java,
             Ledger.RETRY_PARKED to RetryParked::class.java,
         ).forEach { (name, type) ->
             // Who may act is the operators' authorizer's to say: this one objects to none of them, a viewer's either.
             runBlocking { authorizer.authorize(viewer, action(name, type)) }.assert().isEqualTo(Authorization.Allowed)
         }
+        val serviceCaller = Caller.ofService("eshop-ordering-service", Caller.DEFAULT_TENANT)
+        val syncAction = action("ops.topology.SyncTopology", SyncTopology::class.java)
+        runBlocking { authorizer.authorize(serviceCaller, syncAction) }.assert().isEqualTo(Authorization.Allowed)
+        (runBlocking { authorizer.authorize(operator, syncAction) } as Authorization.Denied).message.assert()
+            .contains("ops.topology.SyncTopology")
         listOf("ops.parked.RecordParked", "ops.parked.RecordResolved", "ops.parked.RecordActionRefused").forEach {
             val denied = runBlocking { authorizer.authorize(operator, action(it, RecordParked::class.java)) }
             (denied as Authorization.Denied).message.assert().contains(it)
@@ -74,7 +82,12 @@ class OpsAuthorizerTest {
     fun `the operator role should decide, and name who lacks it`() {
         val role: CommandAuthorizer = OperatorRole()
         val skip = action(Ledger.SKIP_PARKED, RetryParked::class.java)
+        val sync = action("ops.topology.SyncTopology", SyncTopology::class.java)
+        val serviceCaller = Caller.ofService("eshop-ordering-service", Caller.DEFAULT_TENANT)
         runBlocking { role.authorize(operator, skip) }.assert().isEqualTo(Authorization.Allowed)
+        runBlocking { role.authorize(serviceCaller, sync) }.assert().isEqualTo(Authorization.Allowed)
+        (runBlocking { role.authorize(serviceCaller, skip) } as Authorization.Denied).message.assert()
+            .contains(OpsRoles.OPERATOR)
         (runBlocking { role.authorize(viewer, skip) } as Authorization.Denied).message.assert()
             .startsWith("victor may not ${Ledger.SKIP_PARKED}")
         (runBlocking { role.authorize(Caller.ANONYMOUS, skip) } as Authorization.Denied).message.assert()

@@ -1,0 +1,371 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { Locale } from "@/views/words.ts";
+
+export interface TopologyWords {
+  title: string;
+  level1: string;
+  level2: string;
+  searchPlaceholder: string;
+  filters: string;
+  processorsLabel: string;
+  protocolsLabel: string;
+  detailLabel: string;
+  protoEvent: string;
+  protoDerive: string;
+  protoCall: string;
+  protoReceipt: string;
+  protoSchedule: string;
+  showSystemCmds: string;
+  refresh: string;
+  importManifest: string;
+  clearImported: string;
+  importedBadge: string;
+  clearFocus: string;
+  zoomReset: string;
+  bannerL1: string;
+  bannerL2: string;
+  expandInside: string;
+  published: string;
+  aggregates: string;
+  commands: string;
+  events: string;
+  processors: string;
+  contexts: string;
+  inboundTitle: string;
+  inboundSub: string;
+  outboundTitle: string;
+  outboundSub: string;
+  colCommands: string;
+  colAggregates: string;
+  colEvents: string;
+  colProcessors: string;
+  noInbound: string;
+  noOutbound: string;
+  jumpPeer: string;
+  allEvents: string;
+  syncCall: string;
+  asyncDerive: string;
+  eventStream: string;
+  receiptCommitted: string;
+  receiptRejected: string;
+  selfSchedule: string;
+  mountedTransform: string;
+  internalOnly: string;
+  creationReq: string;
+  creationAllow: string;
+  systemBadge: string;
+  placeholderContext: string;
+  upstreamOnly: string;
+  noSubscriptions: string;
+  loading: string;
+  emptyTitle: string;
+  emptyHint: string;
+  loadFailed: string;
+  removeFailed: string;
+  importFailed: string;
+  importNoContexts: string;
+  removeContext: string;
+  removeConfirmTitle: string;
+  removeConfirmBody: string;
+  removeReasonLabel: string;
+  removeReasonPlaceholder: string;
+  confirmRemove: string;
+  cancel: string;
+  removing: string;
+  viewParked: string;
+  overviewKicker: string;
+  overviewTitle: string;
+  crossSummary: string;
+  contractKicker: string;
+  contractDetails: string;
+  inventoryHeading: string;
+  crossHeading: string;
+  peerContractsHeading: string;
+  producesHeading: string;
+  producesUndeclared: string;
+  producedByHeading: string;
+  subscribedByHeading: string;
+  noSubscribers: string;
+  noOutgoingCommands: string;
+  noMatches: string;
+  detailsToggle: string;
+  closeInspector: string;
+  clearSearch: string;
+  zoomIn: string;
+  zoomOut: string;
+  boundedContextKicker: string;
+  aggregateKicker: string;
+  commandKicker: string;
+  eventKicker: string;
+  handlerKicker: string;
+  versionLabel: string;
+  creationLabel: string;
+  revisionLabel: string;
+  httpRoutesHeading: string;
+  transformsToHeading: string;
+  queryModelsLabel: string;
+  handlersHeading: string;
+  inboundShort: string;
+  outboundShort: string;
+  yes: string;
+  no: string;
+  collapseAgg: string;
+  expandAgg: string;
+  legendSync: string;
+  legendAsync: string;
+  legendEvent: string;
+  legendReceipt: string;
+}
+
+export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
+  en: {
+    title: "Topology",
+    level1: "L1 · Context Map",
+    level2: "L2 · Context Inside",
+    searchPlaceholder: "Search contexts, aggregates, commands, events, sagas...",
+    filters: "Layers",
+    processorsLabel: "Processors:",
+    protocolsLabel: "Protocols:",
+    detailLabel: "Detail:",
+    protoEvent: "Events (Kafka)",
+    protoDerive: "Async Cmds (derives)",
+    protoCall: "Sync Calls (calls)",
+    protoReceipt: "Receipts",
+    protoSchedule: "Schedules",
+    showSystemCmds: "System commands (wow.*)",
+    refresh: "Refresh",
+    importManifest: "Import Manifest",
+    clearImported: "Exit local preview",
+    importedBadge: "Local preview",
+    clearFocus: "Clear focus",
+    zoomReset: "Reset",
+    bannerL1:
+      "L1 Context Map: shows what each context owns and how contexts collaborate. Click a card or edge to inspect; click 'Inspect Inside' for L2.",
+    bannerL2:
+      "L2 Context Inside: click any command, aggregate, event, handler, or peer group to trace its causal chain.",
+    expandInside: "Inspect Inside →",
+    published: "Published",
+    aggregates: "Aggregates",
+    commands: "Commands",
+    events: "Events",
+    processors: "Processors",
+    contexts: "Contexts",
+    inboundTitle: "Inbound Boundary",
+    inboundSub: "Grouped by peer context",
+    outboundTitle: "Outbound Boundary",
+    outboundSub: "Grouped by peer context",
+    colCommands: "Accepted Commands",
+    colAggregates: "Aggregates",
+    colEvents: "Produced Events",
+    colProcessors: "Processors (SAGA / Projection / Reactor)",
+    noInbound: "No cross-context inbound dependencies",
+    noOutbound: "No cross-context outbound dependencies",
+    jumpPeer: "Open context",
+    allEvents: "All events",
+    syncCall: "Sync",
+    asyncDerive: "Async",
+    eventStream: "Event",
+    receiptCommitted: "Committed",
+    receiptRejected: "Rejected",
+    selfSchedule: "Schedules",
+    mountedTransform: "Mounted",
+    internalOnly: "Internal",
+    creationReq: "Create",
+    creationAllow: "AllowCreate",
+    systemBadge: "System",
+    placeholderContext: "External (not yet synced to Ops)",
+    upstreamOnly: "Upstream domain (no subscriptions)",
+    noSubscriptions: "No subscriptions in this context",
+    loading: "Loading static topology…",
+    emptyTitle: "No bounded contexts synced yet",
+    emptyHint:
+      "Configure wow.ops.topology.url (or automatic peer discovery such as wow.peer.discovery=dns / ops-service) on your services so they sync their Manifest on startup, or import local manifest.json files to preview.",
+    loadFailed: "Could not load static topology",
+    removeFailed: "Could not remove context from topology",
+    importFailed: "Could not import manifest",
+    importNoContexts: "No bounded contexts found in the selected JSON file(s).",
+    removeContext: "Remove from topology",
+    removeConfirmTitle: "Remove context from topology?",
+    removeConfirmBody:
+      "This removes the decommissioned context from Ops topology. It will reappear if the service syncs its Manifest again.",
+    removeReasonLabel: "Reason (optional)",
+    removeReasonPlaceholder: "e.g. Service decommissioned",
+    confirmRemove: "Confirm remove",
+    cancel: "Cancel",
+    removing: "Removing…",
+    viewParked: "View parked entries",
+    overviewKicker: "Global Overview · L1",
+    overviewTitle: "Static Topology",
+    crossSummary: "Cross-Context Collaborations",
+    contractKicker: "Cross-Context Contract",
+    contractDetails: "Contract Details",
+    inventoryHeading: "1. Context Inventory",
+    crossHeading: "2. Cross-Context Links",
+    peerContractsHeading: "Contracts with peer",
+    producesHeading: "Produced Events (produces)",
+    producesUndeclared: "Not statically declared",
+    producedByHeading: "Produced By Commands",
+    subscribedByHeading: "Subscribed By Processors",
+    noSubscribers: "No known subscribers",
+    noOutgoingCommands: "No outgoing commands (projection / side-effect)",
+    noMatches: "No matches",
+    detailsToggle: "Details",
+    closeInspector: "Close details",
+    clearSearch: "Clear search",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    boundedContextKicker: "BOUNDED CONTEXT",
+    aggregateKicker: "AGGREGATE",
+    commandKicker: "COMMAND",
+    eventKicker: "EVENT",
+    handlerKicker: "HANDLER",
+    versionLabel: "version",
+    creationLabel: "creation",
+    revisionLabel: "revision",
+    httpRoutesHeading: "HTTP Routes",
+    transformsToHeading: "Transforms To (transformsTo)",
+    queryModelsLabel: "Query Models",
+    handlersHeading: "Handlers",
+    inboundShort: "in",
+    outboundShort: "out",
+    yes: "Yes",
+    no: "No",
+    collapseAgg: "Collapse aggregate",
+    expandAgg: "Expand aggregate",
+    legendSync: "Sync Call (HTTP)",
+    legendAsync: "Async Command (Kafka)",
+    legendEvent: "Event Stream",
+    legendReceipt: "Command Receipt",
+  },
+  "zh-CN": {
+    title: "拓扑",
+    level1: "L1 · 上下文协作地图",
+    level2: "L2 · 上下文内部拓扑",
+    searchPlaceholder: "搜索上下文 / 聚合 / 命令 / 事件 / SAGA...",
+    filters: "图层筛选",
+    processorsLabel: "处理器：",
+    protocolsLabel: "协作协议：",
+    detailLabel: "明细：",
+    protoEvent: "事件流 (Kafka)",
+    protoDerive: "异步命令 (derives)",
+    protoCall: "同步调用 (calls)",
+    protoReceipt: "回执",
+    protoSchedule: "定时调度",
+    showSystemCmds: "显示系统命令 (wow.*)",
+    refresh: "刷新",
+    importManifest: "导入 Manifest",
+    clearImported: "退出本地预览",
+    importedBadge: "本地预览",
+    clearFocus: "清除高亮",
+    zoomReset: "重置",
+    bannerL1:
+      "L1 上下文协作地图：一眼看清各上下文有什么、上下文间如何协作。点击连线或卡片查看契约，点击「展开内部」钻入 L2。",
+    bannerL2:
+      "L2 上下文内部拓扑：点击任意命令、聚合、事件、Handler 或对端上下文分组，高亮精确上下游因果链。",
+    expandInside: "展开内部 →",
+    published: "已发布流",
+    aggregates: "聚合根",
+    commands: "命令",
+    events: "事件",
+    processors: "处理器",
+    contexts: "限界上下文",
+    inboundTitle: "外部流入 (Inbound)",
+    inboundSub: "按对端上下文分组",
+    outboundTitle: "外部流出 (Outbound)",
+    outboundSub: "按对端上下文分组",
+    colCommands: "接受的命令",
+    colAggregates: "聚合根",
+    colEvents: "产生的事件",
+    colProcessors: "处理器 (SAGA / Projection / Reactor)",
+    noInbound: "无跨上下文流入",
+    noOutbound: "无跨上下文流出",
+    jumpPeer: "跳转到上下文",
+    allEvents: "全部事件",
+    syncCall: "同步",
+    asyncDerive: "异步",
+    eventStream: "事件流",
+    receiptCommitted: "提交回执",
+    receiptRejected: "拒绝回执",
+    selfSchedule: "自调度",
+    mountedTransform: "挂载转换",
+    internalOnly: "内部",
+    creationReq: "创建",
+    creationAllow: "可创建",
+    systemBadge: "系统",
+    placeholderContext: "外部上下文（尚未同步到 Ops）",
+    upstreamOnly: "纯上游领域（无订阅处理器）",
+    noSubscriptions: "该上下文暂无订阅处理器",
+    loading: "正在加载静态拓扑…",
+    emptyTitle: "尚未同步任何限界上下文",
+    emptyHint:
+      "在业务服务中配置 wow.ops.topology.url（或启用自动对端发现，如 wow.peer.discovery=dns / ops-service）即可在启动时自动同步 Manifest，也可点击「导入 Manifest」本地预览。",
+    loadFailed: "无法加载静态拓扑",
+    removeFailed: "无法从拓扑中移除上下文",
+    importFailed: "无法导入 Manifest",
+    importNoContexts: "所选 JSON 文件中未找到限界上下文。",
+    removeContext: "从拓扑中移除",
+    removeConfirmTitle: "确认从拓扑中移除？",
+    removeConfirmBody:
+      "将从运维拓扑中移除已下线的上下文；若该服务再次上报 Manifest，则会重新出现。",
+    removeReasonLabel: "原因（可选）",
+    removeReasonPlaceholder: "例如：服务已下线",
+    confirmRemove: "确认移除",
+    cancel: "取消",
+    removing: "正在移除…",
+    viewParked: "查看停放条目",
+    overviewKicker: "全局拓扑概览 · L1",
+    overviewTitle: "静态拓扑",
+    crossSummary: "跨上下文协作汇总",
+    contractKicker: "跨上下文协作契约",
+    contractDetails: "协作明细",
+    inventoryHeading: "1. 上下文有什么",
+    crossHeading: "2. 跨上下文协作",
+    peerContractsHeading: "与该上下文的协作契约",
+    producesHeading: "产生的事件 (produces)",
+    producesUndeclared: "未静态声明产出事件",
+    producedByHeading: "由哪些命令产生",
+    subscribedByHeading: "被哪些处理器订阅",
+    noSubscribers: "暂无已知订阅者",
+    noOutgoingCommands: "无派生命令（读模型投影或外部副作用）",
+    noMatches: "无匹配项",
+    detailsToggle: "详情",
+    closeInspector: "关闭详情",
+    clearSearch: "清空搜索",
+    zoomIn: "放大",
+    zoomOut: "缩小",
+    boundedContextKicker: "限界上下文",
+    aggregateKicker: "聚合根",
+    commandKicker: "命令",
+    eventKicker: "事件",
+    handlerKicker: "处理器方法",
+    versionLabel: "版本",
+    creationLabel: "创建策略",
+    revisionLabel: "版本",
+    httpRoutesHeading: "HTTP 路由",
+    transformsToHeading: "目标命令 (transformsTo)",
+    queryModelsLabel: "查询模型",
+    handlersHeading: "处理器方法",
+    inboundShort: "流入",
+    outboundShort: "流出",
+    yes: "是",
+    no: "否",
+    collapseAgg: "折叠聚合根",
+    expandAgg: "展开聚合根",
+    legendSync: "同步调用 calls (HTTP)",
+    legendAsync: "异步命令 derives (Kafka)",
+    legendEvent: "事件流 published / log",
+    legendReceipt: "命令回执 Committed / Rejected",
+  },
+};
