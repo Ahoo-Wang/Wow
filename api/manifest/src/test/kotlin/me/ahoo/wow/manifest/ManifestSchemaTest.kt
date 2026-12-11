@@ -52,6 +52,15 @@ class ManifestSchemaTest {
                     rejected = emptyList(),
                     retry = RetryManifest(3, "PT1S", "PT10S", "PT30S", listOf("a"), listOf("b"), 2.0, listOf("c")),
                     job = JobManifest("daily", "0 0 9 * * *", "UTC", JobScope.SHARDED, Misfire.CATCH_UP),
+                    handlers = listOf(
+                        SubscriptionHandlerManifest(
+                            name = "CartSaga.onCartCreated",
+                            events = listOf("CartCreated"),
+                            derives = listOf("shop.cart.PutItem"),
+                            schedules = listOf("shop.cart.PutItem"),
+                            calls = listOf("shop.cart.PutItem"),
+                        ),
+                    ),
                 )
             }
         }

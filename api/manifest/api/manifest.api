@@ -322,6 +322,17 @@ public final class me/ahoo/wow/manifest/StateManifest {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/manifest/SubscriptionHandlerManifest {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCalls ()Ljava/util/List;
+	public final fun getDerives ()Ljava/util/List;
+	public final fun getEvents ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getSchedules ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/manifest/SubscriptionKind : java/lang/Enum {
 	public static final field PROJECTION Lme/ahoo/wow/manifest/SubscriptionKind;
 	public static final field REACTOR Lme/ahoo/wow/manifest/SubscriptionKind;
@@ -337,6 +348,7 @@ public final class me/ahoo/wow/manifest/SubscriptionManifest {
 	public final fun getCommitted ()Ljava/util/List;
 	public final fun getDerives ()Ljava/util/List;
 	public final fun getFunction ()Lme/ahoo/wow/manifest/FunctionManifest;
+	public final fun getHandlers ()Ljava/util/List;
 	public final fun getJob ()Lme/ahoo/wow/manifest/JobManifest;
 	public final fun getKind ()Lme/ahoo/wow/manifest/SubscriptionKind;
 	public final fun getName ()Ljava/lang/String;

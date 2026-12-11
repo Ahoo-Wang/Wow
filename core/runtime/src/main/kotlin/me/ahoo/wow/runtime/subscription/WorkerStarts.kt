@@ -19,11 +19,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -40,6 +42,7 @@ internal class WorkerStarts(
     private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
+    private val ledger: FailureLedger,
     private val options: SubscriptionOptions,
     /** The checkpoint group of the log's import cut-over; null for a topic. */
     private val cutover: CheckpointGroup?,
@@ -109,9 +112,10 @@ internal class WorkerStarts(
             launch { importedThrough(partition) }
             named.map { subscription ->
                 async {
-                    val parked = async { run.parked.parkedIn(subscription, listOf(partition))[partition].orEmpty() }
                     val saved = checkpoints.load(group, subscription.name, partition)
-                    Loaded(subscription, saved, parked.await())
+                    val takeover = takeOverIfNeeded(subscription, saved, partition)
+                    val parked = run.parked.parkedIn(subscription, listOf(partition))[partition].orEmpty()
+                    Loaded(subscription, saved, takeover, parked)
                 }
             }.awaitAll()
         }
@@ -120,6 +124,7 @@ internal class WorkerStarts(
             loaded.map { entry ->
                 async {
                     val checkpoint = entry.saved
+                        ?: entry.takenOver
                         ?: source.checkpointOf(startOf(entry.subscription, run.joined[partition].orEmpty()), partition)
                     WorkerStart(entry.subscription, checkpoint, entry.saved == null, entry.parked)
                 }
@@ -139,23 +144,33 @@ internal class WorkerStarts(
      */
     suspend fun startsFor(subscription: Subscription, run: Running): Map<Int, WorkerStart> {
         val partitions = run.partitions.keys
-        val loaded = partitions.associateWith { partition -> checkpoints.load(group, subscription.name, partition) }
-        val positive = loaded.mapNotNull { (partition, saved) -> saved?.takeIf { it > 0L }?.let { partition to it } }
+        val loaded = partitions.associateWith { partition ->
+            val saved = checkpoints.load(group, subscription.name, partition)
+            val takenOver = takeOverIfNeeded(subscription, saved, partition)
+            saved to takenOver
+        }
+        val positive = loaded.mapNotNull { (partition, pair) ->
+            val position = pair.first ?: pair.second
+            position?.takeIf { it > 0L }?.let { partition to it }
+        }
         if (positive.isNotEmpty()) {
             val heads = source.verifiedHeads(positive.map { it.first })
             if (heads != null) {
                 failIfPast(
-                    positive.mapNotNull { (partition, saved) ->
+                    positive.mapNotNull { (partition, position) ->
                         val head = heads.getValue(partition)
-                        if (saved > head) PastHead(subscription.name, partition, saved, head) else null
+                        if (position > head) PastHead(subscription.name, partition, position, head) else null
                     },
                 )
             }
         }
         val parked = run.parked.parkedIn(subscription, partitions)
         val joined = joinedSubscriptions()
-        val starts = loaded.mapValues { (partition, saved) ->
-            val checkpoint = saved ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
+        val starts = loaded.mapValues { (partition, pair) ->
+            val (saved, takenOver) = pair
+            val checkpoint = saved
+                ?: takenOver
+                ?: source.checkpointOf(startOf(subscription, joined[partition].orEmpty()), partition)
             WorkerStart(subscription, checkpoint, saved == null, parked[partition].orEmpty())
         }
         starts.forEach { (partition, start) ->
@@ -166,9 +181,49 @@ internal class WorkerStarts(
         return starts
     }
 
+    /**
+     * When [subscription] is a shared ordered saga without its own checkpoint in [partition] and without an explicit
+     * operator `start` override, takes over any parked entries of its former members in [partition] into
+     * [subscription]'s ledger identity and returns the lowest of its former members' checkpoints in [partition] (or
+     * null when none of its former members has a checkpoint there yet).
+     */
+    private suspend fun takeOverIfNeeded(subscription: Subscription, saved: Long?, partition: Int): Long? {
+        if (saved != null || subscription.memberNames.isEmpty() || options.starts.containsKey(subscription.id)) {
+            return null
+        }
+        val former = subscription.memberNames.mapNotNull { member ->
+            checkpoints.load(group, member, partition)?.let { member to it }
+        }
+        var adoptedCount = 0
+        subscription.memberNames.forEach { member ->
+            val memberId = SubscriptionId(subscription.context, member)
+            var after: AggregateRef? = null
+            do {
+                val page = ledger.due(memberId, listOf(partition), ParkedAggregate.NEVER, after)
+                page.forEach { entry ->
+                    val adopted = entry.copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
+                    ledger.park(adopted)
+                    ledger.resolve(memberId, entry.ref, entry.partition)
+                    adoptedCount++
+                }
+                after = page.lastOrNull()?.ref
+            } while (page.size == FailureLedger.DEFAULT_PAGE)
+        }
+        val lowest = former.minOfOrNull { it.second }
+        if (lowest != null || adoptedCount > 0) {
+            logger.info {
+                val sources = former.joinToString { (member, pos) -> "$member@$pos" }.ifEmpty { "none" }
+                "Subscription ${subscription.name} of group ${shown().display} partition $partition takes over " +
+                    "former members ($sources) at ${lowest ?: "default start"} ($adoptedCount parked adopted)."
+            }
+        }
+        return lowest
+    }
+
     private suspend fun checkLoadedIn(partition: Int, loaded: List<Loaded>, knownHead: Long?) {
         val positive = loaded.mapNotNull { entry ->
-            entry.saved?.takeIf { it > 0L }?.let { entry.subscription.name to it }
+            val position = entry.saved ?: entry.takenOver
+            position?.takeIf { it > 0L }?.let { entry.subscription.name to it }
         }
         if (positive.isEmpty() || (knownHead != null && positive.all { (_, saved) -> saved <= knownHead })) {
             return
@@ -194,6 +249,7 @@ internal class WorkerStarts(
     private class Loaded(
         val subscription: Subscription,
         val saved: Long?,
+        val takenOver: Long?,
         val parked: Map<AggregateRef, ParkedAggregate>,
     )
 
@@ -209,7 +265,9 @@ internal class WorkerStarts(
         options.starts[subscription.id]
             ?: SubscriptionStart.of(
                 subscription.startFrom,
-                joined = subscription.name !in earlierReaders && joined.any { it != subscription.name },
+                joined = subscription.name !in earlierReaders &&
+                    subscription.memberNames.none { it in earlierReaders } &&
+                    joined.any { it != subscription.name },
             )
 
     /** Per partition, the subscriptions of the group with a checkpoint there: those that have read it. */

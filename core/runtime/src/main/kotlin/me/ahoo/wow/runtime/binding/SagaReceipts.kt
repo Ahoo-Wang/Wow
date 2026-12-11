@@ -99,7 +99,9 @@ internal class SagaReceipts(
     val reads: Boolean = true,
 ) : ReceiptHandler {
     private val sagas: Map<String, ProcessorBinding<*>> =
-        sagas.filter { it.kind == FunctionKind.SAGA }.associateBy { it.name }
+        sagas.filter { it.kind == FunctionKind.SAGA }.flatMap { saga ->
+            listOf(saga.name to saga) + saga.members.map { member -> member.name to saga }
+        }.toMap()
 
     /** The names of the sagas' receipt handlers, whose executions the receipts of their own commands name. */
     private val receiptHandlers: Set<String> = this.sagas.values.flatMapTo(HashSet()) { saga ->

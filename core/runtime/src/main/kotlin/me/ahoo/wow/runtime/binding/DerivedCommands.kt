@@ -298,9 +298,17 @@ internal class DerivedCommands(
          * rest of the entry's chain ([WaitContext.derived]) when its next hop is this saga; otherwise null.
          */
         @JvmStatic
-        fun waitOf(entryWait: WaitContext?, context: String, subscription: String): WaitContext? {
+        fun waitOf(entryWait: WaitContext?, context: String, subscription: String): WaitContext? =
+            waitOf(entryWait, context, setOf(subscription))
+
+        /**
+         * The wait context the commands a saga matching any of [subscriptions] of [context] derives from an entry
+         * carry on: the rest of the entry's chain ([WaitContext.derived]) when its next hop is any of [subscriptions]
+         * (the shared subscription name or one of its member names); otherwise null.
+         */
+        internal fun waitOf(entryWait: WaitContext?, context: String, subscriptions: Set<String>): WaitContext? {
             val next = entryWait?.nextHandled ?: return null
-            val ours = next.subscription == subscription && (next.context == null || next.context == context)
+            val ours = next.subscription in subscriptions && (next.context == null || next.context == context)
             return if (ours) entryWait.derived() else null
         }
     }

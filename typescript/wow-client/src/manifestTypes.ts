@@ -195,6 +195,18 @@ export interface SubscriptionManifest {
   readonly schedules?: readonly string[];
   readonly retry?: RetryManifest;
   readonly job?: JobManifest;
+  /** The member handlers of a shared ordered saga subscription, in source order. */
+  readonly handlers?: readonly SubscriptionHandlerManifest[];
+}
+
+/** One member handler of a shared ordered saga subscription. */
+export interface SubscriptionHandlerManifest {
+  /** processor.function */
+  readonly name: string;
+  readonly events: readonly string[];
+  readonly derives?: readonly string[];
+  readonly schedules?: readonly string[];
+  readonly calls?: readonly string[];
 }
 
 /** What a subscription reads: a context, aggregate types and events. */

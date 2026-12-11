@@ -30,6 +30,7 @@ import me.ahoo.wow.api.annotation.Reactor
 import me.ahoo.wow.api.annotation.Retry
 import me.ahoo.wow.api.annotation.Saga
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.subscribe.SagaContext
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.api.subscribe.SubscriptionContext
@@ -107,6 +108,7 @@ internal object SubscriptionResolver {
     private val HANDLERS = listOf(ON_EVENT, ON_REJECTED, ON_COMMITTED, ScheduleJobResolver.ON_SCHEDULE)
     private const val AGGREGATES = "aggregates"
     private const val START = "start"
+    private const val SUBSCRIPTION = "subscription"
 
     /** The prefix of Wow's built-in subscriptions, which no processor's name takes. */
     private const val RESERVED_PREFIX = "wow."
@@ -176,30 +178,19 @@ internal object SubscriptionResolver {
         // A saga's @OnSchedule jobs are handlers of their own.
         val jobFunctions = processor.getAllFunctions().filter { it.isHandler(ScheduleJobResolver.ON_SCHEDULE) }
             .toList()
-        if (functions.isEmpty() && jobFunctions.isEmpty()) {
-            problems += "processor $className declares no @OnEvent function"
-        }
-        receiptFunctions.forEach { (receipt, receiptHandlers) ->
-            problems += receiptProblems(className, name, kind, receipt, receiptHandlers)
-        }
-        problems += functionAnnotationProblems(processor, className)
-        problems += straySends(processor, className)
-        problems += sameNames(className, name, functions + receiptFunctions.values.flatten() + jobFunctions)
+        val allHandlerFunctions = (functions + receiptFunctions.values.flatten() + jobFunctions).distinct()
+        problems += processorHandlerProblems(processor, className, name, kind, functions, jobFunctions, receiptFunctions, allHandlerFunctions)
         val jobs = ScheduleJobResolver.handlers(jobFunctions, className, name, kind?.name, reactorTypes, problems)
-        val handlers = (functions.mapNotNull { handler(it, name, kind, reactorTypes, events, problems) } + jobs)
-            .map { it.copy(retry = it.retry?.over(processorRetry) ?: processorRetry) }
+        val eventHandlers =
+            resolveEventHandlers(className, name, kind, processorRetry, functions, allHandlerFunctions, reactorTypes, events, problems)
+        val handlers = eventHandlers + jobs.map { it.copy(retry = it.retry?.over(processorRetry) ?: processorRetry) }
         val (rejections, commits) = Receipt.entries.map { receipt ->
             receiptHandlers(className, name, receipt, receiptFunctions.getValue(receipt), reactorTypes, problems)
         }
         val warnings = blockingPublishers(functions + receiptFunctions.values.flatten() + jobFunctions, reactorTypes) +
             unsentReceipts(name, handlers, rejections + commits)
         val isObject = processor.classKind == ClassKind.OBJECT
-        problems += constructionProblems(processor, className, isObject)
-        val dependencies = if (isObject) emptyList() else dependencies(processor, className, problems)
-        if (dependencies.singleOrNull()?.erasure == DEPENDENCIES) {
-            problems += "processor $className takes the host's Dependencies: a processor takes the services it uses, " +
-                "which the generated handlers find in them"
-        }
+        val dependencies = resolveDependencies(processor, className, isObject, problems)
         return SubscriptionBinding(
             processor = processor.sourceName()!!,
             name = name,
@@ -216,6 +207,42 @@ internal object SubscriptionResolver {
             commits = commits,
             internal = processor.isInternal() || !isObject && constructorOf(processor)?.isInternal() == true,
         )
+    }
+
+    private fun processorHandlerProblems(
+        processor: KSClassDeclaration,
+        className: String,
+        name: String,
+        kind: Kind?,
+        functions: List<KSFunctionDeclaration>,
+        jobFunctions: List<KSFunctionDeclaration>,
+        receiptFunctions: Map<Receipt, List<KSFunctionDeclaration>>,
+        allHandlerFunctions: List<KSFunctionDeclaration>,
+    ): List<String> = buildList {
+        if (functions.isEmpty() && jobFunctions.isEmpty()) {
+            add("processor $className declares no @OnEvent function")
+        }
+        receiptFunctions.forEach { (receipt, receiptHandlers) ->
+            addAll(receiptProblems(className, name, kind, receipt, receiptHandlers))
+        }
+        addAll(functionAnnotationProblems(processor, className))
+        addAll(straySends(processor, className))
+        addAll(sameNames(className, name, allHandlerFunctions))
+    }
+
+    private fun resolveDependencies(
+        processor: KSClassDeclaration,
+        className: String,
+        isObject: Boolean,
+        problems: MutableList<String>,
+    ): List<Dependency> {
+        problems += constructionProblems(processor, className, isObject)
+        val dependencies = if (isObject) emptyList() else dependencies(processor, className, problems)
+        if (dependencies.singleOrNull()?.erasure == DEPENDENCIES) {
+            problems += "processor $className takes the host's Dependencies: a processor takes the services it uses, " +
+                "which the generated handlers find in them"
+        }
+        return dependencies
     }
 
     /** The handlers among [functions] that are `@Blocking` but return a Reactor publisher ([blocking]). */
@@ -256,6 +283,115 @@ internal object SubscriptionResolver {
                 "processor $className has two handlers named $handler " +
                     "(${functions.joinToString { it.simpleName.asString() }}): each is the subscription $name.$handler"
             }
+
+    /**
+     * Groups `@OnEvent(subscription = "…")` members of a saga into one shared [HandlerBinding] per subscription name,
+     * preserving source declaration order, and checks every shared-subscription invariant: the shared name differs from
+     * every handler name of the processor, has at least two members, and all members agree on source aggregates, state
+     * type, `start` and retry budget.
+     */
+    private fun groupSharedHandlers(
+        className: String,
+        processorName: String,
+        handlers: List<HandlerBinding>,
+        allHandlerNames: Set<String>,
+        rawSharedCounts: Map<String, Int>,
+        problems: MutableList<String>,
+    ): List<HandlerBinding> {
+        val grouped = handlers.filter { it.sharedSubscription != null }.groupBy { it.sharedSubscription!! }
+        val emitted = HashSet<String>()
+        val result = ArrayList<HandlerBinding>()
+        handlers.forEach { handler ->
+            val shared = handler.sharedSubscription
+            if (shared == null) {
+                result += handler
+                return@forEach
+            }
+            if (!emitted.add(shared)) {
+                return@forEach
+            }
+            val members = grouped.getValue(shared)
+            val before = problems.size
+            if (shared in allHandlerNames) {
+                problems += "processor $className declares shared subscription $shared, which is also a handler " +
+                    "name of $className: choose a subscription name that differs from every handler name"
+            }
+            if ((rawSharedCounts[shared] ?: members.size) < 2) {
+                problems += "processor $className declares shared subscription $shared with only one member " +
+                    "(${members.single().function}): a shared subscription requires at least two @OnEvent handlers"
+            }
+            if (members.size >= 2) {
+                sharedMemberProblems("$processorName.$shared", members, problems)
+            }
+            if (problems.size == before && members.size >= 2) {
+                result += sharedHandler(processorName, shared, members)
+            }
+        }
+        return result
+    }
+
+    private fun sharedMemberProblems(
+        where: String,
+        members: List<HandlerBinding>,
+        problems: MutableList<String>,
+    ) {
+        val aggregateSets = members.map { it.aggregates.distinct().sorted() }.distinct()
+        val peerFlags = members.map { it.event?.peerEvents.orEmpty().isNotEmpty() }.distinct()
+        if (aggregateSets.size > 1 || peerFlags.size > 1) {
+            problems += "shared subscription $where has members reading different source aggregates: every member " +
+                "of a shared subscription must read the same source aggregates"
+        }
+        val stateTypes = members.map { it.state to it.nullableState }.distinct()
+        if (stateTypes.size > 1) {
+            val described = stateTypes.joinToString { (state, nullable) ->
+                (state ?: "*") + if (state != null && nullable) "?" else ""
+            }
+            problems += "shared subscription $where has members with different state types ($described): every " +
+                "member of a shared subscription must declare the same state type"
+        }
+        if (members.map { it.start }.distinct().size > 1) {
+            problems += "shared subscription $where has members with different @OnEvent(start) settings: every " +
+                "member of a shared subscription must declare the same start"
+        }
+        if (members.map { it.retry?.normalized() }.distinct().size > 1) {
+            problems += "shared subscription $where has members with different @Retry budgets: every member of a " +
+                "shared subscription must share the same retry budget"
+        }
+    }
+
+    private fun RetryBinding.normalized(): RetryBinding = copy(
+        recoverable = recoverable?.sorted(),
+        unrecoverable = unrecoverable?.sorted(),
+        systemic = systemic?.sorted(),
+    )
+
+    private fun sharedHandler(
+        processorName: String,
+        shared: String,
+        members: List<HandlerBinding>,
+    ): HandlerBinding {
+        val first = members.first()
+        return HandlerBinding(
+            function = shared,
+            subscription = "$processorName.$shared",
+            callee = shared,
+            state = first.state,
+            nullableState = first.nullableState,
+            context = members.any { it.context },
+            suspending = members.any { it.suspending },
+            reactor = members.any { it.reactor },
+            blocking = members.any { it.blocking },
+            aggregates = first.aggregates.distinct().sorted(),
+            sends = SendsBinding(
+                derives = members.flatMap { it.sends.derives }.distinctBy { it.binary },
+                schedules = members.flatMap { it.sends.schedules }.distinctBy { it.binary },
+                calls = members.flatMap { it.sends.calls }.distinctBy { it.binary },
+            ),
+            start = first.start,
+            retry = first.retry,
+            members = members,
+        )
+    }
 
     /** `@Sends` on a function of [processor] that is no handler: it declares what nothing sends. */
     private fun straySends(processor: KSClassDeclaration, className: String): List<String> =
@@ -402,6 +538,10 @@ internal object SubscriptionResolver {
         // The handler's @OnEvent, or the one of the function it overrides.
         val onEvent = function.annotatedIn(ON_EVENT)?.argumentsOf(OnEvent::class, problems)
         val aggregates = onEvent?.strings(AGGREGATES).orEmpty()
+        val sharedSubscription = onEvent?.string(SUBSCRIPTION)?.takeIf { it.isNotEmpty() }
+        if (sharedSubscription != null) {
+            problems += sharedSubscriptionProblems(where, sharedSubscription, kind, first)
+        }
         val sends = SendsResolver.resolve(function, where, kind == Kind.SAGA, kind?.label, returned, reactor, problems)
         problems += sourceProblems(where, aggregates)
         val retry = RetryResolver.read(function.annotatedIn(RETRY) ?: function, where, problems)
@@ -423,6 +563,7 @@ internal object SubscriptionResolver {
             sends = sends,
             start = start,
             retry = retry,
+            sharedSubscription = sharedSubscription,
         )
         if (first!!.qualifiedName() != STATE_EVENT) {
             // A handler of each event of a type, of the aggregate whose events they are.
@@ -430,6 +571,58 @@ internal object SubscriptionResolver {
             return handler.copy(state = parameter.state, nullableState = parameter.nullableState, event = parameter)
         }
         return streamHandler(handler, where, first, problems)
+    }
+
+    private fun resolveEventHandlers(
+        className: String,
+        processorName: String,
+        kind: Kind?,
+        processorRetry: RetryBinding?,
+        functions: List<KSFunctionDeclaration>,
+        allHandlerFunctions: List<KSFunctionDeclaration>,
+        reactorTypes: Set<String>,
+        events: List<ModuleEvent>,
+        problems: MutableList<String>,
+    ): List<HandlerBinding> {
+        val allHandlerNames = allHandlerFunctions.mapTo(HashSet()) { it.handlerName("", mutableListOf()) }
+        val rawSharedCounts = functions.mapNotNull { function ->
+            function.annotatedIn(ON_EVENT)?.argumentsOf(OnEvent::class, mutableListOf())
+                ?.string(SUBSCRIPTION)?.takeIf { it.isNotEmpty() }
+        }.groupingBy { it }.eachCount()
+        val resolvedEventHandlers = functions.mapNotNull {
+            handler(it, processorName, kind, reactorTypes, events, problems)
+        }.map { it.copy(retry = it.retry?.over(processorRetry) ?: processorRetry) }
+        return groupSharedHandlers(
+            className,
+            processorName,
+            resolvedEventHandlers,
+            allHandlerNames,
+            rawSharedCounts,
+            problems,
+        )
+    }
+
+    private fun sharedSubscriptionProblems(
+        where: String,
+        sharedSubscription: String,
+        kind: Kind?,
+        first: KSType?,
+    ): List<String> = buildList {
+        if (kind != null && kind != Kind.SAGA) {
+            add(
+                "$where declares @OnEvent(subscription = \"$sharedSubscription\"): only a @Saga's " +
+                    "@OnEvent handlers may share a subscription",
+            )
+        }
+        NameRules.nameProblem(sharedSubscription)?.let { problem ->
+            add("@OnEvent(subscription = \"$sharedSubscription\") of $where $problem. Write a name of that form.")
+        }
+        if (first?.qualifiedName() == STATE_EVENT) {
+            add(
+                "$where declares @OnEvent(subscription = \"$sharedSubscription\") and takes a " +
+                    "StateEvent: a shared subscription's members handle each event (StateTypedEvent<S, E> or E)",
+            )
+        }
     }
 
     /** [handler] of the whole stream, the `StateEvent<S>` it takes [first]: `S` takes no type arguments. */

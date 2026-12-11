@@ -35,12 +35,19 @@ package me.ahoo.wow.api.annotation
  *   service reads it yet, so a service that joins later still gets what was published before, else at the
  *   [Start.END], so a handler added later does not act on it again. A subscription that has a checkpoint goes on
  *   from it, whatever this says.
+ * @param subscription on a [Saga] only, the name of a shared ordered subscription (`processor.subscription`) that this
+ *   handler joins with the other `@OnEvent` handlers of the same saga naming the same [subscription]. Empty, the
+ *   default, compiles the handler into its own subscription. Members of a shared subscription handle each event
+ *   (`StateTypedEvent<S, E>` or `E`) of the same source aggregates, state type, [start] and retry budget; each keeps
+ *   its own [Name] (and derived command identities), while sharing one checkpoint, failure ledger entry and retry
+ *   budget so their derived commands stay ordered across commits.
  */
 @Target(AnnotationTarget.FUNCTION)
 @MustBeDocumented
 annotation class OnEvent(
     val aggregates: Array<String> = [],
     val start: Start = Start.DEFAULT,
+    val subscription: String = "",
 ) {
     /**
      * Where a subscription without a checkpoint starts.

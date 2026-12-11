@@ -40,8 +40,10 @@ internal class GroupOrphans(
     internal suspend fun orphans(saved: List<Checkpoint>, maxParked: Int): List<OrphanCheckpoints> {
         require(maxParked >= 1) { "At least one parked entry is counted." }
         val generations = directory.keys.filter { it.startsWith(RESERVED) }.mapTo(HashSet(), ::familyOf)
+        val members = directory.values.flatMapTo(HashSet()) { it.memberNames }
         return saved.filter {
             !directory.containsKey(it.subscription) &&
+                it.subscription !in members &&
                 (!it.subscription.startsWith(RESERVED) || anotherGeneration(it.subscription, generations))
         }
             .groupBy { it.subscription }

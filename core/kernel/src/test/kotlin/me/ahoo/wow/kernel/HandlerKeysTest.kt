@@ -71,7 +71,7 @@ class HandlerKeysTest {
 
     @Suppress("EmptyClassBlock", "NoEmptyClassBody")
     enum class EmptyBodyEnum {
-        A {},
+        A,
     }
 
     enum class EmptyEnum

@@ -25,7 +25,7 @@ fun onOrderSubmitted(
 - **它的代价。** 接收 `StateEvent<S>` 的处理函数接收其聚合的每一次提交：每次提交都先解码、读取状态，再交给处理函数。写明事件的处理函数（`E`，需要状态时用 `StateTypedEvent<S, E>`）在提交不含该事件时被跳过，省去这些工作：它的位置照常前进，在它这一跳上的等待立即得到回答。所以处理函数只针对某个事件时，就写明这个事件。运维看到的是：处理函数不接收的提交，没有 `handle <subscription>` span，也没有 `wow.subscription.lag` 样本。
 - **它返回什么。** 一个 `CommandRequest`、多个（`List`、任意 `Iterable`、`Sequence`、`Flow`，或 Reactor 的 `Mono`、`Flux`），或者 `null`、空列表或 `Unit` 表示没有命令。运行时把每个请求转成一条确定的命令（见下文）。
 - **哪些命令。** 返回类型指明了命令类时（`CommandRequest<ReserveStock>`、它们的列表、一个密封类型），编译器就知道它们。没有指明时，例如 `List<CommandRequest<*>>`，要在 `@Sends(derives = [...])` 里声明它们，这样 Manifest 才会列出它们，等待也才能跟随 Saga 进入它们的上下文；两者都没有的处理函数无法编译。运行时要求处理函数遵守它们：发送一个没有声明的类会使这次处理永久失败，聚合立即停放。
-- **它的名字。** 每个处理函数都是一个独立的订阅，名为 `<processor>.<function>`，有自己的检查点，与 Saga 的其他处理函数之间没有任何顺序（[处理函数之间的顺序](#order-between-handlers)）：`OrderProcessSaga.onOrderAwaitingValidation`。函数上的 `@Name("…")` 改用它命名，所以给改名后的函数加上 `@Name("<原来的名字>")`，订阅、它的检查点和执行都保持不变。处理器的名字与处理函数的名字各自须合乎[每个名字共守的规则](./aggregates)（`[A-Za-z][A-Za-z0-9_-]*`）。
+- **它的名字。** 每个处理函数都是一个独立的订阅，名为 `<processor>.<function>`，有自己的检查点，与 Saga 的其他处理函数之间没有任何顺序（[处理函数之间的顺序](#order-between-handlers)）：`OrderProcessSaga.onOrderAwaitingValidation`。函数上的 `@Name("…")` 改用它命名，所以给改名后的函数加上 `@Name("<原来的名字>")`，订阅、它的检查点和执行都保持不变。要把同一个 Saga 里的多个强类型处理函数排进同一条有序订阅而不必合并成一个函数，给它们声明相同的 `@OnEvent(subscription = "…")`（[共享一条有序订阅](#share-one-ordered-subscription)）；`@Name` 仍为各成员自身的名字。处理器的名字、各处理函数的名字以及共享订阅名各自须合乎[每个名字共守的规则](./aggregates)（`[A-Za-z][A-Za-z0-9_-]*`）。
 - **它的依赖。** Saga 的构造函数参数，从应用的 Bean 绑定。
 
 ## 构建命令 {#build-the-commands}
@@ -97,30 +97,40 @@ fun onOrderCancelled(
 }
 ```
 
-在平静的系统里，预留早在任何取消之前就已发出，命令按顺序到达。积压之后，一个在等待验证时被取消的订单，它的释放可能先到达某个库存：库存此时还没有为这个订单预留任何东西，所以释放什么也不改变，随后到来的预留则永久占住这些库存，没有拒绝，也没有停放的条目。目标在前提缺失时会拒绝的步骤则以另一种方式失败，就像库存在没有为订单预留任何东西时以 `no-reservation` 拒绝 `CommitReservation`：接受所有错误码的 `@OnRejected` 处理函数会丢掉这个步骤，唯一的痕迹是一行 INFO 日志（[处理拒绝](#handle-a-rejection)）。今天成立的做法：
+在平静的系统里，预留早在任何取消之前就已发出，命令按顺序到达。积压之后，一个在等待验证时被取消的订单，它的释放可能先到达某个库存：库存此时还没有为这个订单预留任何东西，所以释放什么也不改变，随后到来的预留则永久占住这些库存，没有拒绝，也没有停放的条目。目标在前提缺失时会拒绝的步骤则以另一种方式失败，就像库存在没有为订单预留任何东西时以 `no-reservation` 拒绝 `CommitReservation`：接受所有错误码的 `@OnRejected` 处理函数会丢掉这个步骤，唯一的痕迹是一行 INFO 日志（[处理拒绝](#handle-a-rejection)）。
 
-- **彼此依赖的步骤由一个处理函数派生。** 它的订阅保持顺序。处理整次提交的处理函数（`StateEvent<S>`）按每个事件的类型分派。处理某类每个事件的处理函数接收这些事件共同的密封或接口超类型，即 `E` 为该超类型的 `StateTypedEvent<S, E>`，对一次提交中每个这样的事件按顺序各调用一次。这里的 `OrderStockStep` 是由 `OrderAwaitingValidation`、`OrderCancelled` 和 `OrderShipped` 实现的密封接口，在 api 里与它们声明在一起：
+### 共享一条有序订阅 {#share-one-ordered-subscription}
 
-  <!-- sample: fragment -->
+同一个 `@Saga` 中有多个读取同一源聚合的强类型 `@OnEvent` 处理函数、且它们派生的命令需要按提交顺序到达时，用 `@OnEvent(subscription = "…")` 把它们编入同一条共享有序订阅：
 
-  ```kotlin
-  @OnEvent
-  @Sends(derives = [ReserveStock::class, ReleaseReservation::class, CommitReservation::class])
-  fun onStockStep(event: StateTypedEvent<OrderState, OrderStockStep>): List<CommandRequest<*>> =
-      when (event.event) {
-          OrderAwaitingValidation -> event.state.quantities().map { (productId, quantity) ->
-              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
-          }
-          is OrderCancelled -> event.state.products().map { ReleaseReservation(event.ref.id).toCommandRequest(it) }
-          OrderShipped -> event.state.products().map { CommitReservation(event.ref.id).toCommandRequest(it) }
-      }
-  ```
+<!-- sample: fragment -->
 
-  它的订阅在 Manifest 中列出 `E` 的每个事件，没有这类事件的提交仍会在读取状态之前被略过。对另一个上下文的流，`E` 是那个上下文 api 的某个事件类，或它们的密封类型：普通接口会被拒绝，而订阅方无法给对方的 api 加上密封父类型，所以当 api 中没有覆盖这些事件的密封类型时，这一个处理函数接收 `StateEvent<S>`，按每个事件分派。
+```kotlin
+@OnEvent(subscription = "stock")
+fun onOrderAwaitingValidation(
+    event: StateTypedEvent<OrderState, OrderAwaitingValidation>
+): List<CommandRequest<ReserveStock>> = event.state.quantities().map { (productId, quantity) ->
+    ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+}
 
-  合并已在运行的处理函数，会保留一个名字（`@Name`）的检查点，留下其他名字的检查点（[改名与回卷](../concepts/subscriptions#renaming-and-rewinding)），而合并后的处理函数在保留的名字下派生每个步骤，所以被去掉的处理函数的步骤会得到新的请求 ID：位于某个被去掉的处理函数的检查点与保留的检查点之间的提交，要么被再次处理、其命令作为新请求再次发出，要么永远得不到那个处理函数的步骤。所以要在它们之间没有任何提交的时候合并：停止对源聚合类型的写入（在它上面提交的命令，包括 Saga 派生的和到期的命令），让每个要合并的处理函数都达到 `wow.subscription.backlog` 为 0，且没有停放的聚合（`wow.subscription.parked.aggregates` 为 0），部署合并后的处理函数，然后再恢复写入。被去掉的处理函数的检查点会留下，每个节点在首次启动时会列出它们；它们的设置也要一并去掉：节点遇到它没有的订阅的 `wow.subscriptions.[<context>.<processor.function>].*` 设置时会拒绝启动。
+@OnEvent(subscription = "stock")
+fun onOrderCancelled(
+    event: StateTypedEvent<OrderState, OrderCancelled>
+): List<CommandRequest<ReleaseReservation>> = event.state.products().map { productId ->
+    ReleaseReservation(event.ref.id).toCommandRequest(productId)
+}
+```
+
+- **声明与校验。** 仅限 `@Saga`。同一个 `@Saga` 中声明了相同 `subscription` 的 `@OnEvent` 成员编译为一条共享订阅 `<processor>.<subscription>`（如 `OrderProcessSaga.stock`），`@Name` 仍为各成员自己的名字。每个成员都必须是按事件处理的强类型函数（`StateTypedEvent<S, E>` 或 `E`，拒绝 `StateEvent<S>`），所有成员必须具有相同的源聚合、状态类型、`start` 与 `@Retry` 预算；共享订阅名不能与该处理器中任何处理函数的名称冲突，且至少包含两个成员。
+- **派发与失败。** 同一次提交内的事件按顺序派发，对每个事件按源码声明顺序调用所有匹配的成员；全部成员运行完毕后统一执行一次收集到的派生命令。订阅的事件过滤器是所有成员事件类型的并集，不含任何成员事件的提交仍会在读取状态前略过。整次提交共用一个重试预算，停放的提交会为所有成员一起挡住该源聚合后续的提交。跨上下文时，共享订阅保证发往同一目标聚合的命令按顺序到达，不保证它们业务上一定成功。
+- **身份、回执与等待。** 每个成员仍保留独立的执行身份 `ExecutionId(context, "<processor>.<member>", ref, version)`，因此它派生出的每条命令 ID 和请求 ID 都与单独运行时完全一致，`@OnRejected` / `@OnCommitted` 回执也按成员名路由。失败账本、`wow.subscriptions.[<context>.<processor.subscription>].*` 配置键、指标与 span 使用共享订阅名（`OrderProcessSaga.stock`）；跨上下文未处理的拒绝回执也会把源聚合停放到所属的共享订阅下。每个成员名仍作为合法的 `handled` 跳点，由共享订阅应答。
+- **无缝迁移（接管）。** 将已有独立处理函数移入共享订阅在 `checkWowManifest` 中判为增量变更（additive），而成员离开共享订阅判为破坏性变更（breaking）。当共享订阅在某个分区尚无自身检查点、且运维未显式配置 `wow.subscriptions.[<context>.<processor.subscription>].start` 覆盖时，会自动读取原成员在该分区的既有检查点，取最低值作为起点，并把原成员在该分区的停放条目接管到共享订阅下。在原检查点之间重跑的提交会派生出完全相同的确定性请求 ID，目标幂等去重，既不丢命令也不重复执行。
+
+其他保持依赖顺序的做法：
+
+- **单个处理函数配合密封父类型或 `StateEvent<S>`。** 它的订阅同样保持顺序：接收 `StateEvent<S>` 的函数在函数体内按事件类型分派，或者接收 `StateTypedEvent<S, E>` 并由 api 中的公共密封父类型 `E` 覆盖这些事件。当事件来自另一个上下文且对方 api 没有公共密封父类型，或需要将线上正在运行的处理函数无缝迁移而不停写时，优先使用上面的 `@OnEvent(subscription = "…")`。
 - **依赖的步骤从其前提提交的事件派生**（Saga 读取目标的流时），或在 `@OnCommitted` 处理函数里从前提的回执派生（[选择接收回执](#act-on-a-command-s-success)）：这样无论哪个处理函数跑在前面，它都跟在前提之后，与一个处理函数的命令一样（[处理拒绝](#handle-a-rejection)）。
-- **不接受表示“前提尚未就绪”的拒绝。** 处理函数用 `rejected.accept(code, …)` 写明它接受的错误码，并把这个错误码排除在外：源聚合会停放在派生这条命令的处理函数的订阅下（从那次执行的版本起），并被自动重试（`wow.subscription.parked.*`：首次在三分钟后，此后加倍，共十次，可用 `wow.subscriptions.[<context>.<processor.function>].parked.*` 按订阅设置）。重试会再次运行这个处理函数，它派生出同一条命令，目标会重新决定它，因为不带事件的拒绝不提交任何东西：一旦前提已提交，这条命令就会提交。这对发往另一个上下文的命令同样成立：拒绝回执会把源聚合停放在派生处理函数的订阅下，而不是 `wow.receipts.<context>` 下，因此重试会再次运行派生处理函数（并按相同的 ID 重跑该聚合之后的提交）。
+- **不接受表示“前提尚未就绪”的拒绝。** 处理函数用 `rejected.accept(code, …)` 写明它接受的错误码，并把这个错误码排除在外：源聚合会停放在派生这条命令的处理函数的订阅（或其所属的共享订阅）下（从那次执行的版本起），并被自动重试（`wow.subscription.parked.*`：首次在三分钟后，此后加倍，共十次，可用 `wow.subscriptions.[<context>.<processor.function>].parked.*` 按订阅设置）。重试会再次运行这个处理函数，它派生出同一条命令，目标会重新决定它，因为不带事件的拒绝不提交任何东西：一旦前提已提交，这条命令就会提交。这对发往另一个上下文的命令同样成立：拒绝回执会把源聚合停放在派生订阅下，而不是 `wow.receipts.<context>` 下，因此重试会再次运行派生处理函数（并按相同的 ID 重跑该聚合之后的提交）。
 
 ## 得知命令已成功 {#learn-that-a-command-succeeded}
 

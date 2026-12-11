@@ -199,8 +199,31 @@ fun SubscriptionManifest.copyWith(
     committed: List<String>? = this.committed,
     job: JobManifest? = this.job,
     calls: List<String>? = this.calls,
-): SubscriptionManifest =
-    SubscriptionManifest(name, kind, source, function, derives, rejected, start, schedules, retry, committed, job, calls)
+    handlers: List<SubscriptionHandlerManifest> = this.handlers,
+): SubscriptionManifest = SubscriptionManifest(
+    name,
+    kind,
+    source,
+    function,
+    derives,
+    rejected,
+    start,
+    schedules,
+    retry,
+    committed,
+    job,
+    calls,
+    handlers,
+)
+
+@InternalWowApi
+fun SubscriptionHandlerManifest.copyWith(
+    name: String = this.name,
+    events: List<String> = this.events,
+    derives: List<String>? = this.derives,
+    schedules: List<String>? = this.schedules,
+    calls: List<String>? = this.calls,
+): SubscriptionHandlerManifest = SubscriptionHandlerManifest(name, events, derives, schedules, calls)
 
 @InternalWowApi
 fun JobManifest.copyWith(

@@ -48,6 +48,7 @@ import me.ahoo.wow.manifest.RouteParameterManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SubscriptionHandlerManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
@@ -191,7 +192,13 @@ internal object ManifestFragmentBuilder {
 
                         else -> null
                     }
-                } + ownCalls(where, handler.sends, commands)
+                } + if (handler.members.isNotEmpty()) {
+                    handler.members.flatMap { member ->
+                        ownCalls("handler ${member.subscription} of ${binding.processor}", member.sends, commands)
+                    }
+                } else {
+                    ownCalls(where, handler.sends, commands)
+                }
             } + (binding.rejections + binding.commits).flatMap { handler ->
                 ownCalls("handler ${handler.subscription} of ${binding.processor}", handler.sends, commands)
             }.distinct()
@@ -316,18 +323,22 @@ internal object ManifestFragmentBuilder {
         // A processor without exactly one kind is a problem, and a model with problems gets no fragment.
         val (kind, functionKind) = KINDS.getValue(requireNotNull(binding.kind))
         val handlers = binding.handlers.map { handler ->
-            SubscriptionManifest(
-                name = handler.subscription,
-                kind = kind,
-                source = source(context, handler, aggregates),
-                function = FunctionManifest(functionKind, context, binding.name, handler.function),
-                derives = references(handler.sends.derives, commands).takeIf { kind == SubscriptionKind.SAGA },
-                start = SubscriptionStart.valueOf(handler.startIn(context, binding.kind)),
-                schedules = references(handler.sends.schedules, commands).ifEmpty { null },
-                calls = references(handler.sends.calls, commands).ifEmpty { null },
-                retry = handler.retry?.manifest(),
-                job = handler.job?.manifest(),
-            )
+            if (handler.members.isNotEmpty()) {
+                sharedSubscriptionManifest(context, binding, handler, kind, functionKind, aggregates, commands)
+            } else {
+                SubscriptionManifest(
+                    name = handler.subscription,
+                    kind = kind,
+                    source = source(context, handler, aggregates),
+                    function = FunctionManifest(functionKind, context, binding.name, handler.function),
+                    derives = references(handler.sends.derives, commands).takeIf { kind == SubscriptionKind.SAGA },
+                    start = SubscriptionStart.valueOf(handler.startIn(context, requireNotNull(binding.kind))),
+                    schedules = references(handler.sends.schedules, commands).ifEmpty { null },
+                    calls = references(handler.sends.calls, commands).ifEmpty { null },
+                    retry = handler.retry?.manifest(),
+                    job = handler.job?.manifest(),
+                )
+            }
         }
         // A handler of both receipts, bound on both paths, is one subscription that takes both.
         val receipts = (binding.rejections + binding.commits).groupBy { it.subscription }.map { (name, paths) ->
@@ -347,6 +358,46 @@ internal object ManifestFragmentBuilder {
             )
         }
         return handlers + receipts
+    }
+
+    private fun sharedSubscriptionManifest(
+        context: String,
+        binding: SubscriptionBinding,
+        handler: HandlerBinding,
+        kind: SubscriptionKind,
+        functionKind: FunctionKind,
+        aggregates: List<AggregateBinding>,
+        commands: CommandNames,
+    ): SubscriptionManifest {
+        val memberSources = handler.members.map { it to source(context, it, aggregates) }
+        val first = memberSources.first().second
+        val mergedSource = SubscriptionSource(
+            context = first.context,
+            aggregates = first.aggregates,
+            events = memberSources.flatMap { it.second.events }.distinct().sorted(),
+            nullableState = first.nullableState,
+            eventSchemas = memberSources.flatMap { it.second.eventSchemas }.distinct().sorted(),
+        )
+        return SubscriptionManifest(
+            name = handler.subscription,
+            kind = kind,
+            source = mergedSource,
+            function = FunctionManifest(functionKind, context, binding.name, handler.function),
+            derives = references(handler.sends.derives, commands),
+            start = SubscriptionStart.valueOf(handler.startIn(context, requireNotNull(binding.kind))),
+            schedules = references(handler.sends.schedules, commands).ifEmpty { null },
+            calls = references(handler.sends.calls, commands).ifEmpty { null },
+            retry = handler.retry?.manifest(),
+            handlers = memberSources.map { (member, memberSource) ->
+                SubscriptionHandlerManifest(
+                    name = member.subscription,
+                    events = memberSource.events,
+                    derives = references(member.sends.derives, commands),
+                    schedules = references(member.sends.schedules, commands).ifEmpty { null },
+                    calls = references(member.sends.calls, commands).ifEmpty { null },
+                )
+            },
+        )
     }
 
     /**

@@ -117,7 +117,13 @@ object PeerContracts {
             )
         },
         subscriptions = context.subscriptions.map {
-            it.copyWith(start = null, schedules = null, retry = null, job = null)
+            it.copyWith(
+                start = null,
+                schedules = null,
+                retry = null,
+                job = null,
+                handlers = it.handlers.map { handler -> handler.copyWith(schedules = null) },
+            )
         },
     )
 

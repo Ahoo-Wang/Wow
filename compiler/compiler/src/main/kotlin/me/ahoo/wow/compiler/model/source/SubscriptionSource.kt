@@ -47,8 +47,10 @@ import me.ahoo.wow.compiler.model.symbol.blocking
 internal object SubscriptionSource {
     private const val KERNEL = "me.ahoo.wow.kernel"
     private const val PROCESSOR_BINDING = "$KERNEL.ProcessorBinding"
+    private const val SAGA_MEMBER_BINDING = "$KERNEL.SagaMemberBinding"
     private const val DEPENDENCIES = "$KERNEL.Dependencies"
     private const val STATE_EVENT = "me.ahoo.wow.api.subscribe.StateEvent"
+    private const val STATE_TYPED_EVENT = "me.ahoo.wow.api.subscribe.StateTypedEvent"
     private const val SCHEDULE = "me.ahoo.wow.api.schedule"
 
     /**
@@ -138,14 +140,28 @@ internal object SubscriptionSource {
             renderJob(binding, handler, job, rejections, commits, context)
             return
         }
+        if (handler.members.isNotEmpty()) {
+            renderSharedSaga(binding, handler, rejections, commits, context)
+            return
+        }
+        renderSingleHandler(binding, handler, kind, rejections, commits, context)
+    }
+
+    private fun StringBuilder.renderSingleHandler(
+        binding: SubscriptionBinding,
+        handler: HandlerBinding,
+        kind: String,
+        rejections: Boolean,
+        commits: Boolean,
+        context: String?,
+    ) {
         // A star projection's state is nullable by default; a named state says so only when it is.
         val nullable = handler.state != null && handler.nullableState
         val state = handler.state?.let { if (nullable) "$it?" else it } ?: "kotlin.Any"
         val stateType = handler.state?.let { "$it::class.java" } ?: "null"
         val body = handler.event?.let { eventBody(handler, it, kind) } ?: streamBody(handler, kind)
         val contextParameter = if (handler.context || handler.event != null) "context" else "_"
-        val rejectionArgument = (if (rejections) ", rejections = rejections" else "") +
-            if (commits) ", commits = commits" else ""
+        val rejectionArgument = receiptArguments(rejections, commits)
         val optionalArguments = optionalArguments(handler, nullable)
         val bounded = contextArgument(context)
         appendLine(
@@ -155,6 +171,64 @@ internal object SubscriptionSource {
         appendLine("                event: $STATE_EVENT<$state>, $contextParameter ->")
         appendLine("            $body")
         appendLine("        },")
+    }
+
+    /**
+     * A shared ordered saga subscription (`@OnEvent(subscription = "…")`): `ProcessorBinding.sharedSaga` of its
+     * [HandlerBinding.members] in source order, each bound as a `SagaMemberBinding` keeping its own name and sends.
+     */
+    private fun StringBuilder.renderSharedSaga(
+        binding: SubscriptionBinding,
+        handler: HandlerBinding,
+        rejections: Boolean,
+        commits: Boolean,
+        context: String?,
+    ) {
+        val nullable = handler.state != null && handler.nullableState
+        val state = handler.state?.let { if (nullable) "$it?" else it } ?: "kotlin.Any?"
+        val stateType = handler.state?.let { "$it::class.java" } ?: "null"
+        val rejectionArgument = receiptArguments(rejections, commits)
+        val sharedOptional = sharedOptionalArguments(handler, nullable)
+        val bounded = contextArgument(context)
+        appendLine(
+            "        $PROCESSOR_BINDING.sharedSaga<$state>(\"${escape(binding.name)}\", \"${escape(handler.function)}\", " +
+                "$stateType, kotlin.collections.listOf(",
+        )
+        handler.members.forEach { member -> renderSharedMember(binding.name, state, member) }
+        appendLine("        )$rejectionArgument$sharedOptional$bounded),")
+    }
+
+    private fun StringBuilder.renderSharedMember(processor: String, state: String, member: HandlerBinding) {
+        val event = requireNotNull(member.event)
+        val argument = if (event.form == EventParameter.TYPED) "typed" else "typed.event"
+        val arguments = if (member.context) "$argument, context" else argument
+        val call = "processor.${KotlinNames.quoted(member.callee)}($arguments)"
+        val awaited = if (member.reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
+        val contextParameter = if (member.context) "context" else "_"
+        appendLine(
+            "            $SAGA_MEMBER_BINDING.of<$state, ${event.source}>(\"${escape(processor)}\", " +
+                "\"${escape(member.function)}\", ${event.source}::class.java, ${member.blocking}" +
+                "${sendsArguments(member.sends)}) {",
+        )
+        appendLine("                    typed: $STATE_TYPED_EVENT<$state, ${event.source}>, $contextParameter ->")
+        appendLine("                $KERNEL.requestsOf($awaited)")
+        appendLine("            },")
+    }
+
+    private fun receiptArguments(rejections: Boolean, commits: Boolean): String =
+        (if (rejections) ", rejections = rejections" else "") +
+            if (commits) ", commits = commits" else ""
+
+    private fun sharedOptionalArguments(handler: HandlerBinding, nullable: Boolean): String = buildString {
+        if (handler.aggregates.isNotEmpty()) {
+            val aggregates = handler.aggregates.joinToString(", ") { "\"${escape(it)}\"" }
+            append(", aggregates = kotlin.collections.listOf($aggregates)")
+        }
+        if (nullable) {
+            append(", nullableState = true")
+        }
+        handler.retry?.let { append(", retry = ${it.source()}") }
+        handler.start?.let { append(", startFrom = $KERNEL.StartFrom.$it") }
     }
 
     /**

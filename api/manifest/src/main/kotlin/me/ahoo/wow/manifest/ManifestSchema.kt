@@ -240,6 +240,19 @@ object ManifestSchema {
                 "schedules" to strings(),
                 "retry" to ref(RETRY),
                 "job" to ref(JOB),
+                "handlers" to array(
+                    ref(SUBSCRIPTION_HANDLER),
+                    "The member handlers of a shared ordered saga subscription, in source order.",
+                ),
+            ),
+            SUBSCRIPTION_HANDLER to objectOf(
+                "One member handler of a shared ordered saga subscription.",
+                listOf("name", "events"),
+                "name" to matching(SUBSCRIPTION_NAME, "processor.function"),
+                "events" to strings(),
+                "derives" to strings(),
+                "schedules" to strings(),
+                "calls" to strings(),
             ),
             SOURCE to objectOf(
                 "What a subscription reads: a context, aggregate types and events.",
@@ -301,6 +314,7 @@ object ManifestSchema {
     private const val FUNCTION = "Function"
     private const val RETRY = "Retry"
     private const val JOB = "Job"
+    private const val SUBSCRIPTION_HANDLER = "SubscriptionHandler"
 
     /*
      * The grammars of NameRules, the rules the compiler holds a domain to and the contract generators hold a Manifest

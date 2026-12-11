@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.QueryFieldNames
+import me.ahoo.wow.manifest.SubscriptionKind
 
 /**
  * The Kotlin sources generated from an api module's contract: per context,
@@ -324,17 +325,7 @@ internal object ContractSources {
             ),
         )
         val taken = stages.associate { (constant) -> constant to "the stage $constant" }.toMutableMap()
-        val subscriptions = context.subscriptions.filter { it.isWaitHop }.sortedBy { it.name }.map { subscription ->
-            val constant = waitName(subscription.name)
-            taken[constant]?.let { other ->
-                error(
-                    "The subscription ${subscription.name} of ${context.name} and $other are both " +
-                        "$owner.Wait.$constant: rename one of them, so that each hop names the subscription it waits for.",
-                )
-            }
-            taken[constant] = "the subscription ${subscription.name}"
-            constant to subscription
-        }
+        val subscriptions = waitEntries(owner, context, taken)
         appendLine("    /**")
         appendLine(
             "     * The hops of a wait chain (`Wow-Wait`) in `${comment(context.name)}`: its stages, and each of its"
@@ -353,16 +344,38 @@ internal object ContractSources {
             appendLine("        @kotlin.jvm.JvmField")
             appendLine("        public val $constant: $HOP = $HOP.$factory($owner.NAME)")
         }
-        subscriptions.forEach { (constant, subscription) ->
+        subscriptions.forEach { (constant, name, kind) ->
             appendLine()
             appendLine(
-                "        /** Until `${comment(subscription.name)}`, a ${subscription.kind.name.lowercase()}, " +
+                "        /** Until `${comment(name)}`, a ${kind.name.lowercase()}, " +
                     "handled the commit. */",
             )
             appendLine("        @kotlin.jvm.JvmField")
-            appendLine("        public val $constant: $HOP = $HOP.handled(${literal(subscription.name)}, $owner.NAME)")
+            appendLine("        public val $constant: $HOP = $HOP.handled(${literal(name)}, $owner.NAME)")
         }
         appendLine("    }")
+    }
+
+    private fun waitEntries(
+        owner: String,
+        context: ContextManifest,
+        taken: MutableMap<String, String>,
+    ): List<Triple<String, String, SubscriptionKind>> {
+        val hopEntries = context.subscriptions.filter { it.isWaitHop }.flatMap { subscription ->
+            listOf(subscription.name to subscription.kind) +
+                subscription.handlers.map { handler -> handler.name to subscription.kind }
+        }.sortedBy { it.first }
+        return hopEntries.map { (name, kind) ->
+            val constant = waitName(name)
+            taken[constant]?.let { other ->
+                error(
+                    "The subscription $name of ${context.name} and $other are both " +
+                        "$owner.Wait.$constant: rename one of them, so that each hop names the subscription it waits for.",
+                )
+            }
+            taken[constant] = "the subscription $name"
+            Triple(constant, name, kind)
+        }
     }
 
     /**
