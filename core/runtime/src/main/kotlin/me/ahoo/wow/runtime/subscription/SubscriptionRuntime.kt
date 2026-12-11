@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -488,6 +489,19 @@ class SubscriptionRuntime internal constructor(
      * at once. Otherwise its owner is another node, which takes an operator's request from the ledger.
      */
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
+
+    /**
+     * Tells the worker running [entry]'s subscription and partition here, if any, that [entry] is parked in the ledger
+     * (#7456), so later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     */
+    internal fun parkedExternally(entry: ParkedAggregate) {
+        running?.workers?.get(entry.subscription.name to entry.partition)?.parkedExternally(entry)
+    }
+
+    /** Waits for an active retry of [ref] in [subscription]'s [partition] here, if any, before an external park writes. */
+    internal suspend fun awaitRetry(subscription: String, partition: Int, ref: AggregateRef) {
+        running?.workers?.get(subscription to partition)?.awaitRetry(ref)
+    }
 
     override fun kindOf(context: String, subscription: String): FunctionKind? =
         directory[subscription]?.takeIf { it.filter.context == context }?.kind

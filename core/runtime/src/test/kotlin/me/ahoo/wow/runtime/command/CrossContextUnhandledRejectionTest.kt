@@ -16,9 +16,13 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.CommittedBinding
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.runtime.binding.UnreadReceiptsException
@@ -30,10 +34,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A saga's command to another context whose rejection no `@OnRejected` handler takes parks the saga's aggregate at
- * once, as one within the saga's own context does: every command a saga sends to another context asks for its
- * rejection's receipt, and the receipts subscription parks the aggregate when no handler takes it, under its own name,
- * its reason naming the command and the rejection. A commit sends no receipt unless an `@OnCommitted` handler takes it.
+ * A saga's command to another context whose rejection no `@OnRejected` handler takes parks the saga's source aggregate
+ * under the deriving handler's subscription at that execution's version, as one within the saga's own context does
+ * (#7456): every command a saga sends to another context asks for its rejection's receipt, and the receipts
+ * subscription routes the unhandled rejection to the deriving subscription, its reason naming the command and the
+ * rejection. When the deriving handler is gone, the receipt parks under `wow.receipts.<context>` marked unrecoverable.
+ * A commit sends no receipt unless an `@OnCommitted` handler takes it.
  */
 class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
     private val commits = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
@@ -67,14 +73,18 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = saga()).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-1", AVAILABLE + 1)
             val order = ORDER.ref(TENANT, "o-1")
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
             // The command asked for its rejection's receipt, and not for its commit's.
             val wire = CommandMessages.commandOf(EnvelopeCodec.decode(topics.messages(COMMANDS).single().value))
             wire.replyTo!!.executionId().subscription.assert().isEqualTo("OrderSaga.onOrderPlaced")
             wire.replyTo!!.committed.assert().isFalse()
             val receipt = topics.messages(RECEIPTS).single()
             val rejected = CommandMessages.receiptOf(EnvelopeCodec.decode(receipt.value)) as CommandReceipt.Rejected<*>
-            ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!.reason.assert().startsWith(
+            val parked = ledger.parked(SAGA_SUBSCRIPTION, order)!!
+            parked.fromVersion.assert().isEqualTo(1)
+            parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            parked.reason.assert().startsWith(
                 "${UnhandledReceiptRejectionException::class.java.name}: OrderSaga.onOrderPlaced in sales takes no " +
                     "rejection of stock.item.Reserve: the derived command ${rejected.commandId} on " +
                     "${ITEM.ref(TENANT, "o-1")} was rejected: $INSUFFICIENT Only $AVAILABLE left.",
@@ -91,6 +101,7 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
         stock.decided.assert().hasSize(1)
         topics.messages(RECEIPTS).assert().isEmpty()
         ledger.count(RECEIPTS_SUBSCRIPTION, 10).assert().isEqualTo(0)
+        ledger.count(SAGA_SUBSCRIPTION, 10).assert().isEqualTo(0)
     }
 
     @Test
@@ -100,10 +111,12 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = saga(onReserved)).start()
             val sales = nodes.last { it.service == SALES_SERVICE }
             sales.place("o-3", AVAILABLE + 1)
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")) }
+            eventually { ledger.isParked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")) }
+            ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-3")).assert().isFalse()
             sales.place("o-4", 1)
             eventually { commits.size == 1 }
             commits.single().ref.assert().isEqualTo(ITEM.ref(TENANT, "o-4"))
+            ledger.isParked(SAGA_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")).assert().isFalse()
             ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-4")).assert().isFalse()
         }
 
@@ -126,10 +139,32 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
             salesNode(saga = sending(DeleteAggregate::class.java) { DeleteAggregate() }).start()
             nodes.last { it.service == SALES_SERVICE }.place("o-5", 1)
             val order = ORDER.ref(TENANT, "o-5")
-            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
-            ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!.reason.assert()
+            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            ledger.parked(SAGA_SUBSCRIPTION, order)!!.reason.assert()
                 .contains("takes no rejection of wow.lifecycle.DeleteAggregate")
                 .contains(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        }
+
+    @Test
+    fun `a rejection whose deriving handler is gone should park under the receipts subscription as unrecoverable`(): Unit =
+        runBlocking {
+            salesNode(saga = saga()).start()
+            val order = ORDER.ref(TENANT, "o-gone")
+            val rejected = CommandReceipt.Rejected<Any>(
+                commandId = "cmd-gone",
+                commandType = "stock.item.Reserve",
+                ref = ITEM.ref(TENANT, "o-gone"),
+                error = ErrorInfo(INSUFFICIENT, "Only $AVAILABLE left."),
+                causation = Causation("root", "o-gone@1"),
+                executionId = ExecutionId(SALES, "RemovedSaga.onOrderPlaced", order, 1),
+            )
+            topics.send(RECEIPTS, CommandMessages.receipt(rejected))
+            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
+            parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            parked.reason.assert().contains("RemovedSaga.onOrderPlaced in sales takes no rejection")
+            ledger.isParked(SAGA_SUBSCRIPTION, order).assert().isFalse()
         }
 
     @Test
@@ -153,6 +188,7 @@ class CrossContextUnhandledRejectionTest : CommandIntakeFixtures() {
         }
 
     private companion object {
+        val SAGA_SUBSCRIPTION = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
         val RECEIPTS_SUBSCRIPTION = SubscriptionId(SALES, Receipts.nameOf(SALES))
     }
 }

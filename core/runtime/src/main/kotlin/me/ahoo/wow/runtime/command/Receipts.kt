@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.UnacceptedRejectionHandlingException
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -62,10 +63,12 @@ interface ReceiptHandler {
  *   reaches the handler again, whose commands the kernel does not decide twice. A commit after a rejection of the same
  *   command is not a copy: the target logs no rejection, so the command sent again was decided
  *   again; the commit reaches the `@OnCommitted` handler, with a warning that the rejection was compensated before.
- * - A rejection no `@OnRejected` handler takes parks the saga's aggregate at once, without a retry
- *   ([UnhandledReceiptRejectionException]), as a rejection of a command the saga derived within its own context does.
- *   Its entry is under the receipts subscription's name, and holds the aggregate's later receipts until it is retried,
- *   which parks it again while no handler takes it, or skipped.
+ * - A rejection no `@OnRejected` handler takes, or whose code the handler does not accept, parks the saga's source
+ *   aggregate under the deriving handler's subscription at that execution's version ([parkDeriving], #7456), so its
+ *   parked retry runs the deriving handler again; the receipt is not remembered as handled, so a later rejection of
+ *   the retried command parks it again. What still parks under `wow.receipts.<context>` — a compensation's rejection,
+ *   or a receipt whose deriving handler cannot be parked (gone, or reading a source that cannot be re-read by version)
+ *   — parks at once marked unrecoverable, with no automatic retries: an operator's skip or a release ends it.
  * - A commit's receipt no handler takes is logged and passed over: the saga's hop was complete when the command was
  *   accepted.
  * - A command type the contracts do not know, a class that cannot be loaded, a handler that throws, or a command it
@@ -79,13 +82,21 @@ internal class Receipts internal constructor(
     private val handler: ReceiptHandler,
     private val classLoader: ClassLoader =
         Thread.currentThread().contextClassLoader ?: Receipts::class.java.classLoader,
+    private val parkDeriving: suspend (
+        CommandReceipt.Rejected<*>,
+        HandlingRejectedException
+    ) -> Boolean = { _, _ -> false },
 ) {
     private val handled = object : LinkedHashMap<String, Boolean>(REMEMBERED, LOAD_FACTOR, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > REMEMBERED
     }
 
     /** The subscription of every receipt of the context's receipts topic. */
-    val subscription: Subscription = Subscription.messages(nameOf(context), context) { entry ->
+    val subscription: Subscription = Subscription.messages(
+        nameOf(context),
+        context,
+        rejectionsUnrecoverable = true,
+    ) { entry ->
         when (val receipt = entry.message) {
             is CommandReceipt.Committed<*> -> handle(receipt, entry.transport?.wait)
             else -> handle(receipt as CommandReceipt.Rejected<*>)
@@ -94,13 +105,29 @@ internal class Receipts internal constructor(
     }
 
     /**
-     * Hands [rejected] to the handler once per command id; parks the saga's aggregate when no handler takes it
-     * ([UnhandledReceiptRejectionException]).
+     * Hands [rejected] to the handler once per command id when handled; parks the saga's source aggregate under its
+     * deriving subscription ([parkDeriving]) when no handler takes it or the handler does not accept its code, or
+     * throws to park under `wow.receipts.<context>` as unrecoverable when it cannot.
      */
-    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>) = once(rejected.commandId, REJECTED) {
-        if (handler.rejected(rejected, commandClassOf(rejected.commandType)) == null) {
-            throw UnhandledReceiptRejectionException(context, rejected)
+    internal suspend fun handle(rejected: CommandReceipt.Rejected<*>) {
+        val key = key(rejected.commandId, REJECTED)
+        if (synchronized(handled) { key in handled }) {
+            logger.debug { "Dropping a copy of the $REJECTED receipt of ${rejected.commandId}." }
+            return
         }
+        val rejection = try {
+            if (handler.rejected(rejected, commandClassOf(rejected.commandType)) != null) {
+                synchronized(handled) { handled[key] = true }
+                return
+            }
+            UnhandledReceiptRejectionException(context, rejected)
+        } catch (unaccepted: UnacceptedRejectionHandlingException) {
+            unaccepted
+        }
+        if (parkDeriving(rejected, rejection)) {
+            return
+        }
+        throw rejection
     }
 
     /** Hands [committed], with the [wait] its receipt carries, to the handler once per command id. */
@@ -172,9 +199,8 @@ internal class Receipts internal constructor(
 
 /**
  * Another context rejected a command a saga of [context] derived, and the saga has no `@OnRejected` handler for it:
- * the receipts subscription parks the saga's aggregate once, at once, without a retry, as a rejection of a command
- * derived within the context does ([me.ahoo.wow.runtime.binding.DerivedCommandRejectedException]), its reason naming
- * the rejection's code and message.
+ * parks the saga's source aggregate under its deriving subscription at that execution's version, or under the receipts
+ * subscription as unrecoverable when the deriving handler is gone, its reason naming the rejection's code and message.
  */
 internal class UnhandledReceiptRejectionException(val context: String, val rejected: CommandReceipt.Rejected<*>) :
     HandlingRejectedException(

@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.ProcessorBinding
@@ -31,8 +32,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * A saga's `@OnRejected` handler that accepts the codes it names, for a command it sent to another context, whose
  * rejection comes back on the receipts topic: an accepted code derives nothing and is logged under `wow.saga.rejection`
- * in the saga's service; any other parks the saga's aggregate at once under the receipts subscription, its reason naming
- * the handler, the command and the code.
+ * in the saga's service; any other parks the saga's source aggregate at once under the deriving handler's subscription
+ * at that execution's version (#7456), its reason naming the handler, the command and the code.
  */
 class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
     private val handled = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
@@ -75,26 +76,34 @@ class CrossContextAcceptedRejectionTest : CommandIntakeFixtures() {
                 "${ITEM.ref(TENANT, "o-1")}: $INSUFFICIENT.",
         )
         salesBackends.backends(SALES).ledger.count(RECEIPTS_SUBSCRIPTION, 10).assert().isEqualTo(0)
+        salesBackends.backends(SALES).ledger.count(SAGA_SUBSCRIPTION, 10).assert().isEqualTo(0)
     }
 
     @Test
-    fun `a code the handler does not accept should park the saga's aggregate at once, naming it`(): Unit = runBlocking {
-        stockNode().start()
-        salesNode(saga = accepting(FrameworkCodes.AGGREGATE_NOT_FOUND)).start()
-        nodes.last { it.service == SALES_SERVICE }.place("o-2", AVAILABLE + 1)
-        val ledger = salesBackends.backends(SALES).ledger
-        eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-2")) }
-        ledger.parked(RECEIPTS_SUBSCRIPTION, ORDER.ref(TENANT, "o-2"))!!.reason.assert().startsWith(
-            "me.ahoo.wow.kernel.UnacceptedRejectionHandlingException: OrderSaga.onReserveRejected accepts " +
-                "${FrameworkCodes.AGGREGATE_NOT_FOUND}, not the rejection of stock.item.Reserve " +
-                "${handled.single().commandId} on ${ITEM.ref(TENANT, "o-2")}: $INSUFFICIENT Only $AVAILABLE left.",
-        )
-        // Parked at once: the receipt was handled once, and nothing was logged as accepted.
-        handled.assert().hasSize(1)
-        accepted.events.assert().isEmpty()
-    }
+    fun `a code the handler does not accept should park the saga's aggregate under the deriving subscription`(): Unit =
+        runBlocking {
+            stockNode().start()
+            salesNode(saga = accepting(FrameworkCodes.AGGREGATE_NOT_FOUND)).start()
+            nodes.last { it.service == SALES_SERVICE }.place("o-2", AVAILABLE + 1)
+            val ledger = salesBackends.backends(SALES).ledger
+            val order = ORDER.ref(TENANT, "o-2")
+            eventually { ledger.isParked(SAGA_SUBSCRIPTION, order) }
+            ledger.isParked(RECEIPTS_SUBSCRIPTION, order).assert().isFalse()
+            val parked = ledger.parked(SAGA_SUBSCRIPTION, order)!!
+            parked.fromVersion.assert().isEqualTo(1)
+            parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            parked.reason.assert().startsWith(
+                "me.ahoo.wow.kernel.UnacceptedRejectionHandlingException: OrderSaga.onReserveRejected accepts " +
+                    "${FrameworkCodes.AGGREGATE_NOT_FOUND}, not the rejection of stock.item.Reserve " +
+                    "${handled.single().commandId} on ${ITEM.ref(TENANT, "o-2")}: $INSUFFICIENT Only $AVAILABLE left.",
+            )
+            // Parked at once: the receipt was handled once, and nothing was logged as accepted.
+            handled.assert().hasSize(1)
+            accepted.events.assert().isEmpty()
+        }
 
     private companion object {
+        val SAGA_SUBSCRIPTION = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
         val RECEIPTS_SUBSCRIPTION = SubscriptionId(SALES, Receipts.nameOf(SALES))
     }
 }

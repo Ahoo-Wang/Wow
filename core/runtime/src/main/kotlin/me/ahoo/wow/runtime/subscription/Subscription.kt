@@ -122,6 +122,13 @@ class Subscription private constructor(
      * nothing when not given.
      */
     internal val held: (suspend (SourcedEntry) -> Unit)? = null,
+    /**
+     * Whether a [me.ahoo.wow.kernel.HandlingRejectedException] parked by this subscription is marked
+     * [me.ahoo.wow.api.ledger.Recoverable.UNRECOVERABLE] so it is never retried automatically: true for a context's
+     * receipts subscription (`wow.receipts.<context>`), whose remaining parked rejections (a compensation's rejection,
+     * or a receipt whose deriving handler is gone) wait for an operator's skip or a release (#7456).
+     */
+    internal val rejectionsUnrecoverable: Boolean = false,
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -361,6 +368,7 @@ class Subscription private constructor(
             start: StartFrom = StartFrom.BEGINNING,
             parked: (suspend (SourcedEntry, Throwable) -> Unit)? = null,
             held: (suspend (SourcedEntry) -> Unit)? = null,
+            rejectionsUnrecoverable: Boolean = false,
             handler: suspend (SubscribedEntry) -> HandledEntry,
         ): Subscription = Subscription(
             name,
@@ -373,6 +381,7 @@ class Subscription private constructor(
             takesAll = true,
             parked = parked,
             held = held,
+            rejectionsUnrecoverable = rejectionsUnrecoverable,
         )
     }
 }

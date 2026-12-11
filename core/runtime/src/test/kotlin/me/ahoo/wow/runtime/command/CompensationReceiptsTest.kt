@@ -16,11 +16,13 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.CommittedBinding
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.runtime.binding.CompensationRejectedException
+import me.ahoo.wow.runtime.binding.DerivedCommandRejectedException
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -90,7 +92,9 @@ class CompensationReceiptsTest : CommandIntakeFixtures() {
             val compensation = topics.messages(RECEIPTS).map {
                 CommandMessages.receiptOf(EnvelopeCodec.decode(it.value)) as CommandReceipt.Rejected<*>
             }.single { it.ref.id == "short-o-1" }
-            ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!.reason.assert().isEqualTo(
+            val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
+            parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            parked.reason.assert().isEqualTo(
                 "${CompensationRejectedException::class.java.name}: The command ${compensation.commandId} on " +
                     "${ITEM.ref(TENANT, "short-o-1")} that OrderSaga.onRejected in sales derived was rejected, and a " +
                     "compensation is not compensated: stock.item.Reserve $INSUFFICIENT Only $AVAILABLE left.",
@@ -115,10 +119,42 @@ class CompensationReceiptsTest : CommandIntakeFixtures() {
             // compensates in the stock; the stock's rejection of that comes back on the receipts subscription.
             eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
             ledger.isParked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order).assert().isFalse()
-            ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!.reason.assert()
+            val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
+            parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            parked.reason.assert()
                 .startsWith("${CompensationRejectedException::class.java.name}: ")
                 .contains("that OrderSaga.onRejected in sales derived was rejected")
             rejected.map { it.commandType }.assert().containsExactly("sales.order.ConfirmOrder")
+        }
+
+    @Test
+    fun `a compensation within the context rejected while handling a receipt should park under receipts as unrecoverable`(): Unit =
+        runBlocking {
+            stockNode().start()
+            val onRejected = RejectionBinding.of(
+                "OrderSaga",
+                "onReserveRejected",
+                Reserve::class.java,
+                derives = listOf(ConfirmOrder::class.java),
+            ) { receipt, _ ->
+                rejected += receipt
+                listOf(CommandRequest.to(receipt.source, ConfirmOrder()))
+            }
+            salesNode(
+                saga = saga(Reserve::class.java, rejections = listOf(onRejected)) {
+                    CommandRequest.to(ITEM.ref(TENANT, it), Reserve(AVAILABLE + 1))
+                },
+                order = orderModel(confirmable = { false }),
+            ).start()
+            nodes.last { it.service == SALES_SERVICE }.place("o-comp-local", 1)
+            val order = ORDER.ref(TENANT, "o-comp-local")
+            eventually { ledger.isParked(RECEIPTS_SUBSCRIPTION, order) }
+            val parked = ledger.parked(RECEIPTS_SUBSCRIPTION, order)!!
+            parked.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+            parked.reason.assert()
+                .startsWith("${DerivedCommandRejectedException::class.java.name}: ")
+                .contains(REFUSED)
+            ledger.isParked(SubscriptionId(SALES, "OrderSaga.onOrderPlaced"), order).assert().isFalse()
         }
 
     @Test

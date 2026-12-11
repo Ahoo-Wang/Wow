@@ -1,0 +1,319 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.node
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.api.subscribe.UnacceptedRejectionException
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.UnacceptedRejectionHandlingException
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.command.AVAILABLE
+import me.ahoo.wow.runtime.command.INSUFFICIENT
+import me.ahoo.wow.runtime.command.ITEM
+import me.ahoo.wow.runtime.command.ORDER
+import me.ahoo.wow.runtime.command.OrderState
+import me.ahoo.wow.runtime.command.PREFIX
+import me.ahoo.wow.runtime.command.Receipts
+import me.ahoo.wow.runtime.command.Reserve
+import me.ahoo.wow.runtime.command.SALES
+import me.ahoo.wow.runtime.command.SALES_SERVICE
+import me.ahoo.wow.runtime.command.STOCK
+import me.ahoo.wow.runtime.command.TENANT
+import me.ahoo.wow.runtime.command.UnhandledReceiptRejectionException
+import me.ahoo.wow.runtime.command.orderModel
+import me.ahoo.wow.runtime.command.peer
+import me.ahoo.wow.runtime.command.receiptHandler
+import me.ahoo.wow.runtime.command.salesManifest
+import me.ahoo.wow.runtime.command.stockManifest
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.ParkedNotifier
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
+import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.runtime.timer.TestClock
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/** Unit coverage of [DerivingPark], [Receipts] redirection, and external parking synchronization (#7456). */
+class DerivingParkTest {
+    private val nodes = CopyOnWriteArrayList<ServiceNode>()
+    private val runtimes = CopyOnWriteArrayList<SubscriptionRuntime>()
+
+    @AfterEach
+    fun tearDown(): Unit = runBlocking {
+        nodes.forEach { it.stop() }
+        runtimes.forEach { it.stop() }
+    }
+
+    private fun rejected(
+        subscription: String = "OrderSaga.onOrderPlaced",
+        context: String = SALES,
+        source: me.ahoo.wow.api.aggregate.AggregateRef = ORDER.ref(TENANT, "o-1"),
+        version: Int = 1,
+        commandId: String = "c-1",
+    ): CommandReceipt.Rejected<Any> = CommandReceipt.Rejected(
+        commandId = commandId,
+        commandType = "stock.item.Reserve",
+        ref = ITEM.ref(TENANT, "i-1"),
+        error = ErrorInfo(INSUFFICIENT, "Only $AVAILABLE left."),
+        causation = Causation("root", "${source.id}@$version"),
+        executionId = ExecutionId(context, subscription, source, version),
+    )
+
+    private suspend fun startedSalesNode(backends: InMemoryBackends): ServiceNode {
+        val projection = ProcessorBinding.project("OrderView", "onOrder", OrderState::class.java) { _, _ -> }
+        val saga = ProcessorBinding.saga(
+            "OrderSaga",
+            "onOrderPlaced",
+            OrderState::class.java,
+            derives = listOf(Reserve::class.java),
+        ) { _, _ -> emptyList() }
+        return ServiceNode(
+            SALES_SERVICE,
+            "sales-1",
+            "sales-1.internal:9090",
+            listOf(orderModel()),
+            salesManifest(),
+            backends,
+            LoopbackClusterChannel(),
+            options = fastNodeOptions(),
+            subscriptions = SubscriptionBindings(mapOf(SALES to listOf(projection, saga))),
+            contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
+            topics = SourceTopics(InMemoryTopics(2), PREFIX, InMemoryTopics(2)),
+        ).also {
+            nodes += it
+            it.start()
+        }
+    }
+
+    @Test
+    fun `DerivingPark should return false for foreign context, unknown type, or missing and non-saga subscriptions`(): Unit =
+        runBlocking {
+            val node = startedSalesNode(InMemoryBackends(partitions = 4))
+            val spec = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.seconds, claimTtl = 1.seconds)
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(spec),
+                RuntimeFailures.DEFAULT,
+                TestClock(),
+                ParkedNotifier.NONE,
+            )
+
+            // 1) Wrong context -> false.
+            val foreign = rejected(context = STOCK)
+            parker.park(foreign, UnhandledReceiptRejectionException(SALES, foreign)).assert().isFalse()
+
+            // 2) Unknown aggregate type (not in context's logGroups, e.g., a sourced topic aggregate) -> false.
+            val sourced = rejected(source = AggregateType("billing", "invoice").ref(TENANT, "inv-1"))
+            parker.park(sourced, UnhandledReceiptRejectionException(SALES, sourced)).assert().isFalse()
+
+            // 3) Gone / unknown subscription -> false.
+            val gone = rejected(subscription = "RemovedSaga.onOrderPlaced")
+            parker.park(gone, UnhandledReceiptRejectionException(SALES, gone)).assert().isFalse()
+
+            // 4) Non-saga subscription (projection) -> false.
+            val proj = rejected(subscription = "OrderView.onOrder")
+            parker.park(proj, UnhandledReceiptRejectionException(SALES, proj)).assert().isFalse()
+        }
+
+    @Test
+    fun `DerivingPark should track retries, deduplicate while parked, and notify exhaustion`(): Unit =
+        runBlocking {
+            val backends = InMemoryBackends(partitions = 4)
+            val node = startedSalesNode(backends)
+            val clock = TestClock()
+            val notices = CopyOnWriteArrayList<ParkedNotice>()
+            val spec = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.seconds, claimTtl = 1.seconds)
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(spec),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier { notices += it },
+            )
+            val ledger = backends.backends(SALES).ledger
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+
+            // 1) Valid deriving saga -> parks at version 1, emits PARKED once.
+            val first = rejected()
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            ledger.parked(subId, first.executionId.ref)!!.let { parked ->
+                parked.fromVersion.assert().isEqualTo(1)
+                parked.retries.assert().isEqualTo(0)
+                parked.lastRetryAt.assert().isNull()
+                parked.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            }
+            notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED)
+
+            // 2) Duplicate receipt while still parked at version 1 -> returns true, no bump, no duplicate notice.
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            notices.assert().hasSize(1)
+
+            // 3) Entry resolved by retry, then rejected again -> re-parks with retries = 1 (exhausted for maxRetries = 1).
+            val ref = first.executionId.ref
+            ledger.resolveAnywhere(subId, ref)
+            clock.advance(1.seconds)
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first)).assert().isTrue()
+            ledger.parked(subId, ref)!!.let { parked ->
+                parked.retries.assert().isEqualTo(1)
+                parked.lastRetryAt.assert().isEqualTo(clock.millis())
+            }
+            notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED, ParkedNotice.Kind.EXHAUSTED)
+
+            // 4) ParkedNotifier.NONE path does not fail.
+            val quiet = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(spec),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier.NONE,
+            )
+            val secondOrder = rejected(source = ORDER.ref(TENANT, "o-quiet"), commandId = "c-quiet")
+            quiet.park(secondOrder, UnhandledReceiptRejectionException(SALES, secondOrder)).assert().isTrue()
+            ledger.isParked(subId, secondOrder.executionId.ref).assert().isTrue()
+        }
+
+    @Test
+    fun `Receipts should redirect unhandled and unaccepted rejections without remembering commandId`(): Unit = runBlocking {
+        val redirected = CopyOnWriteArrayList<String>()
+        var redirect = true
+        var throwUnaccepted = false
+        val receipts = Receipts(
+            SALES,
+            ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
+            receiptHandler(rejected = { r, _ ->
+                if (throwUnaccepted) {
+                    throw UnacceptedRejectionHandlingException(
+                        "OrderSaga.onReserveRejected",
+                        UnacceptedRejectionException(r, listOf("other.code")),
+                    )
+                }
+                null
+            }),
+            parkDeriving = { r, _ ->
+                if (redirect) {
+                    redirected += r.commandId
+                    true
+                } else {
+                    false
+                }
+            },
+        )
+        receipts.subscription.rejectionsUnrecoverable.assert().isTrue()
+
+        // Redirected unhandled rejection is NOT remembered: a second delivery after retry redirects again.
+        val r1 = rejected(commandId = "c-unhandled")
+        receipts.handle(r1)
+        receipts.handle(r1)
+        redirected.assert().containsExactly("c-unhandled", "c-unhandled")
+
+        // Redirected unaccepted rejection is NOT remembered either.
+        throwUnaccepted = true
+        val r2 = rejected(commandId = "c-unaccepted")
+        receipts.handle(r2)
+        receipts.handle(r2)
+        redirected.assert().containsExactly("c-unhandled", "c-unhandled", "c-unaccepted", "c-unaccepted")
+
+        // When parkDeriving returns false, the exception propagates to park on wow.receipts.<context>.
+        redirect = false
+        assertThrows<UnacceptedRejectionHandlingException> { runBlocking { receipts.handle(r2) } }
+        throwUnaccepted = false
+        assertThrows<UnhandledReceiptRejectionException> { runBlocking { receipts.handle(r1) } }
+    }
+
+    @Test
+    fun `ParkedRetries scan should notify worker of unscheduled externally parked entries`(): Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 2)
+        val ledger = InMemoryFailureLedger()
+        val handledVersions = CopyOnWriteArrayList<Int>()
+        val subscription = Subscription("OrderSaga.onOrderPlaced", SubscriptionFilter(SALES)) { entry ->
+            handledVersions += entry.version
+        }
+        val clock = TestClock()
+        val spec = ParkedRetrySpec(maxRetries = 3, initialBackoff = 60.seconds, claimTtl = 1.seconds)
+        val runtime = SubscriptionRuntime(
+            testGroup("sales-group"),
+            log,
+            me.ahoo.wow.kernel.memory.InMemoryCheckpointStore(),
+            ledger,
+            listOf(subscription),
+            testOptions().copyWith(parked = ParkedRetryOptions(spec, scanInterval = 10.milliseconds)),
+            clock,
+        ).also { runtimes += it }
+        runtime.start(setOf(0, 1))
+
+        // Simulate another node parking o-ext in the shared ledger while this node owns its partition.
+        val ref = ORDER.ref(TENANT, "o-ext")
+        val partition = Partitioner.partitionOf(ref, 2)
+        val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+        ledger.park(ParkedAggregate(subId, ref, partition, 1, "external park", clock.millis()))
+
+        // Wait for ParkedRetries.scan to schedule it and inform this node's worker via parkedExternally.
+        eventually { ledger.parked(subId, ref)?.nextAttemptAt != null }
+
+        // A live commit appended now is held back by this worker because ParkedRetries synced ParkStates.
+        val stream = me.ahoo.wow.spi.log.EventStreamRecord(
+            ref = ref,
+            version = 2,
+            commandId = "cmd-2",
+            requestId = "req-2",
+            commandType = "sales.order.ConfirmOrder",
+            commitTime = clock.millis(),
+            events = listOf(me.ahoo.wow.spi.log.EventRecord("sales.order.OrderConfirmed", 1, "{}")),
+            scope = me.ahoo.wow.api.aggregate.Scope.NONE,
+        )
+        log.append(stream)
+        // Also append another aggregate on the same partition so we know the worker moved past the sequence.
+        val other = ORDER.ref(TENANT, "o-other")
+        log.append(
+            me.ahoo.wow.spi.log.EventStreamRecord(
+                ref = other,
+                version = 1,
+                commandId = "cmd-other",
+                requestId = "req-other",
+                commandType = "sales.order.ConfirmOrder",
+                commitTime = clock.millis(),
+                events = listOf(me.ahoo.wow.spi.log.EventRecord("sales.order.OrderConfirmed", 1, "{}")),
+                scope = me.ahoo.wow.api.aggregate.Scope.NONE,
+            ),
+        )
+        eventually { handledVersions.contains(1) }
+        handledVersions.assert().containsExactly(1)
+    }
+}

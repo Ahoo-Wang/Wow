@@ -104,6 +104,10 @@ outline: deep
 - **路由。** Manifest 里按 ID 的路由除 ID 之外长于 512 个字符，或有一段长于 256 个字符时，构建会拒绝它，并指出这条路由和要缩短的名字。
 - **Elasticsearch。** UTF-8 编码后至多 512 字节时，文档的 ID 由租户和聚合 ID 组成；更长的（长租户之后的长 ID）由它的前缀加上整体的 SHA-256 组成。
 
+## 跨上下文 Saga 拒绝的停放归属 {#cross-context-saga-rejections}
+
+来自另一个上下文、没有 `@OnRejected` 处理函数接收或处理函数未接受其错误码（`rejected.accept(...)`）的拒绝回执，现在会将源聚合停放在派生处理函数的订阅下（从那次执行的版本起），而不再停放在 `wow.receipts.<context>` 下。它的自动重试会再次运行派生处理函数（并以相同的 ID 重跑该聚合之后的提交），与 Saga 自身上下文内的拒绝一致（[处理函数之间的顺序](../guide/sagas#order-between-handlers)）。仍然停放在 `wow.receipts.<context>` 下的条目——补偿命令被拒绝以及派生处理函数已移除的回执——现在会标记为 `UNRECOVERABLE`，不再自动重试，由运维跳过或新版本结束。此前只监控 `wow.receipts.<context>` 来发现未处理跨上下文拒绝的告警、看板或运维手册，请改为关注对应的派生 Saga 订阅。
+
 ## 不能改变的设置 {#settings-that-must-not-change}
 
 `wow.log.partitions` 在日志有了条目之后就固定了，一个服务的节点共用它们的存储布局（[配置服务](./configuration#what-must-match-across-nodes)）。
