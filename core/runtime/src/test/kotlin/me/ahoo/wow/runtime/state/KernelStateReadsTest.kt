@@ -320,7 +320,7 @@ class KernelStateReadsTest {
         )
         addItems(3)
         // No snapshot to catch up from: its latest state is its log already; nothing is replayed.
-        counted.caughtUp(cart).assert().isNull()
+        counted.caughtUp(cart).assert().isEqualTo(StateReads.CatchUp.NoSnapshot)
         gated.get().assert().isZero()
         snapshots.save(
             EventCodec().snapshotOf(
@@ -334,7 +334,7 @@ class KernelStateReadsTest {
                 operator = Operator.of("op-2", "t"),
             ),
         )
-        counted.caughtUp(cart)!!.let { head ->
+        (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.let { head ->
             head.version.assert().isEqualTo(3)
             head.state["items"].asInt().assert().isEqualTo(6)
             head.lastEventTime.assert().isEqualTo(3000L)
@@ -354,18 +354,20 @@ class KernelStateReadsTest {
                 operator = Operator.of("op-3", "t"),
             ),
         )
-        counted.caughtUp(cart)!!.version.assert().isEqualTo(3)
+        (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.version.assert().isEqualTo(3)
         addItems(6, from = 4)
         (runCatching { counted.caughtUp(cart) }.exceptionOrNull() as StateReplayLimitException).limit
             .assert().isEqualTo(2)
-        // A snapshot whose log holds none of its streams: the replay under the gate reaches no state.
+        // A snapshot whose log holds none of its streams: the replay under the gate reaches Missing (never NoSnapshot).
         val unlogged = cart.type.ref("t", "c-2")
         snapshots.save(EventCodec().snapshotOf(cartModel, unlogged, Cart(), 2, Scope.NONE, 1L, 2000L))
-        counted.caughtUp(unlogged).assert().isNull()
+        counted.caughtUp(unlogged).assert().isEqualTo(StateReads.CatchUp.Missing)
         gated.get().assert().isEqualTo(3)
-        counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert().isNull()
-        counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert().isNull()
-        StateReads.NONE.caughtUp(cart).assert().isNull()
+        counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert()
+            .isEqualTo(StateReads.CatchUp.NoSnapshot)
+        counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert()
+            .isEqualTo(StateReads.CatchUp.NoSnapshot)
+        StateReads.NONE.caughtUp(cart).assert().isEqualTo(StateReads.CatchUp.NoSnapshot)
     }
 
     @Test

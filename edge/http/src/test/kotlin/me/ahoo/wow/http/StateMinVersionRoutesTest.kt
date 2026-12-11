@@ -48,7 +48,7 @@ class StateMinVersionRoutesTest {
         costOf(gate) { get("/shop/cart/c-1/state?minVersion=$minVersion", user) }
 
     @Test
-    fun `a latest state that has reached the version is the answer, read once`() {
+    fun `a latest state that has reached the version is verified against its stream without replaying`() {
         val node = node()
         node.addItems(ref, 3)
         node.snapshot(ref, 3)
@@ -56,7 +56,8 @@ class StateMinVersionRoutesTest {
             val (answer, cost) = node.read(minVersion)
             answer.status.assert().isEqualTo(200)
             answer.body!!["version"].asInt().assert().isEqualTo(3)
-            cost.assert().describedAs("minVersion=$minVersion").isEqualTo(ReadCost(0, 1, 0))
+            // Latest check load, verified minVersion load, and one single-stream proof lookup; no replay.
+            cost.assert().describedAs("minVersion=$minVersion").isEqualTo(ReadCost(1, 2, 0))
         }
     }
 
@@ -93,9 +94,9 @@ class StateMinVersionRoutesTest {
         node.addItems(ref, 3)
         val (answer, cost) = node.read(5, user = "carol")
         answer.assertNotFound()
-        // The latest state's replay of its three streams, its last and its first read once more for the time and
-        // operator of their commits, as any read of it costs; the catch-up finds no snapshot and reads no stream.
-        cost.assert().isEqualTo(ReadCost(5, 2, 1))
+        // The latest state's replay of its three streams (recording stream 1's first commit in the same pass) and its
+        // last stream read once more for its commit time and operator; the catch-up finds no snapshot and reads none.
+        cost.assert().isEqualTo(ReadCost(4, 2, 1))
     }
 
     @Test

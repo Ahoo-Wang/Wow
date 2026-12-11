@@ -13,16 +13,13 @@
 
 package me.ahoo.wow.http
 
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.kernel.EventCodec
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -65,10 +62,10 @@ class OutsideTheBodyRoutesTest {
             headers.forEach { (name, value) -> http.set(name, value) }
         }.answer()
 
-    private fun snapshot(id: String = "c-1") = runBlocking {
+    private fun snapshot(id: String = "c-1") {
         val ref = AggregateType(CONTEXT, "cart").ref(TENANT, id)
-        val cart = Cart().apply { items = 1 }
-        node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, cart, 1, Scope("alice"), 1L, 1L))
+        node.addItems(ref, 1)
+        node.snapshot(ref, 1)
     }
 
     @Test

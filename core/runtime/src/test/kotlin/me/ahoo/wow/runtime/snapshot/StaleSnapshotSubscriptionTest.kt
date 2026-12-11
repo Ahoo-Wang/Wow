@@ -194,6 +194,7 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             runtime.stop()
 
             // Stale snapshot at v3 from a lost history while a fresh subscription replays from checkpoint 1 (entry v2).
+            val second = log.read(ref("a"), 2, 2).toList().single()
             store.save(
                 codec.snapshotOf(
                     counter,
@@ -207,9 +208,6 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                     firstOperator = lostCreator,
                 ),
             ).assert().isTrue()
-            committedElsewhere(3)
-            committedElsewhere(4)
-            val fourth = log.read(ref("a"), 4, 4).toList().single()
 
             val restarted = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val resumed = runtime(
@@ -217,6 +215,11 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 restarted,
             )
             resumed.start(setOf(0))
+            eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, second) }
+
+            committedElsewhere(3)
+            committedElsewhere(4)
+            val fourth = log.read(ref("a"), 4, 4).toList().single()
             eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, fourth) }
 
             val written = store.load(ref("a"))!!

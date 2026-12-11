@@ -65,13 +65,31 @@ interface StateReads {
 
     /**
      * The latest state of [ref] caught up with its log once, without waiting: the log replayed to its head under the
-     * node's [ReplayGate], from its snapshot when the snapshot fits the model and from version 1 when it does not (of
-     * another state revision or schema, not decodable, or past the log), at most as many streams as [at] a version
-     * replays (past them it throws [StateReplayLimitException]). Null when [ref] has no snapshot to catch up from (its
-     * latest state is then its log already, [latest]), when its log holds none of its streams, or when no commit of it
-     * is known.
+     * node's [ReplayGate], from its snapshot when the snapshot fits the model and matches the log, and from version 1
+     * when it does not (of another state revision or schema, not decodable, past the log, or of a lost history), at
+     * most as many streams as [at] a version replays (past them it throws [StateReplayLimitException]).
+     *
+     * Distinguishes [CatchUp.NoSnapshot] (no snapshot stored or aggregate type not served; [latest] is its log
+     * already) from [CatchUp.Missing] (a snapshot was stored, but the log holds no stream of [ref]) and
+     * [CatchUp.Head] (the verified state at the log's head).
      */
-    suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>?
+    suspend fun caughtUp(ref: AggregateRef): CatchUp
+
+    /** What catching an aggregate's stored snapshot up with its log found ([caughtUp]). */
+    @InternalWowApi
+    sealed interface CatchUp {
+        /** No snapshot was stored for the aggregate (its latest state is its log already). */
+        @InternalWowApi
+        data object NoSnapshot : CatchUp
+
+        /** A snapshot was stored, but the log holds no stream of the aggregate. */
+        @InternalWowApi
+        data object Missing : CatchUp
+
+        /** The aggregate's verified state at its log's head. */
+        @InternalWowApi
+        class Head(val state: Snapshot<JsonNode>) : CatchUp
+    }
 
     /**
      * The committed state of [ref] at [version], or null when the log does not hold that version. Its replay runs
@@ -102,7 +120,7 @@ interface StateReads {
 
             override suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? = null
 
-            override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = null
+            override suspend fun caughtUp(ref: AggregateRef): CatchUp = CatchUp.NoSnapshot
 
             override suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>? = null
 
@@ -271,11 +289,13 @@ class KernelStateReads(
         return candidate.takeIf { reads.kernel.snapshotMatches(it, stream) }
     }
 
-    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? {
-        val reads = contexts[ref.type.context] ?: return null
-        val model = registry.find(ref.type)?.erased() ?: return null
-        val snapshot = reads.snapshots.load(ref) ?: return null
-        return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
+    override suspend fun caughtUp(ref: AggregateRef): StateReads.CatchUp {
+        val reads = contexts[ref.type.context] ?: return StateReads.CatchUp.NoSnapshot
+        val model = registry.find(ref.type)?.erased() ?: return StateReads.CatchUp.NoSnapshot
+        val snapshot = reads.snapshots.load(ref) ?: return StateReads.CatchUp.NoSnapshot
+        val head = caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
+            ?: return StateReads.CatchUp.Missing
+        return StateReads.CatchUp.Head(head)
     }
 
     /**

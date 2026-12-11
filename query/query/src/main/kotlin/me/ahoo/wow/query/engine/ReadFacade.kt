@@ -65,11 +65,29 @@ fun interface CommittedStates {
     suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? = committed(ref)
 
     /**
-     * [ref]'s latest committed state caught up with its log once, without waiting: null when it has no snapshot to
-     * catch up from (its latest state is then its log already), and by default. A catch-up longer than the node
-     * replays is [InvalidStateReadException] with the violation `replay-too-long`.
+     * [ref]'s latest committed state caught up with its log once, without waiting: [CatchUp.NoSnapshot] when it has no
+     * snapshot to catch up from (its latest state is then its log already) or by default, [CatchUp.Missing] when a
+     * snapshot was stored but the log holds no stream of [ref], or [CatchUp.Head] with the verified state at the log's
+     * head. A catch-up longer than the node replays is [InvalidStateReadException] with the violation
+     * `replay-too-long`.
      */
-    suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = null
+    suspend fun caughtUp(ref: AggregateRef): CatchUp = CatchUp.NoSnapshot
+
+    /** What catching an aggregate's stored snapshot up with its log found ([caughtUp]). */
+    @InternalWowApi
+    sealed interface CatchUp {
+        /** No snapshot was stored (or catch-up is not supported): the latest state is already the log's or the only one. */
+        @InternalWowApi
+        data object NoSnapshot : CatchUp
+
+        /** A snapshot was stored, but the log holds no stream of the aggregate. */
+        @InternalWowApi
+        data object Missing : CatchUp
+
+        /** The aggregate's verified state at its log's head. */
+        @InternalWowApi
+        class Head(val state: Snapshot<JsonNode>) : CatchUp
+    }
 
     @InternalWowApi
     companion object {
@@ -138,19 +156,22 @@ class ReadFacade(
      * it after the entry's own [check] of it (its scope), which throws [StateNotFoundException] to refuse it. The one
      * rule of every entry's read of a minimum version:
      *
-     * 1. The caller is checked on the latest state first. One it may see that has reached [minVersion] is the answer.
+     * 1. The caller is checked on the latest state first. Even when the latest state is visible and has reached
+     *    [minVersion], [reached] still verifies it against the log through [CommittedStates.committed] of a version so
+     *    a stale snapshot from a lost history is never returned unverified.
      * 2. A latest state that hides the aggregate from it and is below [minVersion] is caught up with the log, and the
      *    caller is checked on the aggregate at its log's head ([head]): what the commits after the snapshot let it see,
-     *    it sees. Hidden there, hidden on a latest state at [minVersion] or on one that is its log already (no
-     *    snapshot), or with a catch-up longer than the node replays, it is not found at once: a caller who may not
-     *    see the aggregate never waits, is never told how long a replay would be, and makes the node read at most one
-     *    bounded catch-up beyond the latest state.
-     * 3. A caller who may see a state below [minVersion] waits for it ([CommittedStates.committed] of a version), and
-     *    so does every caller of an aggregate with no commit yet, so the time a not-found takes (as well as bulkhead
-     *    or replay statuses) can distinguish a missing aggregate from a hidden one ([StateNotFoundException]: 404
-     *    promises no content disclosure, not timing or capacity side-channel resistance). The caller is checked on the
-     *    state the wait ends at, the one whose version it is told: it is the answer, and below [minVersion] it is
-     *    [MinVersionNotReachedException] with its version.
+     *    it sees (and if that verified head has already reached [minVersion], it is the answer). Hidden there, hidden
+     *    on a latest state at [minVersion] or on one that is its log already (no snapshot), missing from the log, or
+     *    with a catch-up longer than the node replays, it is not found at once: a caller who may not see the aggregate
+     *    never waits, is never told how long a replay would be, and makes the node read at most one bounded catch-up
+     *    beyond the latest state.
+     * 3. A caller who may see the latest state (or a verified catch-up head below [minVersion]) verifies and waits for
+     *    [minVersion] ([CommittedStates.committed] of a version), and so does every caller of an aggregate with no
+     *    commit yet, so the time a not-found takes (as well as bulkhead or replay statuses) can distinguish a missing
+     *    aggregate from a hidden one ([StateNotFoundException]: 404 promises no content disclosure, not timing or
+     *    capacity side-channel resistance). The caller is checked on the state the wait ends at, the one whose version
+     *    it is told: it is the answer, and below [minVersion] it is [MinVersionNotReachedException] with its version.
      *
      * A state not found, outside the caller's scope or hidden by its policies is [StateNotFoundException], for the
      * reason of its last check.
@@ -162,9 +183,9 @@ class ReadFacade(
         states: CommittedStates,
         check: (Snapshot<JsonNode>) -> Unit,
     ): Read.Visible<Snapshot<JsonNode>> {
-        val seen = states.committed(ref)?.let { latestSeen(caller, it, minVersion, states, check) }
-        if (seen != null && seen.view.version >= minVersion) {
-            return seen
+        val caughtUp = states.committed(ref)?.let { checkLatest(caller, it, minVersion, states, check) }
+        if (caughtUp != null && caughtUp.view.version >= minVersion) {
+            return caughtUp
         }
         val last = states.committed(ref, minVersion) ?: throw StateNotFoundException(ref, Reason.MISSING)
         val reached = visible(caller, last, check)
@@ -206,22 +227,25 @@ class ReadFacade(
     }
 
     /**
-     * The [latest] state as [caller] sees it, the first two steps of [reached]: one that hides the aggregate from it and
-     * is below [minVersion] caught up with the log by [states] ([head]), and seen as it stands then;
-     * [StateNotFoundException] when it hides the aggregate still, when it has no snapshot to catch up from, or when
-     * the catch-up is longer than the node replays.
+     * Checks [caller] on [latest], the unverified latest state, before verifying/waiting for [minVersion]:
+     * - When [caller] may see [latest], returns null so [reached] still verifies [minVersion] against the log.
+     * - When [latest] hides the aggregate and has reached [minVersion], throws [StateNotFoundException] at once.
+     * - When [latest] hides the aggregate and is below [minVersion], catches up once via [head]: returns the verified
+     *   head if [caller] may now see it, or throws [StateNotFoundException] when it stays hidden, is missing from the
+     *   log, or is past the replay bound.
      */
-    private suspend fun latestSeen(
+    private suspend fun checkLatest(
         caller: QueryCaller,
         latest: Snapshot<JsonNode>,
         minVersion: Int,
         states: CommittedStates,
         check: (Snapshot<JsonNode>) -> Unit,
-    ): Read.Visible<Snapshot<JsonNode>> = try {
+    ): Read.Visible<Snapshot<JsonNode>>? = try {
         visible(caller, latest, check)
+        null
     } catch (hidden: StateNotFoundException) {
         if (latest.version >= minVersion) throw hidden
-        // With no snapshot to catch up from, or past the bound, the head is the latest state, which hides it already.
+        // With no snapshot to catch up from, an empty log, or past the bound, the head stays hidden.
         visible(caller, head(states, latest.ref) { throw hidden }.state, check)
     }
 
@@ -234,15 +258,12 @@ class ReadFacade(
     /**
      * The aggregate [ref] at its log's head, the one statement of it that [current] and [reached] read: its latest
      * state caught up with the log once, without waiting and within the bound the node replays
-     * ([CommittedStates.caughtUp]); with no snapshot to catch up from, its latest state as [stored], which is its log
-     * at its head already. A catch-up longer than the node replays reaches no head the node can read: the head is
-     * then the latest state as [stored], the one state it can read, [Head.beyond] the catch-up's
-     * [InvalidStateReadException] (`replay-too-long`). Any other failure of the catch-up is thrown as it is.
-     *
-     * It reads twice when the catch-up finds no snapshot: a first snapshot written between the catch-up's read and
-     * [stored]'s is the head then, as a read of the latest state would see it, though it may lag its log. That window
-     * is the first snapshot's write, once in an aggregate's life; closing it would need the catch-up to answer the log
-     * replayed when there is no snapshot, which [reached] would then pay a second replay for.
+     * ([CommittedStates.caughtUp]); with no snapshot to catch up from ([CommittedStates.CatchUp.NoSnapshot]), its
+     * latest state as [stored], which is its log at its head already; when a stale snapshot was stored over an empty
+     * log ([CommittedStates.CatchUp.Missing]), [StateNotFoundException] with [Reason.MISSING], never falling back to
+     * [stored]. A catch-up longer than the node replays reaches no head the node can read: the head is then the latest
+     * state as [stored], the one state it can read, [Head.beyond] the catch-up's [InvalidStateReadException]
+     * (`replay-too-long`). Any other failure of the catch-up is thrown as it is.
      */
     private suspend fun head(
         states: CommittedStates,
@@ -255,7 +276,11 @@ class ReadFacade(
             if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
             return Head(stored(), tooLong)
         }
-        return Head(caughtUp ?: stored(), null)
+        return when (caughtUp) {
+            is CommittedStates.CatchUp.Head -> Head(caughtUp.state, null)
+            CommittedStates.CatchUp.NoSnapshot -> Head(stored(), null)
+            CommittedStates.CatchUp.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
+        }
     }
 
     /** [state] after the entry's [check], as [caller] sees it: [StateNotFoundException] when its policies hide it. */

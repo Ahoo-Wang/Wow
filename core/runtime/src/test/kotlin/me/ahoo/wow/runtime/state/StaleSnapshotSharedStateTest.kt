@@ -31,10 +31,14 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Stale snapshot verification in [SharedStateReader] (#8771): a stored snapshot at, right before, or earlier than the
@@ -44,6 +48,10 @@ import org.junit.jupiter.api.Test
 class StaleSnapshotSharedStateTest {
     class Bag {
         var items: List<String> = emptyList()
+
+        init {
+            instances.incrementAndGet()
+        }
     }
 
     data class Packed(val items: List<String>)
@@ -209,7 +217,117 @@ class StaleSnapshotSharedStateTest {
         reader.read(stream, other).items().assert().containsExactly("apple", "pear", "mango")
     }
 
+    @Test
+    fun `a stale snapshot before the stream falls back to an earlier trusted view instead of replaying from 1`(): Unit =
+        runBlocking {
+            val log = CountingLog()
+            (1..12).forEach { version ->
+                log.append(
+                    EventStreamRecord(
+                        ref = ref,
+                        version = version,
+                        commandId = "cmd-$version",
+                        requestId = "req-$version",
+                        commandType = "snapbag.bag.Pack",
+                        commitTime = 1_000L * version,
+                        events = listOf(codec.encode(bagModel, Packed(listOf("i-$version")))),
+                        scope = scope,
+                        operator = Operator.of("op-$version", "t"),
+                    ),
+                )
+            }
+            // Trusted view at v2, stale snapshot at v7 (lost history), reading stream v12.
+            val views = SharedStates(codec, mapOf(READER to setOf(type)))
+            views.put(
+                ref,
+                SerializedState(
+                    2,
+                    codec.stateText(Bag().apply { items = listOf("i-1", "i-2") }),
+                    scope,
+                    first = FirstCommit(1_000L, Operator.of("op-1", "t")),
+                ),
+            )
+            val staleAtSeven = codec.snapshotOf(
+                bagModel,
+                ref,
+                Bag().apply { items = listOf("lost") },
+                7,
+                scope,
+                firstEventTime = 500L,
+                lastEventTime = 99_000L,
+                operator = Operator.of("op-7", "t"),
+            )
+            val snapshots = InMemorySnapshotStore().apply { save(staleAtSeven) }
+            val (read, _) = readAfter(12, snapshots, log, views)
+            read.items().assert().containsExactly(*(1..12).map { "i-$it" }.toTypedArray())
+            read.first.assert().isEqualTo(FirstCommit(1_000L, Operator.of("op-1", "t")))
+            // Stream 7 proved the snapshot stale (1 stream), then streams 3..12 evolved from trusted view@2 (10 streams):
+            // streams 1 and 2 were never replayed.
+            log.streamsRead.assert().isEqualTo(11)
+        }
+
+    @Test
+    fun `a stale snapshot triggering a multi-page replay is governed by the replay gate with the true stream count`():
+        Unit = runBlocking {
+        val total = VersionPages.SIZE + 2
+        val log = CountingLog()
+        (1..total).forEach { version ->
+            log.append(
+                EventStreamRecord(
+                    ref = ref,
+                    version = version,
+                    commandId = "cmd-$version",
+                    requestId = "req-$version",
+                    commandType = "snapbag.bag.Pack",
+                    commitTime = 1_000L * version,
+                    events = listOf(codec.encode(bagModel, Packed(listOf("i-$version")))),
+                    scope = scope,
+                    operator = Operator.of("op-$version", "t"),
+                ),
+            )
+        }
+        val staleNearHead = codec.snapshotOf(
+            bagModel,
+            ref,
+            Bag().apply { items = listOf("lost") },
+            total - 1,
+            scope,
+            firstEventTime = 500L,
+            lastEventTime = 999_999L,
+            operator = Operator.of("op-${total - 1}", "t"),
+        )
+        val snapshots = InMemorySnapshotStore().apply { save(staleNearHead) }
+        val gated = AtomicInteger()
+        val refusingGate = object : ReplayGate {
+            override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T {
+                gated.incrementAndGet()
+                throw StorageBusyException("The log's store runs as many queries as it allows at once.")
+            }
+        }
+        val views = SharedStates(codec, mapOf(READER to setOf(type)), gate = refusingGate)
+        val reader = SharedStateReader(READER, listOf(bagModel), Kernel(log, codec), codec, views, snapshots)
+        val headStream = log.read(ref, total, total).toList().single()
+        assertThrows<StorageBusyException> { runBlocking { reader.read(headStream) } }
+        gated.get().assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a valid earlier snapshot is deserialized once when rebuilding a later stream`(): Unit = runBlocking {
+        val log = restoredLog()
+        val snapshots = InMemorySnapshotStore().apply { save(validSnapshotAtThree()) }
+        val views = SharedStates(codec, mapOf(READER to setOf(type)))
+        val reader = SharedStateReader(READER, listOf(bagModel), Kernel(log, codec), codec, views, snapshots)
+        val fifth = log.read(ref, 5, 5).toList().single()
+
+        instances.set(0)
+        val read = reader.read(fifth)
+        // One Bag instance decoded from the snapshot (baseOf -> Base.Unverified -> Kernel.fromSnapshot), never two.
+        instances.get().assert().isEqualTo(1)
+        read.items().assert().containsExactly("apple", "pear", "mango", "kiwi", "plum")
+    }
+
     private companion object {
         const val READER = "stale-snap-reader"
+        val instances = AtomicInteger()
     }
 }

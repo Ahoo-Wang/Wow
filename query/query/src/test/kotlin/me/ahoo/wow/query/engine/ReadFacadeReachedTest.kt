@@ -68,12 +68,14 @@ class ReadFacadeReachedTest {
         state = WowJson.mapper.createObjectNode().put("items", version),
     )
 
-    /** The latest state [latest], the catch-up's [head] (or [failure]), and the state a wait ends at, [waited]. */
+    /** The latest state [latest], the catch-up result [catchUp] (or [failure]), and the state a wait ends at, [waited]. */
     private class States(
         val latest: Snapshot<JsonNode>?,
         val head: Snapshot<JsonNode>? = null,
         val waited: Snapshot<JsonNode>? = null,
         val failure: Exception? = null,
+        val catchUp: CommittedStates.CatchUp =
+            head?.let(CommittedStates.CatchUp::Head) ?: CommittedStates.CatchUp.NoSnapshot,
     ) : CommittedStates {
         val asked = mutableListOf<String>()
 
@@ -82,10 +84,10 @@ class ReadFacadeReachedTest {
         override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
             waited.also { asked += "wait:$minVersion" }
 
-        override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? {
+        override suspend fun caughtUp(ref: AggregateRef): CommittedStates.CatchUp {
             asked += "catch-up"
             failure?.let { throw it }
-            return head
+            return catchUp
         }
     }
 
@@ -93,12 +95,17 @@ class ReadFacadeReachedTest {
         facade.reached(caller, ref, minVersion, states, aliceOnly)
 
     @Test
-    fun `a latest state the caller may see at the version is the answer, and nothing else is read`(): Unit =
+    fun `a latest state the caller may see at the version is still verified through committed with minVersion`(): Unit =
         runBlocking {
-            val states = States(state(4))
+            val states = States(state(4), waited = state(4))
             reached(states).view.version.assert().isEqualTo(4)
             reached(states, minVersion = 3).state["items"].asInt().assert().isEqualTo(4)
-            states.asked.assert().containsExactly("latest", "latest")
+            states.asked.assert().containsExactly("latest", "wait:4", "latest", "wait:3")
+            // A stale v4 snapshot is never short-circuited: the verified wait result (v4 or behind) decides.
+            val stale = States(state(4), waited = state(3))
+            assertThrows<MinVersionNotReachedException> { reached(stale) }.version.assert().isEqualTo(3)
+            val staleEmpty = States(state(4), waited = null)
+            assertThrows<StateNotFoundException> { reached(staleEmpty) }.reason.assert().isEqualTo(Reason.MISSING)
         }
 
     @Test
@@ -216,7 +223,7 @@ class ReadFacadeReachedTest {
     @Test
     fun `by default the latest state answers as it is, and nothing is caught up`(): Unit = runBlocking {
         val latest = CommittedStates { state(3, owner = if (it.id == "bob") "bob" else "alice") }
-        latest.caughtUp(ref).assert().isNull()
+        latest.caughtUp(ref).assert().isEqualTo(CommittedStates.CatchUp.NoSnapshot)
         latest.committed(ref, 4)!!.version.assert().isEqualTo(3)
         assertThrows<MinVersionNotReachedException> { facade.reached(caller, ref, 4, latest, aliceOnly) }
             .version.assert().isEqualTo(3)

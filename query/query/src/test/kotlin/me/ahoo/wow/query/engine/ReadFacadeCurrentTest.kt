@@ -60,11 +60,13 @@ class ReadFacadeCurrentTest {
         state = WowJson.mapper.createObjectNode().put("items", version),
     )
 
-    /** The latest state [latest], and the catch-up's [head] (or [failure]). */
+    /** The latest state [latest], and the catch-up result [catchUp] (or [failure]). */
     private class States(
         val latest: Snapshot<JsonNode>?,
         val head: Snapshot<JsonNode>? = null,
         val failure: Exception? = null,
+        val catchUp: CommittedStates.CatchUp =
+            head?.let(CommittedStates.CatchUp::Head) ?: CommittedStates.CatchUp.NoSnapshot,
     ) : CommittedStates {
         val asked = mutableListOf<String>()
 
@@ -73,10 +75,10 @@ class ReadFacadeCurrentTest {
         override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
             error("A read of the history waits for no version.")
 
-        override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? {
+        override suspend fun caughtUp(ref: AggregateRef): CommittedStates.CatchUp {
             asked += "catch-up"
             failure?.let { throw it }
-            return head
+            return catchUp
         }
     }
 
@@ -105,6 +107,14 @@ class ReadFacadeCurrentTest {
         assertThrows<StateNotFoundException> { current(none) }.reason.assert().isEqualTo(Reason.MISSING)
         none.asked.assert().containsExactly("catch-up", "latest")
     }
+
+    @Test
+    fun `a stale snapshot over an empty log is missing and never falls back to the stored snapshot`(): Unit =
+        runBlocking {
+            val staleEmpty = States(state(3), catchUp = CommittedStates.CatchUp.Missing)
+            assertThrows<StateNotFoundException> { current(staleEmpty) }.reason.assert().isEqualTo(Reason.MISSING)
+            staleEmpty.asked.assert().containsExactly("catch-up")
+        }
 
     @Test
     fun `a catch-up past the bound is not found for a caller the latest state hides, refused to one it shows`():

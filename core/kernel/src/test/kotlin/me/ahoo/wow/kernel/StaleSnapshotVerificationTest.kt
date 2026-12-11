@@ -289,5 +289,15 @@ class StaleSnapshotVerificationTest {
             .assert().isFalse()
         restored.kernel.snapshotMatches(matching.copyWith(scope = Scope("bob", null)), stream).assert().isFalse()
         restored.kernel.snapshotMatches(matching.copyWith(operator = bob), stream).assert().isFalse()
+
+        // Kernel.fromSnapshot verifies & evolves an already-decoded snapshot and rejects invalid ref/until.
+        val decoded = restored.kernel.snapshotState(cartModel, matching)!!
+        restored.kernel.fromSnapshot(cartModel, matching, decoded, 3)!!.version.assert().isEqualTo(3)
+        restored.kernel.fromSnapshot(cartModel, matching, decoded, 4).assert().isNull()
+        val otherModel = aggregate<CartState>("example", "other") { initial { CartState(it.id) } }
+        runCatching { restored.kernel.fromSnapshot(otherModel, matching, decoded, 3) }.exceptionOrNull()
+            .assert().isInstanceOf(IllegalArgumentException::class.java)
+        runCatching { restored.kernel.fromSnapshot(cartModel, matching, decoded, 2) }.exceptionOrNull()
+            .assert().isInstanceOf(IllegalArgumentException::class.java)
     }
 }

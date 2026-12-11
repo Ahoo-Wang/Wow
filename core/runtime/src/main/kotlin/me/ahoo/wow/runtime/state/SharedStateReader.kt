@@ -102,15 +102,20 @@ class SharedStateReader(
      * first, and rebuilds itself only without one, the next in line.
      */
     private suspend fun rebuild(stream: EventStreamRecord, snapshot: SnapshotRecord?): SerializedState {
+        var usable = snapshot
         while (true) {
             // Decided once an attempt: the length the gate is asked about is the replay the rebuild makes.
-            val base = baseOf(stream, snapshot)
+            val base = baseOf(stream, usable)
             val streams = when (base) {
                 is Base.Verified -> stream.version - base.version
                 is Base.Unverified -> stream.version - base.version + 1
                 null -> stream.version
             }
-            views.rebuild(stream.ref, streams) { rebuilt(stream, base) }?.let { return it }
+            when (val result = views.rebuild(stream.ref, streams) { rebuilt(stream, base) }) {
+                is RebuildResult.Built -> return result.view
+                RebuildResult.StaleSnapshot -> usable = null
+                null -> Unit
+            }
             held(stream)?.let { return it }
         }
     }
@@ -119,8 +124,8 @@ class SharedStateReader(
      * The state a rebuild of the state after [stream] starts from: the latest view before it or [snapshot], whichever
      * is later, decoded, so a view or a snapshot that does not decode is no base and the other, or none, is; a stored
      * snapshot at [stream]'s version is proven against [stream] in memory and ignored if it disagrees, while an earlier
-     * stored snapshot is left for [Kernel.stateAt] to prove against the log at its version; null to replay the log from
-     * version 1.
+     * stored snapshot is decoded once and left for [Kernel.fromSnapshot] to prove against the log at its version; null
+     * to replay the log from version 1.
      */
     private fun baseOf(stream: EventStreamRecord, snapshot: SnapshotRecord?): Base? {
         val model = modelOf(stream.ref.type)
@@ -141,10 +146,11 @@ class SharedStateReader(
             }
             return view
         }
-        return if (kernel.snapshotState(model, candidate) != null) Base.Unverified(candidate) else view
+        val restored = kernel.snapshotState(model, candidate) ?: return view
+        return Base.Unverified(candidate, restored)
     }
 
-    private suspend fun rebuilt(stream: EventStreamRecord, base: Base?): SerializedState {
+    private suspend fun rebuilt(stream: EventStreamRecord, base: Base?): RebuildResult {
         val ref = stream.ref
         val version = stream.version
         val model = modelOf(ref.type)
@@ -157,8 +163,10 @@ class SharedStateReader(
             }
             is Base.Unverified -> {
                 logRead()
-                // Proves the snapshot against the log at its version before evolving, and replays from 1 if stale.
-                kernel.stateAt(model, ref, version, base.snapshot, maxReplay = Int.MAX_VALUE)
+                // Proves the already-decoded snapshot against its log stream without a second JSON decode; if stale,
+                // returns StaleSnapshot so rebuild retries against any earlier trusted view under the true ReplayGate count.
+                kernel.fromSnapshot(model, base.snapshot, base.restored, version)
+                    ?: return RebuildResult.StaleSnapshot
             }
             null -> {
                 logRead()
@@ -167,7 +175,7 @@ class SharedStateReader(
             }
         }
         checkNotNull(state) { "The log does not hold $ref@$version." }
-        return keep(ref, state, state.first ?: (base as? Base.Verified)?.first)
+        return RebuildResult.Built(keep(ref, state, state.first ?: (base as? Base.Verified)?.first))
     }
 
     /**
@@ -211,10 +219,17 @@ class SharedStateReader(
             override val version: Int get() = state.version
         }
 
-        /** A stored snapshot at an earlier version, whose own stream the log must prove before evolving. */
-        class Unverified(val snapshot: SnapshotRecord) : Base {
+        /** A stored snapshot at an earlier version, decoded once, whose own stream the log must prove before evolving. */
+        class Unverified(val snapshot: SnapshotRecord, val restored: CachedState) : Base {
             override val version: Int get() = snapshot.version
         }
+    }
+
+    private sealed interface RebuildResult {
+        class Built(val view: SerializedState) : RebuildResult
+
+        /** The stored snapshot disagreed with its log stream: retry without it, under the true stream count. */
+        data object StaleSnapshot : RebuildResult
     }
 
     /**

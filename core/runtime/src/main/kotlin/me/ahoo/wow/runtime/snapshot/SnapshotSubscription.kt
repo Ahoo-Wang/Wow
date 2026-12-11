@@ -212,6 +212,8 @@ class SnapshotSubscription(
                     known
                 }
             } else {
+                // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
+                // reloading on later entries up to it, while keeping known (never unverified FirstCommit.of(stored)).
                 known
             }
             remember(ref, first, stored.version)

@@ -174,7 +174,8 @@ class KernelStateReadsAccessTest {
         val snapshot = stored("d-3")
         latest(snapshot, atRaised).assert().isEqualTo(mapOf("department" to "legal"))
         // Catch-up replays from version 1 when the snapshot does not fit, deriving current access attributes (#7647).
-        atRaised.caughtUp(snapshot.ref)!!.access.assert().isEqualTo(mapOf("department" to "LEGAL"))
+        (atRaised.caughtUp(snapshot.ref) as StateReads.CatchUp.Head).state.access.assert()
+            .isEqualTo(mapOf("department" to "LEGAL"))
     }
 
     @Test

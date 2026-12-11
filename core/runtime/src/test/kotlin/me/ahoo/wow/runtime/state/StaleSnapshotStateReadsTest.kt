@@ -120,7 +120,7 @@ class StaleSnapshotStateReadsTest {
 
         amountOf(reads.at(ref, 3)).assert().isEqualTo(60)
         amountOf(reads.at(ref, Instant.MAX)).assert().isEqualTo(100)
-        amountOf(reads.caughtUp(ref)).assert().isEqualTo(100)
+        amountOf((reads.caughtUp(ref) as StateReads.CatchUp.Head).state).assert().isEqualTo(100)
         amountOf(reads.latest(ref, 3)).assert().isEqualTo(60)
         amountOf(reads.latest(ref, 4)).assert().isEqualTo(100)
         reads.trace(ref, 4, 4, 1).single().state["amount"].asInt().assert().isEqualTo(100)
@@ -142,12 +142,16 @@ class StaleSnapshotStateReadsTest {
         atHead.firstEventTime.assert().isEqualTo(1_000L)
         atHead.firstOperator.assert().isEqualTo(Operator.of("op-1", "t"))
 
-        val caught = reads.caughtUp(ref)!!
+        val caught = (reads.caughtUp(ref) as StateReads.CatchUp.Head).state
         amountOf(caught).assert().isEqualTo(100)
         caught.firstEventTime.assert().isEqualTo(1_000L)
         caught.firstOperator.assert().isEqualTo(Operator.of("op-1", "t"))
 
         reads.trace(ref, 4, 4, 1).single().state["amount"].asInt().assert().isEqualTo(100)
+
+        // Stale snapshot over an empty log reports CatchUp.Missing (not NoSnapshot).
+        val emptyReads = reads(InMemoryEventLog(partitions = 1), snapshots)
+        emptyReads.caughtUp(ref).assert().isEqualTo(StateReads.CatchUp.Missing)
     }
 
     @Test
