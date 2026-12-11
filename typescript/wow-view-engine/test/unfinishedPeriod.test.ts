@@ -27,6 +27,7 @@ import { cartesianFit } from '../src/ui/charts/cartesianFit.js';
 import { cartesianOption } from '../src/ui/charts/cartesianOption.js';
 import { cartesianPlan } from '../src/ui/charts/cartesianPlan.js';
 import { markWords } from '../src/ui/charts/markWords.js';
+import { merged } from '../src/ui/charts/optionMerge.js';
 import { readChart } from '../src/ui/charts/reading.js';
 import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import {
@@ -314,6 +315,139 @@ describe('the period under way at the end of a time axis', () => {
     // One bar series, no totals: the band's carrier is next, the period last.
     expect(series[1]!.markArea.data[0][0].name).toBe('目标');
     expect(series[series.length - 1]!.markArea.data[0][0].name).toBe('进行中');
+  });
+
+  it('keeps derived lines untouched when fitting the trailing ongoing band', () => {
+    const chart: AnalysisViewConfig['chart'] = {
+      type: 'bar',
+      labels: true,
+      cartesian: {
+        x: 'month',
+        series: [{ metric: 'orders' }],
+        derived: [{ kind: 'moving-average', metric: 'orders', window: 2 }],
+      },
+    };
+    const data = shapeChart(monthly(chart), ROWS, undefined, {
+      timeZone: 'UTC',
+      now: NOW,
+    }) as CartesianData;
+    expect(data.derived).toHaveLength(1);
+    const ctx = {
+      spec: monthly(chart).chart,
+      label: (alias: string | undefined, value: unknown) =>
+        alias === 'month' ? name(value) : String(value),
+      column: (alias: string | undefined) => alias,
+      locale: 'zh-CN',
+      animate: false,
+      pickable: false,
+      words: markWords(catalogue(zhCN)),
+    };
+    const option = cartesianOption(data, ctx, THEME) as Loose;
+    const optionSeries = option.series as Loose[];
+    // Series order: bar (0), derived line (1), ongoing band carrier (2).
+    expect(optionSeries).toHaveLength(3);
+    expect(optionSeries[1]!.type).toBe('line');
+    expect(optionSeries[1]!.data).toEqual([null, 310, 205]);
+    expect(optionSeries[2]!.markArea.data[0][0].name).toBe('进行中');
+    expect(optionSeries[2]!.markArea.label.distance).toBe(22);
+
+    // Narrow width rotates bar value labels upright, increasing the ongoing
+    // caption distance; the derived slot stays empty so the patch lands on
+    // the trailing ongoing band.
+    const fit = cartesianFit(
+      cartesianPlan(data, ctx),
+      180,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(fit.series).toHaveLength(3);
+    expect(fit.series[1]).toEqual({});
+    expect(fit.series[2]).toEqual({
+      markArea: { label: { distance: 37 } },
+    });
+
+    const combined = merged(option, fit) as Loose;
+    expect(combined.series).toHaveLength(3);
+    expect(combined.series[1]).toEqual(optionSeries[1]);
+    expect(combined.series[2]!.markArea.data[0][0].name).toBe('进行中');
+    expect(combined.series[2]!.markArea.label.distance).toBe(37);
+  });
+
+  it('omits the ongoing band and headroom when unfinished.at matches no plotted point', () => {
+    const unlabeledBar: AnalysisViewConfig['chart'] = {
+      ...BAR,
+      labels: false,
+    };
+    const shaped = shapeChart(monthly(unlabeledBar), ROWS, undefined, {
+      timeZone: 'UTC',
+      now: NOW,
+    }) as CartesianData;
+    const data: CartesianData = {
+      ...shaped,
+      unfinished: { at: month(10) },
+    };
+    const ctx = {
+      spec: monthly(unlabeledBar).chart,
+      label: (alias: string | undefined, value: unknown) =>
+        alias === 'month' ? name(value) : String(value),
+      column: (alias: string | undefined) => alias,
+      locale: 'zh-CN',
+      animate: false,
+      pickable: false,
+      words: markWords(catalogue(zhCN)),
+    };
+    const option = cartesianOption(data, ctx, THEME) as Loose;
+    expect(
+      (option.series as Loose[]).filter(entry => entry.markArea !== undefined),
+    ).toHaveLength(0);
+    expect(option.grid.top).toBe(16);
+
+    const fit = cartesianFit(
+      cartesianPlan(data, ctx),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(fit.grid.top).toBe(16);
+    expect(fit.series).toHaveLength(1);
+  });
+
+  it('shades an ongoing period with an empty caption and no extra headroom when words are omitted', () => {
+    const unlabeledBar: AnalysisViewConfig['chart'] = {
+      ...BAR,
+      labels: false,
+    };
+    const data = shapeChart(monthly(unlabeledBar), ROWS, undefined, {
+      timeZone: 'UTC',
+      now: NOW,
+    }) as CartesianData;
+    const ctx = {
+      spec: monthly(unlabeledBar).chart,
+      label: (alias: string | undefined, value: unknown) =>
+        alias === 'month' ? name(value) : String(value),
+      column: (alias: string | undefined) => alias,
+      locale: 'zh-CN',
+      animate: false,
+      pickable: false,
+    };
+    const option = cartesianOption(data, ctx, THEME) as Loose;
+    const bands = (option.series as Loose[]).filter(
+      entry => entry.markArea !== undefined,
+    );
+    expect(bands).toHaveLength(1);
+    expect(bands[0]!.markArea.data).toEqual([
+      [{ xAxis: '9月', name: '' }, { xAxis: '9月' }],
+    ]);
+    expect(option.grid.top).toBe(16);
+
+    const fit = cartesianFit(
+      cartesianPlan(data, ctx),
+      480,
+      260,
+      text => text.length * 10,
+    ) as Loose;
+    expect(fit.grid.top).toBe(16);
+    expect(fit.series).toHaveLength(1);
   });
 
   it('marks a calendar’s day under way and leaves it out of the lowest', () => {
