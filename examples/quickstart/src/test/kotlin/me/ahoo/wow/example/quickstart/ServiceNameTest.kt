@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.test.server.wowServer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.File
 
 /**
  * The bank's one name is its build's, `bank-service` (`wow { service }`), which the plugin writes into its jar: run
@@ -42,5 +43,43 @@ class ServiceNameTest {
             .isEqualTo(
                 "Set spring.application.name: bank-service, or name the service bank in its build (wow { service }).",
             )
+    }
+
+    @Test
+    fun `the quickstart pages should name the same service in their build as in their application yaml`() {
+        val root = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
+            .first { File(it, "documentation/docs/en/start/quickstart.md").isFile }
+        for (locale in listOf("en", "zh")) {
+            val page = "documentation/docs/$locale/start/quickstart.md"
+            val text = File(root, page).readText()
+            val settingsBlock = fencedBlockAfter(text, "`settings.gradle.kts`", "kotlin", page)
+            val buildBlock = fencedBlockAfter(text, "`build.gradle.kts`", "kotlin", page)
+            val yamlBlock = fencedBlockAfter(text, "`src/main/resources/application.yaml`", "yaml", page)
+            val rootName = requireNotNull(ROOT_PROJECT_NAME.find(settingsBlock)?.groupValues?.get(1)) {
+                "$page: missing rootProject.name in settings.gradle.kts block"
+            }
+            val buildService = WOW_SERVICE.find(buildBlock)?.groupValues?.get(1) ?: rootName
+            val appName = requireNotNull(SPRING_APP_NAME.find(yamlBlock)?.groupValues?.get(1)) {
+                "$page: missing spring.application.name in application.yaml block"
+            }
+            buildService.assert().describedAs("$page build service name vs spring.application.name").isEqualTo(appName)
+        }
+    }
+
+    private fun fencedBlockAfter(text: String, marker: String, language: String, page: String): String {
+        val markerIndex = text.indexOf(marker)
+        check(markerIndex >= 0) { "$page: missing $marker" }
+        val open = "```$language\n"
+        val start = text.indexOf(open, markerIndex)
+        check(start >= 0) { "$page: missing ```$language block after $marker" }
+        val end = text.indexOf("\n```", start + open.length)
+        check(end >= 0) { "$page: unclosed ```$language block after $marker" }
+        return text.substring(start + open.length, end)
+    }
+
+    private companion object {
+        val ROOT_PROJECT_NAME = Regex("""rootProject\.name\s*=\s*"([^"]+)"""")
+        val WOW_SERVICE = Regex("""wow\s*\{[^}]*\bservice\s*=\s*"([^"]+)"""", setOf(RegexOption.DOT_MATCHES_ALL))
+        val SPRING_APP_NAME = Regex("""(?m)^\s*name:\s*(\S+)\s*$""")
     }
 }

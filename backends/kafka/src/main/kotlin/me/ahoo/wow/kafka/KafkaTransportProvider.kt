@@ -170,7 +170,8 @@ class KafkaTransportProvider : TransportProvider {
 
         /**
          * The warnings about what [read] reads, within [timeout]; none in development, and none when the
-         * broker cannot be asked (logged): the check is advice, never a reason to stop.
+         * broker cannot be asked (logged; an authorization refusal at WARN, since missing `DESCRIBE_CONFIGS`
+         * repeats at every start): the check is advice, never a reason to stop.
          */
         @Suppress("TooGenericExceptionCaught") // Whatever stops the check, the node runs on.
         suspend fun checkQuietly(
@@ -188,7 +189,16 @@ class KafkaTransportProvider : TransportProvider {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                logger.info("The durability of the command topics could not be read.", failure)
+                if (causesOf(failure).any(KafkaFailures::isAuthFailure)) {
+                    logger.warn(
+                        "The durability of the command topics could not be read because Kafka refused the request: " +
+                            "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
+                            "replication factor and min.insync.replicas.",
+                        failure,
+                    )
+                } else {
+                    logger.info("The durability of the command topics could not be read.", failure)
+                }
                 emptyList()
             }
         }

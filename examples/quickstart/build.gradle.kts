@@ -4,6 +4,11 @@ description = "Wow quickstart: the bank service of the quickstart page, its doma
 // on the memory backend, `--args='--spring.profiles.active=mongo'` on MongoDB (or `postgres`). Never published. As on
 // the page, the service in one module applies `me.ahoo.wow.service`: KSP with wow-compiler, the BOM and the kernel, the
 // service's Manifest and its gate on manifest/baseline.json.
+//
+// Inside this repository, the root build supplies the Kotlin plugin, the third-party platforms (such as springdoc's
+// BOM) and the test stack (JUnit and fluent-assert-core). For a standalone project outside the repository, copy the
+// settings.gradle.kts and build.gradle.kts from documentation/docs/en/start/quickstart.md and give explicit versions
+// to optional libraries outside wow-bom and Spring Boot's BOM (for example springdoc-openapi-starter-webflux-ui).
 plugins {
     application
     id("me.ahoo.wow.service")

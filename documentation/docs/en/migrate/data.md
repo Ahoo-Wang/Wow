@@ -331,7 +331,7 @@ The tool reads a sharded 9.x store and writes a sharded V10 target through the c
   - the snapshots by `{tenant_id: 1, aggregate_id: "hashed"}`;
   - the reserved keys by `{tenant_id: 1, key: "hashed"}`.
 
-  The checkpoints, the leases and the failure ledger stay unsharded. The connection's user needs the rights to shard: `clusterManager`, or `enableSharding`, `splitChunk` and `moveChunk` on the database.
+  The checkpoints, the leases and the failure ledger stay unsharded. The connection's user needs the rights to shard (in addition to `readWrite` on the target database): `clusterManager`, or `enableSharding` (which authorizes `shardCollection`), `splitChunk` and `moveChunk` on the database, `find` on the `config` database (`config.collections` and `config.chunks`), and `listShards` on the cluster.
 - **The same choices as the nodes.** Give `target` the nodes' `wow.mongo.sharding` as `sharding` and their `wow.ddl` as `ddl` ([Configuration file](../reference/migrate-data#configuration-file)). With `sharding: none` the tool leaves the collections it creates unsharded. With `ddl: validate` it creates nothing and refuses a target missing a collection. With `ddl: none` it creates and checks nothing as it starts, and its first write to a collection that is missing or lacks a unique key of Wow's is refused, naming it ([MongoDB](../operate/mongodb#the-collections)). A collection already sharded by another key stops the import with an error that names it.
 
 ### What was rehearsed

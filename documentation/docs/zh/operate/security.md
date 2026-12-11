@@ -449,7 +449,7 @@ kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:payment
 kafka-acls.sh --bootstrap-server kafka:9092 --add --allow-principal User:ops --operation Write --topic wow.eshop-ordering.commands
 ```
 
-其他主体在这个主题上都没有 `Write` ACL。启用授权器并且 `allow.everyone.if.no.acl.found=false`（代理的默认值）时，没有 ACL 的主体会被拒绝。[Kafka](kafka#topics) 列出了每个上下文拥有的主题以及谁写它们。
+其他主体在这个主题上都没有 `Write` ACL。启用授权器并且 `allow.everyone.if.no.acl.found=false`（代理的默认值）时，没有 ACL 的主体会被拒绝。[Kafka](kafka#topics) 列出了每个上下文拥有的主题以及谁写它们。为了让服务在启动时检查自身命令主题的持久性（`describeConfigs`），还需为其主体授予自身命令主题上的 `DescribeConfigs`（`DESCRIBE_CONFIGS`）权限：`Read` 和 `Write` 只蕴含 `Describe`，不包含 `DescribeConfigs`（[持久性](kafka#durability)）。
 
 **命令主题的写入方也在写回执。** 记录的 `replyTo` 指明回执要回到哪个上下文，以及回执针对的 Saga 执行和聚合。接收命令的上下文把回执（拒绝，或在记录要求时的提交）写到那个上下文的回执主题 `wow.<context>.receipts`，无论记录指明的是哪个上下文、哪次执行、哪个聚合。所以对一个上下文命令主题的 `Write` 权限，包含让这个上下文为任意执行和聚合写一条回执（拒绝或提交），写进它的主体能写的任何回执主题。
 

@@ -331,7 +331,7 @@ V10 停放的是聚合，不是事件：停放的聚合后续的事件在停放�
   - 快照按 `{tenant_id: 1, aggregate_id: "hashed"}`；
   - 预留键按 `{tenant_id: 1, key: "hashed"}`。
 
-  检查点、租约和失败台账不分片。连接所用的用户需要分片的权限：`clusterManager`，或者在该数据库上的 `enableSharding`、`splitChunk` 和 `moveChunk`。
+  检查点、租约和失败台账不分片。连接所用的用户需要分片的权限（除目标数据库上的 `readWrite` 之外）：`clusterManager`，或者该数据库上的 `enableSharding`（授权 `shardCollection`）、`splitChunk` 和 `moveChunk`，`config` 数据库（`config.collections` 和 `config.chunks`）上的 `find`，以及集群资源上的 `listShards`。
 - **与节点相同的选择。** 把节点的 `wow.mongo.sharding` 作为 `sharding`、把节点的 `wow.ddl` 作为 `ddl` 交给 `target`（[配置文件](../reference/migrate-data#configuration-file)）。`sharding: none` 时，工具不给它创建的集合分片。`ddl: validate` 时，它什么都不创建，目标缺少集合时拒绝运行。`ddl: none` 时，它启动时什么都不创建、不检查，对缺失或缺少 Wow 唯一键的集合的第一次写入会被拒绝，并写明它（[MongoDB](../operate/mongodb#the-collections)）。已经按其他键分片的集合会让导入停止，报错中会写出它的名字。
 
 ### 演练过什么 {#what-was-rehearsed}
