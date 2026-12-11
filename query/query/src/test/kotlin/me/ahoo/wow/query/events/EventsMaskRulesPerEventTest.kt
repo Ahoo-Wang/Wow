@@ -190,6 +190,14 @@ class EventsMaskRulesPerEventTest {
             filtered(field, value).assert().describedAs(field).isEqualTo(QueryErrorCodes.PROTECTED_COMPARISON)
             grouped(field).assert().describedAs(field).isEqualTo(QueryErrorCodes.PROTECTED_AGGREGATION)
         }
+        // Counting events as a whole stays allowed because events carries public metadata (name, revision).
+        runBlocking {
+            val countEvents = QueryJson.mapper.readValue(
+                """{"filter":{"op":"match-all"},"elements":[{"path":"events"}],"metrics":[{"type":"count","alias":"n"}]}""",
+                AggregationQuery::class.java,
+            )
+            gateway().aggregate(countEvents, caller).toList().single()["n"].longValue().assert().isEqualTo(2L)
+        }
     }
 
     @Test
@@ -206,6 +214,47 @@ class EventsMaskRulesPerEventTest {
             .hasMessageContainingAll(
                 "Masked query schema field [events.body]: its alternatives mask phone by two rules"
             )
+    }
+
+    @Test
+    fun `a nested purely sensitive event body array is refused when a sibling is write-only in another event`() {
+        val nestedManifest = Manifest(
+            contexts = manifest.contexts,
+            defs = mapOf(
+                "Customer" to mapOf("type" to "object"),
+                "Registered" to body(
+                    "cards" to mapOf(
+                        "type" to "array",
+                        "items" to body(
+                            "number" to sensitive("confidential", null),
+                            "pin" to mapOf("type" to "string", "writeOnly" to true),
+                        ),
+                    ),
+                ),
+                "PhoneChanged" to body(
+                    "cards" to mapOf(
+                        "type" to "array",
+                        "items" to body("number" to sensitive("confidential", null), "pin" to PLAIN),
+                    ),
+                ),
+            ),
+        )
+        val binding = InMemoryEventQueryStorage({ emptyList() }).binding(type)
+        val nestedGateway = EventQueryGateways.create(
+            type,
+            binding.backend,
+            QueryModelCompiler.of(events = EventsQuerySchemas(nestedManifest))
+                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
+            masks = PayloadMasks(nestedManifest),
+        )
+        val expandCards = QueryJson.mapper.readValue(
+            """{"filter":{"op":"match-all"},"elements":[{"path":"events"},{"path":"body.cards"}],""" +
+                """"metrics":[{"type":"count","alias":"n"}]}""",
+            AggregationQuery::class.java,
+        )
+        val error = runCatching { runBlocking { nestedGateway.aggregate(expandCards, caller).toList() } }
+            .exceptionOrNull() as QueryError
+        error.violations.single().code.assert().isEqualTo(QueryErrorCodes.PROTECTED_AGGREGATION)
     }
 
     private companion object {

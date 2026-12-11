@@ -40,6 +40,52 @@ internal fun fieldProtection(
     return levels.maxOrNull()
 }
 
+/**
+ * Whether every leaf value under [field] is protected (no unprotected descendant or leaf exists). An unprotected field
+ * is never purely protected; a mixed container (such as `events`, which carries public `name` and `revision` beside
+ * sensitive event bodies) is not either.
+ */
+internal fun isPurelyProtected(
+    schema: QueryModelSchema,
+    logical: QueryField<*>,
+    field: QueryFieldSchema,
+): Boolean = field.protected && !hasUnprotectedLeaf(schema, logical, field.value)
+
+private fun hasUnprotectedLeaf(
+    schema: QueryModelSchema,
+    path: QueryField<*>,
+    value: QueryValueSchema,
+): Boolean {
+    if (value.maskRule != null) return false
+    return when (value.kind) {
+        QueryValueKind.NULL -> false
+        QueryValueKind.SCALAR, QueryValueKind.UNKNOWN -> schema.field(path)?.protected == false
+        QueryValueKind.ARRAY -> hasUnprotectedLeaf(schema, path, value.items!!)
+        QueryValueKind.UNION -> value.alternatives.any { hasUnprotectedLeaf(schema, path, it) }
+        QueryValueKind.OBJECT -> value.properties.any { (name, child) ->
+            hasUnprotectedLeaf(schema, QueryField("${path.path}.$name"), child)
+        } || value.additionalProperties?.let { dynamic ->
+            hasUnprotectedLeaf(schema, QueryField("${path.path}.${unshadowedProbeKey(schema, path)}"), dynamic)
+        } == true
+    }
+}
+
+private fun unshadowedProbeKey(schema: QueryModelSchema, path: QueryField<*>): String {
+    val objects = schema.field(path)?.value?.objectBranches().orEmpty()
+    return generateSequence(PROTECTION_PROBE_KEY) { "_$it" }.first { candidate ->
+        objects.none { candidate in it.properties || candidate in it.removedNames }
+    }
+}
+
+private fun QueryValueSchema.objectBranches(): List<QueryValueSchema> = when (kind) {
+    QueryValueKind.OBJECT -> listOf(this)
+    QueryValueKind.ARRAY -> items!!.objectBranches()
+    QueryValueKind.UNION -> alternatives.flatMap { it.objectBranches() }
+    else -> emptyList()
+}
+
+private const val PROTECTION_PROBE_KEY = "probe"
+
 internal data class QueryMaskValue(
     val masked: QueryValueSchema,
     val allowed: QueryValueSchema,

@@ -112,8 +112,9 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
             limits = limits(defaultListSize),
             analysis = analysis(),
             fields = fields.sortedBy { it.path },
-            elements = fields.filter { it.path in elementPaths }.map {
-                ElementDescriptor(it.path, filter = true, aggregate = allowExpensive, search = elementSearch(it.path))
+            elements = fields.filter { it.path in elementFields }.map {
+                val aggregatable = allowExpensive && !elementFields.getValue(it.path).purelyProtected
+                ElementDescriptor(it.path, filter = true, aggregate = aggregatable, search = elementSearch(it.path))
             },
             // Resolved like fields: one entry per logical pattern, array items implicit.
             dynamic = paths.keys.filter { it.keyCount != 0 && it.segments.last() != QueryPathSegment.Item }
@@ -125,7 +126,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         return described.copy(version = versionOf(described))
     }
 
-    private val elementPaths = mutableSetOf<String>()
+    private val elementFields = mutableMapOf<String, QueryFieldSchema>()
 
     /** Describes [field] with its capabilities, or `null` when it has none and cannot be projected. */
     private fun field(field: QueryFieldSchema): FieldDescriptor? {
@@ -133,7 +134,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         val projectable = field.projectionField != null
         if (capabilities.isEmpty() && !projectable) return null
         val path = field.logicalField.path
-        if (QueryCapability.ELEMENT_SCOPE in capabilities) elementPaths += path
+        if (QueryCapability.ELEMENT_SCOPE in capabilities) elementFields[path] = field
         val value = field.value
         val effective = field.effective
         return FieldDescriptor(

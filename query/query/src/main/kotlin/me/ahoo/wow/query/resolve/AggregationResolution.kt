@@ -52,6 +52,9 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
         val guards = ArrayList<MutableList<FilterExpression>>()
         val elements = query.elements.mapIndexed { index, element ->
             val reference = resolver.reference(element.path, scope, QueryCapability.ELEMENT_SCOPE)
+            requireValid(!reference.definition.purelyProtected) {
+                QueryViolation.ProtectedAggregation(reference.logical)
+            }
             val path = resolver.register(reference, scope)
             // An expansion below a body array expands only the events that declare it.
             resolver.declaredBodies(scope)?.guard(listOf(path))?.let { guards[index - 1] += it }
