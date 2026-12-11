@@ -117,3 +117,32 @@ internal fun Changes.compareScheduledCommandSchema(
             )
         }
 }
+
+/**
+ * The fields [baseline]'s body lost while timers stored it ([StoredCommand]) that [current]'s holds again, compared as
+ * stored JSON ([SchemaDirection.STORED]) with the schema each last had, as an event's are with its tombstones (#8486):
+ * a timer stored before the removal still holds the earlier value, which a field back at a shape that does not read it
+ * leaves unreadable, whether the command is still scheduled or not (#8837). Each such change takes the place of the
+ * additive one the comparison of the two bodies found at its field.
+ */
+internal fun Changes.compareStoredCommandFields(
+    path: String,
+    scope: String,
+    baseline: CommandManifest,
+    current: CommandManifest,
+) {
+    val stored = storedCommands["$scope.${baseline.name}"] ?: return
+    val comparator = SchemaCompatibility(stored.defs, schemas.currentDefs, schemas.baselineSource, schemas.currentSource)
+    val readded = EventTombstones.readded(path, current.schema, stored.fields, comparator) { field, change ->
+        change.copy(
+            description = "${change.description}: field '$field' was previously removed from ${baseline.name}, so " +
+                "timers stored before its removal still hold its earlier value and no longer read when they fire (a " +
+                "scheduled command has no revision or @Upgrade). Use a new field name, or keep the former type",
+        )
+    }
+    if (readded.isEmpty()) return
+    list.removeAll { change ->
+        change.kind == ChangeKind.ADDITIVE && readded.any { it.path == change.path || it.path.isUnder(change.path) }
+    }
+    list += readded
+}

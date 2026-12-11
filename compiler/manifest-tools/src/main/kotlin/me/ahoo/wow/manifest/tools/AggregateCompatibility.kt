@@ -162,7 +162,7 @@ private fun Changes.compareState(
 }
 
 /** Whether this path is [ancestor] or within it: a field, an item or a value of it. */
-private fun String.isUnder(ancestor: String): Boolean =
+internal fun String.isUnder(ancestor: String): Boolean =
     this == ancestor || listOf(".", "[", "{").any { startsWith(ancestor + it) }
 
 /**
@@ -218,6 +218,9 @@ private fun Changes.compareCommand(
     if (scope != null && scheduled.isScheduled(scope, baseline)) {
         compareScheduledCommandAliases("$path.aliases", scope, baseline.aliases, current.aliases, same)
         compareScheduledCommandSchema("$path.schema", scope, baseline, current)
+    }
+    if (scope != null) {
+        compareStoredCommandFields("$path.schema", scope, baseline, current)
     }
     compareInternal("$path.internal", baseline.internal, current.internal)
     compareOccurredAt("$path.occurredAtProperty", baseline.occurredAtProperty, current.occurredAtProperty)

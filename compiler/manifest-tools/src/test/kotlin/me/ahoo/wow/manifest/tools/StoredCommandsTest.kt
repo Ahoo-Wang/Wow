@@ -1,0 +1,340 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.CART
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.STRING
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.addItem
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.subscription
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import java.io.File
+
+/**
+ * The fields a scheduled command's body lost, which the baseline keeps as it keeps an event's (#8837): a timer stores
+ * the body (`wow.schedule.ScheduleSet`, the snapshot's schedules, the timer row) and reads it when it fires, with no
+ * revision and no `@Upgrade`, so a field removed in one release and added back at another shape in a later one leaves
+ * every timer stored before the removal holding a value of the former shape. Each row is a sequence of releases, each
+ * recorded and passing the gate but the last, which the gate refuses or passes.
+ */
+class StoredCommandsTest {
+    /** Who schedules `AddItem` in a release: the cart's decide functions, a saga of the context, or nobody. */
+    enum class Scheduler { AGGREGATE, SAGA, NONE }
+
+    /** One release: who schedules the command, its name, and its body's properties besides `productId`. */
+    class Release(
+        val by: Scheduler,
+        vararg val properties: Pair<String, Any?>,
+        val name: String = ADD_ITEM,
+    ) {
+        override fun toString(): String = "$name by $by ${properties.map { it.first }}"
+    }
+
+    private val owner = "project ':shop-server'"
+
+    private fun Release.manifest(version: String): Manifest {
+        val reference = listOf("shop.cart.$name")
+        val renamed = BASELINE.addItem {
+            if (name == ADD_ITEM) it else it.copyWith(name = name, aliases = listOf(ADD_ITEM), routes = emptyList())
+        }
+        return renamed
+            .cart { it.copyWith(schedules = reference.takeIf { by == Scheduler.AGGREGATE }) }
+            .subscription { it.copyWith(schedules = reference.takeIf { by == Scheduler.SAGA }) }
+            .def(
+                "shop.AddItem",
+                schema("productId" to STRING, *properties, required = listOf("productId")) +
+                    (CLASS_KEYWORD to "shop.AddItem"),
+            )
+            .copyWith(service = ServiceInfo("shop-service", version))
+    }
+
+    /** The files of one build. */
+    private class Build(directory: File) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+    }
+
+    /** Records and gates each of [releases] but the last, which it writes as the build's Manifest. */
+    private fun releases(directory: File, releases: List<Release>): Build {
+        val build = Build(directory)
+        releases.forEachIndexed { index, release ->
+            ManifestJson.write(release.manifest(VERSIONS[index]), build.current)
+            if (index < releases.lastIndex) {
+                ManifestTools.recordBaseline(build.current, build.baseline, false, build.recordReport, owner)
+                ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
+            }
+        }
+        return build
+    }
+
+    private fun Build.record(discardHistory: Boolean = false) = ManifestTools.recordBaseline(
+        current,
+        baseline,
+        allowBreaking = true,
+        recordReport,
+        owner,
+        discardHistory = discardHistory,
+    )
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("table")
+    fun `the gate should refuse a field a scheduled command's body lost back at a shape its stored value does not read`(
+        @Suppress("UNUSED_PARAMETER") row: String,
+        releases: List<Release>,
+        refused: List<String>?,
+        @TempDir directory: File,
+    ) {
+        val build = releases(directory, releases)
+        if (refused == null) {
+            build.record()
+            ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
+            return
+        }
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner)
+        }.message.assert().contains(listOf(UNREADABLE) + refused)
+        // Neither -PallowBreaking records it: it is the service's own stored history, not its contract.
+        assertThrows<IllegalStateException> { build.record() }.message.assert().contains(refused)
+    }
+
+    @Test
+    fun `a field back at its former type leaves its command's entry with no field`(@TempDir directory: File) {
+        val build = releases(
+            directory,
+            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG, NOTE to NULLABLE_STRING)),
+        )
+        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(
+            mapOf(KEY to StoredCommand(mapOf(NOTE to NULLABLE_STRING))),
+        )
+        build.record()
+        ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
+        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand()))
+        build.baseline.readText().assert().contains("\"$STORED\" : {\n    \"$KEY\" : { }")
+    }
+
+    @Test
+    fun `discardHistory should record a field back at another type and clear it`(@TempDir directory: File) {
+        val build = releases(
+            directory,
+            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG, NOTE to NOTE_OBJECT)),
+        )
+        build.record(discardHistory = true)
+        ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner).assert().isZero()
+        Baseline.read(build.baseline).storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand()))
+    }
+
+    @Test
+    fun `a scheduled command that lost no field gets no entry`(@TempDir directory: File) {
+        val build = releases(
+            directory,
+            listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG, NOTE to NULLABLE_STRING, "count" to STRING)),
+        )
+        build.record()
+        build.baseline.readText().assert().doesNotContain(STORED)
+    }
+
+    @Test
+    fun `a scheduled command with an entry removed is refused as its timers no longer decode`(@TempDir directory: File) {
+        val build = releases(directory, listOf(Release(AGG, NOTE to NULLABLE_STRING), Release(AGG), Release(AGG)))
+        ManifestJson.write(
+            Release(AGG).manifest(VERSIONS[2]).cart { cart ->
+                cart.copyWith(commands = cart.commands.filter { it.system }, schedules = null)
+            },
+            build.current,
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(build.baseline, build.current, build.report, owner)
+        }.message.assert().contains(
+            UNREADABLE,
+            "$CART.commands[AddItem]: scheduled command removed: pending timers holding $KEY can no longer decode",
+        )
+    }
+
+    @Test
+    fun `a baseline without storedCommands should read as none, and a malformed one should be refused`(
+        @TempDir directory: File,
+    ) {
+        val file = File(directory, "baseline.json")
+        val head = """{"format":1,"line":10,"generatorRevision":1,"contexts":[]"""
+        file.writeText("$head}")
+        Baseline.read(file).storedCommands.assert().isEmpty()
+        file.writeText("""$head,"$STORED":{"$KEY":{}}}""")
+        Baseline.read(file).storedCommands.assert().isEqualTo(mapOf(KEY to StoredCommand()))
+        file.writeText("""$head,"$STORED":{"$KEY":{"fields":{"note":{"type":"string"}},"${'$'}defs":{"d":{}}}}}""")
+        Baseline.read(file).storedCommands.assert().isEqualTo(
+            mapOf(KEY to StoredCommand(mapOf(NOTE to STRING), mapOf("d" to emptyMap<String, Any?>()))),
+        )
+        mapOf(
+            "[]" to "at $STORED: expected a JSON object, got array",
+            """{"$KEY":1}""" to "at $STORED.$KEY: expected a JSON object, got number",
+            """{"$KEY":{"fields":[]}}""" to "at $STORED.$KEY.fields: expected a JSON object, got array",
+            """{"$KEY":{"fields":{"note":"string"}}}""" to
+                "at $STORED.$KEY.fields.note: expected a JSON Schema object or boolean, got string",
+            """{"$KEY":{"${'$'}defs":[]}}""" to "at $STORED.$KEY.${'$'}defs: expected a JSON object, got array",
+        ).forEach { (member, reason) ->
+            file.writeText("""$head,"$STORED":$member}""")
+            assertThrows<UnreadableBaselineException> { Baseline.read(file) }.reason.assert().isEqualTo(reason)
+        }
+    }
+
+    @Test
+    fun `entries should be written sorted, leaving out an empty part, and read back as written`(
+        @TempDir directory: File,
+    ) {
+        val file = File(directory, "baseline.json")
+        val stored = mapOf(
+            "shop.cart.Remove" to StoredCommand(),
+            KEY to StoredCommand(mapOf(NOTE to mapOf(REF to "#/\$defs/shop.Note")), mapOf("shop.Note" to STRING)),
+        )
+        Baseline.of(BASELINE, 10, storedCommands = stored).write(file)
+        Baseline.read(file).storedCommands.assert().isEqualTo(stored)
+        StoredCommands.write(stored).keys.toList().assert().containsExactly(KEY, "shop.cart.Remove")
+        StoredCommands.write(stored)["shop.cart.Remove"].assert().isEqualTo(emptyMap<String, Any?>())
+    }
+
+    @Test
+    fun `next should keep nothing for no baseline or another generator revision, or a context or aggregate gone`() {
+        val stored = Baseline.of(
+            Release(AGG).manifest(VERSIONS[0]),
+            10,
+            storedCommands = mapOf(KEY to StoredCommand(mapOf(NOTE to STRING))),
+        )
+        val current = Release(AGG).manifest(VERSIONS[1])
+        StoredCommands.next(stored, current, emptyList()).assert().isEqualTo(stored.storedCommands)
+        StoredCommands.next(null, current, emptyList()).assert().isEmpty()
+        StoredCommands.next(stored, current, emptyList(), generatorRevision = 2).assert().isEmpty()
+        StoredCommands.next(stored, current.cart { it.copyWith(name = "basket") }, emptyList()).assert().isEmpty()
+        StoredCommands.next(stored, current.context { it.copyWith(name = "store") }, emptyList()).assert().isEmpty()
+    }
+
+    companion object {
+        private const val ADD_ITEM = "AddItem"
+        private const val NOTE = "note"
+        private const val KEY = "shop.cart.AddItem"
+        private const val STORED = Baseline.STORED_COMMANDS
+        private const val REF = "\$ref"
+        private const val UNREADABLE = "leave the service's own stored history unreadable, which no version allows"
+        private val AGG = Scheduler.AGGREGATE
+        private val VERSIONS = listOf("10.1.0", "11.0.0", "11.1.0", "11.2.0")
+        private fun nullable(type: String) = mapOf("type" to listOf(type, "null"))
+        private val NULLABLE_STRING = nullable("string")
+        private val NOTE_OBJECT = mapOf(
+            "type" to listOf("object", "null"),
+            "properties" to mapOf("text" to STRING),
+            "required" to listOf("text"),
+        )
+
+        private fun narrowed(command: String, field: String, from: String, to: String) =
+            "$CART.commands[$command].schema.$field: type narrowed from $from to $to: field '$field' was previously " +
+                "removed from $command, so timers stored before its removal still hold its earlier value and no " +
+                "longer read when they fire (a scheduled command has no revision or @Upgrade). Use a new field name, " +
+                "or keep the former type"
+
+        private val NOTE_NARROWED = narrowed(ADD_ITEM, NOTE, "[null, string]", "[null, object]")
+
+        private fun row(name: String, refused: List<String>?, vararg releases: Release): Arguments =
+            Arguments.of(name, releases.toList(), refused)
+
+        @JvmStatic
+        fun table(): List<Arguments> = listOf(
+            row(
+                "#8837: removed, then back at another type",
+                listOf(NOTE_NARROWED),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, NOTE to NOTE_OBJECT),
+            ),
+            row(
+                "removed as the command was renamed by @Alias, then back at another type",
+                listOf(narrowed("PutItem", NOTE, "[null, string]", "[null, object]")),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG, name = "PutItem"),
+                Release(AGG, NOTE to NOTE_OBJECT, name = "PutItem"),
+            ),
+            row(
+                "removed in the release that stops scheduling it, then back at another type",
+                listOf(NOTE_NARROWED),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(Scheduler.NONE),
+                Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
+            ),
+            row(
+                "removed, kept through a release that stops scheduling it, then back at another type",
+                listOf(NOTE_NARROWED),
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(Scheduler.NONE),
+                Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
+            ),
+            row(
+                "scheduled by a saga: removed, then back at another type",
+                listOf(NOTE_NARROWED),
+                Release(Scheduler.SAGA, NOTE to NULLABLE_STRING),
+                Release(Scheduler.SAGA),
+                Release(Scheduler.SAGA, NOTE to NOTE_OBJECT),
+            ),
+            row(
+                "a nested field removed, then back at another type",
+                listOf(narrowed(ADD_ITEM, "line.price", "[null, number]", "[null, string]")),
+                Release(AGG, "line" to schema("price" to nullable("number"), "sku" to STRING)),
+                Release(AGG, "line" to schema("sku" to STRING)),
+                Release(AGG, "line" to schema("price" to NULLABLE_STRING, "sku" to STRING)),
+            ),
+            row(
+                "control: back at a wider type",
+                null,
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, NOTE to mapOf("type" to listOf("string", "integer", "null"))),
+            ),
+            row(
+                "control: back at its former type",
+                null,
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, NOTE to NULLABLE_STRING),
+            ),
+            row(
+                "control: a new field name at another type",
+                null,
+                Release(AGG, NOTE to NULLABLE_STRING),
+                Release(AGG),
+                Release(AGG, "memo" to NOTE_OBJECT),
+            ),
+            row(
+                "control: a command never scheduled",
+                null,
+                Release(Scheduler.NONE, NOTE to NULLABLE_STRING),
+                Release(Scheduler.NONE),
+                Release(Scheduler.NONE, NOTE to NOTE_OBJECT),
+            ),
+        )
+    }
+}

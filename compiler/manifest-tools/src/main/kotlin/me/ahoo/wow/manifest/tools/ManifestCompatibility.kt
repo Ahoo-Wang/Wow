@@ -178,12 +178,14 @@ object ManifestCompatibility {
         baselineSource: String,
         currentSource: String,
         eventTombstones: Map<String, EventTombstone> = emptyMap(),
+        storedCommands: Map<String, StoredCommand> = emptyMap(),
     ): CompatibilityReport {
         val changes = Changes(
             SchemaCompatibility(baseline.defs, current.defs, baselineSource, currentSource),
             ReferencedCommands(baseline, current, peers),
             ScheduledCommands(baseline, peers),
             eventTombstones,
+            storedCommands,
         )
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
@@ -195,6 +197,7 @@ internal class Changes(
     val commands: ReferencedCommands,
     val scheduled: ScheduledCommands,
     val eventTombstones: Map<String, EventTombstone> = emptyMap(),
+    val storedCommands: Map<String, StoredCommand> = emptyMap(),
 ) {
     val list = mutableListOf<ManifestChange>()
 

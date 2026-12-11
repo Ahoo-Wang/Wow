@@ -46,6 +46,7 @@ internal data class Baseline(
     val line: Int?,
     val generatorRevision: Int = SchemaIntrospector.REVISION,
     val eventTombstones: Map<String, EventTombstone> = emptyMap(),
+    val storedCommands: Map<String, StoredCommand> = emptyMap(),
 ) {
     init {
         require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
@@ -60,6 +61,12 @@ internal data class Baseline(
 
         /** The baseline's per-event removed-field tombstones at each event's current revision (#8486). */
         const val EVENT_TOMBSTONES = "eventTombstones"
+
+        /**
+         * The baseline's commands whose bodies pending timers store or stored, each with the fields its body lost
+         * since (#8837): written only when one has an entry.
+         */
+        const val STORED_COMMANDS = "storedCommands"
 
         private val mapper = jacksonObjectMapper()
         private val OPEN = Regex("""\d+\.0\.0-.+""")
@@ -82,6 +89,7 @@ internal data class Baseline(
             }
             val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
             val eventTombstones = EventTombstones.read(file, tree[EVENT_TOMBSTONES])
+            val storedCommands = StoredCommands.read(file, tree[STORED_COMMANDS])
             val manifest = try {
                 ManifestTree.read(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
@@ -89,7 +97,7 @@ internal data class Baseline(
             } catch (failure: IllegalStateException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             }
-            return Baseline(manifest, line, generatorRevision, eventTombstones)
+            return Baseline(manifest, line, generatorRevision, eventTombstones, storedCommands)
         }
 
         private fun readGeneratorRevision(file: File, raw: Any?): Int = when (raw) {
@@ -113,11 +121,13 @@ internal data class Baseline(
             line: Int?,
             generatorRevision: Int = SchemaIntrospector.REVISION,
             eventTombstones: Map<String, EventTombstone> = emptyMap(),
+            storedCommands: Map<String, StoredCommand> = emptyMap(),
         ): Baseline = Baseline(
             manifest.copyWith(service = manifest.service?.copyWith(version = null)),
             line,
             generatorRevision,
             eventTombstones,
+            storedCommands,
         )
 
         /** The major version of [version] (`10` of `10.1.0`), null for none or one that is no number. */
@@ -148,6 +158,9 @@ internal data class Baseline(
         }
         if (eventTombstones.isNotEmpty()) {
             tree[EVENT_TOMBSTONES] = EventTombstones.write(eventTombstones)
+        }
+        if (storedCommands.isNotEmpty()) {
+            tree[STORED_COMMANDS] = StoredCommands.write(storedCommands)
         }
         file.parentFile.mkdirs()
         file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree) + "\n")
