@@ -20,6 +20,9 @@ import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.BulkResponse
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
+import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import io.mockk.every
 import io.mockk.mockk
@@ -50,7 +53,12 @@ import java.util.concurrent.CompletableFuture
 
 class ElasticsearchEventSinkTest {
     private val type = AggregateType("shop", "order")
-    private val client = mockk<ElasticsearchAsyncClient>()
+    private val indices = mockk<ElasticsearchIndicesAsyncClient> {
+        every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.completedFuture(
+            mockk<GetMappingResponse> { every { mappings() } returns emptyMap() },
+        )
+    }
+    private val client = mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
     private val sink = ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null)
 
     private fun record(id: String, version: Int, operator: Operator? = null) = StateEventRecord.of(

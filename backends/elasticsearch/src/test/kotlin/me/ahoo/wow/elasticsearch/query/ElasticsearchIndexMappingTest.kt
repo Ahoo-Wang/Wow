@@ -13,13 +13,34 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
+import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsRequest
+import co.elastic.clients.elasticsearch.indices.GetIndicesSettingsResponse
+import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.GetMappingResponse
+import co.elastic.clients.elasticsearch.indices.IndexState
+import co.elastic.clients.elasticsearch.indices.get_mapping.IndexMappingRecord
+import co.elastic.clients.json.jackson.JacksonJsonpMapper
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.logical
+import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.scalar
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.StringReader
+import java.util.concurrent.CompletableFuture
 
 /** What a mapping says of each field, as the storage facts read it: every field kind and option the walk knows. */
 class ElasticsearchIndexMappingTest {
@@ -210,5 +231,90 @@ class ElasticsearchIndexMappingTest {
         mapping.fields.getValue("tenant_id").kind.assert().isEqualTo(Property.Kind.Keyword)
         mapping.fields.getValue("operator.acted_elsewhere").kind.assert().isEqualTo(Property.Kind.Boolean)
         mapping.fields.keys.filter { it.startsWith("state.") }.assert().isEmpty()
+    }
+
+    private fun jacksonMapping(json: String): TypeMapping {
+        val mapper = JacksonJsonpMapper()
+        return mapper.jsonProvider().createParser(StringReader(json)).use { parser ->
+            TypeMapping._DESERIALIZER.deserialize(parser, mapper)
+        }
+    }
+
+    private fun clientReturning(concreteIndex: String, typeMapping: TypeMapping): ElasticsearchAsyncClient {
+        val mappingRecord = mockk<IndexMappingRecord> { every { mappings() } returns typeMapping }
+        val mappingResponse = mockk<GetMappingResponse> {
+            every { mappings() } returns mapOf(concreteIndex to mappingRecord)
+        }
+        val state = mockk<IndexState> { every { settings() } returns null }
+        val settingsResponse = mockk<GetIndicesSettingsResponse> {
+            every { settings() } returns mapOf(concreteIndex to state)
+        }
+        val indices = mockk<ElasticsearchIndicesAsyncClient>()
+        every { indices.getMapping(any<GetMappingRequest>()) } returns
+            CompletableFuture.completedFuture(mappingResponse)
+        every { indices.getSettings(any<GetIndicesSettingsRequest>()) } returns
+            CompletableFuture.completedFuture(settingsResponse)
+        return mockk { every { indices() } returns indices }
+    }
+
+    @Test
+    fun `mapping resolver rejects indices whose _meta wow_format does not match expectedLayout`(): Unit = runBlocking {
+        val matching = jacksonMapping("""{ "_meta": { "wow_index": "snapshot", "wow_format": 1 }, "properties": {} }""")
+        val higher = jacksonMapping("""{ "_meta": { "wow_index": "snapshot", "wow_format": 2 }, "properties": {} }""")
+        val missingMeta = jacksonMapping("""{ "properties": {} }""")
+
+        val ok = ElasticsearchIndexMappingResolver(
+            clientReturning("wow_snapshot__shop__order--1", matching),
+            expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
+        )
+        ok.currentOrLoad("wow_snapshot__shop__order").indexName.assert().isEqualTo("wow_snapshot__shop__order")
+
+        val badFormat = ElasticsearchIndexMappingResolver(
+            clientReturning("wow_snapshot__shop__order--2", higher),
+            expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
+        )
+        assertThrownBy<IllegalStateException> {
+            runBlocking { badFormat.currentOrLoad("wow_snapshot__shop__order") }
+        }.hasMessageContaining("snapshot/2").hasMessageContaining("reads snapshot/1")
+
+        val noMeta = ElasticsearchIndexMappingResolver(
+            clientReturning("wow_snapshot__shop__order--1", missingMeta),
+            expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
+        )
+        assertThrownBy<IllegalStateException> {
+            runBlocking { noMeta.currentOrLoad("wow_snapshot__shop__order") }
+        }.hasMessageContaining("null/null").hasMessageContaining("reads snapshot/1")
+    }
+
+    @Test
+    fun `snapshot and event queries refuse higher wow_format under both ddl none and validate`(): Unit = runBlocking {
+        val type = AggregateType("shop", "order")
+        val names = ElasticsearchNames()
+        val logicalSchema = logical("name" to scalar(QueryValueType.STRING))
+
+        val higherSnapshot = jacksonMapping(
+            """{ "_meta": { "wow_index": "snapshot", "wow_format": 2 }, "properties": {} }""",
+        )
+        val higherEvents = jacksonMapping(
+            """{ "_meta": { "wow_index": "events", "wow_format": 2 }, "properties": {} }""",
+        )
+
+        listOf(Ddl.NONE, Ddl.VALIDATE).forEach { ddl ->
+            val snapshotClient = clientReturning("${names.snapshots(type.context, type.name)}--2", higherSnapshot)
+            val snapshotQueries = ElasticsearchSnapshotQueries(snapshotClient, names, indexDdl = ddl, storeDdl = ddl)
+            val snapshotError = assertThrows<QuerySchemaUnavailableException> {
+                runBlocking { snapshotQueries.binding(type).storage.facts(logicalSchema) }
+            }
+            snapshotError.cause.assert().isInstanceOf(IllegalStateException::class.java)
+            snapshotError.cause?.message.assert().contains("snapshot/2", "reads snapshot/1")
+
+            val eventsClient = clientReturning("${names.events(type.context, type.name)}--2", higherEvents)
+            val eventQueries = ElasticsearchEventQueries(eventsClient, names, indexDdl = ddl)
+            val eventsError = assertThrows<QuerySchemaUnavailableException> {
+                runBlocking { eventQueries.binding(type).storage.facts(logicalSchema) }
+            }
+            eventsError.cause.assert().isInstanceOf(IllegalStateException::class.java)
+            eventsError.cause?.message.assert().contains("events/2", "reads events/1")
+        }
     }
 }

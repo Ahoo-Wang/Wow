@@ -35,7 +35,11 @@ enum class Ddl {
      */
     VALIDATE,
 
-    /** Creates and checks nothing: the schema is someone else's, and a missing structure fails at its first use. */
+    /**
+     * Skips DDL creation, migration and shape checks: the schema is someone else's, and a missing structure fails at
+     * its first use. Skipping DDL does **not** skip `wow_format` compatibility checks: a store still refuses an
+     * existing structure recorded at a format version this version of Wow cannot read.
+     */
     NONE,
     ;
 

@@ -42,6 +42,7 @@ import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.IndexSettings
 import co.elastic.clients.json.JsonData
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -51,10 +52,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Wow creates an aggregate's index on its first write, or when the query side prepares it at startup, so until then
  * the index may not exist. Its mapping is then the one the index will be created with, [provisional]'s: that mapping
  * is [provisional][ElasticsearchIndexMapping.provisional] and never cached, so the next load reads the index once it
- * exists.
+ * exists. When [expectedLayout] is given (`wow_index` kind to `wow_format` version), [existing] verifies each
+ * resolved index's `_meta` through [ElasticsearchIndices.checkLayout] regardless of the store's DDL mode, so a query
+ * node never silently reads an index written in a newer format.
  */
 internal class ElasticsearchIndexMappingResolver(
     private val client: ElasticsearchAsyncClient,
+    private val expectedLayout: Pair<String, Int>? = null,
     private val provisional: (String) -> TypeMapping = { TypeMapping.of { it } },
 ) {
     private val mappings = ConcurrentHashMap<String, ElasticsearchIndexMapping>()
@@ -76,6 +80,11 @@ internal class ElasticsearchIndexMappingResolver(
 
     private suspend fun existing(indexName: String): ElasticsearchIndexMapping {
         val mapping = client.indices().getMapping(GetMappingRequest.of { it.index(indexName) }).awaitElasticsearch()
+        expectedLayout?.let { (kind, format) ->
+            mapping.mappings().forEach { (concrete, record) ->
+                ElasticsearchIndices.checkLayout(concrete, record.mappings(), kind, format)
+            }
+        }
         val settings = client.indices().getSettings(maxResultWindowRequest(indexName)).awaitElasticsearch()
         val maxResultWindow = settings.maxResultWindow()
         val singleShard = settings.singleShard()

@@ -44,6 +44,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
@@ -77,6 +78,9 @@ class PostgresTimerStore(
     /** The timer tables whose creation and registration this store has made sure of. */
     private val ensured = PostgresEnsuredTables<String, AggregateTimerTable>()
 
+    /** The timer tables whose format version this store has verified. */
+    private val formatVerified: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** The timer tables of the context, as of the last read of the registry (keeping tables already in hand). */
     private val registered = AtomicReference<List<AggregateTimerTable>?>(null)
 
@@ -89,6 +93,7 @@ class PostgresTimerStore(
      */
     fun createSchema() {
         registered.set(null)
+        formatVerified.clear()
         dataSource.autoCommitted { connection ->
             PostgresFormat.schema(
                 connection,
@@ -229,6 +234,14 @@ class PostgresTimerStore(
             }
         }
         val read = names.map(tables::aggregate)
+        val unverified = read.filter { it.base !in formatVerified }
+        if (unverified.isNotEmpty()) {
+            formatVerified += PostgresFormat.validateRegistered(
+                connection,
+                ddl,
+                unverified.map { it.base to PostgresTimerTables.FORMAT },
+            )
+        }
         return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.base } }!!
     }
 

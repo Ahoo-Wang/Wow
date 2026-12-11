@@ -303,5 +303,11 @@ object PostgresSchema {
         }.ifEmpty { listOf("no session holds it now") }.joinToString(", ", prefix = "held by ")
     }.getOrElse { "its holders could not be read ($it)" }
 
-    private fun unquoted(name: String): String = name.removeSurrounding("\"")
+    /** An identifier as the catalog names it: unquoted (with escaped quotes unescaped), or folded to lower case. */
+    internal fun unquoted(name: String): String =
+        if (name.startsWith('"') && name.endsWith('"') && name.length >= 2) {
+            name.substring(1, name.length - 1).replace("\"\"", "\"")
+        } else {
+            name.lowercase()
+        }
 }

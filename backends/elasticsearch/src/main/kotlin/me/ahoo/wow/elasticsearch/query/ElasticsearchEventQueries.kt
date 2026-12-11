@@ -50,7 +50,10 @@ internal class ElasticsearchEventQueries(
     /** How many documents a second a mapping's rewrite indexes again ([ElasticsearchStateMappings.rewrite]). */
     rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
 ) : EventStoreQueries {
-    private val mappingResolver = ElasticsearchIndexMappingResolver(client) { ElasticsearchEventIndex.typeMapping() }
+    private val mappingResolver = ElasticsearchIndexMappingResolver(
+        client,
+        expectedLayout = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT,
+    ) { ElasticsearchEventIndex.typeMapping() }
     private val bodyMappings =
         ElasticsearchStateMappings(client, mappingResolver, ElasticsearchPayload.EventBodies, rewriteRate)
     private val accessMappings =

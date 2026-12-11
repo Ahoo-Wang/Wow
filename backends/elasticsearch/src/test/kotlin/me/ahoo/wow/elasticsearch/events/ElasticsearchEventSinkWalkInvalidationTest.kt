@@ -21,6 +21,9 @@ import co.elastic.clients.elasticsearch.core.MgetResponse
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
 import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
+import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetMappingRequest
+import co.elastic.clients.elasticsearch.indices.GetMappingResponse
 import co.elastic.clients.util.ObjectBuilder
 import io.mockk.every
 import io.mockk.mockk
@@ -48,7 +51,12 @@ import java.util.function.Function
 class ElasticsearchEventSinkWalkInvalidationTest {
     private val type = AggregateType("shop", "order")
     private val ref = type.ref("tenant", "o1")
-    private val client = mockk<ElasticsearchAsyncClient>()
+    private val indices = mockk<ElasticsearchIndicesAsyncClient> {
+        every { getMapping(any<GetMappingRequest>()) } returns CompletableFuture.completedFuture(
+            mockk<GetMappingResponse> { every { mappings() } returns emptyMap() },
+        )
+    }
+    private val client = mockk<ElasticsearchAsyncClient> { every { indices() } returns indices }
     private val sink = ElasticsearchEventSink(client, ElasticsearchNames("p"), type, Ddl.NONE, null)
 
     private fun access(department: String) =

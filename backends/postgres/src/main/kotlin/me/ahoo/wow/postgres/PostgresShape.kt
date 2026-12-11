@@ -47,7 +47,7 @@ import java.sql.SQLException
  */
 internal object PostgresShape {
     private val CREATE_TABLE =
-        Regex("""^(\s*)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|\w+)""", RegexOption.IGNORE_CASE)
+        Regex("""^(\s*)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("[^"]+"|[\w.]+)""", RegexOption.IGNORE_CASE)
     private val CONCURRENTLY = Regex("""\bINDEX\s+CONCURRENTLY\b""", RegexOption.IGNORE_CASE)
 
     /**
@@ -112,8 +112,9 @@ internal object PostgresShape {
         if (tables.isEmpty()) {
             return emptyList()
         }
+        val tableNames = tables.mapTo(HashSet(), PostgresSchema::unquoted)
         // Only what is made on a table these statements create is made again: anything else would name the store's.
-        val made = statements.filter { PostgresSchema.target(it).table in tables }
+        val made = statements.filter { PostgresSchema.unquoted(PostgresSchema.target(it).table) in tableNames }
         val indexes = PostgresKeys.indexes(made).map { it.name }
         // The store's tables and indexes are resolved before the temporary ones of the same names hide them.
         val stored = (tables + indexes).associateWith { relation(connection, it) }
@@ -122,7 +123,8 @@ internal object PostgresShape {
                 val reference = temporary(connection, table)
                 val actualChecks = checks(connection, stored[table])
                 columnDifferences(table, columns(connection, stored[table]), columns(connection, reference)) +
-                    (checks(connection, reference) - actualChecks).map { "${unquoted(table)} lacks $it" }
+                    (checks(connection, reference) - actualChecks)
+                        .map { "${PostgresSchema.unquoted(table)} lacks $it" }
             } + indexes.mapNotNull { index ->
                 val declared = definition(connection, temporary(connection, index))
                 indexDifference(index, definition(connection, stored[index]), declared)
@@ -138,16 +140,16 @@ internal object PostgresShape {
         declared.mapNotNull { (name, column) ->
             val found = actual[name]
             when {
-                found == null -> "${unquoted(table)} lacks the column $name ($column)"
-                found != column -> "${unquoted(table)}.$name is $found, where Wow's schema makes $column"
+                found == null -> "${PostgresSchema.unquoted(table)} lacks the column $name ($column)"
+                found != column -> "${PostgresSchema.unquoted(table)}.$name is $found, where Wow's schema makes $column"
                 else -> null
             }
         }
 
     private fun indexDifference(index: String, actual: String?, declared: String?): String? = when {
         declared == null || actual == declared -> null
-        actual == null -> "${unquoted(index)} does not exist; Wow's schema makes $declared"
-        else -> "${unquoted(index)} is $actual, where Wow's schema makes $declared"
+        actual == null -> "${PostgresSchema.unquoted(index)} does not exist; Wow's schema makes $declared"
+        else -> "${PostgresSchema.unquoted(index)} is $actual, where Wow's schema makes $declared"
     }
 
     /**
@@ -161,6 +163,15 @@ internal object PostgresShape {
         val savepoint = if (original) null else connection.setSavepoint()
         try {
             try {
+                val current = connection.createStatement().use { statement ->
+                    statement.executeQuery("SELECT current_setting('search_path')").use { rows ->
+                        if (rows.next()) rows.getString(1) else null
+                    }
+                }
+                connection.prepareStatement("SELECT set_config('search_path', ?, true)").use { setPath ->
+                    setPath.setString(1, localSearchPath(current))
+                    setPath.executeQuery().close()
+                }
                 connection.createStatement().use { statement ->
                     statements.forEach { statement.execute(temporaryOf(it)) }
                 }
@@ -281,5 +292,44 @@ internal object PostgresShape {
         }
     }
 
-    private fun unquoted(name: String): String = name.removeSurrounding("\"")
+    /**
+     * Puts `pg_temp` ahead of every other schema in [current] (`search_path`) so unqualified `CREATE INDEX` and
+     * `ALTER TABLE` statements in [reference] always target the temporary tables, even on hardened databases whose
+     * `search_path` places `pg_temp` after the application schema (e.g. `public, pg_temp`).
+     */
+    internal fun localSearchPath(current: String?): String {
+        val rest = splitSearchPath(current).filterNot { entry ->
+            val name = PostgresSchema.unquoted(entry)
+            name.equals("pg_temp", ignoreCase = true) || name.startsWith("pg_temp_", ignoreCase = true)
+        }
+        return (listOf("pg_temp") + rest).joinToString(", ")
+    }
+
+    private fun splitSearchPath(searchPath: String?): List<String> {
+        if (searchPath.isNullOrBlank()) return emptyList()
+        val entries = mutableListOf<String>()
+        val current = StringBuilder()
+        var quoted = false
+        var index = 0
+        while (index < searchPath.length) {
+            val ch = searchPath[index]
+            if (ch == '"') {
+                current.append(ch)
+                if (quoted && index + 1 < searchPath.length && searchPath[index + 1] == '"') {
+                    current.append('"')
+                    index++
+                } else {
+                    quoted = !quoted
+                }
+            } else if (ch == ',' && !quoted) {
+                current.toString().trim().takeIf { it.isNotEmpty() }?.let(entries::add)
+                current.setLength(0)
+            } else {
+                current.append(ch)
+            }
+            index++
+        }
+        current.toString().trim().takeIf { it.isNotEmpty() }?.let(entries::add)
+        return entries
+    }
 }

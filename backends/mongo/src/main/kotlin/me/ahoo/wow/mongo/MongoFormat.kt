@@ -34,12 +34,31 @@ import org.bson.Document
 object MongoFormat {
     /**
      * Makes sure of [structure] as [ddl] says ([Ddl.ensure]): creating it [record]s it, validating it checks its
-     * record ([validate]).
+     * record ([validate]). Under [Ddl.NONE], DDL is skipped, but any existing format record for [structure] is still
+     * checked ([checkRecorded]) so a structure recorded at another format version is refused.
      */
     fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(database)
+        if (ddl == Ddl.NONE) {
+            checkRecorded(bounded, structure, version)
+            return
+        }
         ddl.ensure(structure, create = { record(bounded, structure, version) }) {
             validate(bounded, structure, version)
+        }
+    }
+
+    /**
+     * Refuses [structure] when [COLLECTION] records it at another [version]: used under [Ddl.NONE] so skipping DDL
+     * never lets this version read or write a structure recorded in an unsupported format, while still allowing a
+     * structure that does not yet exist or was created without a format record.
+     */
+    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int) {
+        val stored = database.getCollection(COLLECTION).find(Filters.eq(ID, structure)).first()?.getInteger(VERSION)
+            ?: return
+        check(stored == version) {
+            "$structure is stored in format $stored; this version of Wow reads format $version. " +
+                "Open it with the version of Wow that wrote it, or start from an empty store."
         }
     }
 

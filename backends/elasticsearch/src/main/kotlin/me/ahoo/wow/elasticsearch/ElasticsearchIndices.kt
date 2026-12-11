@@ -55,8 +55,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
      *   version, is added to its mapping under `auto`, and refuses the store under `validate`, naming the request that
      *   adds it;
      * - under `validate`, a missing alias refuses the store, naming the pair and how to create it;
-     * - under `none`, nothing is checked, and a write to a missing alias is refused by Elasticsearch
-     *   ([missingAlias]).
+     * - under `none`, DDL and shape checks are skipped, and a write to a missing alias is refused by Elasticsearch
+     *   ([missingAlias]), while an existing index's `_meta` layout (`wow_index`, `wow_format`) is still checked
+     *   ([checkExistingLayout]) so a store never reads or writes an unsupported format.
      *
      * A concrete index of the alias's name is refused under `auto` and `validate` ([concreteIndex]).
      *
@@ -75,7 +76,10 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         ddl: Ddl,
         removed: suspend () -> Boolean = { false },
     ): Boolean {
-        if (!ddl.checks) return true
+        if (!ddl.checks) {
+            checkExistingLayout(index, kind, format)
+            return true
+        }
         var found = resolve(index)
         if (found == Found.Missing && removed()) return false
         if (found == Found.Missing && ddl.creates) {
@@ -100,6 +104,22 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         }
         awaitActive(index)
         return true
+    }
+
+    /**
+     * Checks `_meta` (`wow_index` and `wow_format`) of [index] when it already exists under [Ddl.NONE]; a missing
+     * index is ignored so `ddl: none` leaves creation and missing-alias handling to the caller's operation.
+     */
+    private suspend fun checkExistingLayout(index: String, kind: String, format: Int) {
+        val response = try {
+            client.indices().getMapping(GetMappingRequest.of { it.index(index) }).awaitElasticsearch()
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) return
+            throw failure
+        }
+        response.mappings().forEach { (concrete, record) ->
+            checkLayout(concrete, record.mappings(), kind, format)
+        }
     }
 
     /** Whether [alias] names anything, the pair Wow writes through or not. */

@@ -93,6 +93,10 @@ object PostgresFormat {
         wait: PostgresSchema.LockWait = PostgresSchema.LockWait.DEFAULT,
         create: (created: Set<String>) -> Unit,
     ) {
+        if (ddl == Ddl.NONE) {
+            checkRecorded(connection, structures)
+            return
+        }
         ddl.ensure(
             structures.joinToString { it.first },
             create = {
@@ -111,6 +115,64 @@ object PostgresFormat {
             }
             exists
         }
+    }
+
+    /**
+     * Checks that each of [structures] that has a record in [TABLE] is recorded at its expected format version: used
+     * under [Ddl.NONE] so skipping DDL never lets this version read or write a structure recorded in an unsupported
+     * format, while still allowing structures that do not yet exist or were created without [TABLE]. Returns the
+     * structure names whose format record was present and matched.
+     */
+    internal fun checkRecorded(connection: Connection, structures: List<Pair<String, Int>>): Set<String> {
+        if (structures.isEmpty() || !tableOrMissing(connection, TABLE)) return emptySet()
+        val stored = recordedAll(connection, structures.map { it.first })
+        val verified = HashSet<String>(stored.size)
+        for ((structure, version) in structures) {
+            val actual = stored[structure] ?: continue
+            check(actual == version) {
+                "$structure is stored in format $actual; this version of Wow reads format $version. " +
+                    "Open it with the version of Wow that wrote it, or start from an empty store."
+            }
+            verified.add(structure)
+        }
+        return verified
+    }
+
+    /**
+     * Checks dynamically discovered registry [structures] (name to expected format version): under a [ddl] that checks,
+     * refuses any existing table lacking a format record or any structure recorded at another version; under
+     * [Ddl.NONE], refuses any structure recorded at another version. Returns the structure names whose format record
+     * was present and matched so callers can cache them.
+     */
+    internal fun validateRegistered(
+        connection: Connection,
+        ddl: Ddl,
+        structures: List<Pair<String, Int>>,
+    ): Set<String> {
+        if (structures.isEmpty()) return emptySet()
+        if (!ddl.checks) return checkRecorded(connection, structures)
+        val stored = if (tableOrMissing(connection, TABLE)) {
+            recordedAll(connection, structures.map { it.first })
+        } else {
+            emptyMap()
+        }
+        val verified = HashSet<String>(stored.size)
+        for ((structure, version) in structures) {
+            val actual = stored[structure]
+            if (actual == null) {
+                check(!tableOrMissing(connection, structure)) {
+                    "$structure exists without a format record: Wow did not record its layout, so it is not read. " +
+                        "Drop it, or restore its record with it."
+                }
+                continue
+            }
+            check(actual == version) {
+                "$structure is stored in format $actual; this version of Wow reads format $version. " +
+                    "Open it with the version of Wow that wrote it, or start from an empty store."
+            }
+            verified.add(structure)
+        }
+        return verified
     }
 
     /**
@@ -174,6 +236,27 @@ object PostgresFormat {
             query.setString(1, structure)
             query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
         }
+
+    private fun recordedAll(connection: Connection, structures: Collection<String>): Map<String, Int> {
+        val unique = structures.distinct()
+        if (unique.isEmpty()) return emptyMap()
+        if (unique.size == 1) {
+            val only = unique.single()
+            return recorded(connection, only)?.let { mapOf(only to it) } ?: emptyMap()
+        }
+        val placeholders = unique.joinToString(", ") { "?" }
+        return connection.prepareStatement("SELECT structure, version FROM $TABLE WHERE structure IN ($placeholders)")
+            .use { query ->
+                unique.forEachIndexed { index, name -> query.setString(index + 1, name) }
+                query.executeQuery().use { rows ->
+                    buildMap {
+                        while (rows.next()) {
+                            put(rows.getString(1), rows.getInt(2))
+                        }
+                    }
+                }
+            }
+    }
 
     /** Whether [name] exists in the current schema as a table; refuses when another kind of relation holds the name. */
     private fun tableOrMissing(connection: Connection, name: String): Boolean {
