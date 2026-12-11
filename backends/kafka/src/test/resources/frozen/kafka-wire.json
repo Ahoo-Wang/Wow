@@ -1,0 +1,190 @@
+{
+  "header_names" : {
+    "format" : "wow-format",
+    "kind" : "wow-kind",
+    "type" : "wow-type",
+    "partitions" : "wow-partitions"
+  },
+  "envelope_format" : 1,
+  "envelope_kinds" : {
+    "STATE_EVENT" : "state-event",
+    "COMMAND" : "command",
+    "COMMAND_RECEIPT" : "command-receipt"
+  },
+  "transport_json" : {
+    "wait" : {
+      "waitId" : "w-7",
+      "origin" : {
+        "node" : "shop-1",
+        "service" : "shop-service"
+      },
+      "remaining" : [ {
+        "stage" : "handled",
+        "context" : "shop",
+        "subscription" : "shop.projector"
+      } ],
+      "deadline" : 1760950810000
+    },
+    "reservations" : [ {
+      "namespace" : "order-no",
+      "key" : "ORD-1"
+    }, {
+      "namespace" : "sys-lock",
+      "key" : "L-1",
+      "system" : true
+    } ],
+    "trace" : {
+      "traceparent" : "00-abc-def-01"
+    },
+    "releases" : [ {
+      "namespace" : "order-no",
+      "key" : "ORD-0"
+    } ]
+  },
+  "records" : [ {
+    "topic" : "wow.shop.order",
+    "partition" : 5,
+    "key" : "shop.order/t1/ord-1",
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "state-event",
+      "wow-partitions" : "8",
+      "wow-type" : "shop.order"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "state-event",
+      "id" : "shop.order/t1/ord-1@2",
+      "type" : "shop.order",
+      "payload" : {
+        "ref" : {
+          "type" : {
+            "context" : "shop",
+            "name" : "order"
+          },
+          "tenantId" : "t1",
+          "id" : "ord-1"
+        },
+        "version" : 2,
+        "commandId" : "cmd-2",
+        "requestId" : "req-2",
+        "commandType" : "shop.order.Pay",
+        "commitTime" : 1760950800000,
+        "events" : [ {
+          "name" : "shop.order.Paid",
+          "revision" : 1,
+          "body" : {
+            "amount" : 19.50,
+            "currency" : "USD"
+          }
+        } ],
+        "state" : {
+          "version" : 2,
+          "schemaFingerprint" : "43bfa906ccc015f9",
+          "state" : {
+            "total" : 19.50,
+            "paid" : true
+          }
+        },
+        "scope" : {
+          "ownerId" : "u-owner",
+          "spaceId" : "sp-1"
+        },
+        "deleted" : false,
+        "access" : {
+          "region" : "eu",
+          "tags" : [ "vip", "gold" ],
+          "empty" : null
+        },
+        "accessVersion" : 2,
+        "causation" : {
+          "correlationId" : "corr-1",
+          "causationId" : "shop.cart/t1/c-1@1"
+        },
+        "headers" : {
+          "app_id" : "checkout-web"
+        },
+        "operator" : {
+          "id" : "u-op",
+          "tenantId" : "t1",
+          "actedElsewhere" : true
+        }
+      },
+      "transport" : {
+        "wait" : {
+          "waitId" : "w-7",
+          "origin" : {
+            "node" : "shop-1",
+            "service" : "shop-service"
+          },
+          "remaining" : [ {
+            "stage" : "handled",
+            "context" : "shop",
+            "subscription" : "shop.projector"
+          } ],
+          "deadline" : 1760950810000
+        },
+        "trace" : {
+          "traceparent" : "00-abc-def-01"
+        }
+      }
+    }
+  }, {
+    "topic" : "wow.shop.commands",
+    "partition" : null,
+    "key" : "shop.order/t1/ord-1",
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command",
+      "wow-type" : "shop.order.Cancel"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command",
+      "id" : "cmd-3",
+      "type" : "shop.order.Cancel",
+      "payload" : {
+        "id" : "cmd-3",
+        "type" : "shop.order.Cancel"
+      },
+      "transport" : {
+        "wait" : {
+          "waitId" : "w-7",
+          "origin" : {
+            "node" : "shop-1",
+            "service" : "shop-service"
+          },
+          "remaining" : [ {
+            "stage" : "handled",
+            "context" : "shop",
+            "subscription" : "shop.projector"
+          } ],
+          "deadline" : 1760950810000
+        },
+        "trace" : {
+          "traceparent" : "00-cmd-01"
+        }
+      }
+    }
+  }, {
+    "topic" : "wow.shop.receipts",
+    "partition" : null,
+    "key" : "shop.order/t1/ord-1",
+    "headers" : {
+      "wow-format" : "1",
+      "wow-kind" : "command-receipt",
+      "wow-type" : "shop.order.Cancel"
+    },
+    "value" : {
+      "format" : 1,
+      "kind" : "command-receipt",
+      "id" : "cmd-3",
+      "type" : "shop.order.Cancel",
+      "payload" : {
+        "commandId" : "cmd-3",
+        "outcome" : "committed"
+      },
+      "transport" : null
+    }
+  } ]
+}

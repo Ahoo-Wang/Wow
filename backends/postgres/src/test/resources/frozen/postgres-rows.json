@@ -1,0 +1,163 @@
+{
+  "log_stream_write" : {
+    "tenant_id" : "t1",
+    "aggregate_id" : "ord-1",
+    "version" : 2,
+    "command_id" : "cmd-2",
+    "request_id" : "req-2",
+    "command_type" : "shop.order.Pay",
+    "commit_time" : 1760950800000,
+    "events" : [ {
+      "name" : "shop.order.Paid",
+      "revision" : 1,
+      "body" : {
+        "amount" : 19.50,
+        "currency" : "USD"
+      }
+    } ],
+    "owner_id" : "u-owner",
+    "space_id" : "sp-1",
+    "correlation_id" : "corr-1",
+    "causation_id" : "shop.cart/t1/c-1@1",
+    "headers" : {
+      "app_id" : "checkout-web"
+    },
+    "transport" : "{\"trace\":{\"traceparent\":\"00-abc-01\"}}",
+    "operator_id" : "u-op",
+    "operator_tenant_id" : "t1",
+    "operator_acted_elsewhere" : true,
+    "access" : {
+      "owner" : "u-owner",
+      "space" : "sp-1",
+      "region" : "eu",
+      "tags" : [ "vip", "gold" ],
+      "empty" : null
+    },
+    "access_version" : 2
+  },
+  "access_walk_write" : {
+    "full" : {
+      "schema" : "v2-schema",
+      "heads" : {
+        "0" : 41,
+        "2" : 19
+      },
+      "cursor" : "t1/ord-5",
+      "walked" : 1200,
+      "completed" : false
+    },
+    "progress" : {
+      "cursor" : "t1/ord-9",
+      "walked" : 2400,
+      "completed" : true
+    }
+  },
+  "reservation_hold_write" : {
+    "tenant_id" : "t1",
+    "namespace" : "order-no",
+    "key" : "ORD-2026-001",
+    "aggregate_tenant_id" : "t1",
+    "aggregate_id" : "ord-1",
+    "expires_at" : 1760950830000,
+    "hold_json" : {
+      "attempt" : "att-1",
+      "request_id" : "req-1",
+      "version" : 1,
+      "expires_at" : 1760950830000
+    }
+  },
+  "snapshot_json_write" : {
+    "schedules" : {
+      "expire" : {
+        "type" : "after",
+        "millis" : 60000
+      },
+      "daily" : {
+        "type" : "cron",
+        "expression" : "0 0 9 * * *",
+        "timeZone" : "UTC",
+        "misfire" : "coalesce"
+      }
+    },
+    "operator" : {
+      "id" : "u-42",
+      "tenant_id" : "t1",
+      "acted_elsewhere" : true
+    }
+  },
+  "timer_write" : {
+    "put" : {
+      "aggregate_tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "key" : "expire",
+      "timer_id" : "tm-1",
+      "version" : 3,
+      "partition" : 2,
+      "rule" : {
+        "type" : "after",
+        "millis" : 60000
+      },
+      "slot" : 1,
+      "due_at" : 1760950860000,
+      "target_context" : "shop",
+      "target_aggregate" : "payment",
+      "target_tenant_id" : "t1",
+      "target_id" : "pay-1",
+      "command_type" : "shop.payment.Expire",
+      "body" : "{\"reason\":\"timeout\",\"fee\":2.50}",
+      "correlation_id" : "corr-1",
+      "causation_id" : "shop.order/t1/ord-1@3",
+      "headers" : {
+        "app_id" : "scheduler"
+      },
+      "operator_id" : "u-op",
+      "operator_tenant_id" : "t1",
+      "operator_acted_elsewhere" : false,
+      "owner_id" : "u-owner",
+      "space_id" : "sp-1",
+      "slot_due_at" : 1760950860000,
+      "skipped" : 0
+    },
+    "settle" : {
+      "next_status" : "parked",
+      "next_slot" : 1,
+      "next_slot_due_at" : 1760950860000,
+      "next_skipped" : 0,
+      "next_due_at" : 1760950860000,
+      "next_attempts" : 3,
+      "next_outcome" : "shop.payment.rejected",
+      "expected_status" : "pending"
+    }
+  },
+  "wire_enum_values" : {
+    "timer_status" : {
+      "PENDING" : "pending",
+      "FIRING" : "firing",
+      "FIRED" : "fired",
+      "CANCELLED" : "cancelled",
+      "PARKED" : "parked"
+    },
+    "recoverable" : {
+      "UNKNOWN" : "unknown",
+      "RECOVERABLE" : "recoverable",
+      "UNRECOVERABLE" : "unrecoverable"
+    },
+    "ledger_request" : {
+      "RETRY" : "retry",
+      "SKIP" : "skip"
+    },
+    "snapshot_fill" : {
+      "SUBSCRIPTION" : "subscription",
+      "BACKFILL" : "backfill"
+    }
+  },
+  "limited_identifiers" : {
+    "short_log_table" : "wow_log__shop__order",
+    "long_log_table" : "wow_log__very_long_bounded_context_name__extremely_lon_fefcb381",
+    "long_version_key" : "wow_log__very_long_bounded_context_name_585720f0__version_key",
+    "long_request_key" : "wow_log__very_long_bounded_context_name_585720f0__request_key",
+    "long_shape_check" : "wow_log__very_long_bounded_context_name__extrem_585720f0__shape",
+    "long_owner_ix" : "wow_snapshot__very_long_bounded_context_name_b26d55bd__owner_ix",
+    "long_space_ix" : "wow_snapshot__very_long_bounded_context_name_b26d55bd__space_ix"
+  }
+}

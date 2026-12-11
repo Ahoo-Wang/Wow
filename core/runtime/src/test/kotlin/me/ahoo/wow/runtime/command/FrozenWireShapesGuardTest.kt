@@ -1,0 +1,234 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import io.mockk.mockk
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.subscribe.CommandReceipt
+import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.log.TransportCodec
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.state.PublishedState
+import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/**
+ * Golden fail-on-change guard for Kafka topic names and shared JSON wire records (#8631):
+ * - Topic naming conventions (`SourceTopics.commandsOf`, `receiptsOf`, `topicOf`, `CommandIntake.NAME`,
+ *   `Receipts.nameOf`).
+ * - Command wire carrying `TargetScope`, `replyTo`, `relayed`, `caller`, and Kafka headers
+ *   (`wow-format`, `wow-kind`, `wow-type`).
+ * - Committed and rejected receipt payloads and their Kafka headers (`wow-format`, `wow-kind`, `wow-type`).
+ * - StateEvent envelope with non-null `access` values & `accessVersion` and `wow-partitions` header.
+ * - `Transport` JSON with `reservations` and `releases` element names.
+ *
+ * Run with `-Dwow-test.snapshot.update=true` to intentionally rewrite the golden file after a deliberate format change.
+ */
+class FrozenWireShapesGuardTest {
+    @Test
+    fun `topic names, command wire with TargetScope, committed receipt, access envelope, and transport should match golden`() {
+        val unprefixed = SourceTopics(source = mockk(relaxed = true))
+        val prefixed = SourceTopics(source = mockk(relaxed = true), prefix = "prod.")
+
+        val payload = linkedMapOf<String, Any?>(
+            "topic_names" to linkedMapOf(
+                "commands" to unprefixed.commandsOf("bank"),
+                "receipts" to unprefixed.receiptsOf("bank"),
+                "published" to unprefixed.topicOf("wow.bank.account"),
+                "prefixed_commands" to prefixed.commandsOf("bank"),
+                "prefixed_receipts" to prefixed.receiptsOf("bank"),
+                "prefixed_published" to prefixed.topicOf("wow.bank.account"),
+                "intake_subscription" to CommandIntake.NAME,
+                "intake_ledger" to CommandIntake.LEDGER_NAME,
+                "receipts_subscription" to Receipts.nameOf("bank"),
+            ),
+            "command_message" to describeMessage(sampleCommandMessage()),
+            "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
+            "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
+            "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
+            "transport_with_reservations" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
+        )
+        val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
+        assertGolden(rendered, GOLDEN_DIR.resolve("runtime-wire.json"))
+    }
+
+    private fun sampleCommandMessage(): TopicMessage {
+        val commandWire = ClusterCodec.wire(
+            type = "bank.account.Withdraw",
+            command = Command(
+                id = "c-3",
+                requestId = "req-3",
+                ref = REF,
+                body = linkedMapOf("amount" to 30),
+                causation = CAUSATION,
+                operator = OPERATOR,
+                scope = Scope("u-42", "sp-1"),
+                headers = linkedMapOf("app_id" to "teller-app"),
+            ),
+            replyTo = ReplyTo.of("bank", EXECUTION),
+            actingTenant = "t1",
+            target = TargetScope.of("t2", Scope("u-target", "sp-target")),
+            relayed = true,
+        )
+        return CommandMessages.command(
+            wire = commandWire,
+            partition = 5,
+            wait = WAIT,
+            trace = linkedMapOf("traceparent" to "00-cmd-01"),
+        )
+    }
+
+    private fun sampleCommittedReceiptMessage(): TopicMessage {
+        val committedReceipt = CommandReceipt.Committed<Any>(
+            commandId = "c-3",
+            commandType = "bank.account.Withdraw",
+            ref = REF,
+            version = 4,
+            result = CommandResult.succeeded(
+                commandId = "c-3",
+                requestId = "req-3",
+                correlationId = "c-1",
+                ref = REF,
+                hop = Hop.committed("bank"),
+                function = FunctionInfo(FunctionKind.COMMAND, "bank", "account", "Withdraw"),
+                version = 4,
+                signalTime = 1_760_950_800_042L,
+            ),
+            causation = CAUSATION,
+            executionId = EXECUTION,
+            operator = OPERATOR,
+            scope = Scope("u-42", "sp-1"),
+            headers = linkedMapOf("app_id" to "teller-app"),
+        )
+        return CommandMessages.receipt(
+            committed = committedReceipt,
+            trace = linkedMapOf("traceparent" to "00-rcpt-01"),
+            wait = WAIT,
+        )
+    }
+
+    private fun sampleRejectedReceiptMessage(): TopicMessage {
+        val rejectedReceipt = CommandReceipt.Rejected<Any>(
+            commandId = "c-4",
+            commandType = "bank.account.Withdraw",
+            ref = REF,
+            error = ErrorInfo("bank.account.insufficient-balance", "The balance is 20."),
+            causation = CAUSATION,
+            executionId = EXECUTION,
+            operator = OPERATOR,
+            scope = Scope("u-42", "sp-1"),
+            headers = linkedMapOf("app_id" to "teller-app"),
+            version = 4,
+        )
+        return CommandMessages.receipt(rejectedReceipt)
+    }
+
+    private fun sampleStateEventMessage(): TopicMessage {
+        val stateRecord = StateEventRecord(
+            ref = REF,
+            version = 4,
+            commandId = "c-3",
+            requestId = "req-3",
+            commandType = "bank.account.Withdraw",
+            commitTime = 1_760_950_800_000L,
+            events = listOf(
+                StateEventPayload("bank.account.Withdrawn", 1, WowJson.mapper.readTree("""{"amount":30}""")),
+            ),
+            state = PublishedState(4, "43bfa906ccc015f9", WowJson.mapper.readTree("""{"balance":70}""")),
+            scope = Scope("u-42", "sp-1"),
+            deleted = false,
+            access = linkedMapOf("region" to "eu", "tiers" to listOf("gold", "vip"), "empty" to null),
+            causation = CAUSATION,
+            headers = linkedMapOf("app_id" to "teller-app"),
+            operator = OPERATOR,
+            transport = Transport(wait = WAIT, trace = linkedMapOf("traceparent" to "00-se-01")),
+            accessVersion = 4,
+        )
+        return EnvelopeCodec.placed(stateRecord, partitions = 8)
+    }
+
+    private fun sampleTransport(): Transport = Transport(
+        wait = WAIT,
+        reservations = listOf(
+            ReservationKey("iban", "DE89-001", system = false),
+            ReservationKey("sys-unique", "U-1", system = true),
+        ),
+        trace = linkedMapOf("traceparent" to "00-tr-01"),
+        releases = listOf(ReservationKey("iban", "DE89-000", system = false)),
+    )
+
+    private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(
+        "key" to message.key,
+        "partition" to message.partition,
+        "headers" to message.headers.toSortedMap(),
+        "value" to WowJson.mapper.readTree(message.value),
+    )
+
+    private fun assertGolden(actual: String, file: Path) {
+        if (UPDATE) {
+            file.parent.createDirectories()
+            file.writeText(actual)
+            return
+        }
+        if (!file.exists()) {
+            throw AssertionError("Missing golden file $file: run with -D$UPDATE_PROP=true to write it.")
+        }
+        actual.assert().describedAs("Frozen runtime wire guard $file (rewrite with -D$UPDATE_PROP=true)")
+            .isEqualTo(file.readText())
+    }
+
+    private companion object {
+        val ACCOUNT = AggregateType("bank", "account")
+        val REF = ACCOUNT.ref("t1", "alice")
+        val TRANSFER = AggregateType("bank", "transfer").ref("t1", "tr-9")
+        val OPERATOR = Operator("u-42", "t1", actedElsewhere = true)
+        val CAUSATION = Causation("c-1", "bank.transfer/t1/tr-9@1")
+        val EXECUTION = ExecutionId("bank", "TransferSaga.onRequested", TRANSFER, 1)
+        val WAIT = WaitContext(
+            waitId = "w-7",
+            origin = Origin("bank-service", "bank-1"),
+            remaining = listOf(Hop.snapshot("bank")),
+            deadline = 1_760_950_810_000L,
+        )
+        const val UPDATE_PROP = "wow-test.snapshot.update"
+        val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
+        val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")
+    }
+}
