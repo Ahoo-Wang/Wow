@@ -67,7 +67,7 @@ import java.time.Clock
  * together with [DerivedCommandRejectedException], which parks the aggregate once, under the subscription that ran the
  * handler. One sent to another context asks for its rejection's receipt under the handler's own execution,
  * never for its commit's; that receipt comes back on the receipts subscription, names no saga's `@OnEvent` handler, and
- * parks the aggregate there at once ([CompensationRejectedException]). A synchronous call's rejection the handler lets
+ * parks the aggregate there at once as unrecoverable ([CompensationRejectedException]). A synchronous call's rejection the handler lets
  * through is not handed to a handler either: it parks the aggregate at once ([CallRejectedHandlingException]), as the
  * rejection of a call a saga's `@OnEvent` handler made does when no `@OnRejected` handler takes it, and an
  * `@OnCommitted` handler's hop ends REJECTED with it. A technical failure throws, for the caller to retry.
@@ -253,8 +253,9 @@ internal class SagaReceipts(
 /**
  * Another context rejected a command that the receipt handler of a saga of [context] derived, a compensation or the
  * next step after a commit: it is handed to no handler, since a compensation is not compensated, and the receipts
- * subscription parks the saga's aggregate at once, without a retry, its reason naming the handler, the command and
- * the rejection, as such a rejection within the context does ([DerivedCommandRejectedException]).
+ * subscription parks the saga's aggregate at once as unrecoverable (no automatic retries), its reason naming the
+ * handler, the command and the rejection, as such a rejection within the context does
+ * ([DerivedCommandRejectedException]).
  */
 internal class CompensationRejectedException(val context: String, val rejected: CommandReceipt.Rejected<*>) :
     HandlingRejectedException(

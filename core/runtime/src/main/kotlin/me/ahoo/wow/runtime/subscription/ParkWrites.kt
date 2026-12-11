@@ -51,6 +51,8 @@ internal class ParkWrites(
     /** The budget the handler was retried by before it parked, which the park's warning names. */
     private val retry: RetryPolicy,
     private val backpressure: BackpressureOptions,
+    /** Whether a [HandlingRejectedException] parked here is marked [Recoverable.UNRECOVERABLE] (#7456). */
+    private val rejectionsUnrecoverable: Boolean = false,
 ) {
     /**
      * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at [fromPosition]
@@ -73,7 +75,8 @@ internal class ParkWrites(
                 handlerRetry
             )
         }
-        val unrecoverable = kind == FailureClass.UNRECOVERABLE
+        val unrecoverable = kind == FailureClass.UNRECOVERABLE ||
+            (failure is HandlingRejectedException && rejectionsUnrecoverable)
         val entry = ParkedAggregate(
             subscription,
             stream.ref,
@@ -88,7 +91,11 @@ internal class ParkWrites(
         )
         val after = when {
             failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
-            failure is HandlingRejectedException -> "a rejection"
+            failure is HandlingRejectedException -> if (unrecoverable) {
+                "an unrecoverable rejection, which it does not retry automatically"
+            } else {
+                "a rejection"
+            }
             failure is UndecodableEntryException -> "an undecodable message"
             unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
             kind == FailureClass.BACKPRESSURE ->

@@ -142,7 +142,8 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
         return contexts.mapNotNull { context ->
             val handler = application.receipts(context) ?: return@mapNotNull null
             val topic = sources.receiptsOf(context.context)
-            val receipts = Receipts(context.context, contracts, handler)
+            val deriving = DerivingPark(context, options.subscription.parked, classification, clock, notifiers)
+            val receipts = Receipts(context.context, contracts, handler, parkDeriving = deriving::park)
             topic to TopicSubscriptions(
                 service = service,
                 topic = topic,

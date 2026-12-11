@@ -100,6 +100,12 @@ internal class ParkedRetries(
                 if (run.isNotEmpty()) {
                     run.zip(workersOf(run)).forEach { (entry, worker) -> worker?.let { dispatch(scope, it, entry) } }
                 }
+                val unscheduled = rest.filter { it.nextAttemptAt == null && it.subscription to it.ref !in running }
+                if (unscheduled.isNotEmpty()) {
+                    unscheduled.zip(workersOf(unscheduled)).forEach { (entry, worker) ->
+                        worker?.parkedExternally(entry)
+                    }
+                }
                 rest.forEach { schedule(it) }
                 after = page.lastOrNull()?.ref
             } while (page.size == FailureLedger.DEFAULT_PAGE)

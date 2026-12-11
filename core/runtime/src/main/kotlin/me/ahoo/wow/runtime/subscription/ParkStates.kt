@@ -163,6 +163,9 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
         else -> null
     }
 
+    /** The active retry's result of [ref], or null when no retry of it is running. */
+    fun retryingResult(ref: AggregateRef): Deferred<Boolean>? = (states[ref] as? State.Retrying)?.result
+
     /**
      * Marks [ref]'s active replay as no longer joinable once its new parking is visible in the ledger (#8119):
      * a retry arriving after the ledger write starts its own run instead of awaiting the failed replay.

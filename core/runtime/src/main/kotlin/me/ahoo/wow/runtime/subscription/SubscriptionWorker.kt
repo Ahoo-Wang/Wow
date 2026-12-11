@@ -199,6 +199,7 @@ internal class SubscriptionWorker(
         subscription.retry,
         retry,
         options.backpressure,
+        subscription.rejectionsUnrecoverable,
     )
 
     /** The aggregates parked here, and the retry or skip running on each. Guarded by the monitor. */
@@ -473,6 +474,23 @@ internal class SubscriptionWorker(
         // As a restart reads it back from the ledger: an undecodable message parks from the first version.
         synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
         hops.parked(sourced, failure)
+    }
+
+    /**
+     * Records an [entry] already parked in the ledger by another path (a cross-context rejection receipt, #7456), so
+     * later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     */
+    internal fun parkedExternally(entry: ParkedAggregate) {
+        if (source.ofAnotherIncarnation(entry)) {
+            return
+        }
+        synchronized(this) { parking.park(entry.ref, source.ordinalOf(entry), entry) }
+    }
+
+    /** Waits for an active retry of [ref] to settle here before an external park writes the ledger (#7456). */
+    internal suspend fun awaitRetry(ref: AggregateRef) {
+        val active = synchronized(this) { parking.retryingResult(ref) } ?: return
+        runCatching { active.await() }
     }
 
     /**
