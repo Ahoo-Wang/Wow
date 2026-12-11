@@ -27,6 +27,9 @@ export const CALLER_PATH = "/caller";
 /** The console's home page: the overview board. */
 export const OVERVIEW_PATH = "/overview";
 
+/** Where the static topology graph lives. */
+export const TOPOLOGY_PATH = "/topology";
+
 /** The open view of the workbench, in its address. */
 export const VIEW_PARAM = "view";
 

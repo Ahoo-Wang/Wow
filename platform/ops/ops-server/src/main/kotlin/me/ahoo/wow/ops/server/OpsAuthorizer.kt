@@ -19,59 +19,69 @@ import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
 import me.ahoo.wow.ops.api.parked.MarkRecoverable
 import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.ops.api.parked.Skip
+import me.ahoo.wow.ops.api.topology.RemoveTopology
+import me.ahoo.wow.ops.api.topology.SyncTopology
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 
 /**
- * The commands no caller of the ops context's gateway may send, whoever it is: the records,
- * `ops.parked.RecordParked`, `RecordResolved` and `RecordActionRefused`. The owning services' ledgers publish the
- * first two through `wow.ops.commands`, whose intake no authorizer guards, and the saga derives the last from an owning
- * service's refusal: none may be forged. They are internal commands too (`@InternalCommand`), so the public port serves
- * none of their routes; this refuses them on the internal port. Every other command it has no objection to, as one of
- * the node's authorizers
- * (each must allow a command): an operator's action on an entry (`ops.parked.Retry`, `Skip`, `MarkRecoverable`,
- * `ApplyRetrySpec`) and the framework's own system commands (`wow.*`) are decided by who the operators are, CoSec's
- * policies of their actions where CoSec decides the commands, else [OperatorRole].
+ * The commands no caller of the ops context's gateway may send, whoever it is: the parked records
+ * (`ops.parked.RecordParked`, `RecordResolved` and `RecordActionRefused`), which only the owning services' ledgers
+ * publish through `wow.ops.commands` or the ops saga derives.
+ *
+ * `ops.topology.SyncTopology` is accepted only from a service's own identity ([Caller.service]) over the internal
+ * port (never exposed on the public port, being `@InternalCommand`, and refused for any non-service caller).
+ *
+ * Every operator action (`ops.parked.Retry`, `Skip`, `MarkRecoverable`, `ApplyRetrySpec`, `ops.topology.RemoveTopology`)
+ * and the framework's own system commands (`wow.*`) are decided by who the operators are: CoSec's policies where CoSec
+ * decides, else [OperatorRole].
  */
 class OpsAuthorizer : CommandAuthorizer {
-    override suspend fun authorize(caller: Caller, action: CommandAction): Authorization =
-        if (action.isSystem || ACTIONS.any(action::commandIs)) {
+    override suspend fun authorize(caller: Caller, action: CommandAction): Authorization = when {
+        action.isSystem || ACTIONS.any(action::commandIs) -> Authorization.Allowed
+        action.commandIs(SyncTopology::class.java) -> if (caller.service) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(
-                "${action.type.name} is published by the owning service's ledger through ${OpsContext.NAME}'s " +
-                    "command topic alone.",
+                "${action.type.name} is synced by a service over ${OpsContext.NAME}'s internal port alone.",
             )
         }
 
+        else -> Authorization.Denied.of(
+            "${action.type.name} is published by the owning service's ledger through ${OpsContext.NAME}'s " +
+                "command topic alone.",
+        )
+    }
+
     companion object {
-        /** An operator's actions on an entry, by their command's class. */
+        /** An operator's actions on parked entries and topology contexts, by their command's class. */
         @JvmField
         val ACTIONS: List<Class<*>> = listOf(
             Retry::class.java,
             Skip::class.java,
             MarkRecoverable::class.java,
             ApplyRetrySpec::class.java,
+            RemoveTopology::class.java,
         )
     }
 }
 
 /**
  * Who the operators are: it steps aside when CoSec decides (its policies of the actions); otherwise the
- * operator role decides: a caller with the role [OpsRoles.OPERATOR] may act on an entry and send the framework's
- * system commands, and no other caller may.
+ * operator role decides: a caller with the role [OpsRoles.OPERATOR] may act on entries, remove topology contexts and
+ * send the framework's system commands, a service's own identity ([Caller.service]) may sync its topology
+ * ([SyncTopology]), and no other caller may.
  */
 class OperatorRole : CommandAuthorizer {
     /** It decides Wow's operational commands too: an operator sends them, as any other action. */
     override val decidesOperational: Boolean get() = true
 
-    override suspend fun authorize(caller: Caller, action: CommandAction): Authorization =
-        if (caller.hasRole(OpsRoles.OPERATOR)) {
-            Authorization.Allowed
-        } else {
-            Authorization.Denied.of(
-                "${caller.subject ?: "An anonymous caller"} may not ${action.type.name}: it needs ${OpsRoles.OPERATOR}."
-            )
-        }
+    override suspend fun authorize(caller: Caller, action: CommandAction): Authorization = when {
+        caller.service && action.commandIs(SyncTopology::class.java) -> Authorization.Allowed
+        caller.hasRole(OpsRoles.OPERATOR) -> Authorization.Allowed
+        else -> Authorization.Denied.of(
+            "${caller.subject ?: "An anonymous caller"} may not ${action.type.name}: it needs ${OpsRoles.OPERATOR}."
+        )
+    }
 }

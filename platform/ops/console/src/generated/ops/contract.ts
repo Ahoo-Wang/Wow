@@ -2,6 +2,7 @@
 
 import { Hop } from '@ahoo-wang/wow-client';
 import { ParkedAggregate } from './parked/aggregate.js';
+import { TopologyAggregate } from './topology/aggregate.js';
 
 /**
  * The bounded context `ops`: its name, its error codes, its wait hops and its aggregates, as the Kotlin `OpsContract` names them. A problem's `code` is one of its `Errors`, or of an aggregate's.
@@ -23,10 +24,11 @@ export const OpsContract = {
     handled: (subscription: OpsSubscription): Hop => Hop.handled(subscription, OpsContract.NAME),
   },
   Parked: ParkedAggregate,
+  Topology: TopologyAggregate,
 } as const;
 
 /** An error code of `ops`, of the context or of one of its aggregates. */
-export type OpsErrorCode = 'ops.parked.invalid' | 'ops.parked.mismatched' | 'ops.parked.resolved' | 'ops.parked.stale';
+export type OpsErrorCode = 'ops.parked.invalid' | 'ops.parked.mismatched' | 'ops.parked.resolved' | 'ops.parked.stale' | 'ops.topology.invalid' | 'ops.topology.mismatched';
 
 /** The subscriptions of `ops` a `handled` hop names. */
 export type OpsSubscription = 'ParkedOperationSaga.onParkedChanged';

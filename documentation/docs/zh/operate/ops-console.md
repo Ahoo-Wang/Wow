@@ -1,6 +1,6 @@
 ---
 title: ops 服务与控制台
-description: 部署 ops 服务，把每个服务的失败台账接到它上面，并用它的控制台查找、重试和跳过停放的聚合。
+description: 部署 ops 服务，把每个服务的失败台账与静态拓扑接到它上面，并用它的控制台查看拓扑，以及查找、重试和跳过停放的聚合。
 ---
 
 # ops 服务与控制台
@@ -29,6 +29,7 @@ sequenceDiagram
 - **台账及其重试都留在它的服务里。** 停放必须和它旁边的检查点一样可靠，所以每个服务把失败台账保存在自己的存储里，并自己重试停放的聚合，不论是否部署了 ops 服务。拥有条目所在分区的节点每 10 秒查找到期的重试（`wow.subscription.parked.scan-interval`）。一个条目默认重试 10 次（`max-retries`），第一次在失败 3 分钟后（`initial-backoff`），之后每次间隔是前一次的两倍。一次重试认领它的条目 2 分钟（`claim-ttl`），使别的节点（例如分区的下一个所有者）在此期间不会再次开始它；认领并不取消任何东西。某个订阅自己的取值写在 `wow.subscriptions.[<context>.<processor.function>].parked.*` 下（[停放的聚合](../guide/failures#parked-aggregates)）。ops 服务什么也不重试：它汇总每个服务的停放条目，是运维人员对它们执行操作的地方，不是失败存放的地方。
 - **服务发布它们的台账。** 服务在停放时、重试用尽时、运维人员对条目执行操作之后，以及每 30 秒一次的扫描中（`wow.ops.publish.interval`），把每个条目作为命令发给 ops 上下文，所以 ops 服务在故障之后能追上来。ops 服务部署后，服务会自行开始发布：`wow.ops.publish.enabled` 取默认的 `auto` 时，只要它的主题传输（Kafka，或开发中的内存主题）上存在 ops 命令主题（由 ops 服务创建）就发布，并在启动时和每个 `wow.kafka.topics.partition-refresh-interval`（30 秒）检查一次。开始时它记录 `ops takes the failure ledger now: <service> publishes it (the ops publication).`，主题消失时记录 `ops does not take the failure ledger: <service> stops publishing it.`。没有传输时，`auto` 什么也不发布；`true` 不论检查结果都发布，没有传输时拒绝启动；`false` 从不发布。
 - **ops 从不自己动手。** 运维人员的操作记录在条目上，由 ops 的 Saga 以台账的系统命令 `wow.ledger.*` 之一，发到所属服务的命令主题上。所属服务在自己的台账上执行它，并记录结果。在此之前条目显示这个操作已提出：直到服务再次发布这个条目（即操作之后的样子，无论有没有变化），或拒绝这个操作。对服务已不再持有的停放所做的操作，只对那一次停放答复为已解决，所以 ops 服务持有的更晚的停放保持未解决。发布台账的服务会自行从命令主题接收这些命令，即使它在那里不接收任何其他命令（`wow.kafka.command-intake.enabled` 关闭）：它的订阅 `wow.ledger.commands` 只执行台账的命令，从主题末尾开始读取。它只接受来自 `wow.ops.publish.context` 所指上下文（默认为 `ops`）的 Saga 的这些命令，对其他来源会发出警告。
+- **服务同步它们的静态拓扑。** 启动时，每个服务通过 ops 服务的内部 HTTP 端口（`POST /<opsContext>/topology/<contextName>/sync-topology`）把其 `Manifest` 中的每个限界上下文（聚合、命令、事件、处理器以及跨上下文协作声明）异步同步给 ops 服务，不阻塞节点就绪。瞬态失败按指数退避重试（`wow.ops.topology.initial-backoff`，默认 5 秒，最高至 `wow.ops.topology.max-backoff`，默认 60 秒；单次请求超时 `wow.ops.topology.timeout`，默认 5 秒），不可重试的 4xx 响应只记录一次日志且不再重试。`wow.ops.topology.enabled` 取默认的 `auto` 时，如果配置了 `wow.ops.topology.url` 就同步到该地址；本节点自身承载 ops 上下文（`wow.ops.topology.context`，默认为 `ops`）时同步到自身；否则通过节点的对端发现解析 ops 端点（`wow.peers.<context>.url`、`wow.peer.discovery=dns` 对 `wow.ops.topology.service`（默认 `ops-service`）的 SRV 查找，或自定义 `EndpointResolver`）。没有任何目标时，`auto` 什么也不同步；`true` 要求已配置地址或存在可发现的 ops 端点（除非本节点自身承载 ops 上下文），否则拒绝启动；`false` 从不同步。
 
 ops 服务里的每个条目，是一个订阅里的一个停放的聚合，带有它的状态：
 
@@ -50,6 +51,8 @@ ops 服务是一个运行在 MongoDB 和 Kafka（或 PostgreSQL）上、位于 C
 
 然后，同一 Kafka 上的每个服务会在 ops 命令主题出现后的 `wow.kafka.topics.partition-refresh-interval` 之内自行开始发布台账，并补发期间停放的条目；不应出现在控制台里的服务设置 `wow.ops.publish.enabled: false`。运维人员的操作从每个所属服务自己的命令主题到达，发布台账的服务会自行为它们读取这个主题。
 
+启动时同步静态拓扑的服务还会访问 `ops-service` 的内部端口（`9098`）——经由 DNS SRV（`_internal._tcp.ops-service-cluster.<namespace>.svc`）、`wow.peers.ops.url` 或 `wow.ops.topology.url`。在启用了 `NetworkPolicy` 的 Kubernetes 集群中，除了用于失败台账的 Kafka 之外，还需要放行这些服务访问内部端口（通过 `partOf` 或 `networkPolicy.internal.from`）。不应同步静态拓扑的服务设置 `wow.ops.topology.enabled: false`。
+
 ## 谁能做什么 {#who-may-do-what}
 
 运维人员用 CoSec 访问令牌登录控制台。服务从网关校验过的身份中读取运维人员的租户、主体标识和角色：
@@ -69,11 +72,11 @@ wow:
       roles: ops.operator, ops.viewer
 ```
 
-- `ops.operator` 读取条目并对它们执行操作。
-- `ops.viewer` 只读取条目。
-- 两个角色都没有的主体什么都读不到：它对条目的查询和状态读取都返回 403 `wow.auth.forbidden`。没有有效令牌的请求返回 401，控制台随即退出登录。
+- `ops.operator` 读取停放条目和拓扑、对停放条目执行操作，以及从拓扑中移除已下线的上下文。
+- `ops.viewer` 只读取停放条目和拓扑。
+- 两个角色都没有的主体什么都读不到：它的查询和状态读取都返回 403 `wow.auth.forbidden`。没有有效令牌的请求返回 401，控制台随即退出登录。
 
-各服务的台账把每个租户的条目都发布到平台租户 `(platform)`（[平台角色](./security#platform-roles)），不论停放的聚合属于哪个租户。这两个角色是平台角色：只对 `(platform)` 的主体有效，别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝，所以租户的角色管理员不能靠授予这个角色打开所有租户的条目。CoSec 自己决定 ops 服务的请求、并设置 `wow.cosec.authorizer.enabled: true` 时（不是在网关之后，那里服务没有 CoSec 的决定），改由 CoSec 的文档而不是角色来决定谁是运维人员，每个操作按它命令的动作判定：`parked/<id>` 上的 `ops:Retry`、`ops:Skip`、`ops:MarkRecoverable` 与 `ops:ApplyRetrySpec`（[动作名称](./security#action-names)）。读取先由 CoSec 的文档按查询路由的路径判定，读者仍须持有 `ops.viewer` 或 `ops.operator`：对条目的每次读取都落在保存所有租户条目的那一个租户中，只凭 CoSec 的策略，任何租户中被策略放行的主体都能读到它们。把 ops 的策略绑定在 `(platform)` 的租户文档中，而不是 CoSec 的平台文档中。自己提供运维路由的服务（`/wow/ops/parked`，见下文）按它的 `wow.ledger.*` 命令判定这些路由。为你暴露的每条路由编写策略。无论由谁决定，任何调用方都不能发送记录命令（`ops.parked.RecordParked`、`RecordResolved`、`RecordActionRefused`）：只有各服务的台账和 ops 的 Saga 会产生它们。它们是内部命令（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：公开端口对它们的路由答 `404`，与任何未知路径相同；在内部端口上，ops 服务对每个调用方都拒绝它们，其他服务也不例外。
+各服务的台账把每个租户的条目都发布到平台租户 `(platform)`（[平台角色](./security#platform-roles)），不论停放的聚合属于哪个租户；每个限界上下文的静态拓扑（`ops.topology`）同样位于 `(platform)`。这两个角色是平台角色：只对 `(platform)` 的主体有效，别的租户的主体持有其中之一时，它在每个路由上都被以 403 `wow.auth.forbidden` 拒绝，所以租户的角色管理员不能靠授予这个角色打开所有租户的条目或拓扑。CoSec 自己决定 ops 服务的请求、并设置 `wow.cosec.authorizer.enabled: true` 时（不是在网关之后，那里服务没有 CoSec 的决定），改由 CoSec 的文档而不是角色来决定谁是运维人员，每个操作按它命令的动作判定：`parked/<id>` 上的 `ops:Retry`、`ops:Skip`、`ops:MarkRecoverable` 与 `ops:ApplyRetrySpec`，以及 `topology/<id>` 上的 `ops:RemoveTopology`（[动作名称](./security#action-names)）。读取先由 CoSec 的文档按查询路由的路径判定，读者仍须持有 `ops.viewer` 或 `ops.operator`：对条目或拓扑的每次读取都落在保存所有租户数据的那一个租户中，只凭 CoSec 的策略，任何租户中被策略放行的主体都能读到它们。把 ops 的策略绑定在 `(platform)` 的租户文档中，而不是 CoSec 的平台文档中。自己提供运维路由的服务（`/wow/ops/parked`，见下文）按它的 `wow.ledger.*` 命令判定这些路由。为你暴露的每条路由编写策略。无论由谁决定，任何调用方都不能发送停放记录命令（`ops.parked.RecordParked`、`RecordResolved`、`RecordActionRefused`）：只有各服务的台账和 ops 的 Saga 会产生它们。它们是内部命令（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)）：公开端口对它们的路由答 `404`，与任何未知路径相同；在内部端口上，ops 服务对每个调用方都拒绝它们，其他服务也不例外。`ops.topology.SyncTopology` 同样是 `@InternalCommand`（公开端口返回 `404`）：在内部端口上，ops 服务只接受来自服务自身身份（`Caller.service`）的调用，其他任何调用方都以 `403` 拒绝。
 
 ## 使用控制台 {#work-with-the-console}
 
@@ -81,6 +84,7 @@ wow:
 - **队列。** 以记录视图展示的停放条目：_需要处理_（重试耗尽或不可恢复）、_计划重试_（有到期的重试）、_不可恢复_、_已解决_、_停放中_ 和 _全部_，以及针对全部停放条目的分析：_按上下文统计_、_失败集群_（按错误类型、上下文和订阅分组）、_失败最多的订阅_ 与 _停放趋势_。每个字段都可以过滤、排序和分组。默认情况下（`wow.console.view-store.enabled: false`），运维人员保存的视图只留在这个浏览器里：别人看不到，控制台也不提供它的链接。在 ops 服务上开启 `wow.console.view-store.enabled: true`，即可改为在 `view-store-service` 中保存视图与偏好（见下文）。
 - **详情。** 一个条目：所属服务记录的错误类型和消息（它的类名，以及不含失败时的值的描述：[停放的聚合记录什么](../guide/failures#what-a-parked-aggregate-records)）、聚合及其停放时的版本、按重试规格进行的尝试、最近一次运维请求及其解决方式，然后是它的历史时间线。
 - **操作。** 带原因重试、带原因跳过、标记为可恢复、应用重试规格（条目的最多重试次数、首次退避与认领租期，时长写作 `PT3M`、`3m` 或 `1h 30m`）。ops 服务把重试规格当作命令的输入来检查：负数次数，或者 Kotlin 的 `Duration.parse` 读不成有限、非负时长的文本，以 `wow.command.invalid`（400）拒绝，`violations` 里按字段逐个列出；超出 32 位整数的次数以 `wow.command.malformed` 拒绝。控制台在发送前做同样的检查；服务仍拒绝了填写的内容时，表单带着输入回来，理由写在字段下面。每个操作都要求确认，可以作用于一个条目或一组选中的条目。ops 服务记录下请求后，控制台说明它已发送给所属服务；所属服务处理的结果随条目的下一条记录到达，即已解决的条目或新的状态，或者作为连同错误码一起显示的拒绝。已解决的条目不接受操作。每个操作都会指明控制台显示的那次停放：如果聚合在此期间已被解决并再次停放，ops 服务以 `ops.parked.stale` 拒绝它，所属服务以 `wow.ledger.stale` 拒绝它，所以操作永远不会跳过无人看过的事件，也不会标记或改动无人看过的那次停放的重试。重新读取条目，按它现在显示的内容操作。通过 ops 服务自己的路由跳过时，同样要指明那次停放，即 `reason` 旁边的 `{"failedAt": <纪元毫秒>}`，没有它的跳过以 400 `wow.command.malformed` 拒绝；重试、标记与重试规格可以不带它，作用于条目当前的停放。
+- **拓扑（`/#/topology`）。** 根据同步上来的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）展示静态限界上下文拓扑，提供两层可缩放视图与右侧详情面板：**L1 上下文协作地图**呈现全部限界上下文及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执与定时调度），点击卡片或连线可查看契约，点击「展开内部」可钻入 **L2 上下文内部拓扑**——按对端上下文分组展示外部流入/流出边界（支持一键跳转到对端上下文）、复合聚合卡片（命令 → `produces` → 事件）、`SAGA` / `Projection` / `Reactor` 处理器、搜索与图层筛选，并在点击任意节点时高亮处理器级别的上下游因果链。运维人员（`ops.operator`）可以从活跃拓扑视图中移除已下线的上下文（之后再次同步会重新恢复）。还支持在浏览器中导入本地 `manifest.json` 文件进行离线预览，不影响服务端数据。
 
 重试会从聚合停下的版本开始重新读取它的事件，再次交给订阅，包括订阅还没处理到的事件。跳过则越过它们。只有当你确定订阅对这些事件的效果不再需要，或者你已用别的方式弥补时，才选择跳过。
 

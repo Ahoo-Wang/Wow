@@ -18,23 +18,28 @@ import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.ops.api.OpsContext
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 
 /**
- * What the compiler generated for the ops domain: the `parked` aggregate in the context `ops`, whose commands the
- * services' runtimes send by name (decision D141), and the saga that sends an operator's actions back.
+ * What the compiler generated for the ops domain: the `parked` and `topology` aggregates in the context `ops`, whose
+ * commands the services' runtimes send by name, and the saga that sends an operator's actions back.
  */
 class OpsDomainModelProviderTest {
     private val provider = ModelProvider.load().single()
 
     @Test
-    fun `the binding index should build the parked model of the ops context`() {
+    fun `the binding index should build the parked and topology models of the ops context`() {
         provider.context.assert().isEqualTo(Ledger.OPS_CONTEXT)
-        provider.models(Dependencies.of()).map { it.type.toString() }.assert().containsExactly("ops.parked")
-        val model = provider.models(Dependencies.of()).single()
-        model.findCommandType("ops.parked.${Ledger.RECORD_PARKED}").assert().isNotNull()
-        model.findCommandType("ops.parked.${Ledger.RECORD_RESOLVED}").assert().isNotNull()
+        val models = provider.models(Dependencies.of())
+        models.map { it.type.toString() }.assert().containsExactly("ops.parked", "ops.topology")
+        val parked = models.single { it.type.name == Ledger.PARKED }
+        parked.findCommandType("ops.parked.${Ledger.RECORD_PARKED}").assert().isNotNull()
+        parked.findCommandType("ops.parked.${Ledger.RECORD_RESOLVED}").assert().isNotNull()
+        val topology = models.single { it.type.name == OpsContext.TOPOLOGY }
+        topology.findCommandType("ops.topology.SyncTopology").assert().isNotNull()
+        topology.findCommandType("ops.topology.RemoveTopology").assert().isNotNull()
         provider.processors(
             Dependencies.of()
         ).map { it.name }.assert().containsExactly("ParkedOperationSaga.onParkedChanged")
@@ -44,14 +49,16 @@ class OpsDomainModelProviderTest {
     fun `the fragment should name the records' commands and the members the runtime sends`() {
         val tree = checkNotNull(javaClass.classLoader.getResourceAsStream(provider.fragment))
             .use { JsonMapper.builder().build().readValue(it, Map::class.java) }
-        val aggregate = ManifestTree.read(tree, ManifestTree.REFUSE).contexts.single().aggregates.single()
-        aggregate.name.assert().isEqualTo(Ledger.PARKED)
-        aggregate.commands.map { it.name }.assert().contains(
+        val aggregates = ManifestTree.read(tree, ManifestTree.REFUSE).contexts.single().aggregates
+        val parked = aggregates.single { it.name == Ledger.PARKED }
+        parked.commands.map { it.name }.assert().contains(
             Ledger.RECORD_PARKED,
             Ledger.RECORD_RESOLVED,
             "Retry",
             "Skip"
         )
+        val topology = aggregates.single { it.name == OpsContext.TOPOLOGY }
+        topology.commands.map { it.name }.assert().contains("SyncTopology", "RemoveTopology")
         me.ahoo.wow.ops.api.parked.RecordParked::class.java.declaredFields.map { it.name }.assert().contains(
             Ledger.ENTRY
         )

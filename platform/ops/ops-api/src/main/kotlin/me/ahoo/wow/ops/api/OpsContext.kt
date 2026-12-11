@@ -16,11 +16,13 @@ package me.ahoo.wow.ops.api
 import me.ahoo.wow.api.ledger.Ledger
 
 /**
- * The ops context: the aggregation and operation surface of every service's failure ledger.
+ * The ops context: the aggregation and operation surface of every service's failure ledger and static topology.
  * Its `parked` aggregate is the read model of one service's entry of one parked aggregate, whose id is
  * [Ledger.parkedId]; an operator's action on it goes back to the owning service as a ledger system command.
+ * Its `topology` aggregate holds each bounded context's static topology, synced by its owning service on startup.
  */
 object OpsContext {
     const val NAME: String = Ledger.OPS_CONTEXT
     const val PARKED: String = Ledger.PARKED
+    const val TOPOLOGY: String = "topology"
 }

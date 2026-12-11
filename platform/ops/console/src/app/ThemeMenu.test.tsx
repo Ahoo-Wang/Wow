@@ -102,6 +102,10 @@ function renderApp(locale: Locale = "en") {
       store: new MemoryViewStore(),
     }),
     history: vi.fn(async () => []),
+    topology: {
+      list: vi.fn(async () => []),
+      remove: vi.fn(async () => ({})),
+    },
   };
   const router = createMemoryRouter(ROUTES, { initialEntries: ["/parked"] });
   return render(

@@ -5,6 +5,8 @@ import { OpsManifest } from './manifest.js';
 import { ParkedAggregate } from './parked/aggregate.js';
 import { ParkedCommandClient } from './parked/commandClient.js';
 import { ParkedEventQueryClient, ParkedSnapshotQueryClient, ParkedStateClient } from './parked/queryClient.js';
+import { TopologyCommandClient } from './topology/commandClient.js';
+import { TopologyEventQueryClient, TopologySnapshotQueryClient, TopologyStateClient } from './topology/queryClient.js';
 
 /** The clients of `ops`: its command client, and per aggregate its command, query and state clients. */
 export class OpsClient {
@@ -17,6 +19,14 @@ export class OpsClient {
     readonly snapshots: ParkedSnapshotQueryClient;
     readonly events: ParkedEventQueryClient;
     readonly state: ParkedStateClient;
+  };
+
+  /** The clients of `ops.topology`. */
+  readonly topology: {
+    readonly commands: TopologyCommandClient;
+    readonly snapshots: TopologySnapshotQueryClient;
+    readonly events: TopologyEventQueryClient;
+    readonly state: TopologyStateClient;
   };
 
   /** @param options - How the service is reached */
@@ -34,6 +44,12 @@ export class OpsClient {
       snapshots: new ParkedSnapshotQueryClient(options),
       events: new ParkedEventQueryClient(options),
       state: new ParkedStateClient(options),
+    };
+    this.topology = {
+      commands: new TopologyCommandClient(options),
+      snapshots: new TopologySnapshotQueryClient(options),
+      events: new TopologyEventQueryClient(options),
+      state: new TopologyStateClient(options),
     };
   }
 }

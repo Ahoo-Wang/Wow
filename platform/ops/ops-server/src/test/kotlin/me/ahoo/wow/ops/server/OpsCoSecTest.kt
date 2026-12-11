@@ -13,18 +13,27 @@
 
 package me.ahoo.wow.ops.server
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.cosec.testkit.IdentityHeader
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.ledger.Ledger
+import me.ahoo.wow.api.wire.CallHeader
+import me.ahoo.wow.api.wire.CallWire
+import me.ahoo.wow.api.wire.RequestWire
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.ops.api.parked.EntryAggregate
 import me.ahoo.wow.ops.api.parked.EntryRetrySpec
 import me.ahoo.wow.ops.api.parked.ParkedEntry
 import me.ahoo.wow.ops.api.parked.ParkedStatus
+import me.ahoo.wow.ops.api.topology.SyncTopology
+import me.ahoo.wow.ops.api.topology.TopologyContext
+import me.ahoo.wow.ops.api.topology.TopologyStatus
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spring.boot.security.CoSecRouteMapAutoConfiguration
 import org.junit.jupiter.api.AfterAll
@@ -188,13 +197,80 @@ class OpsCoSecTest {
         ops.ledgerCommands("shop-anonymous").assert().isEmpty()
     }
 
+    @Test
+    fun `a service syncs topology over the internal port while viewers read and operators remove under cosec`() {
+        val contextName = "shop-cosec-topology"
+        val sync = SyncTopology(
+            service = "shop-service",
+            version = "1.0.0",
+            digest = "sha256:cosec-v1",
+            syncedAt = FAILED_AT,
+            context = TopologyContext(name = contextName),
+        )
+        val serviceClient = ops.peerCommands(Caller.ofService(OpsNode.PEER_SERVICE, Caller.PLATFORM_TENANT))
+        runBlocking { serviceClient.wait(sync, contextName) }
+
+        // A non-service caller on the internal port is refused (403); a relayed caller request for @InternalCommand is 404.
+        val viewer = signedIn("victor", OpsRoles.VIEWER)
+        val operator = signedIn("alice", OpsRoles.OPERATOR)
+        val syncJson = WowJson.mapper.writeValueAsString(sync)
+        ops.server.internal.post("/ops/topology/$contextName/sync-topology", syncJson, operator.headers)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        val relayedWire = CallWire(
+            commandId = "cmd-cosec-relayed-caller",
+            tenantId = Caller.PLATFORM_TENANT,
+            causation = null,
+            operator = Caller.of(
+                tenantId = Caller.PLATFORM_TENANT,
+                subject = "alice",
+                attributes = mapOf(Caller.ROLES to listOf(OpsRoles.OPERATOR)),
+            ).toOperator(),
+            request = RequestWire(),
+        )
+        ops.server.internal.post(
+            "/ops/topology/$contextName/sync-topology",
+            syncJson,
+            mapOf(
+                WowHeaders.SERVICE to OpsNode.PEER_SERVICE,
+                WowHeaders.CALL to CallHeader.encode(WowJson.mapper.writeValueAsBytes(relayedWire)),
+            ),
+        ).status.assert().isEqualTo(NOT_FOUND)
+        val listAll = """{"kind":"list","filter":{"op":"match-all"}}"""
+
+        // Viewer and operator read topology snapshots and state.
+        ops.post(TOPOLOGY_QUERY, listAll, viewer).assertOk().ids.assert().contains(contextName)
+        ops.get("/ops/topology/$contextName/state", viewer).assertOk().json["state"]["status"].asString()
+            .assert().isEqualTo(TopologyStatus.ACTIVE)
+        ops.post(TOPOLOGY_QUERY, listAll, operator).assertOk()
+
+        // Roleless, stranger and outsider callers are denied; unauthenticated gets 401.
+        listOf(
+            signedIn("nobody"),
+            signedIn("stranger", "someone.else"),
+            signedIn("olga", OpsRoles.OPERATOR, tenant = Caller.DEFAULT_TENANT),
+        ).forEach { outsider ->
+            ops.post(TOPOLOGY_QUERY, listAll, outsider).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            ops.get("/ops/topology/$contextName/state", outsider).assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        }
+        ops.post(TOPOLOGY_QUERY, listAll, Who.NOBODY).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
+
+        // Viewer may not remove topology; operator may.
+        ops.post("/ops/topology/$contextName/remove-topology", """{"reason":"retired"}""", viewer)
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        ops.post("/ops/topology/$contextName/remove-topology", """{"reason":"retired"}""", operator).assertOk()
+        ops.get("/ops/topology/$contextName/state", viewer).assertOk().json["state"]["status"].asString()
+            .assert().isEqualTo(TopologyStatus.REMOVED)
+    }
+
     private companion object {
         const val QUERY = "/ops/parked/snapshot/query"
+        const val TOPOLOGY_QUERY = "/ops/topology/snapshot/query"
         const val SAGA = "PaymentSaga.onOrderPlaced"
         const val FAILED_AT = 1_700_000_000_000L
         const val OK = 200
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
         const val HEADERS_TOO_LARGE = 431
     }
 }

@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 298 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 305 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -385,6 +385,20 @@ Publishing the failure ledger to the ops context.
 | `wow.ops.publish.context` | `String` | `ops` | The ops context the ledger is published to, a context name (lower-case letters, digits and hyphens, starting with a letter): its command topic is named after it, so another name would never be found, and `auto` would never publish. Another name refuses the start. |
 | `wow.ops.publish.enabled` | `Switch` | `auto` | Whether the node publishes its failure ledger to the ops context: `auto` (the default) while the ops context's command topic exists on the node's transport, which the ops service creates once it is deployed, checked at start and every `wow.kafka.topics.partition-refresh-interval`, and not at all without a transport; `true` always, which needs a transport; `false` never. |
 | `wow.ops.publish.interval` | `Duration` | `PT30S` | How often the node scans its ledger and publishes it; an entry is also published at once when it parks. |
+
+## `wow.ops.topology`
+
+Syncing this service's static context topologies to the ops service over HTTP on startup.
+
+| 键 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `wow.ops.topology.context` | `String` | `ops` | The ops context the topologies are synced to, a context name (`ops` by default). |
+| `wow.ops.topology.enabled` | `Switch` | `auto` | Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs to url, to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer discovery (`wow.peers.<context>.url`, `wow.peer.discovery=dns` SRV lookup for service, or a custom `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context); `false` never syncs. |
+| `wow.ops.topology.initial-backoff` | `Duration` | `PT5S` | The initial wait before retrying after a transient sync failure. |
+| `wow.ops.topology.max-backoff` | `Duration` | `PT1M` | The longest wait between transient sync retries. |
+| `wow.ops.topology.service` | `String` | `ops-service` | The ops service's name (`spring.application.name`, `ops-service` by default), used by peer discovery (such as `wow.peer.discovery=dns` SRV lookup) when neither url nor `wow.peers.<context>.url` is set. |
+| `wow.ops.topology.timeout` | `Duration` | `PT5S` | How long one sync request may take. |
+| `wow.ops.topology.url` | `java.net.URI` |  | The ops service's internal port base URL (for example `http://ops-service:9098`). |
 
 ## `wow.ops.webhook`
 

@@ -14,10 +14,13 @@
 package me.ahoo.wow.spring.boot.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
+import me.ahoo.wow.client.EndpointResolver
+import me.ahoo.wow.client.Port
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.ops.WebhookNotifier
 import me.ahoo.wow.kernel.ContextQueries
@@ -55,6 +58,7 @@ import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
+import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.PEER_HTTP_CLIENT
 import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.WOW_AGGREGATE_ID_GENERATOR
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
@@ -82,6 +86,8 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
+import java.net.URI
+import java.net.http.HttpClient
 import java.time.Clock
 import kotlin.time.toKotlinDuration
 
@@ -284,6 +290,63 @@ internal class NodeService {
         return configured("wow.ops.webhook") {
             webhookNotifier(webhook)
         }
+    }
+
+    /** Syncs this service's static context topologies to the ops service on startup over HTTP. */
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    fun wowTopologySyncer(
+        properties: WowProperties,
+        identity: NodeIdentity,
+        node: ServiceNode,
+        manifest: Manifest,
+        endpoints: EndpointResolver,
+        @Qualifier(PEER_HTTP_CLIENT) httpClient: HttpClient,
+        clock: Clock,
+        globalIds: GlobalIdGenerator,
+    ): TopologySyncer {
+        val topology = properties.ops.topology
+        val opsContext = topology.context
+        val selfHosted = opsContext in node.hostedContexts
+        val discoverable = runBlocking { endpoints.reaches(opsContext, Port.INTERNAL) }
+        // Validate eagerly at bean creation so misconfigurations fail fast on startup; the node's own internal
+        // address is bound later at INTERNAL_SERVER_PHASE, before TopologySyncer starts.
+        val active = topology.isActive(selfHosted = selfHosted, discoverable = discoverable)
+        val explicitUrl = topology.url
+        val resolveTargets: suspend () -> List<URI> = when {
+            explicitUrl != null -> {
+                { listOf(explicitUrl) }
+            }
+
+            selfHosted -> {
+                { listOf(URI.create("http://${node.address}")) }
+            }
+
+            else -> {
+                { endpoints.resolveAll(opsContext, Port.INTERNAL) }
+            }
+        }
+        val markUnreachable: () -> Unit = if (explicitUrl == null && !selfHosted) {
+            { endpoints.unreachable(opsContext, Port.INTERNAL) }
+        } else {
+            {}
+        }
+        return TopologySyncer(
+            service = identity.service,
+            manifest = manifest,
+            enabled = active,
+            automatic = topology.enabled == WowProperties.Switch.AUTO,
+            resolveTargets = resolveTargets,
+            markUnreachable = markUnreachable,
+            opsContext = opsContext,
+            httpClient = httpClient,
+            timeout = topology.timeout,
+            initialBackoff = topology.initialBackoff,
+            maxBackoff = topology.maxBackoff,
+            clock = clock,
+            ids = globalIds,
+        )
     }
 
     private fun webhookNotifier(webhook: WebhookProperties): WebhookNotifier =

@@ -1,0 +1,386 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { Fetcher } from "@ahoo-wang/fetcher";
+import { MemoryViewStore } from "@ahoo-wang/wow-view-engine";
+import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import { ServicesProvider } from "@/app/services.tsx";
+import { I18nProvider, type Locale } from "@/i18n.tsx";
+import { ROUTES } from "@/router.tsx";
+import { CallerStore, type OpsCaller } from "@/services/caller.ts";
+import type { OpsServices } from "@/services/ops.ts";
+import type { TopologyRecord } from "@/topology/topologyGraph.ts";
+import { createOpsEngine } from "@/views/engine.ts";
+
+const RECORDS: TopologyRecord[] = [
+  {
+    service: "eshop-basket-service",
+    version: "1.0.0",
+    syncedAt: "100",
+    name: "eshop-basket",
+    description: "Basket context",
+    published: [{ aggregate: "basket", topic: "wow.eshop-basket.basket.state", includeState: true }],
+    aggregates: [
+      {
+        name: "basket",
+        description: "Buyer basket",
+        commands: [
+          {
+            name: "CheckoutBasket",
+            creation: "none",
+            produces: ["BasketCheckedOut"],
+            routes: [{ method: "POST", path: "/eshop-basket/basket/checkout-basket" }],
+            mounted: false,
+            transformsTo: null,
+            description: null,
+            system: false,
+            internal: false,
+          },
+        ],
+        events: [{ name: "BasketCheckedOut", revision: 1, description: null }],
+        queries: ["snapshot"],
+        schedules: [],
+        ownership: "owner",
+      },
+    ],
+    subscriptions: [
+      {
+        name: "BasketCheckoutSaga.onBasketCheckedOut",
+        kind: "saga",
+        processor: "BasketCheckoutSaga",
+        fn: "onBasketCheckedOut",
+        source: { context: "eshop-basket", aggregates: ["basket"], events: ["BasketCheckedOut"] },
+        derives: [],
+        calls: ["eshop-ordering.order.SubmitOrder"],
+        schedules: [],
+        rejected: null,
+        committed: null,
+        job: null,
+      },
+    ],
+  },
+  {
+    service: "eshop-ordering-service",
+    version: "1.0.0",
+    syncedAt: "100",
+    name: "eshop-ordering",
+    description: "Ordering context",
+    published: [{ aggregate: "order", topic: "wow.eshop-ordering.order.state", includeState: true }],
+    aggregates: [
+      {
+        name: "order",
+        description: "Buyer order",
+        commands: [
+          {
+            name: "SubmitOrder",
+            creation: "required",
+            produces: ["OrderSubmitted"],
+            routes: [{ method: "POST", path: "/eshop-ordering/order/submit-order" }],
+            mounted: false,
+            transformsTo: null,
+            description: null,
+            system: false,
+            internal: false,
+          },
+        ],
+        events: [{ name: "OrderSubmitted", revision: 1, description: null }],
+        queries: ["snapshot"],
+        schedules: [],
+        ownership: "owner",
+      },
+    ],
+    subscriptions: [
+      {
+        name: "OrderSummaryProjection.onEvent",
+        kind: "projection",
+        processor: "OrderSummaryProjection",
+        fn: "onEvent",
+        source: { context: "eshop-ordering", aggregates: ["order"], events: [] },
+        derives: [],
+        calls: [],
+        schedules: [],
+        rejected: null,
+        committed: null,
+        job: null,
+      },
+    ],
+  },
+];
+
+function renderTopology(
+  records: TopologyRecord[],
+  {
+    caller = { user: "alice", tenant: "(platform)", roles: ["ops.operator"] } as OpsCaller,
+    locale = "en" as Locale,
+    listMock = vi.fn(async () => records),
+    removeMock = vi.fn(async () => ({})),
+  } = {},
+) {
+  const callers = new CallerStore(null, null);
+  callers.set(caller);
+  const services: OpsServices = {
+    callers,
+    fetcher: new Fetcher({ baseURL: "" }),
+    commands: {
+      retry: vi.fn(async () => ({})),
+      skip: vi.fn(async () => ({})),
+      markRecoverable: vi.fn(async () => ({})),
+      applyRetrySpec: vi.fn(async () => ({})),
+    },
+    engine: createOpsEngine({
+      source: memorySource([]),
+      store: new MemoryViewStore(),
+    }),
+    history: vi.fn(async () => []),
+    topology: { list: listMock, remove: removeMock },
+  };
+  const router = createMemoryRouter(ROUTES, { initialEntries: ["/topology"] });
+  render(
+    <I18nProvider initial={locale}>
+      <ServicesProvider services={services}>
+        <RouterProvider router={router} />
+      </ServicesProvider>
+    </I18nProvider>,
+  );
+  return { list: listMock, removeMock };
+}
+
+describe("TopologyPage", () => {
+  it("renders L1 context map, requires two-step remove confirmation with optional reason, and drills into L2", async () => {
+    const removeMock = vi.fn(async () => ({}));
+    renderTopology(RECORDS, { removeMock });
+
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(screen.getAllByText("eshop-basket").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("eshop-ordering").length).toBeGreaterThan(0);
+
+    // Select a context card and verify two-step confirmation with Cancel then Confirm + reason.
+    await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+    const removeBtn = await screen.findByRole("button", { name: "Remove from topology" });
+    await userEvent.click(removeBtn);
+    expect(removeMock).not.toHaveBeenCalled();
+
+    // Cancel aborts removal.
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(removeMock).not.toHaveBeenCalled();
+
+    // Re-open confirmation, enter reason, and confirm.
+    await userEvent.click(screen.getByRole("button", { name: "Remove from topology" }));
+    await userEvent.type(
+      screen.getByPlaceholderText("e.g. Service decommissioned"),
+      "retired service",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
+    expect(removeMock).toHaveBeenCalledWith("eshop-basket", "retired service");
+
+    // Drill into L2 Context Inside.
+    await userEvent.click(screen.getAllByRole("button", { name: "Inspect Inside →" })[1]);
+    expect(await screen.findByTestId("topology-l2-canvas")).toBeVisible();
+    // SubmitOrder appears in both the inbound eshop-basket peer group and inside the order aggregate card.
+    expect(screen.getAllByText("SubmitOrder").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("OrderSubmitted")).toBeVisible();
+    expect(screen.getByText("OrderSummaryProjection")).toBeVisible();
+  });
+
+  it("hides remove button for ops.viewer callers", async () => {
+    renderTopology(RECORDS, {
+      caller: { user: "bob", tenant: "(platform)", roles: ["ops.viewer"] },
+    });
+
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+    expect(
+      screen.queryByRole("button", { name: "Remove from topology" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("renders dedicated error titles for load and remove failures", async () => {
+    const listMock = vi.fn(async () => {
+      throw new Error("topology unavailable");
+    });
+    renderTopology([], { listMock });
+    expect(await screen.findByText("Could not load static topology")).toBeVisible();
+    expect(screen.getByText("topology unavailable")).toBeVisible();
+
+    const removeMock = vi.fn(async () => {
+      throw new Error("forbidden by policy");
+    });
+    renderTopology(RECORDS, { removeMock });
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    await userEvent.click(screen.getAllByText("eshop-basket")[0]);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from topology" }));
+    await userEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
+    expect(
+      await screen.findByText("Could not remove context from topology"),
+    ).toBeVisible();
+    expect(screen.getByText("forbidden by policy")).toBeVisible();
+  });
+
+  it("imports local manifest JSON and reports an error when JSON has no contexts", async () => {
+    renderTopology([]);
+    expect(await screen.findByText("No bounded contexts synced yet")).toBeVisible();
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const emptyFile = new File([JSON.stringify({ hello: "world" })], "empty.json", {
+      type: "application/json",
+    });
+    await userEvent.upload(fileInput, emptyFile);
+    expect(await screen.findByText("Could not import manifest")).toBeVisible();
+    expect(
+      screen.getByText("No bounded contexts found in the selected JSON file(s)."),
+    ).toBeVisible();
+
+    const validFile = new File(
+      [
+        JSON.stringify({
+          service: { name: "local-demo-service", version: "1.2.0" },
+          contexts: [
+            {
+              name: "local-demo",
+              aggregates: [
+                {
+                  name: "widget",
+                  commands: [{ name: "CreateWidget", produces: ["WidgetCreated"] }],
+                  events: [{ name: "WidgetCreated", revision: 1 }],
+                },
+              ],
+              subscriptions: [],
+              published: [],
+            },
+          ],
+        }),
+      ],
+      "manifest.json",
+      { type: "application/json" },
+    );
+    await userEvent.upload(fileInput, validFile);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+    expect(screen.getAllByText("local-demo").length).toBeGreaterThan(0);
+    expect(screen.getByText("Local preview")).toBeVisible();
+  });
+
+  it("clears stale L2 selection when a filter hides the selected processor and supports aggregate collapse", async () => {
+    renderTopology(RECORDS);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+
+    await userEvent.click(screen.getAllByRole("button", { name: "Inspect Inside →" })[1]);
+    const l2 = await screen.findByTestId("topology-l2-canvas");
+
+    // Select the projection processor so other nodes dim.
+    await userEvent.click(screen.getByText("OrderSummaryProjection"));
+    const orderAggCard = l2.querySelector<HTMLElement>('[data-l2-node="agg:order"]')!;
+    expect(orderAggCard.className).not.toContain("topo-dimmed");
+    const submitCmdCard = l2.querySelector<HTMLElement>(
+      '[data-l2-node="cmd:order.SubmitOrder"]',
+    )!;
+    expect(submitCmdCard.className).not.toContain("topo-dimmed");
+
+    // Open filters and hide Projection: stale selection must clear so remaining nodes are NOT stuck dimmed.
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    await userEvent.click(screen.getByLabelText("Projection"));
+    expect(screen.queryByText("OrderSummaryProjection")).not.toBeInTheDocument();
+    expect(l2.querySelectorAll(".topo-dimmed")).toHaveLength(0);
+
+    // Collapse and re-expand the aggregate card.
+    const collapseBtn = screen.getByRole("button", { name: "Collapse aggregate" });
+    await userEvent.click(collapseBtn);
+    expect(screen.queryByText("OrderSubmitted")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Expand aggregate" }));
+    expect(screen.getByText("OrderSubmitted")).toBeVisible();
+  });
+
+  it("renders schedule protocol badges, wildcard receipts, disabled placeholder drill buttons, and closes search on Escape/outside click", async () => {
+    const recordsWithSchedule: TopologyRecord[] = [
+      {
+        service: "scheduler-service",
+        version: "1.0.0",
+        syncedAt: "100",
+        name: "ops-sched",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "task",
+            description: null,
+            commands: [],
+            events: [{ name: "TaskDue", revision: 1, description: null }],
+            queries: [],
+            schedules: [],
+            ownership: "owner",
+          },
+        ],
+        subscriptions: [
+          {
+            name: "TaskSaga.onTaskDue",
+            kind: "saga",
+            processor: "TaskSaga",
+            fn: "onTaskDue",
+            source: { context: "ops-sched", aggregates: ["task"], events: ["TaskDue"] },
+            derives: [],
+            calls: [],
+            schedules: ["external-peer.job.RunJob"],
+            rejected: [],
+            committed: [],
+            job: null,
+          },
+        ],
+      },
+    ];
+
+    renderTopology(recordsWithSchedule);
+    expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
+
+    // Search dropdown closes on Escape and outside click.
+    const searchInput = screen.getByPlaceholderText(
+      "Search contexts, aggregates, commands, events, sagas...",
+    );
+    await userEvent.type(searchInput, "TaskSaga");
+    expect(screen.getByRole("button", { name: /TaskSaga/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("button", { name: /TaskSaga/ })).not.toBeInTheDocument();
+    await userEvent.click(searchInput);
+    expect(screen.getByRole("button", { name: /TaskSaga/ })).toBeVisible();
+    await userEvent.click(document.body);
+    expect(screen.queryByRole("button", { name: /TaskSaga/ })).not.toBeInTheDocument();
+
+    // Click L1 edge to placeholder context: placeholder drill button must be disabled, and flow animation renders on L1 edges.
+    const l1 = screen.getByTestId("topology-l1-canvas");
+    expect(l1.querySelectorAll(".topo-edge-dash-flow, .topo-edge-flow").length).toBeGreaterThan(0);
+    const edgeLabel = l1.querySelector("svg g.cursor-pointer")!;
+    await userEvent.click(edgeLabel);
+    expect(l1.querySelectorAll(".topo-edge-flow-active").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "ops-sched →" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "external-peer →" })).toBeDisabled();
+
+    // Drill into L2 and verify schedule badge + wildcard receipt inspector display.
+    await userEvent.click(screen.getByRole("button", { name: "ops-sched →" }));
+    const l2 = await screen.findByTestId("topology-l2-canvas");
+    expect(l2).toBeVisible();
+    expect(l2.querySelectorAll(".topo-edge-dash-flow, .topo-edge-flow").length).toBeGreaterThan(0);
+    expect(screen.getByText("⏱ Schedules")).toBeVisible();
+    expect(screen.getByText("⏱ RunJob")).toBeVisible();
+
+    await userEvent.click(screen.getByText("onTaskDue()"));
+    expect(screen.getByText("✓ @OnCommitted: *")).toBeVisible();
+    expect(screen.getByText("✕ @OnRejected: *")).toBeVisible();
+  });
+
+  it("shows empty guidance when no bounded contexts are synced yet", async () => {
+    renderTopology([], { locale: "zh-CN" });
+    expect(await screen.findByText("尚未同步任何限界上下文")).toBeVisible();
+  });
+});

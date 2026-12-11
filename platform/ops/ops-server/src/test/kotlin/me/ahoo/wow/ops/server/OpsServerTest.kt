@@ -30,8 +30,9 @@ class OpsServerTest {
             node.service.assert().isEqualTo("ops-service")
             node.isReady.assert().isTrue()
             node.hostedContexts.assert().containsExactly(OpsContext.NAME)
-            val parked = ops.context.getBean(Manifest::class.java).contexts.single().aggregates.single()
-            parked.name.assert().isEqualTo(OpsContext.PARKED)
+            val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
+            aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
+            val parked = aggregates.single { it.name == OpsContext.PARKED }
             // A tenant's resource (decision D189), without lifecycle: it mirrors the owning service's ledger.
             parked.ownership.name.assert().isEqualTo(Ownership.TENANT.name)
             parked.lifecycle.assert().isEmpty()
@@ -39,6 +40,11 @@ class OpsServerTest {
             // The records are internal commands (X-63): the ledgers and the ops saga send them, no caller.
             parked.commands.filter { it.internal }.map { it.name }.assert()
                 .containsExactlyInAnyOrder("RecordParked", "RecordResolved", "RecordActionRefused")
+
+            val topology = aggregates.single { it.name == OpsContext.TOPOLOGY }
+            topology.ownership.name.assert().isEqualTo(Ownership.TENANT.name)
+            topology.lifecycle.assert().isEmpty()
+            topology.commands.filter { it.internal }.map { it.name }.assert().containsExactly("SyncTopology")
 
             val manifest = ops.get("/wow/manifest", Who.OPERATOR).assertOk().json
             manifest["contexts"].values().map { it["name"].asString() }.assert().containsExactly(OpsContext.NAME)
@@ -49,8 +55,11 @@ class OpsServerTest {
                 "/ops/parked/{id}/mark-recoverable",
                 "/ops/parked/{id}/apply-retry-spec",
                 "/ops/parked/{id}/state",
+                "/ops/topology/{id}/remove-topology",
+                "/ops/topology/{id}/state",
+                "/ops/topology/snapshot/query",
             )
-            paths.filter { "/record-" in it }.assert().isEmpty()
+            paths.filter { "/record-" in it || "/sync-topology" in it }.assert().isEmpty()
             // The memory backend serves the snapshot queries itself, as the postgres profile's store does.
             ops.post(OpsContract.QUERY, """{"kind":"list","filter":{"op":"match-all"}}""", Who.OPERATOR)
                 .status.assert().isEqualTo(OK)

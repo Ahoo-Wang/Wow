@@ -404,6 +404,10 @@ describe("the parked entry's detail panel, stepping between entries", () => {
         store: new MemoryViewStore(),
       }),
       history,
+      topology: {
+        list: vi.fn(async () => []),
+        remove: vi.fn(async () => ({})),
+      },
     };
     const router = createMemoryRouter(ROUTES, {
       initialEntries: [`/parked?id=${encodeURIComponent(FIRST)}`],

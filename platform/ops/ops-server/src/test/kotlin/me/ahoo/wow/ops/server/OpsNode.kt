@@ -121,6 +121,9 @@ class OpsNode(val server: WowServer) : AutoCloseable {
      */
     fun peerCommands(caller: Caller): CommandClient = peer.value.commands.of(caller)
 
+    /** The command client of the internal port as [PEER_SERVICE] itself, without vouching for an end user. */
+    fun serviceCommands(): CommandClient = peer.value.commands
+
     /** Publishes [entry] to `wow.ops.commands` as an owning service's ledger does; the id of its ops aggregate. */
     fun publish(entry: ParkedEntry): String = runBlocking { ledger.publish(entry) }
 

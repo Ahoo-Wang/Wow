@@ -27,8 +27,9 @@ import kotlin.time.toJavaDuration
 import kotlin.time.toKotlinDuration
 
 /**
- * The operator's side of the parked entries: the webhook told when an entry parks, and the failure ledger published
- * to the ops context. Their routes are the edge's, `wow.http.ops.enabled`.
+ * The operator's side of the node: the webhook told when an entry parks, the failure ledger published to the ops
+ * context, and the static topology synced to the ops service on startup. Their routes are the edge's,
+ * `wow.http.ops.enabled`.
  */
 @InternalWowApi
 class OpsProperties {
@@ -37,6 +38,111 @@ class OpsProperties {
 
     /** Publishing the failure ledger to the ops context. */
     var publish: PublishProperties = PublishProperties()
+
+    /** Syncing this service's static context topologies to the ops service over HTTP on startup. */
+    var topology: TopologyProperties = TopologyProperties()
+}
+
+/**
+ * Syncing this service's static topologies to the ops service over its internal HTTP port on startup, so the ops
+ * console shows every context's aggregates, commands, events, processors and cross-context collaborations.
+ */
+@InternalWowApi
+class TopologyProperties {
+    /**
+     * Whether the node syncs its contexts' static topologies to the ops service on startup: `auto` (the default) syncs
+     * to [url], to this node itself when it hosts the ops context, or to the ops endpoints resolved by the node's peer
+     * discovery (`wow.peers.<context>.url`, `wow.peer.discovery=dns` SRV lookup for [service], or a custom
+     * `EndpointResolver`); `true` requires a URL or discoverable ops endpoint (unless this node hosts the ops context);
+     * `false` never syncs.
+     */
+    var enabled: Switch = Switch.AUTO
+
+    /** The ops service's internal port base URL (for example `http://ops-service:9098`). */
+    var url: URI? = null
+
+    /** The ops context the topologies are synced to, a context name (`ops` by default). */
+    var context: String = Ledger.OPS_CONTEXT
+
+    /**
+     * The ops service's name (`spring.application.name`, `ops-service` by default), used by peer discovery (such as
+     * `wow.peer.discovery=dns` SRV lookup) when neither [url] nor `wow.peers.<context>.url` is set.
+     */
+    var service: String = DEFAULT_SERVICE
+
+    /** How long one sync request may take. */
+    var timeout: Duration = DEFAULT_TIMEOUT
+
+    /** The initial wait before retrying after a transient sync failure. */
+    var initialBackoff: Duration = DEFAULT_INITIAL_BACKOFF
+
+    /** The longest wait between transient sync retries. */
+    var maxBackoff: Duration = DEFAULT_MAX_BACKOFF
+
+    /** Validates the topology sync settings eagerly at startup without touching the node's bound address. */
+    fun validate(selfHosted: Boolean, discoverable: Boolean) {
+        configCheck(
+            ContextName.isValid(context),
+            "wow.ops.topology.context",
+            context,
+            "Set the ops service's context name, such as ${Ledger.OPS_CONTEXT}: lower-case letters, digits and " +
+                "hyphens, starting with a letter.",
+        ) { "The static topology would be synced to context \"$context\", which is not a valid context name." }
+        url?.let { configuredUrl ->
+            configCheck(
+                (configuredUrl.scheme == "http" || configuredUrl.scheme == "https") &&
+                    !configuredUrl.host.isNullOrBlank(),
+                "wow.ops.topology.url",
+                configuredUrl,
+                "Set an http or https URL with a host, such as http://ops-service:9098.",
+            ) { "wow.ops.topology.url must be an http or https URL with a host, got \"$configuredUrl\"." }
+        }
+        configCheck(
+            timeout > Duration.ZERO,
+            "wow.ops.topology.timeout",
+            timeout,
+            "Set a positive duration such as 5s.",
+        ) { "The topology sync timeout must be positive." }
+        configCheck(
+            initialBackoff > Duration.ZERO,
+            "wow.ops.topology.initial-backoff",
+            initialBackoff,
+            "Set a positive duration such as 5s.",
+        ) { "The topology sync initial backoff must be positive." }
+        configCheck(
+            maxBackoff >= initialBackoff,
+            "wow.ops.topology.max-backoff",
+            maxBackoff,
+            "Set a duration greater than or equal to wow.ops.topology.initial-backoff ($initialBackoff).",
+        ) { "The topology sync max backoff ($maxBackoff) must not be shorter than initial backoff ($initialBackoff)." }
+        val hasTarget = url != null || selfHosted || discoverable
+        if (enabled == Switch.TRUE && !hasTarget) {
+            configCheck(
+                false,
+                "wow.ops.topology.url",
+                null,
+                "Set wow.ops.topology.url (or wow.peers.$context.url) to the ops service's internal port URL, " +
+                    "or enable wow.peer.discovery.",
+            ) { "wow.ops.topology.enabled is true, but no ops endpoint is configured or discoverable." }
+        }
+    }
+
+    /** Whether startup topology syncing should run given the configured target, hosting and peer discovery state. */
+    fun isActive(selfHosted: Boolean, discoverable: Boolean): Boolean {
+        validate(selfHosted, discoverable)
+        val hasTarget = url != null || selfHosted || discoverable
+        return when (enabled) {
+            Switch.FALSE -> false
+            Switch.AUTO, Switch.TRUE -> hasTarget
+        }
+    }
+
+    internal companion object {
+        const val DEFAULT_SERVICE: String = "ops-service"
+        val DEFAULT_TIMEOUT: Duration = Duration.ofSeconds(5)
+        val DEFAULT_INITIAL_BACKOFF: Duration = Duration.ofSeconds(5)
+        val DEFAULT_MAX_BACKOFF: Duration = Duration.ofSeconds(60)
+    }
 }
 
 /**

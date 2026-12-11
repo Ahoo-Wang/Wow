@@ -2,14 +2,18 @@
   "version": 1,
   "files": {
     "index.ts": "2c05d9d9d9b5b1c837df82b64fb5c87ee5695e2a6fbdd0aca4d4a67331653e06",
-    "ops/client.ts": "0897d5d60d1e8aa85272d714bfa2437f23b44dba2e02a398acb084dbd27f8b87",
-    "ops/contract.ts": "9537b1d05aed64561bddd3fafe53548308414203543d8d53f50064c630c7ee4f",
-    "ops/index.ts": "f2121f9db18076911b430dae06a60a4663089682852422c1c4d5a1fdf240497d",
-    "ops/manifest.ts": "c9a5dbca3bd6235db44427e9b36bbb4d3b96fb41334eca2c7f160b25cc2d25ed",
+    "ops/client.ts": "4eec412cf9635777dc4769687bac482e396f3036460bebd4fef344012edf219b",
+    "ops/contract.ts": "7ade9c962e177a37b7335d5322aee04a0c1448dc2efbc39b9e781bd72b9bdda1",
+    "ops/index.ts": "d86f15f45b5e68ecb670c14d8d0ad67ef4cef1e04e27fdd6f86d06e9576e691f",
+    "ops/manifest.ts": "9ab6185b633d3f85a5750c019cbf7064a74341b7ee8a156755429711d6aaa393",
     "ops/parked/aggregate.ts": "d346e0d408494cc00992a65c6192ecb2c1a9c0f579db73fb26e6ae9327caae7d",
     "ops/parked/commandClient.ts": "ae3fd09729e997aa7e830e1f5a69b29dd855eece70b27e7ca18cf10722953f5b",
     "ops/parked/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "ops/parked/queryClient.ts": "39125bcd66972b94554a48ec77588bb58475fa6ce95ce7f6bf0e8df0e4c562ff",
-    "ops/types.ts": "ccddf8bc194b1a3add416b71b8b242cc208c09605bbfa61a0e00a2f845a1c429"
+    "ops/topology/aggregate.ts": "0870c0ae5b713c49fd70859f5445ab2989a06dd45755366a6844cc101877981f",
+    "ops/topology/commandClient.ts": "02830f7906ab50a018dee683015c7aad8dd9d02c26b16424ed702ad610d646aa",
+    "ops/topology/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
+    "ops/topology/queryClient.ts": "17d2171b01c66b97c27182f68cc427b01e9894e0b0e6fdc1754254ac6ef202e2",
+    "ops/types.ts": "82b88c79139a073a4b86d001f753667363f068efb0483adf7bf7d65f10af3254"
   }
 }
