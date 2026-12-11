@@ -47,14 +47,18 @@ class CommittedStateReads(
     override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
         bounded(tooLong) { reads().latest(ref, minVersion) }
 
-    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? =
-        bounded(tooLong) { reads().caughtUp(ref) }
+    override suspend fun caughtUp(ref: AggregateRef): CommittedStates.CatchUp =
+        when (val result = bounded(tooLong) { reads().caughtUp(ref) }) {
+            StateReads.CatchUp.NoSnapshot -> CommittedStates.CatchUp.NoSnapshot
+            StateReads.CatchUp.Missing -> CommittedStates.CatchUp.Missing
+            is StateReads.CatchUp.Head -> CommittedStates.CatchUp.Head(result.state)
+        }
 
-    /** [read]'s state; a replay past the state reads' bound is [onTooLong] of that bound. */
-    private inline fun bounded(
+    /** [read]'s result; a replay past the state reads' bound is [onTooLong] of that bound. */
+    private inline fun <T> bounded(
         onTooLong: (limit: Int) -> InvalidStateReadException,
-        read: () -> Snapshot<JsonNode>?,
-    ): Snapshot<JsonNode>? = try {
+        read: () -> T,
+    ): T = try {
         read()
     } catch (replay: StateReplayLimitException) {
         throw onTooLong(replay.limit)

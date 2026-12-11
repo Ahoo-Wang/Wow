@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
@@ -46,8 +47,19 @@ class StateVisibilityRoutesTest {
             .status.assert().isEqualTo(200)
         runBlocking {
             val state = Cart().apply { items = quantity }
+            val ref = cartType.ref(TENANT, id)
+            val first = node.http.log.read(ref, 1, 1).toList().single()
             node.http.snapshots.save(
-                EventCodec().snapshotOf(cartModel, cartType.ref(TENANT, id), state, 1, Scope.NONE, 1L, 1L)
+                EventCodec().snapshotOf(
+                    cartModel,
+                    ref,
+                    state,
+                    1,
+                    first.scope,
+                    first.commitTime,
+                    first.commitTime,
+                    operator = first.operator,
+                ),
             )
         }
     }

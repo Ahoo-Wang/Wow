@@ -67,7 +67,6 @@ internal class StateSourcing(
         read?.snapshot?.let { snapshot ->
             stateOf(model, snapshot)?.let { restored ->
                 fromSnapshot(model, snapshot, restored, read.tail.streams.asFlow())?.let { loaded ->
-                    loaded.first = FirstCommit.of(snapshot)
                     return requests.derived(loaded, read.tail) to false
                 }
             }
@@ -75,7 +74,6 @@ internal class StateSourcing(
         // Without a snapshot the read holds every stream; with one that does not fit, the log is read again whole.
         val streams = read?.takeIf { it.snapshot == null }?.tail?.streams ?: log.read(ref).toList()
         val replayed = replay(model, CachedState(model.initialState(ref), 0), streams)
-        replayed.first = streams.firstOrNull()?.let(FirstCommit::of)
         return requests.derived(replayed, AggregateTail.of(streams, emptyList())) to false
     }
 
@@ -122,8 +120,8 @@ internal class StateSourcing(
 
     /**
      * [restored], the state [snapshot] holds ([stateOf]), evolved with [tail], the log's streams of its aggregate from
-     * the snapshot's own version on, or null when the tail does not start with the snapshot's own stream (see the other
-     * [fromSnapshot]).
+     * the snapshot's own version on, or null when the tail does not start with the snapshot's own matching stream (see
+     * [matches] and the other [fromSnapshot]).
      */
     internal suspend fun <S : Any> fromSnapshot(
         model: AggregateModel<S>,
@@ -134,14 +132,25 @@ internal class StateSourcing(
         maxReplay: Int = Int.MAX_VALUE,
     ): CachedState? {
         var current: CachedState? = null
+        var first: EventStreamRecord? = null
         var replayed = 0
         tail
-            // The first stream must be the snapshot's own: else the snapshot is beyond the log, and nothing is folded.
-            .takeWhile { it.commitTime <= committedBy && (current != null || it.version == snapshot.version) }
+            // The first stream must be the snapshot's own: else the snapshot is beyond the log or of another history,
+            // and nothing is folded.
+            .takeWhile { stream ->
+                if (current != null) {
+                    stream.commitTime <= committedBy
+                } else {
+                    first = stream
+                    stream.commitTime <= committedBy && matches(snapshot, stream)
+                }
+            }
             .collect { stream ->
                 val base = current
                 current = if (base == null) {
-                    // Its own stream is already folded.
+                    // Its own stream is proven and already folded.
+                    restored.first = FirstCommit.of(snapshot)
+                    restored.fromSnapshot = true
                     restored
                 } else {
                     if (++replayed > maxReplay) {
@@ -151,7 +160,16 @@ internal class StateSourcing(
                 }
             }
         return current ?: run {
-            logger.warn { "The snapshot of ${snapshot.ref} is at version ${snapshot.version}, beyond its log; replaying it." }
+            val seen = first
+            if (seen != null && seen.version == snapshot.version) {
+                logger.warn {
+                    "The snapshot of ${snapshot.ref} at version ${snapshot.version} does not match its log; replaying it."
+                }
+            } else {
+                logger.warn {
+                    "The snapshot of ${snapshot.ref} is at version ${snapshot.version}, beyond its log; replaying it."
+                }
+            }
             null
         }
     }
@@ -231,7 +249,25 @@ internal class StateSourcing(
             state = model.evolve(state, event, commit)
             metadata = KernelLifecycle.evolve(metadata, event)
         }
-        return current.with(state, stream.version, metadata.copy(scope = stream.scope))
+        return current.with(state, stream.version, metadata.copy(scope = stream.scope)).also { next ->
+            if (stream.version == 1 && next.first == null) {
+                next.first = FirstCommit.of(stream)
+            }
+        }
+    }
+
+    internal companion object {
+        /**
+         * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate, version,
+         * commit time, scope and operator. A snapshot of a history the log lost to a point-in-time restore disagrees
+         * with the stream the new history committed at its version.
+         */
+        fun matches(snapshot: SnapshotRecord, stream: EventStreamRecord): Boolean =
+            stream.ref == snapshot.ref &&
+                stream.version == snapshot.version &&
+                stream.commitTime == snapshot.lastEventTime &&
+                stream.scope == snapshot.scope &&
+                stream.operator == snapshot.operator
     }
 }
 

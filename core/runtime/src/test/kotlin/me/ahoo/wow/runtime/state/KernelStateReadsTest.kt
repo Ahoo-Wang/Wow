@@ -16,7 +16,7 @@ package me.ahoo.wow.runtime.state
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -143,40 +143,60 @@ class KernelStateReadsTest {
         second.lastEventTime.assert().isEqualTo(2000L)
         second.operator.assert().isEqualTo(Operator.of("op-2", "t"))
         reads.at(cart, 1)!!.firstOperator.assert().isEqualTo(Operator.of("op-1", "t"))
-        // From a snapshot: its first commit's, whatever its version, and the stream read's.
+        // From a verified snapshot: its first commit's, and the stream read's; below its version, stream 1's.
         val first = Operator.of("creator", "t")
         snapshots.save(
-            EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 3 }, 2, Scope("alice"), 500L, 2000L)
-                .copyWith(firstOperator = first),
+            EventCodec().snapshotOf(
+                cartModel,
+                cart,
+                Cart().apply { items = 3 },
+                2,
+                Scope("alice"),
+                500L,
+                2000L,
+                operator = Operator.of("op-2", "t"),
+                firstOperator = first,
+            ),
         )
         val replayed = reads.at(cart, 3)!!
         replayed.firstEventTime.assert().isEqualTo(500L)
         replayed.firstOperator.assert().isEqualTo(first)
         replayed.lastEventTime.assert().isEqualTo(3000L)
         replayed.operator.assert().isEqualTo(Operator.of("op-3", "t"))
-        reads.at(cart, 1)!!.firstOperator.assert().isEqualTo(first)
+        reads.at(cart, 1)!!.firstOperator.assert().isEqualTo(Operator.of("op-1", "t"))
         reads.latest(cart)!!.firstOperator.assert().isEqualTo(first)
     }
 
-    /** A log that has lost its first stream since it was replayed: a point read of version 1 finds nothing. */
+    /** A log that has lost its first stream: no read returns version 1. */
     private class FirstStreamLost(private val delegate: EventLog) : EventLog by delegate {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
-            if (fromVersion == 1 && toVersion == 1) emptyFlow() else delegate.read(ref, fromVersion, toVersion)
+            delegate.read(ref, fromVersion, toVersion).filter { it.version != 1 }
     }
 
     @Test
     fun `a replayed state whose log no longer holds its first stream is refused, not given an invented first commit`():
         Unit = runBlocking {
-        addItems(2)
+        addItems(3)
         val lost = KernelStateReads(
             registry,
             mapOf(CONTEXT to KernelStateReads.ContextReads(Kernel(FirstStreamLost(log)), snapshots)),
         )
         runCatching { lost.latest(cart) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalStateException::class.java)
-        // A snapshot keeps the first commit: the log's first stream is not read.
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 7L, 7L))
-        lost.at(cart, 2)!!.firstEventTime.assert().isEqualTo(7L)
+        // A verified snapshot at version 2 keeps the first commit: stream 1 is not needed.
+        snapshots.save(
+            EventCodec().snapshotOf(
+                cartModel,
+                cart,
+                Cart().apply { items = 3 },
+                2,
+                Scope("alice"),
+                7L,
+                2000L,
+                operator = Operator.of("op-2", "t"),
+            ),
+        )
+        lost.at(cart, 3)!!.firstEventTime.assert().isEqualTo(7L)
     }
 
     private fun waiting(wait: Duration, store: SnapshotStore = snapshots) = KernelStateReads(
@@ -189,7 +209,18 @@ class KernelStateReadsTest {
     fun `a minimum version is read from the snapshot, else the snapshot caught up with the log (Q-13)`(): Unit =
         runBlocking {
             addItems(3)
-            snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 3 }, 2, Scope.NONE, 1L, 2L))
+            snapshots.save(
+                EventCodec().snapshotOf(
+                    cartModel,
+                    cart,
+                    Cart().apply { items = 3 },
+                    2,
+                    Scope("alice"),
+                    1000L,
+                    2000L,
+                    operator = Operator.of("op-2", "t"),
+                ),
+            )
             reads.latest(cart)!!.version.assert().isEqualTo(2)
             reads.latest(cart, 2)!!.version.assert().isEqualTo(2)
             // The snapshot lags: the log's tail is replayed from it.
@@ -289,10 +320,21 @@ class KernelStateReadsTest {
         )
         addItems(3)
         // No snapshot to catch up from: its latest state is its log already; nothing is replayed.
-        counted.caughtUp(cart).assert().isNull()
+        counted.caughtUp(cart).assert().isEqualTo(StateReads.CatchUp.NoSnapshot)
         gated.get().assert().isZero()
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 3 }, 2, Scope.NONE, 1L, 2000L))
-        counted.caughtUp(cart)!!.let { head ->
+        snapshots.save(
+            EventCodec().snapshotOf(
+                cartModel,
+                cart,
+                Cart().apply { items = 3 },
+                2,
+                Scope("alice"),
+                1L,
+                2000L,
+                operator = Operator.of("op-2", "t"),
+            ),
+        )
+        (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.let { head ->
             head.version.assert().isEqualTo(3)
             head.state["items"].asInt().assert().isEqualTo(6)
             head.lastEventTime.assert().isEqualTo(3000L)
@@ -300,19 +342,32 @@ class KernelStateReadsTest {
         }
         gated.get().assert().isEqualTo(1)
         // At the head already, it reads the head again; past the bound it is refused.
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 6 }, 3, Scope.NONE, 1L, 3000L))
-        counted.caughtUp(cart)!!.version.assert().isEqualTo(3)
+        snapshots.save(
+            EventCodec().snapshotOf(
+                cartModel,
+                cart,
+                Cart().apply { items = 6 },
+                3,
+                Scope("alice"),
+                1L,
+                3000L,
+                operator = Operator.of("op-3", "t"),
+            ),
+        )
+        (counted.caughtUp(cart) as StateReads.CatchUp.Head).state.version.assert().isEqualTo(3)
         addItems(6, from = 4)
         (runCatching { counted.caughtUp(cart) }.exceptionOrNull() as StateReplayLimitException).limit
             .assert().isEqualTo(2)
-        // A snapshot whose log holds none of its streams: the replay under the gate reaches no state.
+        // A snapshot whose log holds none of its streams: the replay under the gate reaches Missing (never NoSnapshot).
         val unlogged = cart.type.ref("t", "c-2")
         snapshots.save(EventCodec().snapshotOf(cartModel, unlogged, Cart(), 2, Scope.NONE, 1L, 2000L))
-        counted.caughtUp(unlogged).assert().isNull()
+        counted.caughtUp(unlogged).assert().isEqualTo(StateReads.CatchUp.Missing)
         gated.get().assert().isEqualTo(3)
-        counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert().isNull()
-        counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert().isNull()
-        StateReads.NONE.caughtUp(cart).assert().isNull()
+        counted.caughtUp(AggregateType("billing", "cart").ref("t", "c-1")).assert()
+            .isEqualTo(StateReads.CatchUp.NoSnapshot)
+        counted.caughtUp(AggregateType(CONTEXT, "order").ref("t", "o-1")).assert()
+            .isEqualTo(StateReads.CatchUp.NoSnapshot)
+        StateReads.NONE.caughtUp(cart).assert().isEqualTo(StateReads.CatchUp.NoSnapshot)
     }
 
     @Test
@@ -368,7 +423,18 @@ class KernelStateReadsTest {
         bounded.at(cart, 2)!!.version.assert().isEqualTo(2)
         bounded.trace(cart, 1, 4, 4).assert().hasSize(4)
         // Counted from the snapshot when it fits.
-        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 3 }, 2, Scope.NONE, 1L, 2000L))
+        snapshots.save(
+            EventCodec().snapshotOf(
+                cartModel,
+                cart,
+                Cart().apply { items = 3 },
+                2,
+                Scope("alice"),
+                1000L,
+                2000L,
+                operator = Operator.of("op-2", "t"),
+            ),
+        )
         bounded.at(cart, 4)!!.state["items"].asInt().assert().isEqualTo(10)
         runCatching { KernelStateReads(registry, emptyMap(), maxReplay = 0) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)

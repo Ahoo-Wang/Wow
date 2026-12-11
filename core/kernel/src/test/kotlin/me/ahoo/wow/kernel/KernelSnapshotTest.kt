@@ -75,7 +75,7 @@ class KernelSnapshotTest {
 
     /** Commits five streams and snapshots the state at version 3. */
     private suspend fun history() {
-        send(replaying, CreateCart("ahoo"), owned)
+        val first = send(replaying, CreateCart("ahoo"), owned) as CommandOutcome.Committed
         send(replaying, AddItem("apple", 1))
         val third = send(replaying, AddItem("pear", 2)) as CommandOutcome.Committed
         send(replaying, AddItem("apple", 3))
@@ -87,8 +87,8 @@ class KernelSnapshotTest {
                 third.state as CartState,
                 3,
                 third.stream.scope,
-                firstEventTime = 0,
-                lastEventTime = 0,
+                firstEventTime = first.stream.commitTime,
+                lastEventTime = third.stream.commitTime,
             ),
         )
     }
@@ -145,18 +145,39 @@ class KernelSnapshotTest {
     @Test
     fun `a snapshot gives the scope, and a full replay the last stream's`(): Unit = runTest {
         history()
-        (send(replaying, AddItem("apple", 1)) as CommandOutcome.Committed).stream.scope.assert().isEqualTo(owned)
-        // A snapshot whose scope differs from the log's shows that the kernel took the scope from it.
+        val sixth = send(replaying, AddItem("apple", 1)) as CommandOutcome.Committed
+        sixth.stream.scope.assert().isEqualTo(owned)
+        // A matching snapshot at the head carries the scope without replaying earlier streams.
+        snapshots.save(
+            snapshots.load(ref)!!.copyWith(version = 6, scope = owned, lastEventTime = sixth.stream.commitTime)
+        )
+        log.streamsRead = 0
+        val seventh = send(kernel, AddItem("apple", 1)) as CommandOutcome.Committed
+        seventh.stream.scope.assert().isEqualTo(owned)
+        log.streamsRead.assert().isEqualTo(1)
+        // A snapshot whose scope disagrees with the log's stream at its version is ignored and replayed from the log.
         val marked = Scope("from-snapshot", null)
-        snapshots.save(snapshots.load(ref)!!.copyWith(version = 6, scope = marked))
-        (send(kernel, AddItem("apple", 1)) as CommandOutcome.Committed).stream.scope.assert().isEqualTo(marked)
+        snapshots.save(
+            snapshots.load(ref)!!.copyWith(version = 7, scope = marked, lastEventTime = seventh.stream.commitTime)
+        )
+        (send(kernel, AddItem("apple", 1)) as CommandOutcome.Committed).stream.scope.assert().isEqualTo(owned)
     }
 
     @Test
     fun `a snapshot at the log's head reads no event beyond it`() = runTest {
-        send(replaying, CreateCart("ahoo"))
+        val first = send(replaying, CreateCart("ahoo")) as CommandOutcome.Committed
         val head = send(replaying, AddItem("apple", 1)) as CommandOutcome.Committed
-        snapshots.save(codec.snapshotOf(cartModel, ref, head.state as CartState, 2, head.stream.scope, 0, 0))
+        snapshots.save(
+            codec.snapshotOf(
+                cartModel,
+                ref,
+                head.state as CartState,
+                2,
+                head.stream.scope,
+                first.stream.commitTime,
+                head.stream.commitTime,
+            ),
+        )
         log.streamsRead = 0
         send(kernel, AddItem("apple", 1)).cart().items.assert().isEqualTo(mapOf("apple" to 2))
         log.streamsRead.assert().isEqualTo(1)

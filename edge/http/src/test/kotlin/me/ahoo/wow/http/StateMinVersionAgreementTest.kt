@@ -165,7 +165,9 @@ class StateMinVersionAgreementTest {
                 return delegate.committed(ref, minVersion)
             }
 
-            override suspend fun caughtUp(ref: me.ahoo.wow.api.aggregate.AggregateRef): Snapshot<JsonNode>? {
+            override suspend fun caughtUp(
+                ref: me.ahoo.wow.api.aggregate.AggregateRef,
+            ): CommittedStates.CatchUp {
                 calls++
                 return delegate.caughtUp(ref)
             }

@@ -506,6 +506,31 @@ class Kernel(
         source.stateOf(model, snapshot)
 
     /**
+     * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate, version,
+     * commit time, scope and operator. A snapshot of a history the log lost disagrees with the stream the new history
+     * committed at its version.
+     */
+    fun snapshotMatches(snapshot: SnapshotRecord, stream: EventStreamRecord): Boolean =
+        StateSourcing.matches(snapshot, stream)
+
+    /**
+     * [restored], the state [snapshot] holds ([snapshotState]), verified against its own stream in the log and evolved
+     * with the log's tail up to [until]; null when the snapshot is beyond its log, disagrees with the stream at its
+     * version, or the log does not hold [until]. The state cache is not touched.
+     */
+    suspend fun <S : Any> fromSnapshot(
+        model: AggregateModel<S>,
+        snapshot: SnapshotRecord,
+        restored: CachedState,
+        until: Int,
+    ): CachedState? {
+        require(snapshot.ref.type == model.type) { "${snapshot.ref} is not a ${model.type}." }
+        require(until >= snapshot.version) { "The target version $until is before ${snapshot.version}." }
+        return source.fromSnapshot(model, snapshot, restored, log.read(snapshot.ref, snapshot.version, until))
+            ?.takeIf { it.version == until }
+    }
+
+    /**
      * [store] as a cache-miss load reads it: a snapshot that fails to load, or gives no answer within
      * [KernelOptions.snapshotLoadTimeout], is none, so the state is replayed from the log; each failure is counted
      * (`wow.store.fallbacks`), the first logged as a warning.

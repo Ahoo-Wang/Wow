@@ -26,7 +26,6 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.AggregateModel
@@ -240,9 +239,22 @@ abstract class KernelRoundTripsSpec {
         runBlocking {
             val writer = Kernel(log, codec)
             val ref = ref("cold")
-            repeat(3) { writer.execute(model, command(ref, Add(1))) }
-            val third = writer.execute(model, command(ref, Add(1))) as CommandOutcome.Committed
-            snapshots.save(codec.snapshotOf(model, ref, third.state as Counter, 4, Scope.NONE, 0, 0))
+            val first = writer.execute(model, command(ref, Add(1))) as CommandOutcome.Committed
+            repeat(2) { writer.execute(model, command(ref, Add(1))) }
+            val fourth = writer.execute(model, command(ref, Add(1))) as CommandOutcome.Committed
+            snapshots.save(
+                codec.snapshotOf(
+                    model,
+                    ref,
+                    fourth.state as Counter,
+                    fourth.stream.version,
+                    fourth.stream.scope,
+                    first.stream.commitTime,
+                    fourth.stream.commitTime,
+                    operator = fourth.stream.operator,
+                    firstOperator = first.stream.operator,
+                ),
+            )
             listOf(256 to 0, 0 to 1).forEach { (recent, lookups) ->
                 val (outcome, trips) = kernel(recent).trips(command(ref, Add(1)))
                 outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)

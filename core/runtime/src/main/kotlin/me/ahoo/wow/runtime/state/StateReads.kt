@@ -65,13 +65,31 @@ interface StateReads {
 
     /**
      * The latest state of [ref] caught up with its log once, without waiting: the log replayed to its head under the
-     * node's [ReplayGate], from its snapshot when the snapshot fits the model and from version 1 when it does not (of
-     * another state revision or schema, not decodable, or past the log), at most as many streams as [at] a version
-     * replays (past them it throws [StateReplayLimitException]). Null when [ref] has no snapshot to catch up from (its
-     * latest state is then its log already, [latest]), when its log holds none of its streams, or when no commit of it
-     * is known.
+     * node's [ReplayGate], from its snapshot when the snapshot fits the model and matches the log, and from version 1
+     * when it does not (of another state revision or schema, not decodable, past the log, or of a lost history), at
+     * most as many streams as [at] a version replays (past them it throws [StateReplayLimitException]).
+     *
+     * Distinguishes [CatchUp.NoSnapshot] (no snapshot stored or aggregate type not served; [latest] is its log
+     * already) from [CatchUp.Missing] (a snapshot was stored, but the log holds no stream of [ref]) and
+     * [CatchUp.Head] (the verified state at the log's head).
      */
-    suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>?
+    suspend fun caughtUp(ref: AggregateRef): CatchUp
+
+    /** What catching an aggregate's stored snapshot up with its log found ([caughtUp]). */
+    @InternalWowApi
+    sealed interface CatchUp {
+        /** No snapshot was stored for the aggregate (its latest state is its log already). */
+        @InternalWowApi
+        data object NoSnapshot : CatchUp
+
+        /** A snapshot was stored, but the log holds no stream of the aggregate. */
+        @InternalWowApi
+        data object Missing : CatchUp
+
+        /** The aggregate's verified state at its log's head. */
+        @InternalWowApi
+        class Head(val state: Snapshot<JsonNode>) : CatchUp
+    }
 
     /**
      * The committed state of [ref] at [version], or null when the log does not hold that version. Its replay runs
@@ -102,7 +120,7 @@ interface StateReads {
 
             override suspend fun latest(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? = null
 
-            override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = null
+            override suspend fun caughtUp(ref: AggregateRef): CatchUp = CatchUp.NoSnapshot
 
             override suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>? = null
 
@@ -240,28 +258,44 @@ class KernelStateReads(
         val model = registry.find(ref.type)?.erased() ?: return null
         val deadline = TimeSource.Monotonic.markNow() + minVersionWait
         var snapshot = reads.snapshots.load(ref)
-        // A snapshot beyond its log warns once on its first replay; later polls skip that same version as a base (#7647).
-        var beyondLogVersion: Int? = null
+        // A snapshot beyond or disagreeing with its log warns once on its first replay; later polls skip it (#7647).
+        var rejected: SnapshotRecord? = null
         while (true) {
-            snapshot?.takeIf { it.version >= minVersion }?.let { return it.view(reads.kernel, model) }
-            val base = snapshot?.takeIf { it.version != beyondLogVersion }
-            val caughtUp = caughtUp(reads, model, ref, base)
+            val candidate = snapshot?.takeIf { it != rejected }
+            verifiedAt(reads, ref, candidate, minVersion)?.let { return it.view(reads.kernel, model) }
+            val caughtUp = caughtUp(reads, model, ref, candidate)
             if (caughtUp != null && caughtUp.version >= minVersion || deadline.hasPassedNow()) {
-                return caughtUp?.view(ref, reads.kernel, model, snapshot)
+                return caughtUp?.view(ref, reads.kernel, model)
             }
-            if (base != null && (caughtUp == null || caughtUp.version < base.version)) {
-                beyondLogVersion = base.version
+            if (candidate != null && (caughtUp == null || !caughtUp.fromSnapshot)) {
+                rejected = candidate
             }
             delay(MIN_VERSION_POLL.coerceAtMost(-deadline.elapsedNow()))
             snapshot = reads.snapshots.load(ref)
         }
     }
 
-    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? {
-        val reads = contexts[ref.type.context] ?: return null
-        val model = registry.find(ref.type)?.erased() ?: return null
-        val snapshot = reads.snapshots.load(ref) ?: return null
-        return caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model, snapshot)
+    /** [candidate] when it has reached [minVersion] and matches its stream in the log; null otherwise. */
+    private suspend fun verifiedAt(
+        reads: ContextReads,
+        ref: AggregateRef,
+        candidate: SnapshotRecord?,
+        minVersion: Int,
+    ): SnapshotRecord? {
+        if (candidate == null || candidate.version < minVersion) {
+            return null
+        }
+        val stream = reads.kernel.streamAt(ref, candidate.version) ?: return null
+        return candidate.takeIf { reads.kernel.snapshotMatches(it, stream) }
+    }
+
+    override suspend fun caughtUp(ref: AggregateRef): StateReads.CatchUp {
+        val reads = contexts[ref.type.context] ?: return StateReads.CatchUp.NoSnapshot
+        val model = registry.find(ref.type)?.erased() ?: return StateReads.CatchUp.NoSnapshot
+        val snapshot = reads.snapshots.load(ref) ?: return StateReads.CatchUp.NoSnapshot
+        val head = caughtUp(reads, model, ref, snapshot)?.view(ref, reads.kernel, model)
+            ?: return StateReads.CatchUp.Missing
+        return StateReads.CatchUp.Head(head)
     }
 
     /**
@@ -284,7 +318,7 @@ class KernelStateReads(
         reads.snapshots.load(ref)?.let { return it.view(reads.kernel, model) }
         return gate.replay(ref) {
             bounded { reads.kernel.stateAt(model, ref, Instant.MAX, maxReplay = maxReplay) }
-        }?.view(ref, reads.kernel, model, null)
+        }?.view(ref, reads.kernel, model)
     }
 
     override suspend fun at(ref: AggregateRef, version: Int): Snapshot<JsonNode>? {
@@ -335,7 +369,7 @@ class KernelStateReads(
         val model = registry.find(ref.type)?.erased() ?: return null
         val snapshot = reads.snapshots.load(ref)
         return gate.replay(ref) { bounded { read(reads.kernel, model, snapshot) } }
-            ?.view(ref, reads.kernel, model, snapshot)
+            ?.view(ref, reads.kernel, model)
     }
 
     /** [replay]'s result; a replay past the kernel's bound is this read's [StateReplayLimitException]. */
@@ -421,19 +455,15 @@ class KernelStateReads(
 
         /**
          * This replayed state of [ref] as a snapshot of it: the time and operator of its last commit are its stream's,
-         * those of its first the [snapshot]'s, which keeps them whatever its version, else the first stream's.
+         * those of its first from [CachedState.first] (the verified snapshot's or stream 1's from the replay).
          */
         private suspend fun CachedState.view(
             ref: AggregateRef,
             kernel: Kernel,
             model: AggregateModel<*>,
-            snapshot: SnapshotRecord?,
         ): Snapshot<JsonNode> {
             val last = checkNotNull(kernel.streamAt(ref, version)) { "The log holds no version $version of $ref." }
-            val (firstEventTime, firstOperator) = snapshot?.takeIf { it.ref == ref }
-                ?.let { it.firstEventTime to it.firstOperator }
-                ?: (if (version == 1) last else checkNotNull(kernel.streamAt(ref, 1)) { "The log holds no $ref." })
-                    .let { it.commitTime to it.operator }
+            val origin = checkNotNull(first) { "The log holds no $ref." }
             return Snapshot.of(
                 ref = ref,
                 version = version,
@@ -441,10 +471,10 @@ class KernelStateReads(
                 access = kernel.accessOf(model, state),
                 deleted = deleted,
                 operator = last.operator,
-                firstEventTime = firstEventTime,
+                firstEventTime = origin.eventTime,
                 lastEventTime = last.commitTime,
                 state = WowJson.mapper.valueToTree(state),
-                firstOperator = firstOperator,
+                firstOperator = origin.operator,
                 schedules = schedules,
             )
         }

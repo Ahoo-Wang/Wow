@@ -248,40 +248,59 @@ class SharedStateReaderTest {
     }
 
     @Test
-    fun `without a view the state should be the snapshot at the version before evolved with the entry in hand`(): Unit =
+    fun `without a view the state should be the verified snapshot at the version before evolved with the entry`(): Unit =
         runBlocking {
             val elsewhere = Executor(kernel)
-            add("apple", executor = elsewhere)
-            add("pear", executor = elsewhere)
+            val first = add("apple", executor = elsewhere).stream
+            val second = add("pear", executor = elsewhere).stream
             snapshots.save(
-                codec.snapshotOf(cart, ref, ListCart().apply { items = listOf("snapshot") }, 1, Scope.NONE, 0, 0)
+                codec.snapshotOf(
+                    cart,
+                    ref,
+                    ListCart().apply { items = listOf("snapshot") },
+                    2,
+                    second.scope,
+                    first.commitTime,
+                    second.commitTime,
+                    operator = second.operator,
+                ),
             )
             add("plum", executor = elsewhere)
-            val entry = stream(2)
+            val entry = stream(3)
             log.streamsRead = 0
-            reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "pear")
-            // The tail after the snapshot is the entry alone, which the reader holds: the log is not read.
-            log.streamsRead.assert().isEqualTo(0)
-            logReads.assert().isEqualTo(0)
+            reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "plum")
+            // Stream 2 proves the stored snapshot and stream 3 evolves it; stream 1 is not read.
+            log.streamsRead.assert().isEqualTo(2)
+            logReads.assert().isEqualTo(1)
             // The rebuilt state is shared: the other reader finds it as a view.
-            views.get(ref, 2)!!.items().assert().containsExactlyInAnyOrder("snapshot", "pear")
+            views.get(ref, 3)!!.items().assert().containsExactlyInAnyOrder("snapshot", "plum")
         }
 
     @Test
     fun `without a view the state should be the snapshot evolved with the log's tail across a gap`(): Unit =
         runBlocking {
             val elsewhere = Executor(kernel)
-            add("apple", executor = elsewhere)
-            add("pear", executor = elsewhere)
+            val first = add("apple", executor = elsewhere).stream
+            val second = add("pear", executor = elsewhere).stream
             add("plum", executor = elsewhere)
+            add("mango", executor = elsewhere)
             snapshots.save(
-                codec.snapshotOf(cart, ref, ListCart().apply { items = listOf("snapshot") }, 1, Scope.NONE, 0, 0)
+                codec.snapshotOf(
+                    cart,
+                    ref,
+                    ListCart().apply { items = listOf("snapshot") },
+                    2,
+                    second.scope,
+                    first.commitTime,
+                    second.commitTime,
+                    operator = second.operator,
+                ),
             )
-            val entry = stream(3)
+            val entry = stream(4)
             log.streamsRead = 0
-            reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "pear", "plum")
-            // The tail after the snapshot up to the entry, read once: versions 2 and 3.
-            log.streamsRead.assert().isEqualTo(2)
+            reader().read(entry).items().assert().containsExactlyInAnyOrder("snapshot", "plum", "mango")
+            // Stream 2 proves the stored snapshot, then versions 3 and 4 are folded; version 1 is not read.
+            log.streamsRead.assert().isEqualTo(3)
             logReads.assert().isEqualTo(1)
         }
 
@@ -324,10 +343,20 @@ class SharedStateReaderTest {
     @Test
     fun `a snapshot nearer than the latest view should be the base`(): Unit = runBlocking {
         val elsewhere = Executor(kernel)
-        repeat(4) { add("item-$it", executor = elsewhere) }
+        val streams = (0 until 4).map { add("item-$it", executor = elsewhere).stream }
         views.put(ref, SerializedState(1, codec.stateText(ListCart().apply { items = listOf("view") })))
+        val third = streams[2]
         snapshots.save(
-            codec.snapshotOf(cart, ref, ListCart().apply { items = listOf("snapshot") }, 3, Scope.NONE, 0, 0)
+            codec.snapshotOf(
+                cart,
+                ref,
+                ListCart().apply { items = listOf("snapshot") },
+                3,
+                third.scope,
+                streams[0].commitTime,
+                third.commitTime,
+                operator = third.operator,
+            ),
         )
         reader().read(stream(4)).items().assert().containsExactly("snapshot", "item-3")
         reader().read(stream(2), snapshot = null).items().assert().containsExactly("view", "item-1")
