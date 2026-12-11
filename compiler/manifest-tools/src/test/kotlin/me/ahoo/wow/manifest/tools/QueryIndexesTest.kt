@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.query.annotation.QueryIndex
@@ -310,6 +312,47 @@ class QueryIndexesTest {
             "@QueryIndex on ${IndexedValue::class.java.name}: only an aggregate state class declares a query index.",
         )
     }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    @JsonSubTypes(JsonSubTypes.Type(Card::class, name = "card"))
+    sealed interface Payment
+
+    data class Card(val last4: String) : Payment
+
+    @QueryIndex(on = "state.payment.last4")
+    data class PaidState(val payment: Payment)
+
+    @QueryIndex(on = "state.payment.number")
+    data class UnknownTupleKey(val payment: Payment)
+
+    @Test
+    fun `a key may run through a tuple's positions, as a query reads them as the array's items`() {
+        // A type id of include = WRAPPER_ARRAY writes [id, value]: the value stands at a position (prefixItems).
+        state(PaidState::class.java)["x-wow-index"].assert()
+            .isEqualTo(listOf(index("ix_order_state_payment_last4", "state.payment.last4")))
+        failure(UnknownTupleKey::class.java).assert().contains("has the unknown key [state.payment.number]")
+    }
+
+    @Test
+    fun `a tuple's positions are walked whatever follows them`() {
+        val defs = mapOf(
+            "tuple" to mapOf(
+                "properties" to mapOf(
+                    "pair" to mapOf(
+                        "type" to "array",
+                        "prefixItems" to listOf(mapOf("type" to "string"), mapOf("\$ref" to schemaRef("code"))),
+                        "items" to false,
+                    ),
+                ),
+            ),
+            "code" to mapOf("properties" to mapOf("code" to mapOf("type" to "string"))),
+        )
+        QueryIndexes.of("order", TupleState::class.java, emptyList(), defs, emptyList(), "tuple").assert()
+            .isEqualTo(listOf(index("ix_order_state_pair_code", "state.pair.code")))
+    }
+
+    @QueryIndex(on = "state.pair.code")
+    class TupleState
 
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 

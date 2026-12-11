@@ -64,8 +64,8 @@ class ContractShapesInventoryTest {
         Shape.UNION to listOf(CsUnion::class.java, CsByProperty::class.java),
         Shape.UNWRAPPED to listOf(CsUnwrapped::class.java),
         Shape.OPEN_OBJECT to listOf(CsOpenObject::class.java),
-        Shape.TREE to listOf(CsTree::class.java),
-        Shape.VALUE to listOf(CsValue::class.java, CsRawValue::class.java),
+        Shape.TREE to listOf(CsTree::class.java, CsOwnTree::class.java),
+        Shape.VALUE to listOf(CsValue::class.java, CsRawValue::class.java, CsSelfWritten::class.java),
         Shape.OBJECT_IDENTITY to listOf(CsObjectIdentity::class.java),
         Shape.VIEW to listOf(CsView::class.java),
         Shape.FILTER to listOf(CsFilter::class.java),
@@ -84,6 +84,7 @@ class ContractShapesInventoryTest {
         val annotations: Set<String>,
         val compiledAnnotations: Set<String>,
         val supertypes: Set<String>,
+        val leafRows: List<Map<String, Shape>>,
         val written: Set<Shape>,
         val compiled: Set<Shape>,
     )
@@ -108,15 +109,20 @@ class ContractShapesInventoryTest {
         }
         val annotations = annotationsOf(type)
         // The compiler reads a field's class too, and its members, as it decides whether a path continues into it; a
-        // class of the platform it never enters, so no row of its supertypes decides for it (QueryBeans).
-        val read = (listOf(type) + type.declaredFields.map { it.type }).filterNot { it.isPrimitive || isPlatform(it) }
+        // class of the platform or of Jackson it never enters, so no row of its supertypes decides for it (QueryBeans).
+        val read = (listOf(type) + type.declaredFields.map { it.type }).filterNot { it.isPrimitive || isUnwalked(it) }
         val compiledAnnotations = read.flatMap(::annotationsOf).toSet()
         val supertypes = read.asSequence().flatMap(::hierarchy).map { it.canonicalName ?: it.name }.toSet()
+        // The compiler's leaf rows each class it reads reaches, by its supertypes.
+        val leafRows = read.map { cls ->
+            hierarchy(cls).map { it.canonicalName ?: it.name }
+                .mapNotNull { name -> JacksonLeafTypes.LEAF_SUPERTYPES[name]?.let { name to it } }.toMap()
+        }
         val written = classes.mapNotNull { WrittenShapes.SERIALIZERS[it] } +
             annotations.flatMap { WrittenShapes.ANNOTATIONS[it].orEmpty() }
         val compiled = compiledAnnotations.flatMap { JacksonAnnotationKinds.kindsOf(it)?.shapes.orEmpty() } +
             supertypes.mapNotNull { JacksonLeafTypes.LEAF_SUPERTYPES[it] ?: JacksonLeafTypes.WOW_WRITTEN[it] }
-        return Met(classes, annotations, compiledAnnotations, supertypes, written.toSet(), compiled.toSet())
+        return Met(classes, annotations, compiledAnnotations, supertypes, leafRows, written.toSet(), compiled.toSet())
     }
 
     /** The annotations on [type] and on its fields, methods and constructors' parameters, bundles opened. */
@@ -127,7 +133,7 @@ class ContractShapesInventoryTest {
             .flatMap { opened(it.annotationClass.java, emptySet()) }.map { it.name }.toSet()
     }
 
-    private fun isPlatform(type: Class<*>) = JacksonLeafTypes.PLATFORM_PACKAGES.any { type.name.startsWith(it) }
+    private fun isUnwalked(type: Class<*>) = JacksonLeafTypes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }
 
     /** [type], its superclasses and its interfaces, at any depth. */
     private fun hierarchy(type: Class<*>): Sequence<Class<*>> =
@@ -182,6 +188,10 @@ class ContractShapesInventoryTest {
     @Test
     fun `each scalar Wow describes is written by a serializer of a scalar row`() {
         converted.assert().allSatisfy { type -> all.getValue(type).written.assert().contains(Shape.VALUE) }
+        // The judge reads the converter, not the class (disagreement 7): a converted scalar is a scalar to it.
+        converted.assert().allSatisfy { type ->
+            WrittenModel.of(type).root.assert().isInstanceOf(WrittenNode.Scalar::class.java)
+        }
         (WireTypes.SCALARS.keys - converted).assert().allSatisfy { type ->
             val met = all.getValue(type)
             met.written.assert().describedAs("what writes ${type.name}: ${met.serializers}").contains(Shape.SCALAR)
@@ -268,10 +278,13 @@ class ContractShapesInventoryTest {
     )
 
     /**
-     * A leaf row a fixture reaches that gives another shape than the fixture's: a tree is also a class that serializes
-     * itself, whose serializer's row is a tree's (the follow-up's disagreement 9).
+     * The shapes a class's leaf [rows] give it: a tree's alone where it reaches a tree's row. A tree also serializes
+     * itself, and both are written by one serializer, so the class tells them apart, not the serializer (the follow-up's
+     * disagreement 9): the judge reads a tree by its class ([WrittenModelWalk]), and the compiler ends the path at
+     * either.
      */
-    private val leafRowsOfOtherShapes = setOf("tools.jackson.databind.JacksonSerializable (VALUE) on CsTree")
+    private fun leafShapes(rows: Map<String, Shape>): Map<String, Shape> =
+        if (Shape.TREE in rows.values) rows.filterValues { it == Shape.TREE } else rows
 
     /**
      * The compiler's leaf rows no fixture reaches, so no fixture checks their shape: the compiler decides by them only
@@ -308,13 +321,18 @@ class ContractShapesInventoryTest {
     @Test
     fun `a leaf row a fixture reaches gives the fixture's own shape, and the rows no fixture reaches are listed`() {
         val reached = all.flatMap { (type, met) ->
-            met.supertypes.mapNotNull { name -> JacksonLeafTypes.LEAF_SUPERTYPES[name]?.let { Triple(type, name, it) } }
+            met.leafRows.flatMap { rows -> leafShapes(rows).map { (name, shape) -> Triple(type, name, shape) } }
         }
         reached.filterNot { (type, _, shape) -> shape in shapeOf.getValue(type) }
-            .map { (type, name, shape) -> "$name ($shape) on ${type.simpleName}" }.assert()
-            .containsExactlyInAnyOrderElementsOf(leafRowsOfOtherShapes)
-        (JacksonLeafTypes.LEAF_SUPERTYPES.keys - reached.map { it.second }.toSet()).assert()
-            .isEqualTo(leafRowsNoFixtureReaches)
+            .map { (type, name, shape) -> "$name ($shape) on ${type.simpleName}" }.assert().isEmpty()
+        // The tree's own rows: it serializes itself too, which the judge reads as a tree by its class.
+        all.getValue(CsOwnTree::class.java).leafRows.flatMap { it.entries }.associate { it.key to it.value }.assert()
+            .containsEntry("tools.jackson.databind.JacksonSerializable", Shape.VALUE)
+            .containsEntry("tools.jackson.databind.JsonNode", Shape.TREE)
+        WrittenModel.of(CsOwnTree::class.java).root.assert().isInstanceOf(WrittenNode.Tree::class.java)
+        WrittenModel.of(CsSelfWritten::class.java).root.assert().isInstanceOf(WrittenNode.Declared::class.java)
+        val names = all.values.flatMap { met -> met.leafRows.flatMap { it.keys } }.toSet()
+        (JacksonLeafTypes.LEAF_SUPERTYPES.keys - names).assert().isEqualTo(leafRowsNoFixtureReaches)
     }
 
     private fun isJackson(name: String) = JacksonAnnotationKinds.JACKSON_PACKAGES.any { name.startsWith("$it.") }
@@ -360,9 +378,10 @@ class ContractShapesInventoryTest {
     }
 
     @Test
-    fun `the platform's packages are the same on both sides, and only the Manifest tools' walks skip Jackson's`() {
+    fun `the platform's packages and the packages a walk does not enter are the same on both sides`() {
         JacksonLeafTypes.PLATFORM_PACKAGES.toSet().assert().isEqualTo(WrittenShapes.PLATFORM_PACKAGES.toSet())
-        // Disagreement 1 of the follow-up: the compiler continues a path into a tools.jackson class that is no tree.
+        // Neither the compiler's paths nor the Manifest tools' walks enter Jackson 3's own classes (disagreement 1).
+        JacksonLeafTypes.UNWALKED_PACKAGES.toSet().assert().isEqualTo(WrittenShapes.UNWALKED_PACKAGES.toSet())
         (WrittenShapes.UNWALKED_PACKAGES - JacksonLeafTypes.PLATFORM_PACKAGES.toSet()).assert()
             .containsExactly("tools.jackson.")
         JacksonLeafTypes.LEAF_SUPERTYPES[WrittenShapes.JACKSON_2_TREE].assert().isEqualTo(Shape.UNKNOWN)

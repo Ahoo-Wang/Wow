@@ -69,4 +69,11 @@ object JacksonLeafTypes {
 
     /** The platform's packages, whose classes are no application's: Kotlin's and the JDK's. */
     val PLATFORM_PACKAGES = listOf("kotlin.", "java.", "javax.")
+
+    /**
+     * The packages a query path never continues into: the platform's and Jackson 3's own, whose classes are no
+     * application's beans. The Manifest's generation walks none of them either (`WrittenShapes.UNWALKED_PACKAGES` in
+     * `wow-manifest-tools`), so it checks no path below one against the schema.
+     */
+    val UNWALKED_PACKAGES = PLATFORM_PACKAGES + "tools.jackson."
 }

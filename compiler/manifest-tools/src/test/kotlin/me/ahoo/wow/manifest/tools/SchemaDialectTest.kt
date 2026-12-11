@@ -87,16 +87,18 @@ class SchemaDialectTest {
             SchemaShapes.CONTAINED.keys + SchemaShapes.BRANCHES + SensitiveSchemas.WALKED +
             SchemaCompatibility.SHAPES + SchemaCompatibility.HANDLED + SchemaCompatibility.IGNORED +
             SchemaCompatibility.CONSTRAINTS + SchemaCompatibility.QUERY_SEMANTICS + SensitiveLeaves.ALTERNATIVES +
-            UnmaskableSensitives.ALTERNATIVES + QueryIndexes.UNIONS + QueryAliasPlaces.AT_PATH
+            UnmaskableSensitives.ALTERNATIVES + QueryIndexes.AT_PATH + QueryAliasPlaces.AT_PATH
         classed.assert().isSubsetOf(SchemaDialect.KEYWORDS.keys)
     }
 
     @Test
-    fun `the readers that look for a value's shape miss only the keywords listed in the follow-up`() {
+    fun `the readers that look for a value's shape miss none of its keywords`() {
         val shaping = SchemaDialect.keywords(Role.REFERENCE, Role.SHAPE, Role.POSITION, Role.PART, Role.ALTERNATIVE)
         (shaping - SchemaCompatibility.SHAPES).assert().isEmpty()
-        (SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE) - QueryIndexes.UNIONS.toSet()).assert()
-            .containsExactly("prefixItems")
+        val atPath = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE).toSet()
+        listOf(QueryIndexes.AT_PATH, QueryAliasPlaces.AT_PATH, SensitiveSchemas.BRANCHES).assert().allSatisfy {
+            it.toSet().assert().containsAll(atPath)
+        }
     }
 
     /**
@@ -114,6 +116,7 @@ class SchemaDialectTest {
         CsContainer::class.java,
         CsReference::class.java,
         CsSealedUnion::class.java,
+        CsTupleUnion::class.java,
         CsUnwrapped::class.java,
         CsOpenObject::class.java,
         CsTree::class.java,
@@ -193,7 +196,7 @@ class SchemaDialectTest {
          * the repository's Manifests at most. The list shortens as fixtures are added.
          */
         val UNCARRIED = listOf(
-            "prefixItems", "oneOf",
+            "oneOf",
             "\$comment", "title", "description", "default", "examples", "deprecated", "readOnly",
             "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum",
             "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",

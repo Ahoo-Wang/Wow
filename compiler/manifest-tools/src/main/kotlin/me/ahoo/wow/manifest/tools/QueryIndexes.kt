@@ -31,7 +31,7 @@ import java.security.MessageDigest
  * - Every key is a logical path of the snapshot query model, as the start plans it: one of its leaf system fields
  *   ([SYSTEM_FIELDS], the snapshot model's [QueryAliasPlaces.SNAPSHOT_SYSTEM] but the objects and maps), an access
  *   attribute the aggregate declares (`access.<name>`), or a `state.` path the state schema holds, through nested
- *   objects, array items, `$ref`s and unions. Each of its segments is one a query path reads
+ *   objects, array items and a tuple's positions, `$ref`s and unions. Each of its segments is one a query path reads
  *   ([QueryField.isSegment]), whatever the property's JSON name. No key repeats in one index. Whether the store can match, range or sort
  *   it is the store's: a date string (`format: date-time`) is refused at the start on PostgreSQL and MongoDB, where it
  *   only exists, and indexed on Elasticsearch.
@@ -132,10 +132,15 @@ internal object QueryIndexes {
         val property = (schema["properties"] as? Map<*, *>)?.get(segments.first())
         if (property != null && holds(property, segments.drop(1), defs, next)) return true
         if (holds(schema["items"], segments, defs, next)) return true
-        return UNIONS.any { union ->
-            (schema[union] as? List<*>).orEmpty().any { holds(it, segments, defs, next) }
+        return AT_PATH.any { keyword ->
+            (schema[keyword] as? List<*>).orEmpty().any { holds(it, segments, defs, next) }
         }
     }
 
-    internal val UNIONS = SchemaDialect.keywords(Role.ALTERNATIVE) + SchemaDialect.keywords(Role.PART)
+    /**
+     * The keywords whose schemas are read at the path they stand at: a tuple's positions (`prefixItems`), which a query
+     * reads as the array's items as it does `items`, and the parts and alternatives of a value; as
+     * [QueryAliasPlaces.AT_PATH] reads them.
+     */
+    internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
 }
