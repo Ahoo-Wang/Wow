@@ -28,7 +28,7 @@ Wow keeps each kind of documentation in one place, chosen by who reads it. This 
 | Diagram sources Mermaid cannot express | Maintainers | `documentation/diagrams/` (created with its first file) |
 | Design records spanning JVM modules or the repository | Maintainers | `documentation/designs/` |
 | Design of one TypeScript package or application | Maintainers of that package | `<package>/docs/design/` |
-| Ledgers of decided work | Maintainers | `documentation/designs/roadmap.md` §6 (JVM), `typescript/TODO.md` (wow-client, wow-react, wow-generator), `typescript/wow-view-engine/docs/design/todo.md` (view engine and view store), `examples/eshop/DX-GAPS.md` (V10 developer-experience gaps the eShop found, to close before M7) |
+| Ledgers of decided work | Maintainers | GitHub issues and milestones (JVM), `typescript/TODO.md` (wow-client, wow-react, wow-generator), `typescript/wow-view-engine/docs/design/todo.md` (view engine and view store), `examples/eshop/DX-GAPS.md` (V10 developer-experience gaps the eShop found, to close before M7) |
 | Release runbooks | Release maintainers | `AGENTS.md` (versioning, compatibility, CI), `typescript/RELEASING.md`, `typescript/RELEASE_NOTES_TEMPLATE.md`; a minor release's notes draft in `typescript/release-notes/v<version>.md`, deleted once the release is published; `.github/release-notes/`, the templates `package-deploy.yml` fills |
 | Reproducible performance evidence | Maintainers | `test/benchmarks/results/` |
 | Agent capabilities | Coding agents | `skills/`; vendored third-party skills in `.claude/skills/` |
@@ -52,7 +52,7 @@ Module READMEs, package design documents and Skill instructions are not competin
 
 ### Design records
 
-A design record explains why the code is shaped the way it is: the problem, constraints, compatibility boundary, decision and rejected alternatives. Records that span JVM modules go to `documentation/designs/` as `YYYY-MM-DD-<topic>-design.md`; the design of a single TypeScript package or application stays in its `docs/design/`. A major version redesigned as a whole keeps its records together in `documentation/designs/`: a `README.md` index, the architecture overview and its topic records, a `roadmap.md` of milestones, and a `decisions.md` ledger of open and settled decisions. That directory is flat.
+A design record explains why the code is shaped the way it is: the problem, constraints, compatibility boundary, decision and rejected alternatives. Records that span JVM modules go to `documentation/designs/` as `YYYY-MM-DD-<topic>-design.md`; the design of a single TypeScript package or application stays in its `docs/design/`. A major version redesigned as a whole keeps its records together in `documentation/designs/`: a `README.md` index, the architecture overview and its topic records, and a `decisions.md` ledger of open and settled decisions. That directory is flat.
 
 - The header states the date, the source baseline and the status: proposed, accepted, implementing, implemented, or superseded.
 - When the implementation lands, update the status, and move every user-visible contract to its site page. The site may link a record for rationale; it never depends on one for the contract itself.
@@ -61,7 +61,7 @@ A design record explains why the code is shaped the way it is: the problem, cons
 
 ### Ledgers
 
-A ledger lists decided but unfinished work, each entry with its reason, completion criterion and location. Delete an entry when the work is done; do not tick it off or archive it. Open findings from a review belong in the matching ledger, not in the review.
+A ledger lists decided but unfinished work, each entry with its reason, completion criterion and location. Delete an entry when the work is done; do not tick it off or archive it. Open findings from a review belong in the matching ledger, not in the review. For the JVM modules the ledger is GitHub itself: one issue an item, a milestone for each release's scope, and an issue closed when its work is done.
 
 ### Reproducible evidence
 
