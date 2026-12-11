@@ -111,6 +111,12 @@
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
     "defaultValue" : false
   }, {
+    "name" : "wow.console.view-store.timeout",
+    "type" : "java.time.Duration",
+    "description" : "Maximum time the server-side relay waits for an upstream view store response; must be positive.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.server.ConsoleProperties$ViewStore",
+    "defaultValue" : "PT15S"
+  }, {
     "name" : "wow.console.view-store.upstream-url",
     "type" : "java.lang.String",
     "description" : "Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay.",

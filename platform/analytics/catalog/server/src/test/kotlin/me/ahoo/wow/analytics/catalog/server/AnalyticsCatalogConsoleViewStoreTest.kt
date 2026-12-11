@@ -26,7 +26,12 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 /**
  * Runtime console view-store configuration (`GET /console-config.json`) and optional `/view-store/...` relay on the
@@ -49,6 +54,14 @@ class AnalyticsCatalogConsoleViewStoreTest {
         defaults.viewStore.enabled.assert().isFalse()
         defaults.viewStore.normalizedBasePath().assert().isEqualTo("")
         defaults.viewStore.normalizedUpstreamUrl().assert().isNull()
+        defaults.viewStore.timeout.assert().isEqualTo(ConsoleProperties.ViewStore.DEFAULT_TIMEOUT)
+
+        ConsoleProperties(ConsoleProperties.ViewStore(timeout = Duration.ofSeconds(5))).viewStore.validate()
+        listOf(Duration.ZERO, Duration.ofMillis(-1)).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                ConsoleProperties(ConsoleProperties.ViewStore(timeout = bad)).viewStore.validate()
+            }
+        }
 
         ConsoleProperties(ConsoleProperties.ViewStore(basePath = "/")).viewStore.normalizedBasePath()
             .assert().isEqualTo("")
@@ -239,6 +252,82 @@ class AnalyticsCatalogConsoleViewStoreTest {
         }
     }
 
+    @Test
+    fun `relay should stream upstream answers larger than the default 256 KB codec buffer whole`() {
+        val largeBody = "a".repeat(LARGE_RESPONSE_BYTES)
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        upstream.createContext("/") { exchange ->
+            exchange.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+            if (exchange.requestMethod == "HEAD") {
+                exchange.sendResponseHeaders(OK, -1)
+            } else {
+                val payload = largeBody.toByteArray()
+                exchange.sendResponseHeaders(OK, payload.size.toLong())
+                exchange.responseBody.use { it.write(payload) }
+            }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            startCatalog(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:${upstream.address.port}/",
+            ).use { catalog ->
+                val res = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(URI.create("${catalog.server.http.base}/view-store/system-views"))
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                res.statusCode().assert().isEqualTo(OK)
+                res.body().assert().isEqualTo(largeBody)
+
+                val headRes = HttpClient.newHttpClient().send(
+                    HttpRequest.newBuilder(URI.create("${catalog.server.http.base}/view-store/system-views"))
+                        .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+                headRes.statusCode().assert().isEqualTo(OK)
+                headRes.body().assert().isEmpty()
+            }
+        } finally {
+            upstream.stop(0)
+        }
+    }
+
+    @Test
+    fun `relay should return 502 problem JSON when an upstream accepts the connection and stalls past timeout`() {
+        ServerSocket().apply { bind(InetSocketAddress("127.0.0.1", 0), 1) }.use { stub ->
+            val accepted = CompletableFuture<Unit>()
+            val release = CountDownLatch(1)
+            val holding = thread(isDaemon = true, name = "catalog-stalled-upstream") {
+                stub.accept().use {
+                    accepted.complete(Unit)
+                    release.await()
+                }
+            }
+            try {
+                startCatalog(
+                    "wow.console.view-store.enabled" to true,
+                    "wow.console.view-store.upstream-url" to "http://127.0.0.1:${stub.localPort}/",
+                    "wow.console.view-store.timeout" to "200ms",
+                ).use { catalog ->
+                    val failed = catalog.get("/view-store/views/v-1", Who.VIEWER)
+                    accepted.get(5, TimeUnit.SECONDS)
+                    failed.status.assert().isEqualTo(BAD_GATEWAY)
+                    failed.header(HttpHeaders.CONTENT_TYPE).assert().contains(MediaType.APPLICATION_PROBLEM_JSON_VALUE)
+                    failed.json["status"].asInt().assert().isEqualTo(BAD_GATEWAY)
+                    failed.json["detail"].asString().assert().contains("timed out")
+                    failed.text.assert().doesNotContain(stub.localPort.toString())
+                }
+            } finally {
+                release.countDown()
+                holding.join(5_000)
+            }
+        }
+    }
+
     private fun withUpstream(captured: AtomicReference<Captured>, block: (Int) -> Unit) {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/") { exchange ->
@@ -339,5 +428,6 @@ class AnalyticsCatalogConsoleViewStoreTest {
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         const val BAD_GATEWAY = 502
+        const val LARGE_RESPONSE_BYTES = 512 * 1024
     }
 }

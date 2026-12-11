@@ -19,6 +19,7 @@ How the console connects to the view store service.
 | --- | --- | --- | --- |
 | `wow.console.view-store.base-path` | `String` | `""` | Same-origin browser path prefix before `/view-store/...`; empty by default. |
 | `wow.console.view-store.enabled` | `Boolean` | `false` | Whether the console stores saved views and preferences in a view store service instead of browser storage. |
+| `wow.console.view-store.timeout` | `Duration` | `PT15S` | Maximum time the server-side relay waits for an upstream view store response; must be positive. |
 | `wow.console.view-store.upstream-url` | `String` | `""` | Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. |
 
 ## Analytics catalog
@@ -71,6 +72,7 @@ How the console connects to the view store service.
 | --- | --- | --- | --- |
 | `wow.console.view-store.base-path` | `String` | `""` | Same-origin browser path prefix before `/view-store/...`; empty by default. |
 | `wow.console.view-store.enabled` | `Boolean` | `false` | Whether the console stores saved views, preferences, and dataset wordings in a view store service instead of browser storage. |
+| `wow.console.view-store.timeout` | `Duration` | `PT15S` | Maximum time the server-side relay waits for an upstream view store response; must be positive. |
 | `wow.console.view-store.upstream-url` | `String` | `""` | Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay. |
 
 ## View store
