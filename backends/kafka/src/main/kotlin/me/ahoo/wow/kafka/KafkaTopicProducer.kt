@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.Producer
 import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.errors.TimeoutException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -67,8 +68,8 @@ class KafkaTopicProducer(
     private val closeTimeout: Duration = KafkaOptions.CLOSE_TIMEOUT,
     /**
      * Checks whether a topic exists on the broker without triggering auto-creation (`AdminClient.describeTopics`),
-     * verified once per topic before the first [send] and re-verified if the broker later reports
-     * [UnknownTopicOrPartitionException]; null skips the check (direct test construction).
+     * verified once per topic before the first [send] and re-verified if a send fails with
+     * [UnknownTopicOrPartitionException] or [TimeoutException]; null skips the check (direct test construction).
      */
     private val topicExists: (suspend (String) -> Boolean)? = null,
 ) : TopicProducer, AutoCloseable {
@@ -127,6 +128,7 @@ class KafkaTopicProducer(
     }
 
     /** Hands [message] to the producer: its outcome is null once the broker acknowledged it, else its failure. */
+    @Suppress("TooGenericExceptionCaught") // A synchronous producer failure ends this send, as a callback's does.
     private fun write(topic: String, message: TopicMessage): Deferred<Throwable?> {
         val outcome = CompletableDeferred<Throwable?>()
         val record = ProducerRecord(
@@ -136,17 +138,27 @@ class KafkaTopicProducer(
             message.value,
             KafkaHeaders.of(message.headers),
         )
-        producer.send(record) { _, failure ->
-            if (failure != null) {
-                if (causesOf(failure).any { it is UnknownTopicOrPartitionException }) {
-                    verifiedTopics.remove(topic)
+        try {
+            producer.send(record) { _, failure ->
+                if (failure != null) {
+                    evictIfUncertain(topic, failure)
+                    outcome.complete(KafkaFailures.translate(failure))
+                } else {
+                    outcome.complete(null)
                 }
-                outcome.complete(KafkaFailures.translate(failure))
-            } else {
-                outcome.complete(null)
             }
+        } catch (failure: Exception) {
+            evictIfUncertain(topic, failure)
+            outcome.complete(KafkaFailures.translate(failure))
         }
         return outcome
+    }
+
+    /** Evicts [topic] from [verifiedTopics] when [failure] may mean the topic was deleted or is absent from metadata. */
+    private fun evictIfUncertain(topic: String, failure: Throwable) {
+        if (causesOf(failure).any { it is UnknownTopicOrPartitionException || it is TimeoutException }) {
+            verifiedTopics.remove(topic)
+        }
     }
 
     override fun close() {

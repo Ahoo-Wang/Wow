@@ -475,7 +475,11 @@ class TopicSubscriptions internal constructor(
      */
     private suspend fun startAddedAtBeginning(added: IntRange, incarnation: String?) {
         val first = subscriptions.flatMap { subscription -> added.map { Checkpoint.of(subscription.name, it, 0L) } }
-        retryForever(options.readRetry, { "save the first checkpoints of the partitions added to $topic" }) {
+        retryForever(
+            options.readRetry,
+            { "save the first checkpoints of the partitions added to $topic" },
+            ::joinFailed,
+        ) {
             checkpoints.saveAll(incarnations.groupOf(incarnation), first)
         }
     }

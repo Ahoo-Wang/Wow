@@ -17,11 +17,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.transport.TransportConfig
+import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.admin.NewPartitions
 import org.apache.kafka.common.config.ConfigResource
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.seconds
 
 /** Describing and creating topics on a real broker (decision D168). */
@@ -105,5 +109,34 @@ class KafkaTopicAdminTest {
     fun `a replication factor below one should be refused`() {
         runCatching { KafkaTopicAdmin(KafkaFixture.admin, 0) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
+    fun `provider transport refuses sending to a missing topic without auto-creating it and reads broker auto-create`():
+        Unit = runBlocking {
+        val missing = "wow.it.provider.never-created.commands"
+        val config = TransportConfig.of(
+            "kafka",
+            "kafka",
+            mapOf("bootstrap-servers" to KafkaFixture.options.bootstrapServers),
+        )
+        KafkaTransportProvider().open(config).use { transport ->
+            val failure = assertThrows<TransportUnavailableException> {
+                transport.producer.send(missing, TopicMessage.of("k", byteArrayOf(1)))
+            }
+            failure.message.assert().contains(missing).contains("does not exist")
+            // Confirm on the real broker that the topic was NOT auto-created.
+            admin.partitions(setOf(missing)).assert().isEmpty()
+
+            // Verify broker auto.create.topics.enable check succeeds cleanly against the real broker.
+            val brokerAutoCreate = (transport.admin as KafkaTopicAdmin).autoCreateTopicsEnabled()
+            val expected = KafkaFixture.admin.describeCluster().nodes().get().any { node ->
+                val resource = ConfigResource(ConfigResource.Type.BROKER, node.idString())
+                KafkaFixture.admin.describeConfigs(listOf(resource)).all().get()[resource]
+                    ?.get(KafkaTopicAdmin.AUTO_CREATE_TOPICS_ENABLE)?.value()?.trim()
+                    .equals("true", ignoreCase = true)
+            }
+            brokerAutoCreate.assert().isEqualTo(expected)
+        }
     }
 }

@@ -21,9 +21,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportUnavailableException
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ExecutionException
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Guards against Kafka broker topic auto-creation (#8703): admin topic existence checks, broker
@@ -228,6 +231,34 @@ class KafkaAutoCreateGuardTest {
         warnings.size.assert().isEqualTo(2)
         warnings[0].assert().contains("wow.shop.commands")
         warnings[1].assert().contains("auto.create.topics.enable=true")
+        transport.close()
+    }
+
+    @Test
+    fun `transport warnings run durability and broker auto-create checks concurrently`(): Unit = runBlocking {
+        val durabilityStarted = CompletableDeferred<Unit>()
+        val autoCreateStarted = CompletableDeferred<Unit>()
+        val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
+            coEvery { durability(setOf("wow.shop.commands")) } coAnswers {
+                durabilityStarted.complete(Unit)
+                autoCreateStarted.await()
+                mapOf("wow.shop.commands" to TopicDurability(1, 1))
+            }
+            coEvery { autoCreateTopicsEnabled() } coAnswers {
+                autoCreateStarted.complete(Unit)
+                durabilityStarted.await()
+                true
+            }
+        }
+        val transport = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { _, _ -> mockk(relaxed = true) },
+            adminOf = { _, _, _ -> admin },
+            sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
+        )
+        // Only finishes if both checks run concurrently; sequential execution would deadlock until timeout.
+        val warnings = withTimeout(5.seconds) { transport.warnings(setOf("wow.shop.commands")) }
+        warnings.size.assert().isEqualTo(2)
         transport.close()
     }
 }

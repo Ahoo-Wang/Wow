@@ -14,6 +14,8 @@
 package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Closing
@@ -48,9 +50,9 @@ import kotlin.time.Duration.Companion.seconds
  * - `topics.replication-factor`, `topics.min-insync-replicas` and `topics.configs.*`: what the topics it creates get.
  *
  * The producer is idempotent with `acks=all`; the source reads with no consumer group ([KafkaPartitionedSource]).
- * [TopicTransport.warnings] warns about a configuration that creates topics losing commands with one broker, and about
- * each of the node's command topics that does not survive the loss of a broker, unless the node runs
- * for development ([TransportConfig.development]).
+ * [TopicTransport.warnings] warns about a configuration that creates topics losing commands with one broker, about
+ * each of the node's command topics that does not survive the loss of a broker, and about brokers running with
+ * `auto.create.topics.enable=true`, unless the node runs for development ([TransportConfig.development]).
  */
 class KafkaTransportProvider : TransportProvider {
     override val type: String = TYPE
@@ -114,10 +116,11 @@ class KafkaTransportProvider : TransportProvider {
         override val admin: KafkaTopicAdmin,
         private val durability: Durability,
     ) : TopicTransport {
-        override suspend fun warnings(topics: Set<String>): List<String> =
-            durability.configured() +
-                durability.checkQuietly { admin.durability(topics) } +
-                durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() }
+        override suspend fun warnings(topics: Set<String>): List<String> = coroutineScope {
+            val topicDurability = async { durability.checkQuietly { admin.durability(topics) } }
+            val brokerAutoCreate = async { durability.checkAutoCreateQuietly { admin.autoCreateTopicsEnabled() } }
+            durability.configured() + topicDurability.await() + brokerAutoCreate.await()
+        }
 
         override fun close() {
             listOf<AutoCloseable>(producer, source, admin).forEach { closeable ->
