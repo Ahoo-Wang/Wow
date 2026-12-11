@@ -11,10 +11,10 @@ description: 用用户的 CoSec 令牌为生成的 Wow 客户端的请求签名�
 
 ## CoSec {#cosec}
 
-[CoSec](https://github.com/Ahoo-Wang/CoSec) 是 Wow 服务用来认证的授权框架（[保护部署](../operate/security)）。CoSec 8 的客户端 `@ahoo-wang/cosec-fetcher` 为它配置 Fetcher。它随 CoSec 发布，版本号与 CoSec 相同；在 CoSec 8.0 发布之前，它的 `latest` 标签是一个占位版本：请安装你所运行的 CoSec 版本对应的标签（8.0.0 的 beta 用 `@beta`），或者写明确切版本。
+[CoSec](https://github.com/Ahoo-Wang/CoSec) 是 Wow 服务用来认证的授权框架（[保护部署](../operate/security)）。CoSec 8 的客户端 `@ahoo-wang/cosec-fetcher` 为它配置 Fetcher。它随 CoSec 发布，版本号与 CoSec 相同：
 
 ```bash
-pnpm add @ahoo-wang/cosec-fetcher@beta @ahoo-wang/fetcher-eventbus @ahoo-wang/fetcher-storage
+pnpm add @ahoo-wang/cosec-fetcher @ahoo-wang/fetcher-eventbus @ahoo-wang/fetcher-storage
 ```
 
 ```ts

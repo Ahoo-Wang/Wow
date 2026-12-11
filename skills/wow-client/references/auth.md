@@ -4,7 +4,7 @@ Wow's clients send whatever their Fetcher sends: authentication is the Fetcher's
 
 ## CoSec
 
-`@ahoo-wang/cosec-fetcher`, CoSec 8's client, configures a Fetcher for a CoSec-protected service: the `Authorization: Bearer` token (refreshed on a separate Fetcher without the CoSec interceptors), `CoSec-Device-Id` and a fresh `CoSec-Request-Id`, sent only to the origin of an absolute `baseURL` and the page's own origin (`isTrusted`, `sameOriginTrust` by default). No header names the application: CoSec 8 reads no `CoSec-App-Id`, and the app every request is recorded and authorized in is the one the token is issued for (its `aud`), or the one a gateway's route names. Until CoSec 8.0 is released its `latest` tag is a placeholder: install `@ahoo-wang/cosec-fetcher@beta` (an 8.0.0 beta) or an exact version, with `@ahoo-wang/fetcher-eventbus` and `@ahoo-wang/fetcher-storage`.
+`@ahoo-wang/cosec-fetcher`, CoSec 8's client, configures a Fetcher for a CoSec-protected service: the `Authorization: Bearer` token (refreshed on a separate Fetcher without the CoSec interceptors), `CoSec-Device-Id` and a fresh `CoSec-Request-Id`, sent only to the origin of an absolute `baseURL` and the page's own origin (`isTrusted`, `sameOriginTrust` by default). No header names the application: CoSec 8 reads no `CoSec-App-Id`, and the app every request is recorded and authorized in is the one the token is issued for (its `aud`), or the one a gateway's route names. Install `@ahoo-wang/cosec-fetcher` with `@ahoo-wang/fetcher-eventbus` and `@ahoo-wang/fetcher-storage`.
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';

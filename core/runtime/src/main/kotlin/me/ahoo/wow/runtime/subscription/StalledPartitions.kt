@@ -49,11 +49,18 @@ internal class StalledPartitions(
     private val group: () -> CheckpointGroup,
     private val options: SubscriptionOptions,
 ) {
-    /** The partitions reported stalled, by subscription and partition: the ones whose clearing is logged. */
-    private val reported = ConcurrentHashMap.newKeySet<Pair<String, Int>>()
+    /**
+     * The workers whose partitions were reported stalled: the ones whose clearing is logged while that worker still
+     * runs. Keyed by worker identity so a partition handed over and re-acquired before the next scan forgets its old
+     * worker without logging recovery.
+     */
+    private val reported = ConcurrentHashMap.newKeySet<SubscriptionWorker>()
 
     /** [worker]'s partition when its oldest attempt has run its stalled-after or longer by [now] ([System.nanoTime]). */
     fun of(worker: SubscriptionWorker, now: Long): StalledPartition? {
+        if (worker.abandoned) {
+            return null
+        }
         val (lane, nanos) = worker.oldestAttempt(now) ?: return null
         val ran = nanos.nanoseconds
         val after = options.stalledAfterOf(worker.subscription.id)
@@ -72,20 +79,25 @@ internal class StalledPartitions(
      * left this node (handed over, stopped) is forgotten without a line: it did not recover here.
      */
     fun report(workers: Collection<SubscriptionWorker>, now: Long = System.nanoTime()) {
-        val stalled = of(workers, now)
-        val present = workers.mapTo(HashSet()) { it.subscription.name to it.partition }
-        val keys = stalled.mapTo(HashSet()) { it.subscription to it.partition }
-        stalled.filter { reported.add(it.subscription to it.partition) }.forEach {
+        val stalled = workers.mapNotNull { worker -> of(worker, now)?.let { worker to it } }
+        // Read after [of]: a stop marks a worker abandoned before cancelling its lanes, so a cancellation seen above
+        // cannot look like a recovery here.
+        val active = workers.filterTo(HashSet()) { !it.abandoned }
+        val keys = stalled.mapTo(HashSet()) { it.first }
+        stalled.filter { reported.add(it.first) }.forEach { (_, stall) ->
             logger.warn {
-                "Subscription ${it.subscription} has been handling ${it.ref} in partition ${it.partition} of group " +
-                    "${it.group.display} for ${it.stalledFor}, past its stalled-after of ${it.stalledAfter}: the partition's " +
+                "Subscription ${stall.subscription} has been handling ${stall.ref} in partition ${stall.partition} of group " +
+                    "${stall.group.display} for ${stall.stalledFor}, past its stalled-after of ${stall.stalledAfter}: the partition's " +
                     "checkpoint waits for it."
             }
         }
-        reported.filterNot { it in keys }.forEach { key ->
-            reported.remove(key)
-            if (key in present) {
-                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group ${group().display}." }
+        reported.filterNot { it in keys }.forEach { worker ->
+            reported.remove(worker)
+            if (worker in active) {
+                logger.info {
+                    "Subscription ${worker.subscription.name} is no longer stalled in partition ${worker.partition} of group " +
+                        "${group().display}."
+                }
             }
         }
     }

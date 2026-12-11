@@ -37,8 +37,8 @@ data class CatalogReference(val path: String, val context: String, val aggregate
  * ([ClickHouseCatalog]): who the table is of, by the Manifest and never by its name.
  *
  * - [table], [role]: the table and what it is of the aggregate (`state_events`, `state`, `events`, `state_flat`).
- * - [service], [context], [aggregate]: the aggregate's identity; [ownership] its ownership (`OWNER` or
- *   `TENANT`).
+ * - [service], [context], [aggregate]: the aggregate's identity; [ownership] its ownership (`owner` or
+ *   `tenant`).
  * - [tenantColumn], [ownerColumn], [spaceColumn]: the scope's columns; the owner's is empty for a tenant's resource.
  * - [sensitive]: each sensitive value by its path from the column that holds it (`state.customer.phone`,
  *   `body.card`, a flat column's name), an event's by its name and revision too.
