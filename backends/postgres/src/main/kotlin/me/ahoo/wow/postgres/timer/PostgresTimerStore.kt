@@ -412,8 +412,8 @@ class PostgresTimerStore(
     ): List<DueRow> {
         var known = known(connection)
         while (true) {
-            val (count, rows) = read(connection, statement(known), known, limit, bind)
-            if (count == known.size) {
+            val (unseen, rows) = read(connection, statement(known), known, limit, bind)
+            if (unseen == 0) {
                 return rows
             }
             val refreshed = (register(connection) + ensured.values).distinctBy { it.base }
@@ -436,22 +436,23 @@ class PostgresTimerStore(
         bind: (PreparedStatement, Int) -> Int,
     ): Pair<Int, List<DueRow>> = connection.prepareStatement(sql).use { query ->
         query.setString(1, ownerContext)
-        var index = 2
+        query.setArray(2, connection.createArrayOf("text", known.map { it.base }.toTypedArray()))
+        var index = 3
         known.forEach { _ -> index = bind(query, index) }
         if (known.isNotEmpty()) {
             query.setInt(index, limit)
         }
         query.executeQuery().use { rows ->
-            var count = 0
+            var unseen = 0
             val read = buildList {
                 while (rows.next()) {
-                    count = rows.getInt("registered")
+                    unseen = rows.getInt("unseen")
                     val timerId = rows.getString("timer_id") ?: continue
                     val timer = readableTimerOf(rows, known[rows.getInt("branch")].aggregate)
                     add(DueRow(rows.getInt("partition"), rows.getLong("due_at"), timerId, timer))
                 }
             }
-            count to read
+            unseen to read
         }
     }
 

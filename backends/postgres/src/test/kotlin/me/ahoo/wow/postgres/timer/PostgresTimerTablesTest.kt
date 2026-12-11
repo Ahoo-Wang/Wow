@@ -26,8 +26,9 @@ class PostgresTimerTablesTest {
     fun `the due read should stay the plain read of each partition's first due timers`() {
         val tables = PostgresTimerTables("shop")
         tables.due(listOf(tables.aggregate("order"))).assert().isEqualTo(
-            "SELECT counter.registered, timer.* FROM (SELECT count(*) AS registered FROM wow_timer_aggregate " +
-                "WHERE context = ?) AS counter LEFT JOIN LATERAL (SELECT * FROM (SELECT *, row_number() OVER " +
+            "SELECT counter.unseen, timer.* FROM (SELECT count(*) AS unseen FROM wow_timer_aggregate " +
+                "WHERE context = ? AND NOT (timer_table = ANY(?::text[]))) AS counter LEFT JOIN LATERAL " +
+                "(SELECT * FROM (SELECT *, row_number() OVER " +
                 "(PARTITION BY partition ORDER BY due_at, timer_id) AS partition_rank FROM ((SELECT 0 AS branch, * " +
                 "FROM (SELECT due.* FROM unnest(?::integer[]) AS owned(partition) CROSS JOIN LATERAL (SELECT " +
                 "${PostgresTimerTables.COLUMNS} FROM \"wow_timer__shop__order\" WHERE partition = owned.partition " +

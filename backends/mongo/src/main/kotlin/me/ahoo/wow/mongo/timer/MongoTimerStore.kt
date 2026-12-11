@@ -402,10 +402,11 @@ class MongoTimerStore(
         val unions = known.withIndex().flatMap { (index, collection) ->
             branches.map { Aggregates.unionWith(collection.name, it + Aggregates.set(Field(BRANCH, index))) }
         }
-        // No collection known: one aggregation all the same, for the count that tells whether there is one now.
+        // No collection known: one aggregation all the same, for the unseen count that tells whether there is one now.
+        val knownNames = known.map { it.name }
         return unions.chunked(UNIONS).ifEmpty { listOf(emptyList()) }.map { chunk ->
             buildList {
-                add(Aggregates.match(Filters.eq(CONTEXT, context)))
+                add(Aggregates.match(Filters.and(Filters.eq(CONTEXT, context), Filters.nin(REGISTRY_ID, knownNames))))
                 add(Aggregates.count(REGISTERED))
                 addAll(chunk)
                 if (perPartition != null) {
@@ -456,7 +457,7 @@ class MongoTimerStore(
                     counts += count
                 }
             }
-            if (counts.all { it == known.size }) {
+            if (counts.all { it == 0 }) {
                 return MongoTimerMerge.merged(rows, perPartition)
             }
             val refreshed = (register() + ensured.values).distinctBy { it.name }

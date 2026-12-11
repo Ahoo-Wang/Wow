@@ -133,24 +133,26 @@ class PostgresTimerRegistryLossTest {
                 .assert().containsExactlyInAnyOrder("due", "cart-due")
             reader.parked(orderRef).map { it.key }.assert().containsExactly("parked")
 
-            // When another aggregate type is added while the old rows remain missing, reader picks it up and keeps both.
-            val other = PostgresTimerStore(dataSource, context, ddl = Ddl.NONE).also { it.createSchema() }
-            PostgresTimerStore(dataSource, context, ddl = Ddl.AUTO).put(timer(invoiceRef, key = "inv-due"))
-                .assert().isTrue()
-            // Restore cart so registry count (2: cart, invoice) differs from reader's count or add one more type.
+            // Delete 2 registry rows (order, cart) and add EXACTLY 2 new aggregate types (invoice, payment), so
+            // registry row count (2) equals reader's known size (2): reader still discovers both new types and keeps
+            // the old ones for both due and parked reads.
             val payment = AggregateType(context, "payment")
             val paymentRef = payment.ref("t", "p-1")
-            val shipment = AggregateType(context, "shipment")
-            val shipmentRef = shipment.ref("t", "s-1")
-            PostgresTimerStore(dataSource, context, ddl = Ddl.AUTO).put(timer(paymentRef, key = "pay-due"))
-                .assert().isTrue()
-            PostgresTimerStore(dataSource, context, ddl = Ddl.AUTO).put(timer(shipmentRef, key = "ship-due"))
-                .assert().isTrue()
+            val otherWriter = PostgresTimerStore(dataSource, context, ddl = Ddl.AUTO)
+            otherWriter.put(timer(invoiceRef, key = "inv-due")).assert().isTrue()
+            val invParked = timer(invoiceRef, key = "inv-parked", target = orderRef)
+            otherWriter.put(invParked).assert().isTrue()
+            otherWriter.settle(listOf(TimerChange(invParked, invParked.copyWith(status = TimerStatus.PARKED))))
+                .assert().containsExactly(true)
+            otherWriter.put(timer(paymentRef, key = "pay-due")).assert().isTrue()
 
+            val other = PostgresTimerStore(dataSource, context, ddl = Ddl.NONE).also { it.createSchema() }
             other.due(ALL_PARTITIONS, Long.MAX_VALUE, 10).map { it.key }
-                .assert().containsExactlyInAnyOrder("inv-due", "pay-due", "ship-due")
+                .assert().containsExactlyInAnyOrder("inv-due", "pay-due")
             reader.due(ALL_PARTITIONS, Long.MAX_VALUE, 10).map { it.key }
-                .assert().containsExactlyInAnyOrder("due", "cart-due", "inv-due", "pay-due", "ship-due")
+                .assert().containsExactlyInAnyOrder("due", "cart-due", "inv-due", "pay-due")
+            reader.parked(orderRef).map { it.key }
+                .assert().containsExactlyInAnyOrder("parked", "inv-parked")
         }
 
     private fun deleteRegistryRows(context: String) {
@@ -175,7 +177,7 @@ class PostgresTimerRegistryLossTest {
         }
     }
 
-    private fun timer(owner: AggregateRef, key: String = "k") = Timer(
+    private fun timer(owner: AggregateRef, key: String = "k", target: AggregateRef = owner) = Timer(
         id = "$owner#$key@1",
         owner = owner,
         key = key,
@@ -183,7 +185,7 @@ class PostgresTimerRegistryLossTest {
         partition = Partitioner.partitionOf(owner, PARTITIONS),
         rule = ScheduleRule.At(5),
         dueAt = 5,
-        target = owner,
+        target = target,
         commandType = "${owner.type.context}.order.Cancel",
         body = "{}",
     )

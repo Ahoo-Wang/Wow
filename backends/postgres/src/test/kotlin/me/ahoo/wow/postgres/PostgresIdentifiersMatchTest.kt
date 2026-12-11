@@ -36,23 +36,30 @@ class PostgresIdentifiersMatchTest {
 
     @Test
     fun `boundary-length and truncated contexts match both untruncated and hashed tables without false positives`() {
-        val boundary = "c".repeat(41)
-        val boundaryTables = PostgresTimerTables(boundary)
-        val untruncated = PostgresIdentifiers.of("wow_timer", boundary, "order")
-        val truncated = PostgresIdentifiers.of("wow_timer", boundary, "a".repeat(30))
-        val sibling = PostgresIdentifiers.of("wow_timer", "$boundary-x", "order")
+        listOf(41, 42, 43, 44, 49, 50).forEach { length ->
+            val context = "c".repeat(length - 1) + "z"
+            val tables = PostgresTimerTables(context)
+            val shortTable = PostgresIdentifiers.of("wow_timer", context, "order")
+            val longTable = PostgresIdentifiers.of("wow_timer", context, "very-long-aggregate-name-" + "a".repeat(30))
+            val sibling = PostgresIdentifiers.of("wow_timer", "$context-x", "order")
 
-        untruncated.startsWith(boundaryTables.scanPrefix).assert().isTrue()
-        truncated.startsWith(boundaryTables.scanPrefix).assert().isTrue()
-        boundaryTables.matchesContext(untruncated).assert().isTrue()
-        boundaryTables.matchesContext(truncated).assert().isTrue()
-        boundaryTables.matchesContext(sibling).assert().isFalse()
+            shortTable.startsWith(tables.scanPrefix).assert()
+                .describedAs("length=$length shortTable=$shortTable scanPrefix=${tables.scanPrefix}").isTrue()
+            longTable.startsWith(tables.scanPrefix).assert()
+                .describedAs("length=$length longTable=$longTable scanPrefix=${tables.scanPrefix}").isTrue()
+            tables.matchesContext(shortTable).assert()
+                .describedAs("length=$length shortTable=$shortTable").isTrue()
+            tables.matchesContext(longTable).assert()
+                .describedAs("length=$length longTable=$longTable").isTrue()
+            if (length < 43) {
+                // For context length >= 43, "$context-x" truncates to the exact same 43-char context prefix + 8-hex hash.
+                tables.matchesContext(sibling).assert()
+                    .describedAs("length=$length sibling=$sibling").isFalse()
+            }
+        }
 
         val longContext = "l".repeat(50)
         val longTables = PostgresTimerTables(longContext)
-        val longHashed = PostgresIdentifiers.of("wow_timer", longContext, "order")
-        longHashed.startsWith(longTables.scanPrefix).assert().isTrue()
-        longTables.matchesContext(longHashed).assert().isTrue()
         longTables.matchesContext("wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
         longTables.matchesContext("wow_timer__other__order").assert().isFalse()
     }

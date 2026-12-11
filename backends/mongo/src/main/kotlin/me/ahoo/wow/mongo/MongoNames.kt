@@ -38,6 +38,20 @@ internal object MongoNames {
         limited(prefix + "__" + part(context) + "__" + part(aggregate))
 
     /**
+     * The shortest prefix shared by every collection of [context] under [prefix] (`of(prefix, context, aggregate)`),
+     * whether untruncated or cut and hashed at [MAX_LENGTH]: used to filter `listCollections` server-side before
+     * [matchesContext].
+     */
+    fun scanPrefix(prefix: String, context: String): String {
+        val raw = "${prefix}__${part(context)}__"
+        return if (raw.length < TRUNCATED_BASE_LENGTH) {
+            raw
+        } else {
+            "${prefix}__${part(context)}".take(TRUNCATED_BASE_LENGTH).trimEnd('_')
+        }
+    }
+
+    /**
      * Whether [name] has the shape of a per-aggregate collection of [context] under [prefix] (`of(prefix, context, ...)`),
      * including a long name cut and hashed at [MAX_LENGTH].
      */

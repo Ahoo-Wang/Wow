@@ -23,6 +23,7 @@ import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.PREFIX
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY
 import me.ahoo.wow.mongo.timer.MongoTimerStore.Companion.REGISTRY_ID
 import org.bson.Document
+import java.util.regex.Pattern
 
 /**
  * Startup check for unrecorded timer collections of a context on MongoDB (#8748): finds every collection in the
@@ -30,8 +31,12 @@ import org.bson.Document
  * startup naming them so timers are never silently dropped by `due` or `parked`.
  */
 internal object MongoTimerDiscovery {
+    private const val NAME = "name"
+
     fun checkUnregistered(database: MongoDatabase, registry: MongoCollection<Document>, context: String) {
+        val prefix = Pattern.quote(MongoNames.scanPrefix(PREFIX, context))
         val candidates = MongoTimeouts.ddl(database).listCollectionNames()
+            .filter(Filters.regex(NAME, "^$prefix"))
             .filter { MongoNames.matchesContext(PREFIX, context, it) }
             .sorted()
         if (candidates.isEmpty()) return

@@ -33,18 +33,28 @@ class MongoNamesMatchTest {
     @Test
     fun `boundary-length and truncated contexts match both untruncated and hashed collections without false positives`() {
         val prefix = MongoTimerStore.PREFIX
-        val boundary = "c".repeat(41)
-        val untruncated = MongoNames.of(prefix, boundary, "order")
-        val truncated = MongoNames.of(prefix, boundary, "a".repeat(30))
-        val sibling = MongoNames.of(prefix, "$boundary-x", "order")
+        listOf(41, 42, 43, 44, 49, 50).forEach { length ->
+            val context = "c".repeat(length - 1) + "z"
+            val scanPrefix = MongoNames.scanPrefix(prefix, context)
+            val shortName = MongoNames.of(prefix, context, "order")
+            val longName = MongoNames.of(prefix, context, "very-long-aggregate-name-" + "a".repeat(30))
+            val sibling = MongoNames.of(prefix, "$context-x", "order")
 
-        MongoNames.matchesContext(prefix, boundary, untruncated).assert().isTrue()
-        MongoNames.matchesContext(prefix, boundary, truncated).assert().isTrue()
-        MongoNames.matchesContext(prefix, boundary, sibling).assert().isFalse()
+            shortName.startsWith(scanPrefix).assert()
+                .describedAs("length=$length shortName=$shortName scanPrefix=$scanPrefix").isTrue()
+            longName.startsWith(scanPrefix).assert()
+                .describedAs("length=$length longName=$longName scanPrefix=$scanPrefix").isTrue()
+            MongoNames.matchesContext(prefix, context, shortName).assert()
+                .describedAs("length=$length shortName=$shortName").isTrue()
+            MongoNames.matchesContext(prefix, context, longName).assert()
+                .describedAs("length=$length longName=$longName").isTrue()
+            if (length < 43) {
+                MongoNames.matchesContext(prefix, context, sibling).assert()
+                    .describedAs("length=$length sibling=$sibling").isFalse()
+            }
+        }
 
         val longContext = "l".repeat(50)
-        val longHashed = MongoNames.of(prefix, longContext, "order")
-        MongoNames.matchesContext(prefix, longContext, longHashed).assert().isTrue()
         MongoNames.matchesContext(prefix, longContext, "wow_timer__${"l".repeat(43)}_notahash").assert().isFalse()
         MongoNames.matchesContext(prefix, longContext, "wow_timer__other__order").assert().isFalse()
     }

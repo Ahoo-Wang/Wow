@@ -43,7 +43,11 @@ internal object PostgresIdentifiers {
      */
     fun scanPrefix(prefix: String, context: String): String {
         val raw = "${prefix}__${part(context)}__"
-        return if (raw.length < TRUNCATED_BASE_LENGTH) raw else truncatedPrefix(prefix, context)
+        return if (raw.length < TRUNCATED_BASE_LENGTH) {
+            raw
+        } else {
+            "${prefix}__${part(context)}".take(TRUNCATED_BASE_LENGTH).trimEnd('_')
+        }
     }
 
     /**

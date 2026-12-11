@@ -110,11 +110,8 @@ object MongoFormat {
         definition: MongoIndexDefinition,
         database: MongoDatabase? = null,
     ) {
-        if (database != null) {
-            val name = collection.namespace.collectionName
-            if (MongoTimeouts.ddl(database).listCollectionNames().filter(Filters.eq(NAME, name)).first() == null) {
-                return
-            }
+        if (database != null && !collectionExists(database, collection.namespace.collectionName)) {
+            return
         }
         val bounded = MongoTimeouts.ddl(collection)
         val indexes = bounded.listIndexes().into(ArrayList())

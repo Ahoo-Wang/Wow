@@ -136,22 +136,26 @@ class MongoTimerRegistryLossTest {
                 .assert().containsExactlyInAnyOrder("due", "cart-due")
             reader.parked(orderRef).map { it.key }.assert().containsExactly("parked")
 
-            // When new aggregate types are added while old docs remain missing, reader picks them up and keeps both.
+            // Delete 2 registry docs (order, cart) and add EXACTLY 2 new aggregate types (invoice, payment), so
+            // registry doc count (2) equals reader's known size (2): reader still discovers both new types and keeps
+            // the old ones for both due and parked reads.
             val payment = AggregateType(context, "payment")
-            val shipment = AggregateType(context, "shipment")
-            MongoTimerStore(client, database, context, PARTITIONS).put(timer(invoiceRef, key = "inv-due"))
-                .assert().isTrue()
-            MongoTimerStore(client, database, context, PARTITIONS).put(timer(payment.ref("t", "p-1"), key = "pay-due"))
-                .assert().isTrue()
-            MongoTimerStore(client, database, context, PARTITIONS)
-                .put(timer(shipment.ref("t", "s-1"), key = "ship-due")).assert().isTrue()
+            val otherWriter = MongoTimerStore(client, database, context, PARTITIONS)
+            otherWriter.put(timer(invoiceRef, key = "inv-due")).assert().isTrue()
+            val invParked = timer(invoiceRef, key = "inv-parked", target = orderRef)
+            otherWriter.put(invParked).assert().isTrue()
+            otherWriter.settle(listOf(TimerChange(invParked, invParked.copyWith(status = TimerStatus.PARKED))))
+                .assert().containsExactly(true)
+            otherWriter.put(timer(payment.ref("t", "p-1"), key = "pay-due")).assert().isTrue()
 
             val other = MongoTimerStore(client, database, context, PARTITIONS, ddl = Ddl.NONE)
                 .also { it.createSchema() }
             other.due(ALL_PARTITIONS, Long.MAX_VALUE, 10).map { it.key }
-                .assert().containsExactlyInAnyOrder("inv-due", "pay-due", "ship-due")
+                .assert().containsExactlyInAnyOrder("inv-due", "pay-due")
             reader.due(ALL_PARTITIONS, Long.MAX_VALUE, 10).map { it.key }
-                .assert().containsExactlyInAnyOrder("due", "cart-due", "inv-due", "pay-due", "ship-due")
+                .assert().containsExactlyInAnyOrder("due", "cart-due", "inv-due", "pay-due")
+            reader.parked(orderRef).map { it.key }
+                .assert().containsExactlyInAnyOrder("parked", "inv-parked")
         }
 
     private fun deleteRegistryDocs(context: String) {
@@ -166,7 +170,7 @@ class MongoTimerRegistryLossTest {
         )
     }
 
-    private fun timer(owner: AggregateRef, key: String = "k") = Timer(
+    private fun timer(owner: AggregateRef, key: String = "k", target: AggregateRef = owner) = Timer(
         id = "$owner#$key@1",
         owner = owner,
         key = key,
@@ -174,7 +178,7 @@ class MongoTimerRegistryLossTest {
         partition = Partitioner.partitionOf(owner, PARTITIONS),
         rule = ScheduleRule.At(5),
         dueAt = 5,
-        target = owner,
+        target = target,
         commandType = "${owner.type.context}.order.Cancel",
         body = "{}",
     )
