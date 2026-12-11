@@ -227,6 +227,11 @@ On `main`, `package-deploy.yml` releases the 10.x line, stable (`v10.x.y`) and p
 - A stable patch to an older line: npm publishes under `release-X.Y`; the images get the version and `X.Y`; the GitHub release is not marked latest.
 - A floating image tag (`X.Y`, `latest`) only ever moves to the highest stable version of its line among all `v*` tags, whichever tag the workflow runs on: a re-run of an older patch, after a later patch of its line was tagged, pushes its version alone.
 
+The lines beside `main`:
+
+- `v9` is the 9.x maintenance line: defect fixes only, with its own workflows and release admission, and no dependency updates. After Wow 10's GA it takes security patches alone, for 12 months (D19). `main`'s deploy workflow builds the site's `/9.x/` from it.
+- From GA, adjacent minors can be upgraded by a rolling restart (D48). The `mixed-version` check is turned on again after 10.0 GA, as the previous 10.x minor against the current build.
+
 Steps:
 
 1. Rehearse: `./gradlew :check` and `./gradlew -Pversion=<version> publicationCheck` (signs, with a throwaway GnuPG key unless `-Pwow.publication.signed=true` gives it the release key, so it needs `gpg`; publishes into `build/publication-check/repo` and checks every jar, sources and javadoc jar, POM, module metadata and their signatures, the BOM and that nothing else is published, no extra classifier such as a test-fixtures jar either; then runs the deploy jobs' publish as they do, `-Pwow.publication.prebuilt=true` with CI set and no `SIGNING_*` key, which uploads the preflight's files and signatures without rebuilding or re-signing them, into `build/publication-check/deploy`, and requires that it runs nothing but publish tasks, uploads the same files byte for byte and that every signature verifies; `ci.yml` runs it with the throwaway key on every pull request), `pnpm test:ci-scripts`, `node .github/scripts/package-check.mjs`.
@@ -252,14 +257,23 @@ Steps:
 
 ## Working Method
 
-How changes are designed, reviewed and merged, and what a review holds a change to. Every rule here was paid for by a failure in this repository; the pull request beside a rule is where. This section is the one copy of these rules; [progress.md](documentation/designs/progress.md) §5 holds what each review criterion means here.
+How changes are designed, reviewed and merged, and what a review holds a change to. Every rule here was paid for by a failure in this repository; the pull request beside a rule is where. This section is the one copy of these rules.
 
 ### Records and reporting
 
-- Shared records (`documentation/designs/progress.md`, `reviews.md`, `decisions.md`, this file) hold what is still of use: where the work stands, what is open, what was decided and why. A finished item leaves the progress, roadmap and review records when it is done, and git keeps what they said (the user's decision, 2026-11-10).
+- Tracking lives on GitHub, not in the repository (the user's decision, 2026-12-11, D578). A release's scope is a milestone: `10.rc` holds what closes before GA, `10.1` what follows it, and an open issue with no milestone is unscheduled backlog. Every review finding and every decided but unscheduled item is an issue of its own, with its `area:` and `severity:` labels, closed when it is done. `documentation/designs/` keeps no progress page, roadmap or review ledger, and a report quotes the milestone's counts instead of a hand-kept table. The shared records that remain (`documentation/designs/decisions.md`, this file) hold what was decided and why.
 - A design comes before code wherever a change spans more than one pull request. Write a design note kept outside the repository: what each file holds, what moves and why, what stays whole and why, the invariants a move must keep with the test that holds each, the order of pull requests and what will be measured.
 - Report what was observed, not what was expected. A pushed head is quoted from `git ls-remote` after the push, a pull request number from the command's output, a test count from the run that produced it. Twice a reported hash was wrong, and only the guard on the merge caught it.
 - When a figure or a claim you reported turns out wrong, say so unprompted and correct the record. A coverage figure measured from an overwritten report was corrected by the session that had reported it, and an explanation of a benchmark difference by the reviewer who had given it; each time the decision already taken was checked again against the corrected fact.
+
+### The user's standing requirements
+
+- Talk to the user in Chinese. Code, commits and pull requests are in English, and commit and merge messages carry no tool or AI attribution.
+- Proceed on the recommendation by default; a major decision is registered in `decisions.md` before the work goes on (D511). A `10.0.0-beta.N` release the coordinator runs and reports afterwards. Asked of the user first, every time (D202): tagging or releasing an rc or GA, adding a third-party dependency, and changing release automation, security settings, workflows or the Renovate configuration.
+- The API freeze at this stage (2026-12-05, D510) covers two things only: the structure of the RESTful API and the structure of the storage layer. A change to either needs the user's explicit approval, item by item.
+- Before GA every format number stays 1 and a pre-release's data is not considered (D414); from GA the public Kotlin API is binary compatible within 10.0.x and source compatible within 10.x (D418). Mechanism is hard and policy is free (D447). Calls between services are trusted by default (D298). A problem in a first-party dependency (CoSec, CoSky and the like) is filed in its own repository, the two issues naming each other.
+- Tests, services, benchmarks and drills run on JDK 25; the build compiles for JDK 21 (D29, D424). A benchmark is measured locally only on the Apple M5 Max, under the batch lock (`quiet.sh`), and never on another machine such as an M4 Pro (D426, D474).
+- No backlog of pull requests under review. A pull request that was reviewed and whose checks all pass may be merged directly with `--match-head-commit`. The repository keeps no orphan file and no dead link, and the name and internals of a real 9.x business project stay out of it.
 
 ### Pull requests
 
@@ -295,8 +309,17 @@ How changes are designed, reviewed and merged, and what a review holds a change 
 
 ### What a review holds a change to
 
-- Clean architecture and code, high cohesion, low coupling, performance, extensibility, availability, usability and maintainability; progress.md §5 says what each means here. A review verifies what a description claims: it compares the lines, reads the dump, runs the name comparison, opens the benchmark report.
-- No class or file grows past about 600 lines, a test file included: a new test for a type whose test file is over the limit goes in a file of its own beside it (#5815). A fix that would make one grow extracts the responsibility it adds to, in the same pull request when the extraction is small and mechanical, otherwise in a move-only pull request first. A file that is one thing stays whole and is recorded as an exception with the reason (`QueryViolation.kt`: forty-two public types nested in one sealed interface).
+- Every pull request is read against each criterion below, and any one that fails sends it back; passing tests do not stand in for the review (the user, 2026-11-09: review architecture and code quality as a senior architect would). A review verifies what a description claims: it compares the lines, reads the dump, runs the name comparison, opens the benchmark report.
+  - **Clean.** The root cause is fixed in the layer that owns the responsibility, not patched at the call site. No dead code, duplicated logic, compatibility bridge or special case added for one use. A name says what a thing is; a comment says only why.
+  - **High cohesion.** The change lands in the module and class that own the responsibility; a class changes for one reason.
+  - **Low coupling.** No new dependency across modules and no internal type on a public surface; the module boundaries ([06-modules.md](documentation/designs/06-modules.md) §3, held by `:architecture`) do not move; a change to the SPI, a stored format or a wire format has its decision first.
+  - **Performance.** Not one more round trip, allocation or lock on the hot paths of decide, append and subscriptions, and no blocked thread; a change to a hot path carries an ABAB run on Actions.
+  - **Extensibility.** Extend through an existing port, with no branch by backend or by type; memory is bounded, and a lock is per partition, never global.
+  - **Availability.** Cancellation, timeout, retry and back-off, idempotency and recovery after a crash are each defined and tested. Nothing is dropped in silence: a failure is visible in a ledger, a metric or the log.
+  - **Usability.** What the public API and an operator's action promise is simple and consistent; an error says what to do; when behaviour changes, the user documentation changes in the same pull request.
+  - **Maintainability.** A regression test asserts behaviour, not implementation, and does not rely on timing; a change is small enough to read at once, and is split when it is not.
+  - **Wide checks and patch coverage.** A new refusal at start runs the whole build's `test`; a changed documentation page runs the site build; a default method added to an interface is checked against the delegating test doubles; a change to a published module updates its ABI dump; every code pull request reports its patch coverage as CI computes it (at least 89%).
+- No class or file grows past about 600 lines, a test file included: a new test for a type whose test file is over the limit goes in a file of its own beside it (#5815). A fix that would make one grow extracts the responsibility it adds to, in the same pull request when the extraction is small and mechanical, otherwise in a move-only pull request first. A file that is one thing stays whole and is recorded as an exception with the reason (`QueryViolation.kt`: forty-two public types nested in one sealed interface). The limit is a reminder, not a metric, and a declarative file is judged by its cohesion; #8906 lists the exceptions on record and the files to split before their next change.
 - A new type does not hand out its state. A mutable collection is private, and the type offers the question its callers ask, with the check and its message inside (#5738, #5761). A function does not write into a collection its caller passes when it can return or offer the value.
 - Visibility says who a member is for. In a contract suite an author extends, `protected` is for what the author implements or uses, or what names a protected type; what the suite's own parents share is `internal`; no setter of the suite's state is visible to a subclass (#5746).
 - A name that a parameter in scope shadows is read wrong without an error: in a local extension function the enclosing function's parameter wins over the receiver's member (#5727). Pass the value as a parameter.
@@ -351,7 +374,7 @@ Each kind of document has one home, chosen by its reader; [Documentation Governa
 - User documentation: `documentation/docs/{en,zh}/` (VitePress). Update the owning page in the same change as the behavior, and keep the English and Chinese pages structurally aligned.
 - Entry and module usage: `README.md` and `README.zh-CN.md`, at the root and beside each published module or package. They link to the site instead of copying it.
 - Design records: `documentation/designs/YYYY-MM-DD-<topic>-design.md` for decisions spanning JVM modules; `<package>/docs/design/` for one TypeScript package or application. State the date, source baseline and status, and update the status when the work lands.
-- Ledgers of decided work: the JVM's in `documentation/designs/roadmap.md` §6, `typescript/TODO.md`, `typescript/wow-view-engine/docs/design/todo.md`, `examples/eshop/DX-GAPS.md`. Delete an entry when it is done; open review findings go here, not into a committed review.
+- Decided but unfinished work: for the JVM, GitHub issues, one item each (milestone `10.1`, or none for the backlog; see Working Method, Records and reporting); for TypeScript and the eShop, the ledgers `typescript/TODO.md`, `typescript/wow-view-engine/docs/design/todo.md` and `examples/eshop/DX-GAPS.md`, where an entry is deleted when it is done. Open review findings are issues, not a committed review.
 - Performance evidence: `test/benchmarks/results/`, only with the commit, command, environment and raw results that reproduce it.
 - Static assets: `documentation/docs/public/`. Diagram sources Mermaid cannot express: `documentation/diagrams/`.
 - Prefer Mermaid source (`.mmd` or fenced `mermaid`) for every diagram Mermaid supports; do not commit a generated SVG beside it. Use PlantUML only for unsupported diagram kinds such as use case diagrams.

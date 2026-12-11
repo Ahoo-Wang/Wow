@@ -4,7 +4,7 @@
 
 - 只记**已经决定、但还没做**的事；每条写清 **为什么** / **做完的判据** / **落点**。
 - 做完就**删掉**这一条，不打勾、不留归档。历史在 git 里。
-- 视图引擎与视图存储的 TODO 在 [wow-view-engine/docs/design/todo.md](wow-view-engine/docs/design/todo.md)；服务端（Kotlin）的在 [路线图](../documentation/designs/roadmap.md) §6。
+- 视图引擎与视图存储的 TODO 在 [wow-view-engine/docs/design/todo.md](wow-view-engine/docs/design/todo.md)；服务端（Kotlin）的是 GitHub 上的 issue（里程碑 `10.1`，或没有里程碑的 backlog）。
 
 ## 以后
 
