@@ -149,8 +149,8 @@ class QueryAdmission @InternalWowApi constructor(
         val appended = mutableListOf<FilterExpression>()
         val rewritten = rewrite(query, ::context)
         val restricted = restrict(rewritten, caller, ::context, trail, appended)
-        val defaulted = restricted.withDefaultScope(model.profile, appended)
-        return operation.finish(defaulted, model, entry, appended, budget)
+        model.profile?.defaultScope(restricted.filter)?.let(appended::add)
+        return operation.finish(rewritten, model, entry, appended, budget)
             .also { admitted -> budget?.let { requireIndexedSorts(it, query, admitted) } }
             .withTimeout(entryPolicy.timeout(entry)?.toJavaDuration())
     }
@@ -220,9 +220,9 @@ class QueryAdmission @InternalWowApi constructor(
             QueryContext(current, aggregateType, schema, QueryType.SINGLE, entry)
         val appended = mutableListOf<FilterExpression>()
         val restricted = restrict(SingleQuery(selection), caller, ::context, null, appended)
-        val filter = restricted.withDefaultScope(profile, appended).filter
+        appended += profile.defaultScope(restricted.filter)
         val admitted = try {
-            Trusted.single(SingleQuery(filter), recordSchema(schema), entry, appended)
+            Trusted.single(SingleQuery(selection), recordSchema(schema), entry, appended)
         } catch (_: QuerySchemaValidationException) {
             return { false }
         }
@@ -274,15 +274,6 @@ class QueryAdmission @InternalWowApi constructor(
             combined.restrict(restriction)
         }
         return scoped.restrict(combined)
-    }
-
-    /** Step 3: the model's default scope, judged on the whole query steps 1 and 2 produced. */
-    private fun <Q : RewritableFilter<Q>> Q.withDefaultScope(
-        profile: QueryModelProfile?,
-        appended: MutableList<FilterExpression>,
-    ): Q {
-        profile ?: return this
-        return restrict(profile.defaultScope(filter).also(appended::add))
     }
 
     private val <Q : RewritableFilter<Q>> Q.filter: FilterExpression
@@ -406,7 +397,14 @@ class QueryAdmission @InternalWowApi constructor(
         ): AdmittedQuery<Q> {
             val resolver = QueryResolver(schema, now, trusted)
             val query = resolver.resolve()
-            return AdmittedQuery(query, schema, entry, resolver.fields)
+            return AdmittedQuery(
+                query,
+                schema,
+                entry,
+                resolver.fields,
+                clientFilter = resolver.clientFilter,
+                trustedFilter = resolver.trustedFilter,
+            )
         }
 
         /** The cursor's sort with aliases replaced, so the identity tie-breaker is found under any name. */

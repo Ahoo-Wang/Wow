@@ -89,7 +89,6 @@ import me.ahoo.wow.query.spec.ValueRule
 import me.ahoo.wow.query.spec.spec
 import tools.jackson.databind.JsonNode
 import java.time.Instant
-import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
@@ -102,30 +101,28 @@ import java.util.IdentityHashMap
  * by construction, so the registration is keyed by identity: two equal conditions in different element scopes, or
  * one [QueryField] a caller reused, become distinct keys.
  *
- * Conditions in [trusted] (and below them) were appended by admission itself: the caller scope, the route selection,
- * policies and the model default. They are checked for what execution needs (the field exists, grants the
- * capability, sits in its element scope and accepts the values) but not against the gates that protect a field from
- * callers: a policy may compare a field callers cannot.
+ * Conditions in [trustedFilters] were appended by admission itself (caller scope, route selection, policies and model
+ * default). Resolved separately from the client's filter so post-admission transforms rewrite only the client's part,
+ * they skip the gates that protect a field from callers: a policy may compare a field callers cannot.
  *
  * One resolver serves one admitted query; [now] is the moment every relative time of it resolves against.
  */
 internal class QueryResolver(
     internal val schema: QueryModelSchema,
     private val now: Instant,
-    trusted: Collection<FilterExpression> = emptyList(),
+    private val trustedFilters: Collection<FilterExpression> = emptyList(),
 ) {
     val fields = IdentityHashMap<Any, ResolvedField>()
-
-    private val trusted: Set<FilterExpression> =
-        Collections.newSetFromMap(IdentityHashMap<FilterExpression, Boolean>()).apply { addAll(trusted) }
+    var clientFilter: FilterExpression = MatchAllFilter
+        private set
+    var trustedFilter: FilterExpression = MatchAllFilter
+        private set
 
     /** An element scope: its canonical logical container, its physical container and the ancestors it requires. */
     internal class Scope(val logical: QueryField<*>?, val physical: QueryField<*>?, val ancestors: List<QueryField<*>>?)
 
     /** Where a filter node sits: its scope, whether admission appended it, and whether it is a metric filter. */
-    internal class At(val scope: Scope, val trusted: Boolean = false, val metric: Boolean = false) {
-        fun trusting(): At = if (trusted) this else At(scope, true, metric)
-    }
+    internal class At(val scope: Scope, val trusted: Boolean = false, val metric: Boolean = false)
 
     /** A field reference looked up once: its canonical name as written, and the model's record of it. */
     internal class Reference(
@@ -139,13 +136,11 @@ internal class QueryResolver(
             get() = definition.effective
     }
 
-    fun single(query: SingleQuery): SingleQuery {
-        val filter = filter(query.filter)
-        return SingleQuery(filter, projection(query.projection), sort(query.sort, cursor = false))
-    }
+    fun single(query: SingleQuery): SingleQuery =
+        SingleQuery(rootFilter(query.filter), projection(query.projection), sort(query.sort, cursor = false))
 
     fun list(query: ListQuery): ListQuery {
-        val filter = filter(query.filter)
+        val filter = rootFilter(query.filter)
         val list = ListQuery(filter, projection(query.projection), sort(query.sort, cursor = false), query.limit)
         requireValid(query.limit != null || schema.storage.paging.unboundedStream != SupportMode.NONE) {
             QueryViolation.StorageUnsupported("listing without a limit")
@@ -154,9 +149,8 @@ internal class QueryResolver(
     }
 
     fun paged(query: PagedQuery): PagedQuery {
-        val filter = filter(query.filter)
         val paged = PagedQuery(
-            filter,
+            rootFilter(query.filter),
             projection(query.projection),
             sort(query.sort, cursor = false),
             query.pagination,
@@ -178,7 +172,7 @@ internal class QueryResolver(
     fun cursor(query: CursorQuery, uniqueKey: List<QueryField<*>>, size: Int): CursorQuery {
         val effectiveSort = query.sort.withUniqueSort(uniqueKey)
         requireCursorSort(effectiveSort)
-        val filter = filter(query.filter)
+        val filter = rootFilter(query.filter)
         val projection = projection(query.projection)
         val cursor = CursorQuery(filter, projection, sort(effectiveSort, cursor = true), size, query.cursor)
         requireValid(schema.storage.paging.keyset != SupportMode.NONE) {
@@ -187,10 +181,17 @@ internal class QueryResolver(
         return cursor
     }
 
+    /** Resolves the client's [client] filter and [trustedFilters] apart, then returns their simplified conjunction. */
+    internal fun rootFilter(client: FilterExpression): FilterExpression {
+        clientFilter = filter(client, At(ROOT))
+        trustedFilter = normalizer.simplifyAnd(trustedFilters.map { filter(it, At(ROOT, trusted = true)) })
+        return normalizer.simplifyAnd(listOf(clientFilter, trustedFilter))
+    }
+
     fun filter(expression: FilterExpression): FilterExpression = filter(expression, At(ROOT))
 
     /** A count, its filter resolved, counting at most [limit] matches (`null`: exactly). */
-    fun count(query: CountQuery, limit: Int?): CountQuery = CountQuery(filter(query.filter), limit)
+    fun count(query: CountQuery, limit: Int?): CountQuery = CountQuery(rootFilter(query.filter), limit)
 
     /** The canonical form of [field], which is relative to [scope]'s canonical container. */
     private fun canonical(field: QueryField<*>, scope: Scope): QueryField<*> =
@@ -257,35 +258,32 @@ internal class QueryResolver(
     }
 
     @Suppress("CyclomaticComplexMethod")
-    internal fun filter(expression: FilterExpression, parent: At): FilterExpression {
-        val at = if (expression in trusted) parent.trusting() else parent
-        return when (expression) {
-            MatchAllFilter, MatchNoneFilter -> expression
-            is AndFilter -> normalizer.simplifyAnd(expression.operands.map { filter(it, at) })
-            is OrFilter -> normalizer.simplifyOr(expression.operands.map { filter(it, at) })
-            is NorFilter -> normalizer.simplifyNor(expression.operands.map { filter(it, at) })
-            is IdFilter -> system(expression.copy(), expression, at)
-            is IdsFilter -> system(expression.copy(), expression, at)
-            is AggregateIdFilter -> system(expression.copy(), expression, at)
-            is AggregateIdsFilter -> system(expression.copy(), expression, at)
-            is TenantIdFilter -> schema.profile?.fixedTenantId?.let { tenant ->
-                if (expression.value == tenant) MatchAllFilter else MatchNoneFilter
-            } ?: system(expression.copy(), expression, at)
-            is OwnerIdFilter -> system(expression.copy(), expression, at)
-            is SpaceIdFilter -> system(expression.copy(), expression, at)
-            is DeletionFilter -> system(expression.copy(), expression, at)
-            is SearchFilter -> search(expression, at)
-            is ExpressionFilter -> expression.copy(
-                expression = expression(expression.expression, at.scope, at.trusted, scalarOnly = at.metric),
-            )
-            is ElementMatchFilter -> elementMatch(expression, at)
-            is EqualFilter, is NotEqualFilter, is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter,
-            is LessThanOrEqualFilter, is ContainsFilter, is StartsWithFilter, is EndsWithFilter, is InFilter,
-            is NotInFilter, is BetweenFilter, is ContainsAllFilter, is IsEmptyFilter, is IsEmptyStringFilter,
-            is IsNotEmptyStringFilter, is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter,
-            is RelativeTimeFilter,
-            -> predicate(expression, at)
-        }
+    internal fun filter(expression: FilterExpression, at: At): FilterExpression = when (expression) {
+        MatchAllFilter, MatchNoneFilter -> expression
+        is AndFilter -> normalizer.simplifyAnd(expression.operands.map { filter(it, at) })
+        is OrFilter -> normalizer.simplifyOr(expression.operands.map { filter(it, at) })
+        is NorFilter -> normalizer.simplifyNor(expression.operands.map { filter(it, at) })
+        is IdFilter -> system(expression.copy(), expression, at)
+        is IdsFilter -> system(expression.copy(), expression, at)
+        is AggregateIdFilter -> system(expression.copy(), expression, at)
+        is AggregateIdsFilter -> system(expression.copy(), expression, at)
+        is TenantIdFilter -> schema.profile?.fixedTenantId?.let { tenant ->
+            if (expression.value == tenant) MatchAllFilter else MatchNoneFilter
+        } ?: system(expression.copy(), expression, at)
+        is OwnerIdFilter -> system(expression.copy(), expression, at)
+        is SpaceIdFilter -> system(expression.copy(), expression, at)
+        is DeletionFilter -> system(expression.copy(), expression, at)
+        is SearchFilter -> search(expression, at)
+        is ExpressionFilter -> expression.copy(
+            expression = expression(expression.expression, at.scope, at.trusted, scalarOnly = at.metric),
+        )
+        is ElementMatchFilter -> elementMatch(expression, at)
+        is EqualFilter, is NotEqualFilter, is GreaterThanFilter, is GreaterThanOrEqualFilter, is LessThanFilter,
+        is LessThanOrEqualFilter, is ContainsFilter, is StartsWithFilter, is EndsWithFilter, is InFilter,
+        is NotInFilter, is BetweenFilter, is ContainsAllFilter, is IsEmptyFilter, is IsEmptyStringFilter,
+        is IsNotEmptyStringFilter, is IsNullFilter, is IsNotNullFilter, is ExistsFilter, is NotExistsFilter,
+        is RelativeTimeFilter,
+        -> predicate(expression, at)
     }
 
     /** A system-field filter (ID, TENANT_ID, DELETION, ...), compared as a predicate is: keyed by its fresh node. */
@@ -319,7 +317,9 @@ internal class QueryResolver(
         requireValid(!at.metric) { QueryViolation.MetricFilterElementMatch }
         val container = register(reference, at.scope)
         val inner = At(elementScope(reference, container), at.trusted, at.metric)
-        return ElementMatchFilter(container, storedEvents(filter(expression.predicate, inner), inner.scope))
+        val predicate = filter(expression.predicate, inner)
+        if (predicate === MatchAllFilter || predicate === MatchNoneFilter) compared(reference, at.trusted)
+        return ElementMatchFilter(container, storedEvents(predicate, inner.scope))
     }
 
     /**

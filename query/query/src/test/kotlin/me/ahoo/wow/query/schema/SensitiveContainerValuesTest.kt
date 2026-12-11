@@ -13,17 +13,28 @@
 
 package me.ahoo.wow.query.schema
 
+import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
+import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.mask.SchemaMasker
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -39,17 +50,31 @@ class SensitiveContainerValuesTest {
     private val phone = MaskRule(SensitivityLevel.DISPLAY)
     private val idCard = MaskRule(SensitivityLevel.CONFIDENTIAL)
 
-    private val schema = boundSchemaFixture(
-        objectFixture(
-            "state" to objectFixture(
-                "phoneBook" to mapFixture(string(phone)),
-                "groups" to arrayFixture(arrayFixture(string(phone))),
-                "listBook" to mapFixture(arrayFixture(string(phone))),
-                "idBook" to mapFixture(string(idCard)),
-                "items" to arrayFixture(objectFixture("id" to mapFixture(string(idCard)))),
+    private val root = objectFixture(
+        "deleted" to scalarFixture(QueryValueType.BOOLEAN),
+        "state" to objectFixture(
+            "phoneBook" to mapFixture(string(phone)),
+            "groups" to arrayFixture(arrayFixture(string(phone))),
+            "listBook" to mapFixture(arrayFixture(string(phone))),
+            "idBook" to mapFixture(string(idCard)),
+            "items" to arrayFixture(objectFixture("id" to mapFixture(string(idCard)))),
+            "cards" to arrayFixture(objectFixture("number" to string(idCard))),
+            "payments" to arrayFixture(
+                objectFixture(
+                    "status" to scalarFixture(),
+                    "qty" to scalarFixture(QueryValueType.INTEGER),
+                    "card" to string(idCard),
+                ),
             ),
+            "nested" to arrayFixture(
+                objectFixture("cards" to arrayFixture(objectFixture("number" to string(idCard)))),
+            ),
+            "phones" to arrayFixture(objectFixture("number" to string(phone))),
+            "lines" to arrayFixture(objectFixture("sku" to scalarFixture())),
         ),
     )
+
+    private val schema = boundSchemaFixture(root)
 
     @Test
     fun `values in maps and nested lists are masked`() {
@@ -86,6 +111,88 @@ class SensitiveContainerValuesTest {
             )
         }.violation.assert().isInstanceOf(QueryViolation.ProtectedAggregation::class.java)
     }
+
+    @Test
+    fun `ELEMENT_MATCH without an element field comparison checks container comparability`() {
+        val cards = QueryField("state.cards")
+        val payments = QueryField("state.payments")
+        val items = QueryField("state.items")
+        val nested = QueryField("state.nested")
+        val status = QueryField("status")
+
+        listOf<Pair<FilterExpression, QueryField<*>>>(
+            ElementMatchFilter(cards, MatchAllFilter) to cards,
+            ElementMatchFilter(cards, MatchNoneFilter) to cards,
+            ElementMatchFilter(cards, AndFilter(listOf(MatchAllFilter))) to cards,
+            ElementMatchFilter(cards, AndFilter(listOf(MatchNoneFilter))) to cards,
+            ElementMatchFilter(cards, NorFilter(listOf(MatchNoneFilter))) to cards,
+            ElementMatchFilter(cards, NorFilter(listOf(MatchAllFilter))) to cards,
+            ElementMatchFilter(cards, OrFilter(listOf(MatchAllFilter))) to cards,
+            ElementMatchFilter(cards, OrFilter(listOf(MatchNoneFilter))) to cards,
+            ElementMatchFilter(items, MatchAllFilter) to items,
+            ElementMatchFilter(payments, MatchAllFilter) to payments,
+            ElementMatchFilter(payments, OrFilter(listOf(EqualFilter(status, "PAID"), MatchAllFilter))) to payments,
+            ElementMatchFilter(payments, AndFilter(listOf(EqualFilter(status, "PAID"), MatchNoneFilter))) to payments,
+            ElementMatchFilter(nested, ElementMatchFilter(QueryField("cards"), MatchAllFilter)) to
+                QueryField("state.nested.cards"),
+        ).forEach { (filter, expectedField) ->
+            assertThrows<QuerySchemaValidationException> {
+                QueryAdmission.Trusted.count(CountQuery(filter), schema)
+            }.violation.assert().describedAs(filter.toString())
+                .isEqualTo(QueryViolation.ProtectedComparison(expectedField))
+        }
+    }
+
+    @Test
+    fun `ELEMENT_MATCH still allows public element predicates, non-sensitive containers, DISPLAY policy and trusted scopes`() =
+        runTest {
+            val cards = QueryField("state.cards")
+            val payments = QueryField("state.payments")
+            val phones = QueryField("state.phones")
+            val lines = QueryField("state.lines")
+            val status = QueryField("status")
+
+            // Comparable element fields inside a container holding a CONFIDENTIAL sibling stay queryable.
+            listOf(
+                ElementMatchFilter(payments, EqualFilter(status, "PAID")),
+                ElementMatchFilter(
+                    payments,
+                    OrFilter(listOf(EqualFilter(status, "PAID"), EqualFilter(status, "OPEN"))),
+                ),
+                ElementMatchFilter(payments, NorFilter(listOf(EqualFilter(status, "CANCELLED")))),
+                ElementMatchFilter(payments, AndFilter(listOf(EqualFilter(status, "PAID"), MatchAllFilter))),
+                ElementMatchFilter(lines, MatchAllFilter),
+                ElementMatchFilter(phones, MatchAllFilter),
+            ).forEach { filter ->
+                QueryAdmission.Trusted.count(CountQuery(filter), schema).query.filter
+                    .assert().describedAs(filter.toString()).isInstanceOf(ElementMatchFilter::class.java)
+            }
+
+            // When displayComparable is off, a DISPLAY container refuses match-all ELEMENT_MATCH too.
+            val strictSchema = QueryModelSchema(
+                schema.model,
+                schema.capabilities,
+                LogicalQuerySchema(root, sensitivity = QuerySensitivityPolicy(displayComparable = false)),
+                schema.bindings,
+                profile = schema.profile,
+            )
+            assertThrows<QuerySchemaValidationException> {
+                QueryAdmission.Trusted.count(CountQuery(ElementMatchFilter(phones, MatchAllFilter)), strictSchema)
+            }.violation.assert().isEqualTo(QueryViolation.ProtectedComparison(phones))
+
+            // Trusted admission scopes may still apply match-all ELEMENT_MATCH on a CONFIDENTIAL container.
+            val caller = QueryCaller.IN_PROCESS.withScope(
+                QueryScope.of(authenticated = ElementMatchFilter(cards, MatchAllFilter)),
+            )
+            val admitted = QueryAdmission(AggregateType("test", "card")).admit(
+                QueryOperation.COUNT,
+                CountQuery(MatchAllFilter),
+                caller,
+                { schema },
+            )
+            (admitted.query.filter as AndFilter).operands.first().assert()
+                .isInstanceOf(ElementMatchFilter::class.java)
+        }
 
     private fun string(rule: MaskRule) =
         QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING), maskRule = rule)
