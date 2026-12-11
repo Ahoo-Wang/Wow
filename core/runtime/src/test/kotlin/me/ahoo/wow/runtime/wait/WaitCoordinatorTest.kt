@@ -207,12 +207,31 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
     }
 
     @Test
-    fun `a subscription whose filter passes over the commit reaches its hop at once`(): Unit = runBlocking {
+    fun `a subscription whose event filter passes over the commit reaches its hop at once`(): Unit = runBlocking {
         started()
-        val result = coordinator.execute(order, place(wait = WaitPlan.of(Hop.handled("stock.projector"))))
+        val result = coordinator.execute(order, place(wait = WaitPlan.of(Hop.handled("order.cancel.projector"))))
         result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        result.hop.assert().isEqualTo(Hop.handled("stock.projector", "shop"))
+        result.hop.assert().isEqualTo(Hop.handled("order.cancel.projector", "shop"))
     }
+
+    @Test
+    fun `a root hop naming a subscription that does not cover the aggregate is rejected without executing`(): Unit =
+        runBlocking {
+            started()
+            val command = place(wait = WaitPlan.of(Hop.handled("stock.projector")))
+            val refused = coordinator.execute(order, command)
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
+            refused.error!!.message.assert().contains("does not handle commits of ${order.type}")
+            log.findByRequestId(command.ref, command.requestId).assert().isNull()
+            // After a saga, the derived command may target stock, so stock.projector is admitted and reached.
+            val chained = coordinator.execute(
+                order,
+                place(items = 1, wait = WaitPlan.of(Hop.handled("order.saga"), Hop.handled("stock.projector"))),
+            )
+            chained.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            chained.hop.assert().isEqualTo(Hop.handled("stock.projector", "shop"))
+        }
 
     @Test
     fun `a command that changed nothing reaches its later hops at once`(): Unit = runBlocking {

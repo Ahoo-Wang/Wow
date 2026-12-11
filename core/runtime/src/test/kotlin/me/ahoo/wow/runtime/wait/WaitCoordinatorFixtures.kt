@@ -180,6 +180,11 @@ abstract class WaitCoordinatorFixtures {
 
     protected val stockOnly = Subscription("stock.projector", SubscriptionFilter("shop", setOf("stock"))) { }
 
+    protected val cancelOnly = Subscription(
+        "order.cancel.projector",
+        SubscriptionFilter("shop", setOf("order"), setOf("shop.order.CancelAttempted")),
+    ) { }
+
     protected val itemsByOrder = HashMap<String, Int>()
 
     /** The item whose reservation the stock rejects, when not null. */
@@ -193,7 +198,7 @@ abstract class WaitCoordinatorFixtures {
         log,
         InMemoryCheckpointStore(),
         ledger,
-        listOf(snapshot, saga, failing, stockOnly),
+        listOf(snapshot, saga, failing, stockOnly, cancelOnly),
         testOptions(),
         signals = signals,
     )

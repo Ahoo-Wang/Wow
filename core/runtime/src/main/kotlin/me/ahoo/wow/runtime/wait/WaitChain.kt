@@ -52,6 +52,9 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
          *   one ([SourcedHops]): one that reads another context's published streams never handles [type]'s commits;
          * - the command's own HANDLED hop names no `@OnCommitted` receipt handler: a root command is no command a saga
          *   sent, so its receipt never reaches the handler (#8054);
+         * - the command's own HANDLED hop, of [type]'s context, names a subscription that covers [type]
+         *   ([SubscriptionDirectory.covers]): a log subscription whose aggregate filter excludes [type] never handles
+         *   its commits (#8761);
          * - after a saga's hop, a sourced HANDLED hop is reached only when the saga declares a derived context equal to
          *   the subscription's source context, or declares none (#8054).
          *
@@ -89,7 +92,7 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
                 last = hop.stage
                 if (hop.stage == Stage.HANDLED) {
                     val followed = index < hops.lastIndex
-                    handledProblem(hop, followed, saga, context, directory, unknownContexts)?.let { return Invalid(it) }
+                    handledProblem(hop, followed, saga, type, directory, unknownContexts)?.let { return Invalid(it) }
                     if (followed) {
                         last = null
                         saga = hop
@@ -102,18 +105,20 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
         }
 
         /**
-         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, not one [ownSourcedProblem]
-         * refuses after [saga] in the command's [context], and a saga's when [followed]; or, when [unknownContexts]
-         * allows it, any subscription of a context [directory] does not know.
+         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, one that covers [type] and
+         * is neither sourced-only ([ownSourcedProblem]) nor a receipt handler when it is the command's own hop in its
+         * context ([saga] is null), and a saga's when [followed]; or, when [unknownContexts] allows it, any
+         * subscription of a context [directory] does not know.
          */
         private fun handledProblem(
             hop: Hop,
             followed: Boolean,
             saga: Hop?,
-            context: String,
+            type: AggregateType,
             directory: SubscriptionDirectory,
             unknownContexts: UnknownContexts,
         ): String? {
+            val context = type.context
             val of = hop.context!!
             if (!directory.hasContext(of)) {
                 return unknownContextProblem(hop, unknownContexts)
@@ -124,6 +129,9 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             ownSourcedProblem(hop, saga, context, directory)?.let { return it }
             if (saga == null && of == context && directory.isReceiptHandler(of, subscription)) {
                 return "Hop $hop handles command receipts, not a root command's commits."
+            }
+            if (saga == null && of == context && !directory.covers(subscription, type)) {
+                return "Hop $hop does not handle commits of $type."
             }
             if (saga != null) {
                 sourcedAfterSagaProblem(hop, saga, directory)?.let { return it }
@@ -162,9 +170,8 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
          * Why the command's own HANDLED [hop], one that follows no [saga] hop, is never reached, or null: it names a
          * subscription of the command's [context] that the node knows only as a sourced one ([SourcedHops]), which
          * reads another context's published streams and never the command's commits. Refused as an unknown
-         * subscription, as the node answered it before it knew its sourced subscriptions (#7857). A root hop that
-         * cannot read the command's type is otherwise let through, a log subscription's or a receipt handler's, and
-         * times out: the general rule is #8054.
+         * subscription, as the node answered it before it knew its sourced subscriptions (#7857); receipt handlers and
+         * log subscriptions whose aggregate filter excludes the command's type are refused by [handledProblem] next.
          */
         private fun ownSourcedProblem(
             hop: Hop,

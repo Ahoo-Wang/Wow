@@ -276,17 +276,36 @@ class ContractDirectoryTest {
     @Test
     fun `a chain should follow a saga's hop only into a known context it derives commands of`() {
         val cart = AggregateType("shop", "cart")
+        val withLocalSaga = ContractDirectory(
+            shop(
+                subscriptions = listOf(
+                    subscription(
+                        "CartSaga.onCart",
+                        derives = listOf(Manifest.schemaRef("sample.inventory.ReserveStock"), "shop.cart.AddItem"),
+                    ),
+                    subscription(
+                        "OrderSaga.onStock",
+                        source = SubscriptionSource("inventory", listOf("stock")),
+                        derives = listOf(Manifest.schemaRef("sample.inventory.ReserveStock"), "shop.cart.AddItem"),
+                    ),
+                ),
+            ),
+            ContractFixtures.peers,
+        )
         fun check(vararg hops: Hop): Any =
-            WaitChain.of(WaitPlan.of(*hops), cart, directory.asSubscriptionDirectory(), 4).let {
+            WaitChain.of(WaitPlan.of(*hops), cart, withLocalSaga.asSubscriptionDirectory(), 4).let {
                 (it as? WaitChain.Invalid)?.reason ?: it
             }
-        val saga = Hop.handled("OrderSaga.onStock")
+        val saga = Hop.handled("CartSaga.onCart")
         check(Hop.committed(), saga, Hop.committed("inventory")).assert().isInstanceOf(WaitChain::class.java)
         check(Hop.committed(), saga, Hop.accepted("shop"), Hop.committed("shop"))
             .assert().isInstanceOf(WaitChain::class.java)
         check(Hop.committed(), saga, Hop.committed("payment")).toString().assert()
             .contains("derives commands of [inventory, shop] only")
         check(Hop.committed(), saga, Hop.committed("nowhere")).toString().assert().contains("unknown context")
+        // A sourced subscription of shop reading inventory.stock never handles shop.cart commits as a root hop.
+        check(Hop.committed(), Hop.handled("OrderSaga.onStock")).toString().assert()
+            .contains("does not handle commits of shop.cart")
         // A hop of another context's saga, then into what it derives.
         val restock = Hop.handled("RestockSaga.onReserved", "inventory")
         check(Hop.committed(), restock, Hop.committed("inventory")).assert().isInstanceOf(WaitChain::class.java)
