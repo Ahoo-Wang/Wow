@@ -168,12 +168,12 @@ A query, a state read and a trace are authorized in layers, each narrowing what 
 ```kotlin
 class ReaderRole : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): Authorization =
-        if (OpsRoles.rolesOf(caller).any { it in OpsRoles.READERS }) {
+        if (caller.roles.any { it in OpsRoles.READERS }) {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(
-                "${caller.subject ?: "An anonymous caller"} reads no parked entry: it needs ${OpsRoles.VIEWER} or " +
-                    "${OpsRoles.OPERATOR}.",
+                "${caller.subject ?: "An anonymous caller"} may not read ${read.type}: it needs ${OpsRoles.VIEWER} " +
+                    "or ${OpsRoles.OPERATOR}.",
             )
         }
 }

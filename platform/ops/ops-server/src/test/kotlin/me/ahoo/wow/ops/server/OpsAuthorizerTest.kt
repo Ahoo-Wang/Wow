@@ -95,28 +95,34 @@ class OpsAuthorizerTest {
     }
 
     @Test
-    fun `the reader roles should decide who reads the entries, anyone else refused as forbidden (UI-1)`(): Unit =
+    fun `the reader roles should decide who reads ops aggregates, anyone else refused as forbidden (UI-1)`(): Unit =
         runBlocking {
             val role = ReaderRole()
-            val read = ReadAction.of(
-                AggregateType("ops", "parked"),
-                QueryModel.SNAPSHOT,
-                QueryType.LIST,
-                QueryEntry.HTTP
-            )
-            role.authorize(operator, read).assert().isEqualTo(Authorization.Allowed)
-            role.authorize(viewer, read).assert().isEqualTo(Authorization.Allowed)
             val stranger = Caller.of(
                 subject = "sam",
                 attributes = mapOf(Caller.ROLES to listOf("someone.else"))
             )
-            listOf(Caller.of(subject = "nora"), stranger).forEach { reader ->
-                val refused = role.authorize(reader, read) as Authorization.Denied
-                refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-                refused.message.assert().startsWith("${reader.subject} reads no parked entry")
+            listOf(AggregateType("ops", "parked"), AggregateType("ops", "topology")).forEach { type ->
+                val read = ReadAction.of(
+                    type,
+                    QueryModel.SNAPSHOT,
+                    QueryType.LIST,
+                    QueryEntry.HTTP
+                )
+                role.authorize(operator, read).assert().isEqualTo(Authorization.Allowed)
+                role.authorize(viewer, read).assert().isEqualTo(Authorization.Allowed)
+                listOf(Caller.of(subject = "nora"), stranger).forEach { reader ->
+                    val refused = role.authorize(reader, read) as Authorization.Denied
+                    refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                    refused.message.assert().isEqualTo(
+                        "${reader.subject} may not read $type: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+                    )
+                }
+                // A caller without a subject, which the edge answers 401 before it reads, is named as anonymous.
+                (role.authorize(Caller.ANONYMOUS, read) as Authorization.Denied)
+                    .message.assert().isEqualTo(
+                        "An anonymous caller may not read $type: it needs ${OpsRoles.VIEWER} or ${OpsRoles.OPERATOR}.",
+                    )
             }
-            // A caller without a subject, which the edge answers 401 before it reads, is named as anonymous.
-            (role.authorize(Caller.ANONYMOUS, read) as Authorization.Denied)
-                .message.assert().startsWith("An anonymous caller reads no parked entry")
         }
 }
