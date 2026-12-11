@@ -112,7 +112,7 @@ pnpm exec wow-generator generate -i ./manifest.json -o ./src/generated
 pnpm exec tsc --noEmit -p ./tsconfig.json
 ```
 
-`@ahoo-wang/fetcher-eventstream` 是 `@ahoo-wang/wow-client` 的 peer，供 `…Stream` 方法用。OpenAPI 文档的 API 客户端还会导入 `@ahoo-wang/fetcher-decorator`。如果将生成产物发布为共享客户端库，应在 `peerDependencies` 中将 `@ahoo-wang/wow-client` 声明为次版本兼容范围（预发布期间用 `>=10.0.0-rc.7 <10.1.0`，10.0.0 GA 后用 `~10.0.0`），并仅在 `devDependencies` 中固定精确版本（[将生成的客户端打包为共享库](../../../typescript/generate#packaging-generated-clients-as-a-library)）。
+`@ahoo-wang/fetcher-eventstream` 是 `@ahoo-wang/wow-client` 的 peer，供 `…Stream` 方法用。OpenAPI 文档的 API 客户端还会导入 `@ahoo-wang/fetcher-decorator`。如果将生成产物发布为共享客户端库，应在 `peerDependencies` 中将 `@ahoo-wang/wow-client` 声明为次版本兼容范围（预发布期间用 `>=10.0.0-rc.8 <10.1.0`，10.0.0 GA 后用 `~10.0.0`），并仅在 `devDependencies` 中固定精确版本（[将生成的客户端打包为共享库](../../../typescript/generate#packaging-generated-clients-as-a-library)）。
 
 一个上下文的客户端由它的 `<Context>Client` 一起创建，参数是 `WowClientOptions`：`fetcher` 发送请求（不给时用缺省 fetcher），带着宿主的拦截器（例如认证）；`basePath` 是加在每条路由前的路径，例如网关的前缀。生成不调用服务。eShop 购物车的：
 
