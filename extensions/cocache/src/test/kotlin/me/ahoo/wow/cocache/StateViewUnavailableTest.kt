@@ -17,7 +17,10 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -54,6 +57,10 @@ import me.ahoo.wow.spi.read.TenantQueryApi
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.exc.InvalidFormatException
+import tools.jackson.databind.exc.InvalidTypeIdException
+import tools.jackson.databind.node.ObjectNode
 import java.net.ConnectException
 import java.time.Duration
 
@@ -61,15 +68,31 @@ import java.time.Duration
 @StateView("shop.order")
 data class StrictOrderView(val item: String, val required: Int)
 
+/** A domain enum without `@JsonEnumDefaultValue`, representing a 10.0 reader facing a 10.1 enum constant. */
+enum class ClosedOrderStatus { CREATED, PAID }
+
+@StateView("shop.order")
+data class ClosedEnumOrderView(val item: String, val status: ClosedOrderStatus)
+
+/** A polymorphic hierarchy on 10.0 facing an unknown 10.1 subtype. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+@JsonSubTypes(JsonSubTypes.Type(LegacyCard::class, name = "card"))
+sealed interface LegacyPayment
+
+data class LegacyCard(val last4: String) : LegacyPayment
+
+@StateView("shop.order")
+data class LegacyPaymentOrderView(val item: String, val payment: LegacyPayment)
+
 /**
  * What a read that cannot be served throws: a [StateViewUnavailableException] when the state's source cannot be read
- * now, and anything else, a state that does not decode or an error, as it is, so a reader that falls back never hides a
- * defect.
+ * now or when a cached payload cannot be decoded as this reader's view (without hammering the owner), and anything
+ * else, such as an owner's non-retryable refusal or a defect in the reading code, as it is.
  */
 class StateViewUnavailableTest {
     private val backend = InMemoryBackend()
     private val runtime = runtimeOn(backend)
-    private val snapshots = mockk<TenantSnapshotQueries<OrderView>>()
+    private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
     private val caches = StateViewCaches(CoCacheFactory(runtime)) { queryApiOf(snapshots) }
     private val key = StateKey("t", "o-1")
 
@@ -139,8 +162,8 @@ class StateViewUnavailableTest {
         val noRoute: TenantQueryApi = mockk {
             every { tenant(any()) } answers {
                 mockk<SubscriptionQueries> {
-                    every { snapshots(OrderView::class.java) } throws
-                        IllegalArgumentException("No aggregate of this node has a state of OrderView.")
+                    every { snapshots(ORDER) } throws
+                        IllegalArgumentException("No aggregate of this node has a state of shop.order.")
                 }
             }
         }
@@ -162,30 +185,78 @@ class StateViewUnavailableTest {
     }
 
     @Test
-    fun `a state that does not decode as its view should be read from its owner, the cache kept as it is`() =
+    fun `a cached state that does not decode as a view stays cached without hammering the owner`() =
         runBlocking<Unit> {
             caches.writerOf(OrderView::class.java).write(key, OrderView("book"), 1).assert().isTrue()
-            val strictSnapshots = mockk<TenantSnapshotQueries<StrictOrderView>>()
-            coEvery { strictSnapshots.state("o-1") } throws IllegalStateException("The order is no StrictOrderView.")
-            val strictApi: TenantQueryApi = mockk {
-                every { tenant(any()) } answers {
-                    mockk<SubscriptionQueries> {
-                        every { snapshots(StrictOrderView::class.java) } returns strictSnapshots
-                    }
-                }
-            }
+            val strictSnapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
+            val strictApi = queryApiOf(strictSnapshots)
             runtimeOn(backend).use { other ->
                 val strict = StateViewCaches(CoCacheFactory(other)) { strictApi }.of<StrictOrderView>()
-                val failure = readFailure { strict.get(key) }
-                (failure is StateViewUnavailableException).assert().isFalse()
-                generateSequence(failure) { it.cause }.any { it.message == "The order is no StrictOrderView." }
-                    .assert().isTrue()
+                repeat(3) {
+                    val failure = readFailure { strict.get(key) } as StateViewUnavailableException
+                    failure.key.assert().isEqualTo(key)
+                    failure.cause.assert().isInstanceOf(DatabindException::class.java)
+                }
             }
-            // The owner's state stays at its version: a reader of the view still reads it, without reading the owner.
+            // The cached JSON is valid, so CoCache never falls back to the owner.
+            coVerify(exactly = 0) { strictSnapshots.state(any<String>()) }
+            // The owner's state stays at its version: a reader of OrderView still reads it, without reading the owner.
             runtimeOn(backend).use { third ->
                 StateViewCaches(CoCacheFactory(third)) { queryApiOf(snapshots) }.of<OrderView>().get(key)
                     .assert().isEqualTo(OrderView("book"))
             }
+            coVerify(exactly = 0) { snapshots.state(any<String>()) }
+        }
+
+    @Test
+    fun `an unknown domain enum without default or unknown subtype fails cleanly without an origin storm`() =
+        runBlocking<Unit> {
+            // 1. Unknown domain enum constant on cold miss: loads from owner ONCE, caches raw JSON, no origin storm.
+            val enumKey = StateKey("t", "enum-1")
+            coEvery { snapshots.state("enum-1") } returns rawStateOf(
+                "enum-1",
+                3,
+                """{"item":"book","status":"PARTIALLY_REFUNDED"}""",
+            )
+            runtimeOn(backend).use { enumReader ->
+                val cache = StateViewCaches(CoCacheFactory(enumReader)) { queryApiOf(snapshots) }
+                    .of<ClosedEnumOrderView>()
+                repeat(5) {
+                    val failure = readFailure { cache.get(enumKey) } as StateViewUnavailableException
+                    failure.key.assert().isEqualTo(enumKey)
+                    failure.cause.assert().isInstanceOf(InvalidFormatException::class.java)
+                }
+                val batchFailure = readFailure { cache.getAll(listOf(enumKey)) } as StateViewUnavailableException
+                batchFailure.cause.assert().isInstanceOf(InvalidFormatException::class.java)
+            }
+            coVerify(exactly = 1) { snapshots.state("enum-1") }
+
+            // 2. Unknown polymorphic subtype on cold miss: loads ONCE, caches raw JSON, no origin storm.
+            val subtypeKey = StateKey("t", "sub-1")
+            coEvery { snapshots.state("sub-1") } returns rawStateOf(
+                "sub-1",
+                4,
+                """{"item":"book","payment":{"kind":"apple_pay","token":"tok"}}""",
+            )
+            runtimeOn(backend).use { subtypeReader ->
+                val cache = StateViewCaches(CoCacheFactory(subtypeReader)) { queryApiOf(snapshots) }
+                    .of<LegacyPaymentOrderView>()
+                repeat(5) {
+                    val failure = readFailure { cache.get(subtypeKey) } as StateViewUnavailableException
+                    failure.key.assert().isEqualTo(subtypeKey)
+                    failure.cause.assert().isInstanceOf(InvalidTypeIdException::class.java)
+                }
+            }
+            coVerify(exactly = 1) { snapshots.state("sub-1") }
+
+            // A compatible reader still reads the cached raw JSON without touching the owner.
+            runtimeOn(backend).use { compatible ->
+                val orders = StateViewCaches(CoCacheFactory(compatible)) { queryApiOf(snapshots) }.of<OrderView>()
+                orders.get(enumKey).assert().isEqualTo(OrderView("book"))
+                orders.get(subtypeKey).assert().isEqualTo(OrderView("book"))
+            }
+            coVerify(exactly = 1) { snapshots.state("enum-1") }
+            coVerify(exactly = 1) { snapshots.state("sub-1") }
         }
 
     /** The caches of [backend], each with its policy changed by [policy]: what CoCache's settings would make it. */

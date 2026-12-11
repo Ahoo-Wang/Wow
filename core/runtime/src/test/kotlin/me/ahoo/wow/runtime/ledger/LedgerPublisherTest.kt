@@ -190,6 +190,19 @@ class LedgerPublisherTest {
         }
 
     @Test
+    fun `an unknown request from a later version is published as its stored wire name rather than null`(): Unit =
+        runBlocking {
+            parkAll("x1")
+            val parked = checkNotNull(ledger.parked(ID, cart("x1")))
+            ledger.resolveAnywhere(ID, cart("x1")).assert().isNotNull()
+            ledger.park(parked.copyWith(request = null, unknownRequest = "later-request")).assert().isTrue()
+            publisher.scan()
+            ClusterCodec.mapper.treeToValue(sent.last().record, LedgerEntry::class.java).request
+                .assert().isEqualTo("later-request")
+            runtime.stop()
+        }
+
+    @Test
     fun `an entry sent again is the same request, and one back to an earlier content a new one`(): Unit = runBlocking {
         parkAll("x1")
         publisher.scan()

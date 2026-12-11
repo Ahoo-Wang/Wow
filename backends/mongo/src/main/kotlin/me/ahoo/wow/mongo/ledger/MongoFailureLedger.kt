@@ -133,7 +133,10 @@ class MongoFailureLedger(
             // A request belongs to the parking it was made for: kept while the failure time is.
             .append(
                 REQUEST,
-                either(literal(entry.request?.let(WireNames::of)), sameParking(entry.failedAt, "\$$REQUEST")),
+                either(
+                    literal(entry.request?.let(WireNames::of) ?: entry.unknownRequest),
+                    sameParking(entry.failedAt, "\$$REQUEST"),
+                ),
             )
             .append(NEXT_ATTEMPT_AT, either(literal(entry.nextAttemptAt), null))
             .append(REVISION, either(0L, Document("\$add", listOf(STORED_REVISION, 1L))))
@@ -282,8 +285,8 @@ class MongoFailureLedger(
 
     /**
      * Stores [amended] whole while the stored entry is at [revision]: the generic path's write. One pipeline update, so
-     * that a `recoverable` or a `request` a later version stored, which this one read as `unknown` or as none, is kept
-     * ([keptRecoverable], [keptRequest]).
+     * that a `recoverable` or a `request` a later version stored, which this one read as `unknown` or as an unknown
+     * request, and any extra fields inside `retry_spec`, are kept ([keptRecoverable], [keptRequest], [keptRetrySpec]).
      */
     private suspend fun replace(amended: ParkedAggregate, revision: Long): Boolean = dispatcher.mongo {
         val replaced = Document()
@@ -296,9 +299,9 @@ class MongoFailureLedger(
             .append(FROM_INCARNATION, incarnationOf(amended))
             .append(RETRIES, literal(amended.retries))
             .append(LAST_RETRY_AT, literal(amended.lastRetryAt))
-            .append(RETRY_SPEC, literal(specOf(amended.retrySpec)))
+            .append(RETRY_SPEC, keptRetrySpec(specOf(amended.retrySpec)))
             .append(RECOVERABLE, keptRecoverable(WireNames.of(amended.recoverable)))
-            .append(REQUEST, keptRequest(amended.request?.let(WireNames::of)))
+            .append(REQUEST, keptRequest(amended.request?.let(WireNames::of) ?: amended.unknownRequest))
             .append(NEXT_ATTEMPT_AT, literal(amended.nextAttemptAt))
             .append(REVISION, literal(amended.revision))
         val filter = at(keyFilter(amended.subscription, amended.ref), revision)
@@ -340,38 +343,45 @@ class MongoFailureLedger(
         )
     }
 
-    private fun entryOf(document: Document) = ParkedAggregate(
-        subscription = SubscriptionId(document.getString(SUBSCRIPTION_CONTEXT), document.getString(SUBSCRIPTION)),
-        ref = AggregateType(document.getString(CONTEXT), document.getString(AGGREGATE_NAME))
-            .ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
-        partition = document.getInteger(PARTITION),
-        fromVersion = document.getInteger(FROM_VERSION),
-        reason = document.getString(REASON),
-        failedAt = document.getLong(FAILED_AT),
-        fromPosition = document.getLong(FROM_POSITION),
-        skipOnly = document.getBoolean(SKIP_ONLY),
-        fromIncarnation = document.getString(FROM_INCARNATION),
-        retries = document.getInteger(RETRIES),
-        lastRetryAt = document.getLong(LAST_RETRY_AT),
-        retrySpec = document.get(RETRY_SPEC, Document::class.java)?.let { spec ->
-            ParkedRetrySpec(
-                maxRetries = spec.getInteger(MAX_RETRIES),
-                initialBackoff = spec.getLong(INITIAL_BACKOFF).milliseconds,
-                claimTtl = spec.getLong(CLAIM_TTL).milliseconds,
-            )
-        },
-        // By their wire names; one this node does not know (a later version's) keeps the entry, read as nobody said
-        // and as no request, kept as it is by the write of the whole entry that writes back what was read (replace:
-        // keptRecoverable, keptRequest), and warned of once.
-        recoverable = document.getString(RECOVERABLE).let { stored ->
-            WireNames.entryOf<Recoverable>(stored) ?: Recoverable.UNKNOWN.also { unknown.warn(RECOVERABLE, stored) }
-        },
-        request = document.getString(REQUEST)?.let { stored ->
+    private fun entryOf(document: Document): ParkedAggregate {
+        val storedRequest = document.getString(REQUEST)
+        val request = storedRequest?.let { stored ->
             WireNames.entryOf<LedgerRequest>(stored).also { if (it == null) unknown.warn(REQUEST, stored) }
-        },
-        nextAttemptAt = document.getLong(NEXT_ATTEMPT_AT),
-        revision = document.getLong(REVISION),
-    )
+        }
+        return ParkedAggregate(
+            subscription = SubscriptionId(document.getString(SUBSCRIPTION_CONTEXT), document.getString(SUBSCRIPTION)),
+            ref = AggregateType(document.getString(CONTEXT), document.getString(AGGREGATE_NAME))
+                .ref(document.getString(TENANT_ID), document.getString(AGGREGATE_ID)),
+            partition = document.getInteger(PARTITION),
+            fromVersion = document.getInteger(FROM_VERSION),
+            reason = document.getString(REASON),
+            failedAt = document.getLong(FAILED_AT),
+            fromPosition = document.getLong(FROM_POSITION),
+            skipOnly = document.getBoolean(SKIP_ONLY),
+            fromIncarnation = document.getString(FROM_INCARNATION),
+            retries = document.getInteger(RETRIES),
+            lastRetryAt = document.getLong(LAST_RETRY_AT),
+            retrySpec = document.get(RETRY_SPEC, Document::class.java)?.let { spec ->
+                ParkedRetrySpec(
+                    maxRetries = spec.getInteger(MAX_RETRIES),
+                    initialBackoff = spec.getLong(INITIAL_BACKOFF).milliseconds,
+                    claimTtl = spec.getLong(CLAIM_TTL).milliseconds,
+                )
+            },
+            // By their wire names; one this node does not know (a later version's) keeps the entry, read as nobody
+            // said and as an unknown request (null in request, raw wire name in unknownRequest), kept as it is by the
+            // write of the whole entry that writes back what was read (replace: keptRecoverable, keptRequest), and
+            // warned of once.
+            recoverable = document.getString(RECOVERABLE).let { stored ->
+                WireNames.entryOf<Recoverable>(stored)
+                    ?: Recoverable.UNKNOWN.also { unknown.warn(RECOVERABLE, stored) }
+            },
+            request = request,
+            nextAttemptAt = document.getLong(NEXT_ATTEMPT_AT),
+            revision = document.getLong(REVISION),
+            unknownRequest = storedRequest?.takeIf { request == null },
+        )
+    }
 
     /** [spec] as a document: its retries and its durations in milliseconds; null for the subscription's. */
     private fun specOf(spec: ParkedRetrySpec?): Document? = spec?.let {
@@ -478,6 +488,24 @@ class MongoFailureLedger(
         /** In a pipeline update, [stored] while the entry stored fails at [failedAt], else null. */
         fun sameParking(failedAt: Long, stored: String): Document =
             Document("\$cond", listOf(Document("\$eq", listOf("\$$FAILED_AT", failedAt)), stored, null))
+
+        /**
+         * In a pipeline update, [spec] merged over any stored `retry_spec` document so fields a later version added
+         * inside `retry_spec` survive a generic amendment; null clears the spec.
+         */
+        fun keptRetrySpec(spec: Document?): Document =
+            if (spec == null) {
+                literal(null)
+            } else {
+                Document(
+                    "\$cond",
+                    listOf(
+                        Document("\$eq", listOf(Document("\$type", "\$$RETRY_SPEC"), "object")),
+                        Document("\$mergeObjects", listOf("\$$RETRY_SPEC", literal(spec))),
+                        literal(spec),
+                    ),
+                )
+            }
 
         /**
          * In a pipeline update, [value] in place of the stored `recoverable` only when this version knows the stored

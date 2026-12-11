@@ -29,6 +29,10 @@ import org.bson.conversions.Bson
  * documents (#6748): an index of the right name that is not unique would let two streams commit at one version. A store
  * declares each of its indexes once as one of these: what `ddl: auto` creates, what `ddl: validate` checks and the
  * unique keys `ddl: none` looks for before a collection's first write ([MongoUniqueKeys]) are the same value.
+ *
+ * **Adjacent-minor index rule**: within the same `wow_format`, never modify the keys, options (`unique`, `sparse`,
+ * collation) or `partialFilterExpression` of an existing index name; add any new index under a distinct name so older
+ * minors continue to validate the existing definitions.
  */
 @InternalWowApi
 class MongoIndexDefinition(private val keys: Bson, private val options: IndexOptions) {

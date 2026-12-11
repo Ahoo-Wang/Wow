@@ -103,7 +103,10 @@ internal class ElasticsearchSnapshotQueries(
      */
     private val storeDdl: Ddl = Ddl.AUTO,
 ) : SnapshotStoreQueries {
-    private val mappingResolver = ElasticsearchIndexMappingResolver(client) { ElasticsearchSnapshotIndex.typeMapping() }
+    private val mappingResolver = ElasticsearchIndexMappingResolver(
+        client,
+        expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
+    ) { ElasticsearchSnapshotIndex.typeMapping() }
     private val stateMappings =
         ElasticsearchStateMappings(
             client,

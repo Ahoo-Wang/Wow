@@ -202,6 +202,7 @@ class ElasticsearchSnapshotTablesTest {
             it.errors(true).took(1).items(listOf(bulkItem))
         }
         val client = mockk<ElasticsearchAsyncClient> {
+            every { indices() } returns emptyIndices()
             every {
                 mget(any<co.elastic.clients.elasticsearch.core.MgetRequest>(), ObjectNode::class.java)
             } returns CompletableFuture.completedFuture(mgetResponse)
@@ -230,5 +231,15 @@ class ElasticsearchSnapshotTablesTest {
         failed.cause.message.assert()
             .contains("mapper_parsing_exception")
             .doesNotContain(secret, "Preview of field's value")
+    }
+
+    private fun emptyIndices() = mockk<co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient> {
+        every {
+            getMapping(any<co.elastic.clients.elasticsearch.indices.GetMappingRequest>())
+        } returns CompletableFuture.completedFuture(
+            mockk<co.elastic.clients.elasticsearch.indices.GetMappingResponse> {
+                every { mappings() } returns emptyMap()
+            },
+        )
     }
 }

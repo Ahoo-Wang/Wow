@@ -29,6 +29,9 @@ import tools.jackson.databind.node.ObjectNode
  * A stream's attributes, and a published state event's, also hold the built-in ones, [OWNER] and [SPACE], from the
  * scope after the commit: they follow a transfer as the declared ones follow the state. A snapshot's hold the declared
  * ones only; its owner and space are fields of their own.
+ *
+ * **Adjacent-minor format rule**: within the same `wow_format`, stored attribute values remain locked to `String`,
+ * `Long`, `Boolean` and arrays of those scalars; never persist floating-point numbers, objects or new value kinds.
  */
 @InternalWowApi
 object AccessValues {

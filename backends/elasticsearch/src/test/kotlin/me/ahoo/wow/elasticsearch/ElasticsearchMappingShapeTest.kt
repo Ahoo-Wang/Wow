@@ -82,4 +82,86 @@ class ElasticsearchMappingShapeTest {
             .hasMessageContaining("delete [wow.s--1]")
         ElasticsearchIndices.checkShape("wow.s", """{ "settings": { } }""", answered)
     }
+
+    @Test
+    fun `additional dynamic_templates appended by a newer minor version should pass`() {
+        val declared = mapping(ElasticsearchEventIndex.MAPPINGS)
+        val withExtra = mapping(
+            ElasticsearchEventIndex.MAPPINGS.replace(
+                """{ "access_strings": { "path_match": "access.*", "match_mapping_type": "string", "mapping": { "type": "keyword" } } }""",
+                """{ "access_strings": { "path_match": "access.*", "match_mapping_type": "string", "mapping": { "type": "keyword" } } }, """ +
+                    """{ "extra_10_1": { "path_match": "extra.*", "mapping": { "type": "keyword" } } }""",
+            ),
+        )
+        ElasticsearchMappingShape.differences(declared, withExtra).assert().isEmpty()
+    }
+
+    @Test
+    fun `missing, modified, or reordered declared dynamic_templates should be refused`() {
+        val declared = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "first": { "path_match": "a.*", "mapping": { "type": "keyword" } } },
+                { "second": { "path_match": "b.*", "mapping": { "type": "long" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val missing = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "first": { "path_match": "a.*", "mapping": { "type": "keyword" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        ElasticsearchMappingShape.differences(declared, missing).assert().containsExactly(
+            """dynamic_templates.second is not mapped, where this version maps {"path_match":["b.*"],"mapping":{"type":"long"}}""",
+        )
+
+        val modified = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "first": { "path_match": "a.*", "mapping": { "type": "text" } } },
+                { "second": { "path_match": "b.*", "mapping": { "type": "long" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        ElasticsearchMappingShape.differences(declared, modified).assert()
+            .containsExactly("""dynamic_templates.first.mapping.type is "text", where this version maps "keyword"""")
+
+        val reordered = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "second": { "path_match": "b.*", "mapping": { "type": "long" } } },
+                { "first": { "path_match": "a.*", "mapping": { "type": "keyword" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        ElasticsearchMappingShape.differences(declared, reordered).assert()
+            .containsExactly("dynamic_templates.second appears before first, where this version orders it after")
+    }
+
+    @Test
+    fun `missing dynamic_templates array on actual mapping should be reported`() {
+        val declared = mapping(
+            """
+            {
+              "dynamic_templates": [
+                { "first": { "path_match": "a.*", "mapping": { "type": "keyword" } } }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val withoutTemplates = mapping("""{ "properties": {} }""")
+        ElasticsearchMappingShape.differences(declared, withoutTemplates).assert().containsExactly(
+            """dynamic_templates is not mapped, where this version maps [{"first":{"path_match":["a.*"],"mapping":{"type":"keyword"}}}]""",
+        )
+    }
 }

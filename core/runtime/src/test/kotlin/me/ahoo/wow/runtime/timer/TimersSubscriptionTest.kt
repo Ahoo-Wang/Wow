@@ -278,6 +278,117 @@ class TimersSubscriptionTest {
             }
         }
 
+    @Test
+    fun `unknown 10_1 schedule rule subtype and misfire in ScheduleSet wrap in UnreadableScheduleRuleException`(): Unit =
+        runBlocking {
+            val secret = "future-rule-secret-token-8650"
+            val unknownTypeBody = futureScheduleSetJson(
+                key = "remind",
+                ruleJson = """{"type":"future_rule_101","secret":"$secret"}""",
+                secret = secret,
+            )
+            val unknownMisfireBody = futureScheduleSetJson(
+                key = "monthly",
+                ruleJson = """{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"future_misfire_101"}""",
+                secret = secret,
+            )
+
+            LoggedEvents.of<TimersSubscription>().use { logged ->
+                val badType = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(1, EventRecord(Schedules.SCHEDULE_SET, 1, unknownTypeBody)))
+                }
+                badType.key.assert().isEqualTo("remind")
+                badType.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
+                val badMisfire = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(2, EventRecord(Schedules.SCHEDULE_SET, 1, unknownMisfireBody)))
+                }
+                badMisfire.key.assert().isEqualTo("monthly")
+                badMisfire.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
+                val nonStringKey = assertThrows<UnreadableScheduleRuleException> {
+                    handle(
+                        stream(
+                            3,
+                            EventRecord(Schedules.SCHEDULE_SET, 1, """{"key":123,"rule":{"type":"future_rule_101"}}"""),
+                        ),
+                    )
+                }
+                nonStringKey.key.assert().isEmpty()
+                nonStringKey.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
+                val malformedJson = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(4, EventRecord(Schedules.SCHEDULE_SET, 1, """{"key":"broken", not-json""")))
+                }
+                malformedJson.key.assert().isEmpty()
+                malformedJson.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.NEXT_TIME)
+
+                logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }.assert().isEmpty()
+                logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(4)
+            }
+        }
+
+    @Test
+    fun `parking and pausing on unknown 10_1 ScheduleSet rules never leak rule text or secrets`(): Unit = runBlocking {
+        val secret = "future-rule-secret-token-8650"
+        val unknownTypeRule = """{"type":"future_rule_101","secret":"$secret"}"""
+        val unknownTypeBody = futureScheduleSetJson("remind", unknownTypeRule, secret)
+        val unknownMisfireRule =
+            """{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"future_misfire_101"}"""
+        val unknownMisfireBody = futureScheduleSetJson("monthly", unknownMisfireRule, secret)
+        val log = InMemoryEventLog(partitions = 1)
+        val ledger = InMemoryFailureLedger()
+        val pausedEvents = CopyOnWriteArrayList<ObservedEvent.PartitionPaused>()
+        val observer = object : Observer {
+            override fun observed(event: ObservedEvent) {
+                if (event is ObservedEvent.PartitionPaused) pausedEvents += event
+            }
+        }
+        val sub = TimersSubscription(SHOP, store, partitions = 1)
+        val subId = SubscriptionId(SHOP, SystemSubscriptions.TIMERS)
+        val runtime = SubscriptionRuntime(
+            testGroup("timers-101-group"),
+            log,
+            InMemoryCheckpointStore(),
+            ledger,
+            listOf(sub.subscription),
+            testOptions(maxAttempts = 1).copyWith(systemic = SystemicFailureOptions(failingAggregates = 2)),
+            observer = observer,
+        )
+        try {
+            LoggedEvents.of("me.ahoo.wow.runtime").use { logged ->
+                log.append(stream(1, EventRecord(Schedules.SCHEDULE_SET, 1, unknownTypeBody)))
+                runtime.start(setOf(0))
+                eventually { ledger.parked(subId, order("o-1")) != null }
+
+                val parked = checkNotNull(ledger.parked(subId, order("o-1")))
+                parked.reason.assert().contains("schedule 'remind' next time not readable")
+                listOf(secret, "future_rule_101").forEach { parked.reason.contains(it).assert().isFalse() }
+
+                val second = stream(1, EventRecord(Schedules.SCHEDULE_SET, 1, unknownMisfireBody))
+                    .copyWith(ref = order("o-2"), commandId = "c-2", requestId = "r-2")
+                log.append(second)
+                eventually { pausedEvents.isNotEmpty() }
+
+                val leaked = listOf(secret, "future_rule_101", "future_misfire_101")
+                val warnOrAbove = logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }
+                warnOrAbove.assert().isNotEmpty()
+                warnOrAbove.forEach { event ->
+                    event.throwableProxy.assert().isNull()
+                    leaked.forEach { event.formattedMessage.contains(it).assert().isFalse() }
+                }
+                pausedEvents.forEach { paused -> leaked.forEach { paused.reason.contains(it).assert().isFalse() } }
+            }
+        } finally {
+            runtime.stop()
+        }
+    }
+
+    private fun futureScheduleSetJson(key: String, ruleJson: String, secret: String): String =
+        """{"key":"$key","rule":$ruleJson,""" +
+            """"target":{"type":{"context":"shop","name":"order"},"tenantId":"t","id":"o-1"},""" +
+            """"commandType":"shop.order.CancelOrder","body":{"reason":"$secret"}}"""
+
     private companion object {
         const val PARTITIONS = 4
         const val UNPARSED = "0 0 0 32 * *"

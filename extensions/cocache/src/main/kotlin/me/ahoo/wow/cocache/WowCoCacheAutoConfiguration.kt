@@ -195,9 +195,27 @@ class WowCoCacheAutoConfiguration {
             caches: StateViewCaches,
             masks: StateMasks,
         ): PublishedSinks {
-            val own = manifest.contexts.flatMap { context ->
-                context.aggregates.map { AggregateType(context.name, it.name) }
-            }.toSet()
+            val sinks = sinksByTypeOf(publish, ttl, manifest, views, caches, masks)
+            val streams = sinks.keys.groupBy { it.context }.mapValues { (context, ofContext) ->
+                ofContext.map { PublishedManifest(it.name, PublishedManifest.defaultTopic(context, it.name), true) }
+            }
+            // Each sink masks the states it writes itself, as a read of the owner returns them.
+            return PublishedSinks(streams, PROCESSOR, masks = null) { context, stream ->
+                sinks.getValue(AggregateType(context, stream.aggregate))
+            }
+        }
+
+        internal fun sinksByTypeOf(
+            publish: List<String>,
+            ttl: Duration?,
+            manifest: Manifest,
+            views: Map<AggregateType, Class<*>>,
+            caches: StateViewCaches,
+            masks: StateMasks,
+        ): Map<AggregateType, Sink> {
+            val own: Map<AggregateType, String?> = manifest.contexts.flatMap { context ->
+                context.aggregates.map { AggregateType(context.name, it.name) to it.state.fingerprint }
+            }.toMap()
             val types = publish.map { name ->
                 val type = typeOf(name)
                 configCheck(
@@ -217,15 +235,8 @@ class WowCoCacheAutoConfiguration {
                 ) { "wow.cocache.publish lists $name, whose state no contract on the class path has a view of." }
                 type
             }
-            val sinks: Map<AggregateType, Sink> = types.associateWith {
-                sinkOf(it, views.getValue(it), ttl, caches, masks)
-            }
-            val streams = types.groupBy { it.context }.mapValues { (context, ofContext) ->
-                ofContext.map { PublishedManifest(it.name, PublishedManifest.defaultTopic(context, it.name), true) }
-            }
-            // Each sink masks the states it writes itself, as a read of the owner returns them.
-            return PublishedSinks(streams, PROCESSOR, masks = null) { context, stream ->
-                sinks.getValue(AggregateType(context, stream.aggregate))
+            return types.associateWith {
+                sinkOf(it, views.getValue(it), ttl, caches, masks, own[it])
             }
         }
 
@@ -262,7 +273,8 @@ class WowCoCacheAutoConfiguration {
 
         /**
          * The sink of [type]'s states, written for [ttl] through [caches] as the view [viewType], each masked by the
-         * mask [masks] give [type], none when its schema masks and leaves out nothing.
+         * mask [masks] give [type], none when its schema masks and leaves out nothing. When [schemaFingerprint] is
+         * given, records whose state carries a different fingerprint are evicted rather than masked with stale rules.
          */
         internal fun <V : Any> sinkOf(
             type: AggregateType,
@@ -270,8 +282,13 @@ class WowCoCacheAutoConfiguration {
             ttl: Duration?,
             caches: StateViewCaches,
             masks: StateMasks,
-        ): Sink =
-            StateViewSink(viewType, caches.writerOf(viewType, ttl), masks.stateMaskOf(type, revealsDisplay = false))
+            schemaFingerprint: String? = null,
+        ): Sink = StateViewSink(
+            viewType,
+            caches.writerOf(viewType, ttl),
+            masks.stateMaskOf(type, revealsDisplay = false),
+            schemaFingerprint,
+        )
 
         private fun classLoaderOf(beans: ConfigurableListableBeanFactory): ClassLoader =
             beans.beanClassLoader ?: WowCoCacheAutoConfiguration::class.java.classLoader

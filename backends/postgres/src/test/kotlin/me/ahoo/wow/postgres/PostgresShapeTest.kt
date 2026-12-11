@@ -13,8 +13,14 @@
 
 package me.ahoo.wow.postgres
 
+import io.mockk.every
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.Statement
 
 /** Normalization and formatting of PostgreSQL column defaults in [PostgresShape]. */
 class PostgresShapeTest {
@@ -67,5 +73,80 @@ class PostgresShapeTest {
             .assert().isEqualTo(unqualified)
         PostgresShape.normalizeDefault("nextval('\"my_schema\".\"my_seq\"'::regclass)")
             .assert().isEqualTo("nextval('\"my_seq\"'::regclass)")
+    }
+
+    @Test
+    fun `localSearchPath places pg_temp first and preserves remaining schemas`() {
+        PostgresShape.localSearchPath(null).assert().isEqualTo("pg_temp")
+        PostgresShape.localSearchPath("").assert().isEqualTo("pg_temp")
+        val userDefault = "\"\$user\", public"
+        val userExpected = "pg_temp, \"\$user\", public"
+        PostgresShape.localSearchPath(userDefault).assert().isEqualTo(userExpected)
+        PostgresShape.localSearchPath("public, pg_temp").assert().isEqualTo("pg_temp, public")
+        PostgresShape.localSearchPath("app, public, pg_temp").assert().isEqualTo("pg_temp, app, public")
+        PostgresShape.localSearchPath(""""my,schema", "pg_temp", public""")
+            .assert().isEqualTo("""pg_temp, "my,schema", public""")
+        PostgresShape.localSearchPath("pg_temp_3, public").assert().isEqualTo("pg_temp, public")
+        PostgresShape.localSearchPath("pg_temp").assert().isEqualTo("pg_temp")
+        PostgresShape.localSearchPath(""""my""schema", , public, """)
+            .assert().isEqualTo("""pg_temp, "my""schema", public""")
+        PostgresShape.localSearchPath(""""quoted_at_end"""")
+            .assert().isEqualTo("""pg_temp, "quoted_at_end"""")
+    }
+
+    @Test
+    fun `differences puts pg_temp first in search_path and matches quoted and unquoted additive table names`() {
+        val executed = mutableListOf<String>()
+        val emptyRows = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        val searchPathRows = mockk<ResultSet>(relaxed = true) {
+            every { next() } returnsMany listOf(true, false)
+            every { getString(1) } returns "public, pg_temp"
+        }
+        val statement = mockk<Statement>(relaxed = true) {
+            every { executeQuery("SELECT current_setting('search_path')") } returns searchPathRows
+            every { execute(any<String>()) } answers {
+                executed += firstArg<String>()
+                true
+            }
+        }
+        val setPathValues = mutableListOf<String>()
+        val setPathStatement = mockk<PreparedStatement>(relaxed = true) {
+            every { setString(1, any()) } answers {
+                setPathValues += secondArg<String>()
+            }
+            every { executeQuery() } returns emptyRows
+        }
+        val prepared = mockk<PreparedStatement>(relaxed = true) {
+            every { executeQuery() } returns emptyRows
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { createStatement() } returns statement
+            every { prepareStatement("SELECT set_config('search_path', ?, true)") } returns setPathStatement
+            every { prepareStatement(match { it != "SELECT set_config('search_path', ?, true)" }) } returns prepared
+        }
+
+        val ddl = listOf(
+            """CREATE TABLE IF NOT EXISTS "wow_x" (id text NOT NULL)""",
+            """ALTER TABLE wow_x ADD COLUMN IF NOT EXISTS extra text""",
+            """CREATE TABLE IF NOT EXISTS wow_y (id text NOT NULL)""",
+            """ALTER TABLE "wow_y" ADD COLUMN IF NOT EXISTS note text""",
+            """ALTER TABLE other_table ADD COLUMN IF NOT EXISTS ignored text""",
+        )
+        PostgresShape.differences(connection, ddl)
+
+        setPathValues.assert().containsExactly("pg_temp, public")
+        executed.assert().containsExactly(
+            """CREATE TEMP TABLE "wow_x" (id text NOT NULL)""",
+            """ALTER TABLE wow_x ADD COLUMN IF NOT EXISTS extra text""",
+            """CREATE TEMP TABLE wow_y (id text NOT NULL)""",
+            """ALTER TABLE "wow_y" ADD COLUMN IF NOT EXISTS note text""",
+        )
+
+        // When current_setting('search_path') returns no rows, localSearchPath still installs pg_temp.
+        every { statement.executeQuery("SELECT current_setting('search_path')") } returns emptyRows
+        setPathValues.clear()
+        PostgresShape.differences(connection, listOf("""CREATE TABLE IF NOT EXISTS wow_z (id text NOT NULL)"""))
+        setPathValues.assert().containsExactly("pg_temp")
     }
 }

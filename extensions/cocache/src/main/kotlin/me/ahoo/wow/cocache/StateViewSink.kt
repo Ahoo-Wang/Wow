@@ -25,15 +25,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The sink that writes one aggregate type's states into its cache: each commit, in version order per aggregate, its
- * state after the commit as the view [viewType], or its tombstone when the commit deleted it ([StateViewWriter]). It
- * runs as a sink subscription of the owner's node, so it checkpoints, retries and parks as every subscription does,
- * and a record written again changes nothing.
+ * masked JSON state after the commit (validated against [viewType]), or its tombstone when the commit deleted it
+ * ([StateViewWriter]). It runs as a sink subscription of the owner's node, so it checkpoints, retries and parks as
+ * every subscription does, and a record written again changes nothing.
  *
  * The cache holds what a read of the owner returns, as a miss loads it: each state is masked by [mask], the node's
  * mask of the type's states ([me.ahoo.wow.spi.read.StateMasks]), on a copy of the record's tree, which other
  * subscriptions of the record read too: a write-only property removed, and what the schema does not describe left out
- * as a read leaves it (#7827). A state its mask changed nothing of is read from the record's tree; a type whose schema
- * masks and leaves out nothing has no mask, and its states are written as they are, with no copy.
+ * as a read leaves it (#7827). A state its mask changed nothing of is written directly from the record's tree without
+ * round-tripping through [viewType]; a type whose schema masks and leaves out nothing has no mask, and its states are
+ * written as they are, with no copy.
+ *
+ * During a rolling upgrade between minors, a record committed by a different minor carries a
+ * [me.ahoo.wow.spi.state.PublishedState.schemaFingerprint] different from this node's [schemaFingerprint]. Applying an
+ * older node's [mask] or view to a newer minor's state could strip additive fields or write a newly `@Sensitive` field
+ * unmasked and lock that version in Redis. Instead, the sink evicts the key ([StateViewWriter.evict]) and logs once at
+ * WARN, letting readers load the complete masked JSON from a matching owner.
  *
  * A masked state the view no longer reads, where it reads once what the mask left out is put back (the masked values
  * still masked), holds a value the mask left out that the view requires: Wow's JSON writes it otherwise than the
@@ -47,11 +54,15 @@ internal class StateViewSink<V : Any>(
     private val viewType: Class<V>,
     private val writer: StateViewWriter<V>,
     private val mask: ((JsonNode) -> JsonNode?)?,
+    private val schemaFingerprint: String? = null,
 ) : Sink {
     private val codec = StateViewCodec(viewType)
 
-    /** Whether the WARN of an evicted state was written. */
+    /** Whether the WARN of an evicted undescribed state was written. */
     private val told = AtomicBoolean()
+
+    /** Whether the WARN of a schema fingerprint mismatch was written. */
+    private val toldSchema = AtomicBoolean()
 
     override suspend fun write(records: List<StateEventRecord>) {
         records.forEach { record ->
@@ -59,25 +70,46 @@ internal class StateViewSink<V : Any>(
             if (record.deleted) {
                 writer.delete(key, record.version)
             } else {
-                val state = checkNotNull(record.state) { "The state of ${record.id} is left out of its record." }.state
+                val published = checkNotNull(record.state) { "The state of ${record.id} is left out of its record." }
+                if (schemaFingerprint != null && published.schemaFingerprint != schemaFingerprint) {
+                    evictOnSchemaMismatch(key, published.schemaFingerprint)
+                    return@forEach
+                }
+                val state = published.state
                 val tree = mask?.invoke(state.deepCopy())
-                val view = if (tree == null) codec.viewOf(state) else masked(state, tree)
-                if (view == null) writer.evict(key) else writer.write(key, view, record.version)
+                val cached = if (tree == null) {
+                    codec.viewOf(state)
+                    state
+                } else {
+                    masked(state, tree)
+                }
+                if (cached == null) writer.evict(key) else writer.writeRaw(key, cached, record.version)
             }
         }
     }
 
+    private suspend fun evictOnSchemaMismatch(key: StateKey, recordFingerprint: String) {
+        if (toldSchema.compareAndSet(false, true)) {
+            log.warn {
+                "The state view cache of ${viewType.name} evicts a state whose schema fingerprint $recordFingerprint " +
+                    "differs from this node's $schemaFingerprint: a reader will load the state from a matching owner."
+            }
+        }
+        writer.evict(key)
+    }
+
     /**
-     * The view of [masked], [state] masked; null when the mask left out a value the view requires (see the class), its
-     * root among them. A view [state] does not read either fails as it did, and so does one that what was left out does
-     * not explain.
+     * The masked JSON [masked] of [state] once confirmed readable by [viewType]; null when the mask left out a value
+     * the view requires (see the class), its root among them. A view [state] does not read either fails as it did, and
+     * so does one that what was left out does not explain.
      */
-    private fun masked(state: JsonNode, masked: JsonNode): V? {
+    private fun masked(state: JsonNode, masked: JsonNode): JsonNode? {
         if (masked.isNull) {
             codec.viewOf(state)
         } else {
             try {
-                return codec.viewOf(masked)
+                codec.viewOf(masked)
+                return masked
             } catch (failure: DatabindException) {
                 val restored = masked.deepCopy()
                 if (!restore(state, restored)) throw failure

@@ -28,6 +28,7 @@ import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.postgres.PostgresStoreProvider
+import me.ahoo.wow.postgres.UnknownStoredValues
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
@@ -47,6 +48,9 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.slf4j.LoggerFactory
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.exc.InvalidFormatException
+import tools.jackson.databind.exc.InvalidTypeIdException
 import tools.jackson.databind.json.JsonMapper
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -563,7 +567,7 @@ class PostgresSnapshotStore(
                         query.setArray(1, connection.createArrayOf("text", theirs.map { it.tenantId }.toTypedArray()))
                         query.setArray(2, connection.createArrayOf("text", theirs.map { it.id }.toTypedArray()))
                         query.executeQuery().use { rows ->
-                            while (rows.next()) snapshotOf(type, rows).let { found[it.ref] = it }
+                            while (rows.next()) snapshotOf(type, rows)?.let { found[it.ref] = it }
                         }
                     }
                 }
@@ -583,22 +587,37 @@ class PostgresSnapshotStore(
             null
         }
 
-    /** The snapshot of [row], its columns named with [prefix] ([PostgresSnapshotTables.READ_COLUMNS]). */
-    internal fun snapshotOf(type: AggregateType, row: ResultSet, prefix: String = "") = SnapshotRecord(
-        ref = type.ref(row.getString(prefix + "tenant_id"), row.getString(prefix + "aggregate_id")),
-        version = row.getInt(prefix + "version"),
-        schemaFingerprint = row.getString(prefix + "schema_fingerprint"),
-        state = row.getString(prefix + "state"),
-        scope = Scope(row.getString(prefix + "owner_id"), row.getString(prefix + "space_id")),
-        deleted = row.getBoolean(prefix + "deleted"),
-        firstEventTime = row.getLong(prefix + "first_event_time"),
-        lastEventTime = row.getLong(prefix + "last_event_time"),
-        access = AccessValues.parse(row.getString(prefix + "access")).orEmpty(),
-        operator = row.getString(prefix + "operator")?.let(PostgresOperators::decode),
-        firstOperator = row.getString(prefix + "first_operator")?.let(PostgresOperators::decode),
-        schedules = row.getString(prefix + "schedules")?.let(::decodeSchedules).orEmpty(),
-        stateRevision = row.getInt(prefix + "state_revision"),
-    )
+    /**
+     * The snapshot of [row], its columns named with [prefix] ([PostgresSnapshotTables.READ_COLUMNS]), or null when its
+     * schedules hold a rule or misfire this version of Wow cannot read (a later version's): warned of once per value
+     * and skipped whole so the caller replays from the log instead of poisoning a batch or overwriting the schedule.
+     */
+    internal fun snapshotOf(type: AggregateType, row: ResultSet, prefix: String = ""): SnapshotRecord? {
+        val schedules = row.getString(prefix + "schedules")?.let { text ->
+            try {
+                decodeSchedules(text)
+            } catch (failure: JacksonException) {
+                val (field, value) = unreadableSchedule(failure)
+                unknown.warn(field, value)
+                return null
+            }
+        }.orEmpty()
+        return SnapshotRecord(
+            ref = type.ref(row.getString(prefix + "tenant_id"), row.getString(prefix + "aggregate_id")),
+            version = row.getInt(prefix + "version"),
+            schemaFingerprint = row.getString(prefix + "schema_fingerprint"),
+            state = row.getString(prefix + "state"),
+            scope = Scope(row.getString(prefix + "owner_id"), row.getString(prefix + "space_id")),
+            deleted = row.getBoolean(prefix + "deleted"),
+            firstEventTime = row.getLong(prefix + "first_event_time"),
+            lastEventTime = row.getLong(prefix + "last_event_time"),
+            access = AccessValues.parse(row.getString(prefix + "access")).orEmpty(),
+            operator = row.getString(prefix + "operator")?.let(PostgresOperators::decode),
+            firstOperator = row.getString(prefix + "first_operator")?.let(PostgresOperators::decode),
+            schedules = schedules,
+            stateRevision = row.getInt(prefix + "state_revision"),
+        )
+    }
 
     private fun PreparedStatement.setNullableString(index: Int, value: String?) {
         if (value == null) setNull(index, Types.VARCHAR) else setString(index, value)
@@ -620,6 +639,27 @@ class PostgresSnapshotStore(
 
         val json: JsonMapper = WowJson.mapper
 
+        val reader: JsonMapper = WowJson.readerBuilder().build()
+
+        /** The schedule values of a later version this JVM's snapshot stores read, each warned of once. */
+        internal val unknown = UnknownStoredValues("the snapshots")
+
+        /**
+         * The field and value of a stored snapshot's schedules that [failure] says this version cannot read, without
+         * quoting raw rule text: a later version's rule type (`schedules.type`), an unknown enumeration value
+         * (`schedules.misfire`), or the exception's simple name.
+         */
+        fun unreadableSchedule(failure: JacksonException): Pair<String, String> = when (failure) {
+            is InvalidTypeIdException -> "schedules.type" to failure.typeId.toString()
+            is InvalidFormatException -> {
+                val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
+                val field = if (path.isEmpty()) "schedules" else "schedules.$path"
+                val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
+                field to value
+            }
+            else -> "schedules" to failure.javaClass.simpleName
+        }
+
         fun encodeOperator(operator: Operator): String = PostgresOperators.encode(operator)
 
         fun decodeOperator(text: String): Operator = PostgresOperators.decode(text)
@@ -632,8 +672,8 @@ class PostgresSnapshotStore(
         }
 
         fun decodeSchedules(text: String): Map<String, ScheduleRule> = buildMap {
-            for ((key, rule) in json.readTree(text).properties()) {
-                put(key, json.treeToValue(rule, ScheduleRule::class.java))
+            for ((key, rule) in reader.readTree(text).properties()) {
+                put(key, reader.treeToValue(rule, ScheduleRule::class.java))
             }
         }
     }

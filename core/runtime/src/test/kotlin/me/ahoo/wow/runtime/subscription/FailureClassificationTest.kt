@@ -182,4 +182,17 @@ class FailureClassificationTest {
             "${cart("c-1")} v3: the event shop.cart.ItemsAdded@1 does not read: java.lang.IllegalArgumentException",
         )
     }
+
+    @Test
+    fun `an undecodable entry always classifies as recoverable regardless of its decode cause`() {
+        val systemicCause = UndecodableEntryException(StorageUnavailableException("unexpected"))
+        val refusedCause = UndecodableEntryException(StorageRefusedException("refused"))
+        val argCause = UndecodableEntryException(IllegalArgumentException("Envelope format 2"))
+        classification.classify(systemicCause, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+        classification.classify(refusedCause, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+        val withAppClassifier = RuntimeFailures.of(
+            listOf(FailureClassifier { if (it is IllegalArgumentException) FailureClass.UNRECOVERABLE else null }),
+        )
+        withAppClassifier.classify(argCause, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
 }

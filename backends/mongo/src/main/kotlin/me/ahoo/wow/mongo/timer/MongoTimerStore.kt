@@ -575,19 +575,29 @@ class MongoTimerStore(
         Updates.combine(Updates.set(STATUS, WireNames.of(TimerStatus.CANCELLED)), Updates.max(VERSION, version))
 
     /**
-     * The timer of [document], or null for one whose rule this version cannot read (a later version's), which a read of
-     * many timers skips, leaving it for a node that can, and warns of once per value. The rule is decoded once.
+     * The timer of [document], or null for one whose rule or status this version cannot read (a later version's), which
+     * a read of many timers skips, leaving it for a node that can, and warns of once per value without quoting raw rule
+     * text. The rule is decoded once.
      */
-    private fun readableTimerOf(document: Document, aggregate: String): Timer? {
-        val stored = document.get(RULE, Document::class.java)
+    internal fun readableTimerOf(document: Document, aggregate: String): Timer? {
+        val stored = document.get(RULE) as? Document ?: run {
+            unknown.warn(RULE, "unexpected")
+            return null
+        }
         val rule = try {
             MongoRules.of(stored)
         } catch (failure: JacksonException) {
-            val (field, value) = unreadable(failure, stored)
+            val (field, value) = MongoRules.unreadableForWarning(failure, RULE)
             unknown.warn(field, value)
             return null
         }
-        return timerOf(document, aggregate, rule)
+        val statusText = document.getString(STATUS)
+        val status = WireNames.entryOf<TimerStatus>(statusText)
+        if (status == null) {
+            unknown.warn(STATUS, statusText)
+            return null
+        }
+        return timerOf(document, aggregate, rule, status)
     }
 
     /** The timer of [document], read alone: one whose rule this version cannot read is refused, naming the value. */
@@ -600,10 +610,16 @@ class MongoTimerStore(
             val message = "A timer's $field is $value, which this version of Wow does not read: ${stored.toJson()}."
             throw IllegalStateException(message, failure)
         }
-        return timerOf(document, aggregate, rule)
+        val statusText = document.getString(STATUS)
+        // By its wire name; a status this node does not know cannot be stored, as every node reads a new one before one
+        // writes it (TimerStatus).
+        val status = checkNotNull(WireNames.entryOf<TimerStatus>(statusText)) {
+            "A timer's status $statusText is not one this version of Wow reads."
+        }
+        return timerOf(document, aggregate, rule, status)
     }
 
-    private fun timerOf(document: Document, aggregate: String, rule: ScheduleRule) = Timer(
+    private fun timerOf(document: Document, aggregate: String, rule: ScheduleRule, status: TimerStatus) = Timer(
         id = document.getString(TIMER_ID),
         owner = document.get(OWNER, Document::class.java).let { owner ->
             AggregateType(context, aggregate).ref(owner.getString(TENANT_ID), owner.getString(ID))
@@ -622,11 +638,7 @@ class MongoTimerStore(
         headers = document.get(HEADERS, Document::class.java).let { headers ->
             headers.keys.associateWith { headers.getString(it) }
         },
-        // By its wire name; a status this node does not know cannot be stored, as every node reads a new one before one
-        // writes it (TimerStatus).
-        status = checkNotNull(WireNames.entryOf<TimerStatus>(document.getString(STATUS))) {
-            "A timer's status ${document.getString(STATUS)} is not one this version of Wow reads."
-        },
+        status = status,
         attempts = document.getInteger(ATTEMPTS),
         outcome = document.getString(OUTCOME),
         operator = MongoOperators.of(document.get(OPERATOR, Document::class.java)),

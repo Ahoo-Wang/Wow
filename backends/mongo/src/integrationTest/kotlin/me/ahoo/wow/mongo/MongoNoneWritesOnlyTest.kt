@@ -101,7 +101,8 @@ class MongoNoneWritesOnlyTest {
 
             val mark = CountedMongo.begin()
             timers(database, context, Ddl.NONE, on = counted)
-            CountedMongo.since(mark).assert().isEmpty()
+            // Under ddl none, createSchema still checks wow_format but sends no index listing or registry reads.
+            CountedMongo.since(mark).filterNot { it.collection == MongoFormat.COLLECTION }.assert().isEmpty()
 
             val starting = MongoEventLog(counted, database, context, 1, options = MongoEventLogOptions(ddl = Ddl.NONE))
             starting.serve(mapOf(type to "schema"))

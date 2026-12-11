@@ -38,6 +38,9 @@ import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
 import me.ahoo.wow.cocache.api.StateViewUnavailableException
 import me.ahoo.wow.spi.read.TenantQueryApi
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -48,22 +51,40 @@ import java.util.concurrent.atomic.AtomicBoolean
  * view [StateView] marks, each at the aggregate's version: what a [StateViewCache] reads, and what the owner's
  * [StateViewWriter] writes after each commit.
  *
- * Everything about a cache follows from its view, the same on the owner and on every reader ([specOf]):
+ * Everything about a cache follows from its view, the same on the owner and on every reader ([rawSpecOf], [specOf]):
  * - its name is `wow.<context>.<aggregate>` ([nameOf]), the aggregate the view's `@StateView` names;
  * - its key is the aggregate's [StateKey], stored as `<tenantId>/<id>`, each escaped as the aggregate's ref escapes
  *   them ([textOf]), so no two aggregates share one entry whatever their tenants and ids hold;
- * - its value is the view, stored as its JSON ([StateViewCodec]), at the aggregate's version: a versioned cache, so
- *   a state is written only over an older one, and a deleted aggregate is a tombstone at its version that no older
- *   state undoes;
- * - a miss is read from the owner through [queries], pinned to the key's tenant, the query API the host picks
- *   ([WowCoCacheAutoConfiguration]): on a default host the node's typed queries, in process when the node serves the
- *   aggregate, else over HTTP as this service; a batch read is one query per tenant, its ids in one `IN`. The fill
- *   holds CoCache's lease, which the owner's write takes over: a fill never puts back a state older than the owner's.
- *   An aggregate never created is cached as absent (CoCache's negative cache).
+ * - its shared value is the owner's raw masked state JSON ([RawStateCodec]), at the aggregate's version: a versioned
+ *   cache, so a state is written only over an older one, and a deleted aggregate is a tombstone at its version that no
+ *   older state undoes. Each reader projects the cached JSON into its own local `<State>View` via [StateViewCodec] on
+ *   read, so an older minor filling on a miss never strips additive fields added by a newer owner before writing back
+ *   to Redis;
+ * - a miss is read from the owner through [queries], pinned to the key's tenant, as untyped snapshot JSON
+ *   (`queries.snapshots(type)`), the query API the host picks ([WowCoCacheAutoConfiguration]): on a default host the
+ *   node's queries, in process when the node serves the aggregate, else over HTTP as this service; a batch read is one
+ *   query per tenant, its ids in one `IN`. The fill holds CoCache's lease, which the owner's write takes over: a fill
+ *   never puts back a state older than the owner's. An aggregate never created is cached as absent (CoCache's negative
+ *   cache).
  * - no early refresh (`refreshWindow = off()`): the owner writes every version after its commit, so a refresh would
  *   only read the owner again, over HTTP on a reader. The declaration keeps CoCache's global
  *   `cocache.defaults.cache.refresh-window` off these caches; `cocache.caches.[wow.<context>.<aggregate>].refresh-window`
  *   still turns it on for one.
+ *
+ * ## Cross-minor shared cache contract
+ * - **Namespace & format**: `wow.<context>.<aggregate>` is permanently bound to Format 1 (percent-escaped
+ *   `<tenantId>/<id>` keys, raw masked UTF-8 `WowJson` state JSON values, CoCache 8.x versioned wire protocol). Any
+ *   future incompatible value encoding or CoCache major version must move to a new namespace (e.g.,
+ *   `wow.v2.<context>.<aggregate>`) rather than sharing `wow.<context>.<aggregate>`. `META-INF/wow/state-views.txt`
+ *   remains at `#format 1` within 10.x.
+ * - **Additive fields & masking**: additive optional state fields are naturally preserved across mixed-minor nodes
+ *   because Redis holds the owner's raw masked JSON. Adding `@Sensitive` masking to an existing field changes the
+ *   state's `schemaFingerprint`, causing an older owner's [StateViewSink] to evict rather than write unmasked values;
+ *   clear stale pre-upgrade cache entries after rolling out the new mask.
+ * - **Domain enums & polymorphism**: domain enums with `@JsonEnumDefaultValue` degrade to their default constant on
+ *   unknown values; adding a constant to a domain enum without `@JsonEnumDefaultValue` or a subtype to `@JsonSubTypes`
+ *   requires upgrading readers first. If an older reader still encounters an undecodable cached state, the valid JSON
+ *   stays cached (no origin fallback storm) and the decode failure is reported as [StateViewUnavailableException].
  *
  * Each cache is created once, by [factory]: CoCache's starter's (its `CoCacheFactory` bean), which applies the
  * application's CoCache settings to it (`cocache.defaults.cache.*`, `cocache.overrides.cache.*`,
@@ -79,8 +100,9 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
     inline fun <reified V : Any> of(): StateViewCache<V> = of(V::class.java)
 
     /** The writer of the states [viewType] views, each written for [ttl], else for the cache's lifetime. */
-    fun <V : Any> writerOf(viewType: Class<V>, ttl: Duration? = null): StateViewWriter<V> =
-        StateViewWriter(typed(viewType).cache, ttl)
+    fun <V : Any> writerOf(viewType: Class<V>, ttl: Duration? = null): StateViewWriter<V> = typed(viewType).let {
+        StateViewWriter(it.cache, it.codec, ttl)
+    }
 
     /** Creates the caches of [viewTypes] now: CoCache's starter checks its settings against the caches it knows. */
     fun declare(viewTypes: Collection<Class<*>>) {
@@ -91,7 +113,7 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         val type = typeOf(viewType)
         val typed = caches.computeIfAbsent(
             type
-        ) { Typed(viewType, factory.create(specOf(viewType, queries)).suspending()) }
+        ) { Typed(viewType, factory.create(rawSpecOf(type, queries)).suspending()) }
         check(typed.viewType == viewType) {
             "The state views ${typed.viewType.name} and ${viewType.name} both view $type: a view is of one aggregate."
         }
@@ -99,8 +121,12 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         return typed as Typed<V>
     }
 
-    private class Typed<V : Any>(val viewType: Class<V>, val cache: SuspendingVersionedCache<StateKey, V>) {
-        val reads: StateViewCache<V> = Reads(cache)
+    private class Typed<V : Any>(
+        val viewType: Class<V>,
+        val cache: SuspendingVersionedCache<StateKey, JsonNode>,
+    ) {
+        val codec: StateViewCodec<V> = StateViewCodec(viewType)
+        val reads: StateViewCache<V> = Reads(viewType, cache, codec)
     }
 
     /**
@@ -108,23 +134,29 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
      * a read since: a reader that falls back on [StateViewUnavailableException] need not log it, and an outage does not
      * flood the log. Each further unavailable read is logged at DEBUG.
      */
-    private class Reads<V : Any>(private val cache: SuspendingVersionedCache<StateKey, V>) : StateViewCache<V> {
+    private class Reads<V : Any>(
+        private val viewType: Class<V>,
+        private val cache: SuspendingVersionedCache<StateKey, JsonNode>,
+        private val codec: StateViewCodec<V>,
+    ) : StateViewCache<V> {
         override val name: String get() = cache.name
 
         /** Whether the last read the cache could not serve was reported, and none served since. */
         private val outage = AtomicBoolean()
 
-        override suspend fun get(key: StateKey): V? = served(listOf(key)) { cache.get(key) }
+        override suspend fun get(key: StateKey): V? = served(listOf(key)) { cache.get(key)?.let(codec::viewOf) }
 
-        override suspend fun getAll(keys: Collection<StateKey>): Map<StateKey, V> =
-            served(keys) { cache.getAll(keys) }
+        override suspend fun getAll(keys: Collection<StateKey>): Map<StateKey, V> = served(keys) {
+            cache.getAll(keys).mapValues { (_, state) -> codec.viewOf(state) }
+        }
 
         /**
-         * [read], whose failure to reach the states' source is a [StateViewUnavailableException], [reported]: the
-         * owner's read the loader could not make, or a failure CoCache calls transient ([CacheFailures.isTransient]),
-         * its load of the owner that timed out, was refused or cancelled, or its backend's read that failed. Any other
-         * error is thrown as it is. A state in the cache that does not decode as the view is no failure of the cache:
-         * CoCache reads it from the owner instead, and keeps the cache's version.
+         * [read], whose failure to serve or decode the states as [viewType] is a [StateViewUnavailableException],
+         * [reported]: the owner's read the loader could not make, a failure CoCache calls transient
+         * ([CacheFailures.isTransient]), its load of the owner that timed out, was refused or cancelled, its backend's
+         * read that failed, or a cached JSON payload this minor's [viewType] cannot decode (such as an unknown domain
+         * enumeration constant without `@JsonEnumDefaultValue` or an unknown polymorphic subtype). Any other error
+         * (such as an owner's non-retryable refusal or a defect in the reading code) is thrown as it is.
          */
         @Suppress("TooGenericExceptionCaught") // CoCache classifies its failures; any other is rethrown as it is.
         private inline fun <T> served(keys: Collection<StateKey>, read: () -> T): T {
@@ -136,6 +168,12 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
                 }
             } catch (unavailable: StateViewUnavailableException) {
                 unavailable
+            } catch (failure: JacksonException) {
+                StateViewUnavailableException(
+                    keys,
+                    "The states $keys in $name cannot be decoded as ${viewType.name}: ${failure.message}",
+                    failure,
+                )
             } catch (failure: RuntimeException) {
                 if (!CacheFailures.isTransient(failure)) {
                     throw failure
@@ -190,36 +228,71 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         /** The characters an aggregate ref's text escapes in a tenant and an id. */
         private const val RESERVED = "%/"
 
-        /** The spec of the cache of the states [viewType] views, misses read through [queries]. */
-        fun <V : Any> specOf(viewType: Class<V>, queries: () -> QueryApi): VersionedCacheSpec<StateKey, V> =
-            versionedCacheSpec(nameOf(typeOf(viewType))) {
+        /**
+         * The typed spec of the cache of the states [viewType] views, misses read through [queries].
+         *
+         * [StateViewCaches] itself uses [rawSpecOf] so the shared cache holds raw masked JSON and never writes back a
+         * truncated view from an older minor.
+         */
+        fun <V : Any> specOf(viewType: Class<V>, queries: () -> QueryApi): VersionedCacheSpec<StateKey, V> {
+            val type = typeOf(viewType)
+            val codec = StateViewCodec(viewType)
+            val rawLoader = StateViewLoader(type, queries)
+            return versionedCacheSpec(nameOf(type)) {
                 keyEncoder = KeyEncoder(::textOf)
-                codec = StateViewCodec(viewType)
-                suspendingVersionedLoader(StateViewLoader(viewType, queries))
+                this.codec = codec
+                suspendingVersionedLoader(TypedStateViewLoader(rawLoader, codec))
+                policy { refreshWindow = off() }
+            }
+        }
+
+        /** The spec of the shared raw JSON cache of [type]'s states, misses read through [queries]. */
+        internal fun rawSpecOf(type: AggregateType, queries: () -> QueryApi): VersionedCacheSpec<StateKey, JsonNode> =
+            versionedCacheSpec(nameOf(type)) {
+                keyEncoder = KeyEncoder(::textOf)
+                codec = RawStateCodec
+                suspendingVersionedLoader(StateViewLoader(type, queries))
                 policy { refreshWindow = off() }
             }
     }
 }
 
+/** Projects [raw]'s loaded JSON trees through [codec] for callers using [StateViewCaches.specOf] directly. */
+private class TypedStateViewLoader<V : Any>(
+    private val raw: StateViewLoader,
+    private val codec: StateViewCodec<V>,
+) : SuspendingCacheLoader<StateKey, Versioned<V?>> {
+    override suspend fun load(key: StateKey): Versioned<V?>? = raw.load(key)?.let {
+        Versioned(it.value?.let(codec::viewOf), it.version)
+    }
+
+    override suspend fun loadAll(keys: Collection<StateKey>): Map<StateKey, Versioned<V?>> =
+        raw.loadAll(keys).mapValues { (_, versioned) ->
+            Versioned(versioned.value?.let(codec::viewOf), versioned.version)
+        }
+}
+
 /**
- * Reads the states of a cache's misses from the aggregate's owner, each at its version: [load] its state read,
- * [loadAll] one list query per tenant and [MAX_BATCH] ids, its ids in one `IN`, deleted aggregates included (a snapshot
- * query reads active ones alone unless asked). A deleted aggregate is no view at its version (a tombstone, which no
- * older version a writer replays resurrects), one never created `null` (a negative cache).
+ * Reads the raw masked JSON states of a cache's misses from the aggregate's owner, each at its version: [load] its
+ * untyped state read (`queries.snapshots(type)`), [loadAll] one list query per tenant and [MAX_BATCH] ids, its ids in
+ * one `IN`, deleted aggregates included (a snapshot query reads active ones alone unless asked). Reading as
+ * [ObjectNode] preserves every additive field a newer owner writes so an older minor's fill never truncates the shared
+ * cache. A deleted aggregate is no state at its version (a tombstone, which no older version a writer replays
+ * resurrects), one never created `null` (a negative cache).
  *
  * An owner it cannot read is a [StateViewUnavailableException]: the node has no route to it (it neither serves the
  * aggregate nor reaches it as a peer), the owner is unreachable (an I/O failure), or it answers a problem a retry may
  * get past (a 5xx, a 429). Any other failure, a refusal or an error, is thrown as it is.
  */
-internal class StateViewLoader<V : Any>(
-    private val viewType: Class<V>,
+internal class StateViewLoader(
+    private val type: AggregateType,
     private val queries: () -> QueryApi,
-) : SuspendingCacheLoader<StateKey, Versioned<V?>> {
-    override suspend fun load(key: StateKey): Versioned<V?>? = owned(listOf(key)) {
+) : SuspendingCacheLoader<StateKey, Versioned<JsonNode?>> {
+    override suspend fun load(key: StateKey): Versioned<JsonNode?>? = owned(listOf(key)) {
         snapshots(key.tenantId, listOf(key)).state(key.id)?.let { versionedOf(it.state, it.version, it.deleted) }
     }
 
-    override suspend fun loadAll(keys: Collection<StateKey>): Map<StateKey, Versioned<V?>> = owned(keys) {
+    override suspend fun loadAll(keys: Collection<StateKey>): Map<StateKey, Versioned<JsonNode?>> = owned(keys) {
         keys.groupBy { it.tenantId }.flatMap { (tenantId, ofTenant) ->
             ofTenant.map { it.id }.distinct().chunked(MAX_BATCH).flatMap { ids ->
                 val query = listQuery {
@@ -246,29 +319,29 @@ internal class StateViewLoader<V : Any>(
         throw unavailable(keys, "its owner answered ${problem.status} ${problem.code}", problem)
     }
 
-    private fun versionedOf(view: V, version: Int, deleted: Boolean): Versioned<V?> =
-        Versioned(view.takeUnless { deleted }, version.toLong())
+    private fun versionedOf(state: JsonNode, version: Int, deleted: Boolean): Versioned<JsonNode?> =
+        Versioned(state.takeUnless { deleted }, version.toLong())
 
     /**
-     * The snapshots of the views, as this service reads them for a commit of [tenantId]: a
+     * The untyped snapshots of [type], as this service reads them for a commit of [tenantId]: a
      * [StateViewUnavailableException] naming [keys] when the node has no route to their owner, whose type no model of
      * the node nor any peer it reaches has.
      */
-    private fun snapshots(tenantId: String, keys: Collection<StateKey>): TenantSnapshotQueries<V> = try {
-        queriesOf(tenantId).snapshots(viewType)
+    private fun snapshots(tenantId: String, keys: Collection<StateKey>): TenantSnapshotQueries<ObjectNode> = try {
+        queriesOf(tenantId).snapshots(type)
     } catch (noRoute: IllegalArgumentException) {
         throw unavailable(keys, "the node has no route to their owner", noRoute)
     }
 
     private fun unavailable(keys: Collection<StateKey>, reason: String, cause: Throwable) =
-        StateViewUnavailableException(keys, "The states $keys of ${viewType.name} cannot be read: $reason.", cause)
+        StateViewUnavailableException(keys, "The states $keys of $type cannot be read: $reason.", cause)
 
     private fun queriesOf(tenantId: String): Queries = when (val api = queries()) {
         is TenantQueryApi -> api.tenant(tenantId)
         else -> api.of(Caller.of(tenantId = tenantId))
     }
 
-    override fun toString(): String = "StateViewLoader(${viewType.name})"
+    override fun toString(): String = "StateViewLoader($type)"
 
     companion object {
         /**

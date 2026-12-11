@@ -15,11 +15,12 @@ package me.ahoo.wow.cocache.api
 
 /**
  * A [StateViewCache] cannot serve the states of [keys] now: the cache does not hold them and their owner cannot be
- * read (it is unreachable, the node has no route to it, or the read timed out), or the cache's backend fails. It may
- * serve them later; the [cause] says what failed.
+ * read (it is unreachable, the node has no route to it, or the read timed out), the cache's backend fails, or a cached
+ * state cannot be decoded as this reader's view (for instance, an unknown domain enumeration constant without a default
+ * or an unknown polymorphic subtype written by a newer minor). It may serve them later; the [cause] says what failed.
  *
- * Only an unavailable source is this exception: a state that does not decode as its view, or an error in the code
- * that reads it, is thrown as it is, so a reader that falls back on this exception never hides a defect.
+ * An owner's non-retryable refusal (such as 403) or an error in the code that reads it is thrown as it is, so a reader
+ * that falls back on this exception never hides a programming defect.
  */
 class StateViewUnavailableException(
     /** The keys of the states the read asked for. */

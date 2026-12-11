@@ -106,14 +106,21 @@ internal class ParkedRetries(
         }
     }
 
-    /** Whether [entry] runs at [now]: an operator asked for it, or its retry is due. */
+    /** Whether [entry] runs at [now]: an operator asked for it, or its retry is due; unknown requests are skipped. */
     private fun runsNow(entry: ParkedAggregate, now: Long): Boolean {
+        if (entry.unknownRequest != null) {
+            return false
+        }
         val next = entry.nextRetryAt(options.specOf(entry))
         return entry.request != null || next != null && now >= next
     }
 
     /** Schedules [entry], not due yet or not retried automatically, at its next retry ([ParkedAggregate.NEVER]). */
     private suspend fun schedule(entry: ParkedAggregate) {
+        if (entry.unknownRequest != null) {
+            // A request stored by a later version: leave its schedule alone for a node that understands it.
+            return
+        }
         if (entry.subscription to entry.ref in running) {
             // A retry of it runs: the ledger schedules it once that retry has claimed its own.
             return
@@ -152,6 +159,9 @@ internal class ParkedRetries(
 
     @Suppress("TooGenericExceptionCaught") // A retry that fails to run is tried again on a later scan.
     private suspend fun run(worker: SubscriptionWorker, entry: ParkedAggregate) {
+        if (entry.unknownRequest != null) {
+            return
+        }
         try {
             when (entry.request) {
                 LedgerRequest.SKIP -> skip(worker, entry)

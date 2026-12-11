@@ -57,6 +57,15 @@ import kotlin.time.Duration
  * Every operation that changes a reservation names its owner and does nothing for anyone else. Expiry is judged by
  * the implementation's clock, so the nodes sharing a store need clocks that agree within a small fraction of the
  * time to live.
+ *
+ * **Adjacent-minor format rules for `holds`**:
+ * - Any field added to a stored [ReservationHold] element within the same `wow_format` must be optional/defaulted.
+ * - [takeOver] matches an expired pending reservation without requiring literal full-document equality across unknown
+ *   fields of `holds`, so an additive hold field written by a newer minor never deadlocks an older minor's takeover.
+ * - Because an older minor's read-modify-write on a reservation (`reserve`, `takeOver` renewal, `abandon`, `confirm`,
+ *   `release`) rewrites `holds` with only the fields it models, any new field added to `holds` within the same
+ *   `wow_format` must tolerate being dropped by an older node during a mixed-minor rollout (or wait for a `wow_format`
+ *   increment).
  */
 @WowSpi
 interface ReservationStore {

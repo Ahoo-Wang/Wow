@@ -343,7 +343,7 @@ class LedgerPublisher internal constructor(
                 applied = entry.retrySpec != null,
             ),
             recoverable = WireNames.of(entry.recoverable),
-            request = entry.request?.let(WireNames::of),
+            request = entry.request?.let(WireNames::of) ?: entry.unknownRequest,
             status = WireNames.of(view.status),
             nextRetryAt = view.nextRetryAt,
             recordedAt = now,

@@ -180,7 +180,15 @@ class EnvelopeCodecTest {
         // A 9.x state event: its event stream with the state, and no format.
         val nineX = """{"id":"s-1","contextName":"shop","aggregateName":"order","aggregateId":"o-1","version":1,""" +
             """"body":[{"name":"order_paid","revision":"0.0.1","body":{}}],"state":{},"deleted":false}"""
-        listOf(nineX, """{"format":"1","kind":"state-event"}""", """{"format":1}""", "[1]", "not json", "")
+        listOf(
+            nineX,
+            """{"format":"1","kind":"state-event"}""",
+            """{"format":1}""",
+            """{"format":1,"kind":123}""",
+            "[1]",
+            "not json",
+            "",
+        )
             .forEach { EnvelopeCodec.isEnvelope(it.toByteArray()).assert().describedAs(it).isFalse() }
     }
 
@@ -261,13 +269,82 @@ class EnvelopeCodecTest {
     fun `a reader should refuse another format and an unknown kind`() {
         assertThrows<IllegalArgumentException> {
             EnvelopeCodec.decode("""{"format":2,"kind":"command","id":"c","type":"t","payload":{}}""".toByteArray())
-        }
+        }.message.assert().contains("Envelope format 2")
+        // A higher format whose fields changed shape still reports the format mismatch before mapping EnvelopeWire.
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.decode("""{"format":2,"kind":"state-event","body":"binary"}""".toByteArray())
+        }.message.assert().contains("Envelope format 2")
         assertThrows<IllegalArgumentException> {
             EnvelopeCodec.decode("""{"format":1,"kind":"other","id":"c","type":"t","payload":{}}""".toByteArray())
+        }.message.assert().contains("Unknown envelope kind other")
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.decode("""{"format":1,"kind":"future-kind"}""".toByteArray())
+        }.message.assert().contains("Unknown envelope kind future-kind")
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.decode("[1,2,3]".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"kind":"command","id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":"1","kind":"command","id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":1,"id":"c","type":"t","payload":{}}""".toByteArray())
+        }
+        assertThrows<Exception> {
+            EnvelopeCodec.decode("""{"format":1,"kind":123,"id":"c","type":"t","payload":{}}""".toByteArray())
         }
         assertThrows<IllegalArgumentException> {
             EnvelopeCodec.stateEventOf(Envelope(EnvelopeKind.COMMAND_RECEIPT, "c", "t", tree("{}")))
         }
+    }
+
+    @Test
+    fun `envelope header helpers should recognise Wow headers and refuse higher format or unknown kind`() {
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "2")).assert().isTrue()
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.KIND to "future-kind")).assert().isTrue()
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.KIND to "   ")).assert().isFalse()
+        EnvelopeCodec.hasEnvelopeHeader(emptyMap()).assert().isFalse()
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "not-a-number")).assert().isFalse()
+        EnvelopeCodec.hasEnvelopeHeader(mapOf(EnvelopeHeaders.FORMAT to "0")).assert().isFalse()
+        EnvelopeCodec.checkHeaders(
+            mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "state-event"),
+            EnvelopeKind.STATE_EVENT,
+        )
+        EnvelopeCodec.checkHeaders(emptyMap(), EnvelopeKind.STATE_EVENT)
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.checkHeaders(mapOf(EnvelopeHeaders.FORMAT to "2"), EnvelopeKind.STATE_EVENT)
+        }.message.assert().contains("Envelope format 2")
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.checkHeaders(
+                mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "future-kind"),
+                EnvelopeKind.STATE_EVENT,
+            )
+        }.message.assert().contains("Unknown envelope kind future-kind")
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.checkHeaders(
+                mapOf(EnvelopeHeaders.FORMAT to "1", EnvelopeHeaders.KIND to "command"),
+                EnvelopeKind.STATE_EVENT,
+            )
+        }
+    }
+
+    @Test
+    fun `stateEventOf should ignore unknown fields added by a newer minor writer`() {
+        val written = EnvelopeCodec.stateEvent(record())
+        val payload = (written.payload as ObjectNode).deepCopy().apply {
+            put("futureField", "v10.1")
+            (get("operator") as ObjectNode).put("futureRole", "admin")
+            (get("scope") as ObjectNode).put("futureTenant", "t2")
+            (get("causation") as ObjectNode).put("futureHop", 3)
+            (get("events").get(0) as ObjectNode).put("futureMeta", true)
+            (get("state") as ObjectNode).put("futureChecksum", "abc")
+        }
+        val read = EnvelopeCodec.stateEventOf(
+            Envelope(written.kind, written.id, written.type, payload, written.transport),
+        )
+        read.assert().isEqualTo(record())
     }
 
     @Test

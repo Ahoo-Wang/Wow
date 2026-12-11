@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -38,12 +39,17 @@ internal class UndecodableMessage(val failure: Throwable) {
          */
         fun refOf(key: String?): AggregateRef? = key?.let(AggregateRef::parse)
 
-        /** The entry of an undecodable message about [ref] at [position], which [failure] decoding it threw. */
-        fun entryOf(ref: AggregateRef, position: LogPosition, failure: Throwable): SourcedEntry = SourcedEntry(
+        /** The entry of an undecodable message about [ref] at [position] (and [version] when known), which [failure] decoding it threw. */
+        fun entryOf(
+            ref: AggregateRef,
+            position: LogPosition,
+            failure: Throwable,
+            version: Int = 1,
+        ): SourcedEntry = SourcedEntry(
             position,
             EventStreamRecord(
                 ref = ref,
-                version = 1,
+                version = version,
                 commandId = UNDECODABLE,
                 requestId = UNDECODABLE,
                 commandType = UNDECODABLE,
@@ -74,6 +80,10 @@ internal class UndecodableMessage(val failure: Throwable) {
 /**
  * A subscription met an undecodable message about an aggregate it takes: it parks the aggregate there. What decoding it
  * threw is its [cause]: its message, which may quote the message's values, is no part of its own (#6588).
+ *
+ * It is its aggregate's own failure ([AggregateOwnFailure]): encountering undecodable records (such as a newer minor's
+ * format or kind) across several aggregates must park each aggregate individually, never pause the whole partition.
  */
 internal class UndecodableEntryException(cause: Throwable) :
-    IllegalStateException("The message cannot be decoded by this version.", cause)
+    IllegalStateException("The message cannot be decoded by this version.", cause),
+    AggregateOwnFailure

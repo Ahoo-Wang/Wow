@@ -20,15 +20,19 @@ import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.bson.Document
@@ -51,11 +55,16 @@ class MongoReservationRaceTest {
     private val other = order.ref(TENANT, "o-2")
 
     private fun store(collection: MongoCollection<Document>): MongoReservationStore {
+        val formats: MongoCollection<Document> = mockk {
+            val empty: FindIterable<Document> = mockk { every { first() } returns null }
+            every { find(any<Bson>()) } returns empty
+        }
         val database: MongoDatabase = mockk(relaxed = true) {
             every { withWriteConcern(any()) } answers { self as MongoDatabase }
             every { withReadPreference(any()) } answers { self as MongoDatabase }
             every { withTimeout(any(), any()) } answers { self as MongoDatabase }
             every { getCollection(any()) } returns collection
+            every { getCollection(MongoFormat.COLLECTION) } returns formats
         }
         val client: MongoClient = mockk {
             every { getDatabase(DATABASE) } returns database
@@ -157,6 +166,53 @@ class MongoReservationRaceTest {
             }
         }
     }
+
+    @Test
+    fun `takeOver matches holds by four-field projection and preserves unknown fields on same-owner renewal`(): Unit =
+        runBlocking {
+            val expired = Reservation.of(
+                scope,
+                "k",
+                other,
+                NOW - 1L,
+                listOf(ReservationHold.of(ATTEMPT, NOW - 1L)),
+            )
+            val crossFilter = slot<Bson>()
+            val crossPipeline = slot<List<Document>>()
+            val crossCollection: MongoCollection<Document> = mockk {
+                every {
+                    findOneAndUpdate(capture(crossFilter), capture(crossPipeline), any<FindOneAndUpdateOptions>())
+                } returns document(owner.id, NOW + 30_000L, listOf("hold-1"))
+            }
+            store(crossCollection).takeOver(scope, "k", owner, ATTEMPT, 30.seconds, expired)!!
+                .owner.assert().isEqualTo(owner)
+            val crossFilterJson = crossFilter.captured.toBsonDocument().toJson()
+            crossFilterJson.assert().contains(
+                "\$expr",
+                "\$map",
+                "\"attempt\"",
+                "\"request_id\"",
+                "\"version\"",
+                "\"expires_at\""
+            )
+            crossFilterJson.assert().doesNotContain("\"holds\": [")
+            val crossSet = crossPipeline.captured.single().get("\$set", Document::class.java)
+            crossSet.containsKey("aggregate").assert().isTrue()
+
+            val sameFilter = slot<Bson>()
+            val samePipeline = slot<List<Document>>()
+            val sameCollection: MongoCollection<Document> = mockk {
+                every {
+                    findOneAndUpdate(capture(sameFilter), capture(samePipeline), any<FindOneAndUpdateOptions>())
+                } returns document(other.id, NOW + 30_000L, listOf("hold-1"))
+            }
+            store(sameCollection).takeOver(scope, "k", other, ATTEMPT, 30.seconds, expired)!!
+                .owner.assert().isEqualTo(other)
+            val sameSet = samePipeline.captured.single().get("\$set", Document::class.java)
+            // Same-owner renewal does not rewrite aggregate and preserves extra fields on holds via $mergeObjects.
+            sameSet.containsKey("aggregate").assert().isFalse()
+            sameSet.get("holds", Document::class.java).toJson().assert().contains("\$mergeObjects", "\$concatArrays")
+        }
 
     private companion object {
         val ATTEMPT = ReservationAttempt.of("hold-1", "r-hold-1", 1)

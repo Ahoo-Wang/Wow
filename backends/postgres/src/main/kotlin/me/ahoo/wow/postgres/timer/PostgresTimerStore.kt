@@ -44,6 +44,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import javax.sql.DataSource
 
@@ -77,6 +78,9 @@ class PostgresTimerStore(
     /** The timer tables whose creation and registration this store has made sure of. */
     private val ensured = PostgresEnsuredTables<String, AggregateTimerTable>()
 
+    /** The timer tables whose format version this store has verified. */
+    private val formatVerified: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** The timer tables of the context, as of the last read of the registry (keeping tables already in hand). */
     private val registered = AtomicReference<List<AggregateTimerTable>?>(null)
 
@@ -89,6 +93,7 @@ class PostgresTimerStore(
      */
     fun createSchema() {
         registered.set(null)
+        formatVerified.clear()
         dataSource.autoCommitted { connection ->
             PostgresFormat.schema(
                 connection,
@@ -229,6 +234,14 @@ class PostgresTimerStore(
             }
         }
         val read = names.map(tables::aggregate)
+        val unverified = read.filter { it.base !in formatVerified }
+        if (unverified.isNotEmpty()) {
+            formatVerified += PostgresFormat.validateRegistered(
+                connection,
+                ddl,
+                unverified.map { it.base to PostgresTimerTables.FORMAT },
+            )
+        }
         return registered.updateAndGet { previous -> (read + previous.orEmpty()).distinctBy { it.base } }!!
     }
 
@@ -463,35 +476,48 @@ class PostgresTimerStore(
     private class DueRow(val partition: Int, val dueAt: Long, val timerId: String, val timer: Timer?)
 
     /**
-     * The timer of [row], or null for one whose rule this version cannot read (a later version's), which a read of many
-     * timers skips, leaving it for a node that can, and warns of once per value. The rule is decoded once.
+     * The timer of [row], or null for one whose rule or status this version cannot read (a later version's), which a
+     * read of many timers skips, leaving it for a node that can, and warns of once per value without quoting raw rule
+     * text. The rule is decoded once.
      */
-    private fun readableTimerOf(row: ResultSet, aggregate: String): Timer? {
+    internal fun readableTimerOf(row: ResultSet, aggregate: String): Timer? {
         val text = row.getString("rule")
         val rule = try {
-            json.readValue(text, ScheduleRule::class.java)
+            reader.readValue(text, ScheduleRule::class.java)
         } catch (failure: JacksonException) {
-            val (field, value) = unreadable(failure, text)
+            val (field, value) = unreadableForWarning(failure)
             unknown.warn(field, value)
             return null
         }
-        return timerOf(row, aggregate, rule)
+        val statusText = row.getString("status")
+        val status = WireNames.entryOf<TimerStatus>(statusText)
+        if (status == null) {
+            unknown.warn("status", statusText)
+            return null
+        }
+        return timerOf(row, aggregate, rule, status)
     }
 
     /** The timer of [row], read alone: one whose rule this version cannot read is refused, naming the value. */
     private fun refusedTimerOf(row: ResultSet, aggregate: String): Timer {
         val text = row.getString("rule")
         val rule = try {
-            json.readValue(text, ScheduleRule::class.java)
+            reader.readValue(text, ScheduleRule::class.java)
         } catch (failure: JacksonException) {
             val (field, value) = unreadable(failure, text)
             val message = "A timer's $field is $value, which this version of Wow does not read: $text."
             throw IllegalStateException(message, failure)
         }
-        return timerOf(row, aggregate, rule)
+        val statusText = row.getString("status")
+        // By its wire name; a status this node does not know cannot be stored, as every node reads a new one before one
+        // writes it (TimerStatus).
+        val status = checkNotNull(WireNames.entryOf<TimerStatus>(statusText)) {
+            "A timer's status $statusText is not one this version of Wow reads."
+        }
+        return timerOf(row, aggregate, rule, status)
     }
 
-    private fun timerOf(row: ResultSet, aggregate: String, rule: ScheduleRule) = Timer(
+    private fun timerOf(row: ResultSet, aggregate: String, rule: ScheduleRule, status: TimerStatus) = Timer(
         id = row.getString("timer_id"),
         owner = AggregateType(ownerContext, aggregate)
             .ref(row.getString("aggregate_tenant_id"), row.getString("aggregate_id")),
@@ -507,15 +533,11 @@ class PostgresTimerStore(
         body = row.getString("body"),
         causation = row.getString("correlation_id")?.let { Causation(it, row.getString("causation_id")) },
         headers = buildMap {
-            for ((name, value) in json.readTree(row.getString("headers")).properties()) {
+            for ((name, value) in reader.readTree(row.getString("headers")).properties()) {
                 put(name, value.asString())
             }
         },
-        // By its wire name; a status this node does not know cannot be stored, as every node reads a new one before one
-        // writes it (TimerStatus).
-        status = checkNotNull(WireNames.entryOf<TimerStatus>(row.getString("status"))) {
-            "A timer's status ${row.getString("status")} is not one this version of Wow reads."
-        },
+        status = status,
         attempts = row.getInt("attempts"),
         outcome = row.getString("outcome"),
         operator = row.getString("operator_id")?.let {
@@ -548,6 +570,21 @@ class PostgresTimerStore(
             else -> "rule" to text
         }
 
+        /**
+         * The field and the value of a stored rule for WARN logs, without quoting raw rule text: a later version's rule
+         * type (`rule.type`), an unknown enumeration value (`rule.misfire`), or the exception's simple name.
+         */
+        fun unreadableForWarning(failure: JacksonException): Pair<String, String> = when (failure) {
+            is InvalidTypeIdException -> "rule.type" to failure.typeId.toString()
+            is InvalidFormatException -> {
+                val path = failure.path.joinToString(".") { it.propertyName ?: "${it.index}" }
+                val field = if (path.isEmpty()) "rule" else "rule.$path"
+                val value = if (failure.targetType?.isEnum == true) "${failure.value}" else failure.javaClass.simpleName
+                field to value
+            }
+            else -> "rule" to failure.javaClass.simpleName
+        }
+
         /** The due read's order: the due time, then the timer's id by code point, as `COLLATE "C"` compares it. */
         val DUE: Comparator<Timer> = Comparator { left, right ->
             left.dueAt.compareTo(right.dueAt).takeIf { it != 0 } ?: codePoints(left.id, right.id)
@@ -570,6 +607,8 @@ class PostgresTimerStore(
         }
 
         val json = WowJson.mapper
+
+        val reader = WowJson.readerBuilder().build()
 
         /** The parameters of each table's branch of the due read: the partitions, until, limit. */
         const val DUE_PARAMETERS = 3

@@ -47,6 +47,7 @@ class MongoFormatTest {
         every { names.filter(any()) } returns names
         every { names.first() } returns STRUCTURE
         return mockk {
+            every { withTimeout(any(), any()) } answers { self as MongoDatabase }
             every { getCollection(MongoFormat.COLLECTION) } returns formats
             every { listCollectionNames() } returns names
         }
@@ -115,6 +116,18 @@ class MongoFormatTest {
         }.message.assert().contains(
             "The index shard_key of wow_log__shop__order is not the one this version of Wow creates"
         )
+    }
+
+    @Test
+    fun `claim under ddl none refuses a higher recorded wow_format and allows matching or absent records`() {
+        assertThrows<IllegalStateException> {
+            MongoFormat.claim(database(Document("_id", STRUCTURE).append("version", 2)), STRUCTURE, 1, Ddl.NONE)
+        }.message.assert().contains("$STRUCTURE is stored in format 2", "reads format 1")
+        verify(exactly = 0) { formats.insertOne(any()) }
+
+        MongoFormat.claim(database(Document("_id", STRUCTURE).append("version", 1)), STRUCTURE, 1, Ddl.NONE)
+        MongoFormat.claim(database(null), STRUCTURE, 1, Ddl.NONE)
+        verify(exactly = 0) { formats.insertOne(any()) }
     }
 
     private companion object {

@@ -160,7 +160,15 @@ class PostgresKeysValidateTest {
 
         val mark = counted.begin()
         PostgresTimerStore(counted.dataSource, context, ddl = Ddl.NONE).createSchema()
-        counted.since(mark).assert().isEmpty()
+        // Under ddl none, createSchema still checks wow_format (pg_class relkind + wow_format version),
+        // but touches neither the timer registry nor any listed timer table and prepares no DDL or key check.
+        val timerTable = PostgresTimerTables(context).aggregate("order").base
+        val timerStatements = counted.since(mark)
+        timerStatements.filter { it.contains(PostgresTimerTables.REGISTRY) || it.contains(timerTable) }
+            .assert().isEmpty()
+        timerStatements.filterNot(::isFormatCheck).assert().isEmpty()
+        timerStatements.count { it.startsWith("SELECT c.relkind::text FROM pg_class ") }
+            .assert().isLessThanOrEqualTo(1)
 
         val none = PostgresEventLogOptions(ddl = Ddl.NONE)
         val starting = PostgresEventLog(counted.dataSource, context, 2, options = none)
@@ -461,6 +469,12 @@ class PostgresKeysValidateTest {
         execute("CREATE UNIQUE INDEX \"included_request\" ON ${table.log} (tenant_id) INCLUDE (request_id)")
         refusal(context, Ddl.VALIDATE).assert().contains(table.base, "tenant_id, request_id", table.requestKey)
     }
+
+    /** Read-only `wow_format` check queries prepared under `ddl: none` by [PostgresFormat.checkRecorded]. */
+    private fun isFormatCheck(sql: String): Boolean =
+        sql.startsWith("SELECT c.relkind::text FROM pg_class ") ||
+            sql.startsWith("SELECT version FROM ${PostgresFormat.TABLE} WHERE ") ||
+            sql.startsWith("SELECT structure, version FROM ${PostgresFormat.TABLE} WHERE ")
 
     /** The name of [table]'s primary key, as PostgreSQL named it. */
     private fun primaryKeyOf(table: String): String = dataSource.connection.use { connection ->

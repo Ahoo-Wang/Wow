@@ -59,6 +59,16 @@ import kotlin.time.Duration.Companion.minutes
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
  * with the entries that are not due, nor with the nodes of the service. A listing of one tenant's entries
  * ([list] with a tenant) is answered from an index too.
+ *
+ * **Adjacent-minor format rules**:
+ * - [Recoverable] is a closed enumeration within 10.x: never persist a new wire value.
+ * - [LedgerRequest] is an open enumeration: an older minor keeps an unrecognized stored wire name in
+ *   [ParkedAggregate.unknownRequest] and skips automatic scheduling and retries rather than folding it to absent, so
+ *   any new request waits for an upgraded owner to handle it.
+ * - Within the same `wow_format`, read-modify-write paths ([amend], [amendByRevision], [repark]) must preserve
+ *   unrecognized sub-fields of `retry_spec` when `retry_spec` is unchanged; any new field added to `retry_spec` must
+ *   also tolerate being overwritten by an older node's explicit retry-spec update until the rollout completes (or wait
+ *   for a `wow_format` increment).
  */
 @WowSpi
 interface FailureLedger {
@@ -241,6 +251,13 @@ class ParkedAggregate @InternalWowApi constructor(
     val nextAttemptAt: Long? = null,
     val revision: Long = 0,
     val fromIncarnation: String? = null,
+    /**
+     * The wire name of a request stored by a later version that this node does not recognize (`null` when there is
+     * none or [request] holds the known value): kept apart from [request] so an unrecognized request is never
+     * treated as absent.
+     */
+    @property:InternalWowApi
+    val unknownRequest: String? = null,
 ) {
     init {
         require(partition >= 0) { "A partition is never negative." }
@@ -248,6 +265,9 @@ class ParkedAggregate @InternalWowApi constructor(
         require(fromPosition == null || fromPosition >= 0) { "A source position is never negative." }
         require(retries >= 0) { "The retries of a parked aggregate are never negative." }
         require(revision >= 0) { "A ledger revision is never negative." }
+        require(request == null || unknownRequest == null) {
+            "A parked entry cannot carry both a known request ($request) and an unknown one ($unknownRequest)."
+        }
     }
 
     /** Whether [spec]'s retries are spent: the entry is not retried automatically any more (9.x: not retryable). */
@@ -294,6 +314,7 @@ class ParkedAggregate @InternalWowApi constructor(
         nextAttemptAt: Long? = this.nextAttemptAt,
         revision: Long = this.revision,
         fromIncarnation: String? = this.fromIncarnation,
+        unknownRequest: String? = this.unknownRequest,
     ): ParkedAggregate =
         ParkedAggregate(
             subscription,
@@ -312,6 +333,7 @@ class ParkedAggregate @InternalWowApi constructor(
             nextAttemptAt,
             revision,
             fromIncarnation,
+            unknownRequest,
         )
 
     override fun equals(other: Any?): Boolean =
@@ -323,7 +345,8 @@ class ParkedAggregate @InternalWowApi constructor(
         "ParkedAggregate(subscription=$subscription, ref=$ref, partition=$partition, fromVersion=$fromVersion, " +
             "reason=$reason, failedAt=$failedAt, fromPosition=$fromPosition, skipOnly=$skipOnly, retries=$retries, " +
             "lastRetryAt=$lastRetryAt, retrySpec=$retrySpec, recoverable=$recoverable, request=$request, " +
-            "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation)"
+            "nextAttemptAt=$nextAttemptAt, revision=$revision, fromIncarnation=$fromIncarnation" +
+            (unknownRequest?.let { ", unknownRequest=$it" }.orEmpty()) + ")"
 
     private fun valueFields(): List<Any?> = listOf(
         subscription,
@@ -342,6 +365,7 @@ class ParkedAggregate @InternalWowApi constructor(
         nextAttemptAt,
         revision,
         fromIncarnation,
+        unknownRequest,
     )
 
     companion object {
@@ -404,7 +428,9 @@ class ParkedAggregate @InternalWowApi constructor(
  * ([ParkedAmendment.ClaimRequest]), before it is run again. It cancels nothing: the run goes on. A [maxRetries] of 0
  * turns automatic retries off.
  *
- * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+ * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`,
+ * any new persisted field on `retry_spec` must be optional/defaulted and tolerate being overwritten when an older node
+ * replaces `retry_spec` during a mixed-minor rollout (or wait for a `wow_format` increment).
  */
 @WowSpi
 class ParkedRetrySpec @InternalWowApi constructor(
@@ -490,9 +516,10 @@ fun ParkedAggregate.amended(amendment: ParkedAmendment): ParkedAggregate? {
         is ParkedAmendment.MarkRecoverable ->
             copyWith(recoverable = amendment.recoverable, nextAttemptAt = null, revision = next)
         is ParkedAmendment.ApplyRetrySpec -> copyWith(retrySpec = amendment.spec, nextAttemptAt = null, revision = next)
-        is ParkedAmendment.Request -> copyWith(request = amendment.request, nextAttemptAt = null, revision = next)
+        is ParkedAmendment.Request ->
+            copyWith(request = amendment.request, unknownRequest = null, nextAttemptAt = null, revision = next)
         is ParkedAmendment.Schedule -> copyWith(nextAttemptAt = amendment.at, revision = next)
-        is ParkedAmendment.TakeRequest -> copyWith(request = null, revision = next)
+        is ParkedAmendment.TakeRequest -> copyWith(request = null, unknownRequest = null, revision = next)
         is ParkedAmendment.ClaimRequest -> copyWith(nextAttemptAt = amendment.until, revision = next)
         is ParkedAmendment.Restate -> copyWith(
             reason = amendment.reason,
@@ -565,6 +592,7 @@ suspend fun amendByRevision(
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(
     request = request.takeIf { entry.failedAt == failedAt },
+    unknownRequest = unknownRequest.takeIf { entry.failedAt == failedAt },
     partition = entry.partition,
     fromVersion = entry.fromVersion,
     reason = entry.reason,

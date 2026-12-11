@@ -106,6 +106,21 @@ class PartitionPauseTest {
     }
 
     @Test
+    fun `undecodable entries on different aggregates never pause the partition or count as failed probes`() {
+        val pause = pause()
+        listOf("x", "y", "z", "w").forEach {
+            val undecodable = UndecodableEntryException(IllegalArgumentException("Envelope format 2"))
+            pause.failed(cart(it), FailureClass.RECOVERABLE, undecodable, probing = false).assert().isFalse()
+        }
+        pause.isPaused.assert().isFalse()
+        // While paused for a real systemic outage, an undecodable entry is charged to its aggregate alone.
+        pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false).assert().isTrue()
+        val undecodable = UndecodableEntryException(IllegalArgumentException("Unknown envelope kind future"))
+        pause.failed(cart("b"), FailureClass.RECOVERABLE, undecodable, probing = true).assert().isFalse()
+        pause.isPaused.assert().isTrue()
+    }
+
+    @Test
     fun `a handler's timeout between store timeouts neither counts nor clears the count`() {
         val pause = pause()
         val storeTimedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))

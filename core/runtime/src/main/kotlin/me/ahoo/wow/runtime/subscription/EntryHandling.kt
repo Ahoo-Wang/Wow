@@ -198,7 +198,10 @@ internal class EntryHandling(
                 continue
             }
             failures++
-            if (kind == FailureClass.UNRECOVERABLE || failures >= retry.maxAttempts) {
+            if (kind == FailureClass.UNRECOVERABLE ||
+                failure is UndecodableEntryException ||
+                failures >= retry.maxAttempts
+            ) {
                 return Result.failure(failure)
             }
             backOff(ref, retry.backoff(failures))

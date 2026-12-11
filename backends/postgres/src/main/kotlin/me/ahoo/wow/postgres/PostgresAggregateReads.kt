@@ -129,7 +129,7 @@ internal class PostgresAggregateReads(
                             try {
                                 connection.readSnapshotTail(table.tailWithSnapshot(snapshot), store, ref, earlier) {
                                     logRows.streamOf(table.aggregate, it)
-                                }
+                                } ?: fromLog(connection, table, ref)
                             } catch (failure: SQLException) {
                                 // The join missed the snapshot table, dropped under a running node, its record kept:
                                 // removed, and the log alone is read, as from now on. A missing log table is withTable's.

@@ -171,25 +171,67 @@ class MongoReservationStore(
             if (expiresAt > now) {
                 return@mongo null
             }
-            // Exactly the reservation [expired] read: its owner, its expiry and its holds.
+            // Match the reservation [expired] read on its owner, expiry and the four known fields of each hold
+            // (ignoring any extra fields a later version added to a hold).
             val stillExpired = Filters.and(
                 keyFilter(scope, key),
                 ownerFilter(expired.owner),
                 Filters.eq(EXPIRES_AT, expiresAt),
-                Filters.eq(HOLDS, expired.holds.map(::holdDocument)),
+                knownHoldsFilter(expired.holds),
             )
             val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
-            val take = Updates.combine(
-                Updates.set(OWNER, Document(TENANT_ID, owner.tenantId).append(ID, owner.id)),
-                Updates.set(EXPIRES_AT, hold.expiresAt),
-                Updates.set(HOLDS, expired.holdsTakenOverBy(owner, hold).map(::holdDocument)),
-            )
+            val take = takeOverPipeline(owner, expired, hold)
             reservationsOf(scope.type).findOneAndUpdate(
                 stillExpired,
                 take,
                 FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
             )?.let { reservationOf(scope, key, it) }
         }
+    }
+
+    /**
+     * Pipeline update for [takeOver]: another owner replaces `aggregate` and `holds` with its own; the same owner
+     * leaves `aggregate` and every existing hold's extra fields untouched, merging the renewed hold's known fields into
+     * its existing element or appending it when not present.
+     */
+    private fun takeOverPipeline(owner: AggregateRef, expired: Reservation, hold: ReservationHold): List<Document> {
+        if (owner != expired.owner) {
+            return listOf(
+                Document(
+                    "\$set",
+                    Document(OWNER, ownerDocument(owner))
+                        .append(EXPIRES_AT, hold.expiresAt)
+                        .append(HOLDS, listOf(holdLiteral(hold)))
+                        .append(VERSION, ReservationStore.UNVERSIONED),
+                ),
+            )
+        }
+        val earlierHolds = Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>()))
+        val attemptId = literal(hold.attempt.id)
+        val holding = Document(
+            "\$in",
+            listOf(attemptId, Document("\$map", Document("input", earlierHolds).append("in", "\$\$this.$ATTEMPT"))),
+        )
+        val renewed = Document(
+            "\$map",
+            Document("input", earlierHolds).append(
+                "in",
+                cond(
+                    Document("\$eq", listOf("\$\$this.$ATTEMPT", attemptId)),
+                    Document("\$mergeObjects", listOf("\$\$this", holdLiteral(hold))),
+                    "\$\$this",
+                ),
+            ),
+        )
+        val added = Document("\$concatArrays", listOf(earlierHolds, listOf(holdLiteral(hold))))
+        return listOf(
+            Document(
+                "\$set",
+                Document(EXPIRES_AT, hold.expiresAt)
+                    .append(HOLDS, cond(holding, renewed, added))
+                    .append(VERSION, ReservationStore.UNVERSIONED),
+            ),
+        )
     }
 
     private fun takePipeline(owner: AggregateRef, hold: ReservationHold): List<Document> {
@@ -447,11 +489,24 @@ class MongoReservationStore(
             ),
         )
 
-        /** [hold] as its subdocument, each field its own. */
-        fun holdDocument(hold: ReservationHold) = Document(ATTEMPT, hold.attempt.id)
-            .append(REQUEST_ID, hold.attempt.requestId)
-            .append(VERSION, hold.attempt.version)
-            .append(EXPIRES_AT, hold.expiresAt)
+        /**
+         * Matches `holds` projected to the four fields this version knows (`attempt`, `request_id`, `version`,
+         * `expires_at`), in order, so extra fields a later version added to a hold do not break CAS matching.
+         */
+        fun knownHoldsFilter(expected: List<ReservationHold>): Bson {
+            val projected = Document(
+                "\$map",
+                Document("input", Document("\$ifNull", listOf("$$HOLDS", emptyList<Any>())))
+                    .append(
+                        "in",
+                        Document(ATTEMPT, "\$\$this.$ATTEMPT")
+                            .append(REQUEST_ID, "\$\$this.$REQUEST_ID")
+                            .append(VERSION, "\$\$this.$VERSION")
+                            .append(EXPIRES_AT, "\$\$this.$EXPIRES_AT"),
+                    ),
+            )
+            return Filters.expr(Document("\$eq", listOf(projected, expected.map(::holdLiteral))))
+        }
 
         /** [hold]'s subdocument in a pipeline, its strings literal whatever they start with. */
         fun holdLiteral(hold: ReservationHold) = Document(ATTEMPT, literal(hold.attempt.id))

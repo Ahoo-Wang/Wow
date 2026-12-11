@@ -13,23 +13,31 @@
 
 package me.ahoo.wow.cocache
 
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.core.memory.InMemoryBackend
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.read.StateView
+import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 
 /** The owner's sink: each commit's state, as its view at its version, a deleting commit as a tombstone. */
 class StateViewSinkTest {
-    private val runtime = runtimeOn(InMemoryBackend())
+    private val backend = InMemoryBackend()
+    private val runtime = runtimeOn(backend)
     private val caches = StateViewCaches(CoCacheFactory(runtime)) { error("no miss is read") }
     private val sink = StateViewSink(OrderView::class.java, caches.writerOf(OrderView::class.java), null)
     private val key = StateKey("t", "o-1")
@@ -39,7 +47,12 @@ class StateViewSinkTest {
         runtime.close()
     }
 
-    private fun recordOf(version: Int, state: String?, deleted: Boolean = false): StateEventRecord = StateEventRecord.of(
+    private fun recordOf(
+        version: Int,
+        state: String?,
+        deleted: Boolean = false,
+        schemaFingerprint: String = "f",
+    ): StateEventRecord = StateEventRecord.of(
         ref = ORDER.ref("t", "o-1"),
         version = version,
         commandId = "c-$version",
@@ -47,7 +60,7 @@ class StateViewSinkTest {
         commandType = "shop.order.Change",
         commitTime = 0,
         events = listOf(StateEventPayload.of("Changed", 1, WowJson.mapper.readTree("{}"))),
-        state = state?.let { PublishedState.of(version, "f", WowJson.mapper.readTree(it)) },
+        state = state?.let { PublishedState.of(version, schemaFingerprint, WowJson.mapper.readTree(it)) },
         deleted = deleted,
     )
 
@@ -87,5 +100,92 @@ class StateViewSinkTest {
         caches.of<OrderView>().get(key).assert().isEqualTo(OrderView("pen"))
         writer.delete(key, 4).assert().isTrue()
         caches.of<OrderView>().get(key).assert().isNull()
+    }
+
+    @StateView("shop.order")
+    data class OrderViewWithExtra(val item: String, val quantity: Int? = null, val secretTag: String? = null)
+
+    @Test
+    fun `a sink with a mismatched schema fingerprint evicts instead of writing truncated or unmasked data`() =
+        runBlocking<Unit> {
+            val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
+            coEvery { snapshots.state("o-1") } returns rawStateOf(
+                "o-1",
+                2,
+                """{"item":"pen","secretTag":"******"}""",
+            )
+            runtimeOn(backend).use { node ->
+                val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
+                val sink10 = StateViewSink(
+                    OrderView::class.java,
+                    nodeCaches.writerOf(OrderView::class.java),
+                    mask = null,
+                    schemaFingerprint = "fp-10.0",
+                )
+                // Version 1 matches 10.0's schema fingerprint and is cached.
+                sink10.write(listOf(recordOf(1, """{"item":"book"}""", schemaFingerprint = "fp-10.0")))
+                nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("book"))
+
+                // Version 2 was committed by 10.1 (different fingerprint, adding a newly @Sensitive field).
+                // The 10.0 sink must NOT write raw/truncated v2 and lock version 2; it evicts stale v1 instead.
+                sink10.write(
+                    listOf(
+                        recordOf(
+                            2,
+                            """{"item":"pen","secretTag":"raw-secret"}""",
+                            schemaFingerprint = "fp-10.1",
+                        ),
+                    ),
+                )
+                // A 10.1 reader misses (stale v1 was evicted), loads properly-masked v2 from the 10.1 owner,
+                // and caches version 2 cleanly without being blocked by a locked version barrier.
+                runtimeOn(backend).use { reader11 ->
+                    val v11 = StateViewCaches(CoCacheFactory(reader11)) { queryApiOf(snapshots) }
+                        .of<OrderViewWithExtra>()
+                    v11.get(key).assert().isEqualTo(OrderViewWithExtra("pen", secretTag = "******"))
+                }
+                // Replaying version 1 from 10.0 does not overwrite version 2.
+                sink10.write(listOf(recordOf(1, """{"item":"book"}""", schemaFingerprint = "fp-10.0")))
+                nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("pen"))
+            }
+        }
+
+    @Test
+    fun `auto-configured sinks enforce the manifest state fingerprint on incoming records`() = runBlocking<Unit> {
+        val shop = shopManifest()
+        val context = shop.contexts.single()
+        val aggregate = context.aggregates.single()
+        val fingerprinted = shop.copyWith(
+            contexts = listOf(
+                context.copyWith(
+                    aggregates = listOf(
+                        aggregate.copyWith(state = aggregate.state.copyWith(fingerprint = "fp-10.0")),
+                    ),
+                ),
+            ),
+        )
+        val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
+        coEvery { snapshots.state("o-1") } returns rawStateOf("o-1", 2, """{"item":"from-10.1"}""")
+        runtimeOn(backend).use { node ->
+            val nodeCaches = StateViewCaches(CoCacheFactory(node)) { queryApiOf(snapshots) }
+            val autoSink = WowCoCacheAutoConfiguration.sinksByTypeOf(
+                publish = listOf("shop.order"),
+                ttl = null,
+                manifest = fingerprinted,
+                views = mapOf(ORDER to OrderView::class.java),
+                caches = nodeCaches,
+                masks = PayloadMasks(fingerprinted),
+            ).getValue(ORDER)
+            // Matching fingerprint writes into cache.
+            autoSink.write(listOf(recordOf(1, """{"item":"book"}""", schemaFingerprint = "fp-10.0")))
+            nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("book"))
+            // Mismatched fingerprint evicts stale v1 so readers load v2 from owner instead of reading truncated/stale state.
+            autoSink.write(listOf(recordOf(2, """{"item":"truncated"}""", schemaFingerprint = "fp-10.1")))
+            nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-10.1"))
+            // A subsequent mismatched fingerprint still evicts without repeating the one-time warning.
+            coEvery { snapshots.state("o-1") } returns rawStateOf("o-1", 3, """{"item":"from-10.2"}""")
+            autoSink.write(listOf(recordOf(3, """{"item":"truncated-again"}""", schemaFingerprint = "fp-10.2")))
+            nodeCaches.of<OrderView>().get(key).assert().isEqualTo(OrderView("from-10.2"))
+        }
     }
 }

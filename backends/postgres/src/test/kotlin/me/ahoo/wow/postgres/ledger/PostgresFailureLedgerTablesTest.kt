@@ -13,9 +13,14 @@
 
 package me.ahoo.wow.postgres.ledger
 
+import io.mockk.every
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.postgres.PostgresIdentifiers
 import org.junit.jupiter.api.Test
+import java.sql.ResultSet
 
 /**
  * The failure ledger's derived index names stay within PostgreSQL's 63-byte identifier limit and distinct from each
@@ -55,6 +60,46 @@ class PostgresFailureLedgerTablesTest {
         val tables = PostgresFailureLedgerTables("wow_failure_ledger")
         tables.primaryKey.assert().isEqualTo("wow_failure_ledger__pkey")
         indexNamesOf(tables).assert().containsExactly("wow_failure_ledger__due", "wow_failure_ledger__tenant")
+    }
+
+    @Test
+    fun `entryOf keeps an unrecognized request apart from no request`() {
+        fun rowWith(request: String?): ResultSet = mockk {
+            every { getString("subscription_context") } returns "shop"
+            every { getString("subscription") } returns "projection"
+            every { getString("context") } returns "shop"
+            every { getString("aggregate") } returns "order"
+            every { getString("tenant_id") } returns "t"
+            every { getString("aggregate_id") } returns "o-1"
+            every { getInt("partition") } returns 0
+            every { getInt("from_version") } returns 2
+            every { getString("reason") } returns "boom"
+            every { getLong("failed_at") } returns 100L
+            every { getLong("from_position") } returns 0L
+            every { wasNull() } returns true
+            every { getBoolean("skip_only") } returns false
+            every { getInt("retries") } returns 0
+            every { getLong("last_retry_at") } returns 0L
+            every { getInt("retry_max_retries") } returns 0
+            every { getString("recoverable") } returns "unknown"
+            every { getString("request") } returns request
+            every { getLong("next_attempt_at") } returns 0L
+            every { getLong("revision") } returns 1L
+            every { getString("from_incarnation") } returns null
+        }
+
+        val unknown = PostgresFailureLedger.entryOf(rowWith("later-request"))
+        unknown.request.assert().isNull()
+        unknown.unknownRequest.assert().isEqualTo("later-request")
+        unknown.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+
+        val known = PostgresFailureLedger.entryOf(rowWith("retry"))
+        known.request.assert().isEqualTo(LedgerRequest.RETRY)
+        known.unknownRequest.assert().isNull()
+
+        val absent = PostgresFailureLedger.entryOf(rowWith(null))
+        absent.request.assert().isNull()
+        absent.unknownRequest.assert().isNull()
     }
 
     private companion object {

@@ -37,11 +37,13 @@ import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.cocache.api.StateKey
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.read.TenantQueryApi
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.testcontainers.containers.GenericContainer
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -58,10 +60,11 @@ data class RedisOrderView(val item: String)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class RedisStateViewCachesTest {
     private val redis = GenericContainer(REDIS_IMAGE).withExposedPorts(REDIS_PORT).also { it.start() }
-    private val snapshots = mockk<TenantSnapshotQueries<RedisOrderView>>()
+    private val order = AggregateType("shop", "order")
+    private val snapshots = mockk<TenantSnapshotQueries<ObjectNode>>()
     private val api: TenantQueryApi = mockk {
         every { tenant(any()) } answers {
-            mockk<SubscriptionQueries> { every { snapshots(RedisOrderView::class.java) } returns snapshots }
+            mockk<SubscriptionQueries> { every { snapshots(order) } returns snapshots }
         }
     }
     private val firstNode = runtime()
@@ -71,7 +74,8 @@ class RedisStateViewCachesTest {
     private val second = StateViewCaches(CoCacheFactory(secondNode)) { api }
     private val writer = StateViewCaches(CoCacheFactory(ownerNode)) { api }
         .writerOf(RedisOrderView::class.java)
-    private val order = AggregateType("shop", "order")
+
+    private fun orderState(item: String): ObjectNode = WowJson.mapper.valueToTree(RedisOrderView(item))
 
     private fun runtime(): CacheRuntime = CacheRuntime.builder().backend(
         RedisBackend.standalone(
@@ -111,7 +115,7 @@ class RedisStateViewCachesTest {
     fun `a state one node read from the owner should be the other node's from Redis`() = runBlocking<Unit> {
         val key = keyOf()
         coEvery { snapshots.state(key.id) } returns
-            Snapshot.of(order.ref("t", key.id), 3, Scope.NONE, emptyMap(), false, null, 0, 0, RedisOrderView("book"))
+            Snapshot.of(order.ref("t", key.id), 3, Scope.NONE, emptyMap(), false, null, 0, 0, orderState("book"))
         first.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("book"))
         second.of<RedisOrderView>().get(key).assert().isEqualTo(RedisOrderView("book"))
         coVerify(exactly = 1) { snapshots.state(key.id) }
@@ -131,7 +135,7 @@ class RedisStateViewCachesTest {
         val keys = listOf(keyOf(), keyOf())
         every { snapshots.list(any()) } returns flowOf(
             *keys.map {
-                Snapshot.of(order.ref("t", it.id), 1, Scope.NONE, emptyMap(), false, null, 0, 0, RedisOrderView(it.id))
+                Snapshot.of(order.ref("t", it.id), 1, Scope.NONE, emptyMap(), false, null, 0, 0, orderState(it.id))
             }.toTypedArray(),
         )
         val expected = keys.associateWith { RedisOrderView(it.id) }
@@ -163,7 +167,7 @@ class RedisStateViewCachesTest {
         // A deletion a reader reads on a miss is a tombstone at its version too.
         val read = keyOf()
         coEvery { snapshots.state(read.id) } returns
-            Snapshot.of(order.ref("t", read.id), 4, Scope.NONE, emptyMap(), true, null, 0, 0, RedisOrderView("gone"))
+            Snapshot.of(order.ref("t", read.id), 4, Scope.NONE, emptyMap(), true, null, 0, 0, orderState("gone"))
         first.of<RedisOrderView>().get(read).assert().isNull()
         writer.write(read, RedisOrderView("replayed"), 3).assert().isFalse()
         reads(null) { second.of<RedisOrderView>().get(read) }
@@ -177,7 +181,7 @@ class RedisStateViewCachesTest {
         coEvery { snapshots.state(key.id) } coAnswers {
             loading.complete(Unit)
             release.await()
-            Snapshot.of(order.ref("t", key.id), 1, Scope.NONE, emptyMap(), false, null, 0, 0, RedisOrderView("stale"))
+            Snapshot.of(order.ref("t", key.id), 1, Scope.NONE, emptyMap(), false, null, 0, 0, orderState("stale"))
         }
         val fill = async { first.of<RedisOrderView>().get(key) }
         loading.await()

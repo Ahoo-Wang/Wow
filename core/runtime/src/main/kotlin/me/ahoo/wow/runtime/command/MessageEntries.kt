@@ -139,6 +139,7 @@ internal class MessageEntries private constructor(
      */
     @Suppress("TooGenericExceptionCaught") // Whatever cannot be decoded is parked, or passed over.
     private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry? = try {
+        EnvelopeCodec.checkHeaders(message.headers, kind)
         val envelope = EnvelopeCodec.decode(message.value)
         require(envelope.kind == kind) { "It holds a ${envelope.kind}, not a $kind." }
         built(partition, message, envelope, decode(envelope))

@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStore
+import tools.jackson.core.JacksonException
 
 /**
  * The built-in `timers` subscription of one bounded [context]: writes the timers the context's
@@ -87,7 +88,7 @@ class TimersSubscription(
         stream.events.forEach { event ->
             when (event.name) {
                 Schedules.SCHEDULE_SET -> {
-                    val timer = timerOf(stream, json.readValue(event.body, ScheduleSet::class.java))
+                    val timer = timerOf(stream, event.body)
                     if (store.put(timer)) {
                         written(timer)
                     }
@@ -100,7 +101,8 @@ class TimersSubscription(
     }
 
     @Suppress("TooGenericExceptionCaught") // Non-fatal rule-reading failures wrap without quoting the rule at WARN+.
-    private fun timerOf(stream: EventStreamRecord, set: ScheduleSet): Timer {
+    private fun timerOf(stream: EventStreamRecord, body: String): Timer {
+        val set = decodeScheduleSet(stream, body)
         val timer = try {
             ScheduleSlots.timerOf(stream, set, partitions)
         } catch (failure: Throwable) {
@@ -124,8 +126,34 @@ class TimersSubscription(
         )
     }
 
+    @Suppress("TooGenericExceptionCaught") // Non-fatal decoding failures wrap without quoting the rule at WARN+.
+    private fun decodeScheduleSet(stream: EventStreamRecord, body: String): ScheduleSet = try {
+        json.readValue(body, ScheduleSet::class.java)
+    } catch (failure: Throwable) {
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        val key = scheduleKeyOf(body)
+        val unreadable = UnreadableScheduleRuleException(
+            key,
+            UnreadableScheduleRuleException.Part.NEXT_TIME,
+            failure,
+        )
+        logger.debug(unreadable) {
+            "The rule of schedule $key on ${stream.ref}@${stream.version} cannot be read on this node."
+        }
+        throw unreadable
+    }
+
+    /** The schedule key from a raw [ScheduleSet] JSON body when its rule failed to decode, or empty when unreadable. */
+    private fun scheduleKeyOf(body: String): String = try {
+        json.readTree(body).path("key").takeIf { it.isString }?.stringValue().orEmpty()
+    } catch (_: JacksonException) {
+        ""
+    }
+
     private companion object {
-        val json = WowJson.mapper
+        val json = WowJson.readerBuilder().build()
         val logger = KotlinLogging.logger {}
     }
 }

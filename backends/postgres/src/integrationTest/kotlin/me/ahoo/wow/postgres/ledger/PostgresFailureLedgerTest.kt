@@ -118,7 +118,11 @@ class PostgresFailureLedgerTest : FailureLedgerSpec() {
             val read = ledger.parked(PROJECTION, ref)!!
             read.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
             read.request.assert().isNull()
-            ledger.list(PROJECTION).single().request.assert().isNull()
+            read.unknownRequest.assert().isEqualTo("later-request")
+            ledger.list(PROJECTION).single().let {
+                it.request.assert().isNull()
+                it.unknownRequest.assert().isEqualTo("later-request")
+            }
             PostgresFailureLedger.unknown.seen.assert().contains("recoverable=later-mark", "request=later-request")
             // Each warned of once: a later read finds it warned already.
             PostgresFailureLedger.unknown.warn("request", "later-request").assert().isFalse()

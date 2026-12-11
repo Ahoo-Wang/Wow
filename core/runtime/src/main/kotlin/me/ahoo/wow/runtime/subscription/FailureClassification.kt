@@ -44,7 +44,7 @@ internal object RuntimeFailures {
         describers: List<FailureDescriber> = emptyList(),
     ): FailureClassification = FailureClassification.of(
         application,
-        own = listOf(ExecutorFailures, ReceiptFailures),
+        own = listOf(ExecutorFailures, ReceiptFailures, UndecodableFailures),
         reasons = FailureReasons.of(describers, own = listOf(RuntimeDescriptions)),
     )
 }
@@ -171,4 +171,14 @@ internal object ExecutorFailures : FailureClassifier {
 internal object ReceiptFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? =
         FailureClass.RECOVERABLE.takeIf { failure is UndeliverableReceiptException }
+}
+
+/**
+ * A record this version cannot decode ([UndecodableEntryException]) is always [FailureClass.RECOVERABLE] — regardless
+ * of what its decode cause is — so it parks with `Recoverable.UNKNOWN` and is retried automatically once the node
+ * upgrades, while [AggregateOwnFailure] keeps it from ever pausing the partition.
+ */
+internal object UndecodableFailures : FailureClassifier {
+    override fun classify(failure: Throwable): FailureClass? =
+        FailureClass.RECOVERABLE.takeIf { failure is UndecodableEntryException }
 }

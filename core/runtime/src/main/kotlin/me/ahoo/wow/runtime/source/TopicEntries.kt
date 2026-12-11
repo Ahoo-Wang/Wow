@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
+import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
 import java.util.concurrent.ConcurrentHashMap
@@ -148,11 +149,12 @@ internal class TopicEntries(
         // A state event that is no stream (an event stream checks more) cannot be decoded either. One that holds no
         // event, a commit its model retired every event of, stands for its version alone.
         val (record, stream) = try {
+            EnvelopeCodec.checkHeaders(message.headers, EnvelopeKind.STATE_EVENT)
             EnvelopeCodec.stateEventOf(message.value).let {
                 it to if (it.events.isEmpty()) RetiredOnly.streamOf(it) else streamOf(it)
             }
         } catch (failure: Exception) {
-            if (!EnvelopeCodec.isEnvelope(message.value)) {
+            if (!EnvelopeCodec.hasEnvelopeHeader(message.headers) && !EnvelopeCodec.isEnvelope(message.value)) {
                 throw ForeignTopicRecordException(topic, partition, message.offset, failure)
             }
             return undecodable(partition, message, failure)
@@ -181,6 +183,7 @@ internal class TopicEntries(
     /** The state event [message] holds, or null when it holds none this version reads. */
     @Suppress("TooGenericExceptionCaught") // A search passes over what it cannot decode.
     private fun decodedOrNull(message: SourceMessage): StateEventRecord? = try {
+        EnvelopeCodec.checkHeaders(message.headers, EnvelopeKind.STATE_EVENT)
         EnvelopeCodec.stateEventOf(message.value)
     } catch (_: Exception) {
         null

@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -92,7 +96,9 @@ internal interface EntrySource {
      * an aggregate, which parks it there, and is passed over otherwise. The one exception is a record that is no Wow
      * envelope at all on a published topic ([me.ahoo.wow.runtime.source.ForeignTopicRecordException]): it says the
      * topic is the wrong one, which parking its aggregates one by one would hide, so that read fails loudly until the
-     * configuration is fixed. A store's own rows (the log's) are its data, not a record of a topic.
+     * configuration is fixed. On the context's log ([LogSource]), a non-systemic decode failure of a single entry
+     * (such as its transport) is isolated to an [UndecodableMessage] for that aggregate at its version as well, so one
+     * unreadable entry never stalls the partition for every other aggregate.
      */
     fun tail(partition: Int, after: Long?): Flow<SourcedEntry>
 
@@ -232,7 +238,8 @@ internal class LogSource(private val log: EventLog) : EntrySource {
     override fun requirePartition(partition: Int) =
         require(partition in 0 until log.partitions) { "The log has ${log.partitions} partitions." }
 
-    override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = log.tail(partition, after).map(::SourcedEntry)
+    override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
+        log.tail(partition, after).map(::entryOf)
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = start.checkpointIn(
         log,
@@ -251,7 +258,29 @@ internal class LogSource(private val log: EventLog) : EntrySource {
     override fun sourcePosition(entry: SourcedEntry): Long? = null
 
     override suspend fun retryEntries(parked: ParkedAggregate): Flow<SourcedEntry> =
-        log.readEntries(parked.ref, parked.fromVersion).map(::SourcedEntry)
+        log.readEntries(parked.ref, parked.fromVersion).map(::entryOf)
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = log.positionOf(ref, version)
+
+    @Suppress("TooGenericExceptionCaught") // A single log entry this version cannot decode parks its aggregate alone.
+    private fun entryOf(entry: LogEntry): SourcedEntry = try {
+        SourcedEntry(entry)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unavailable: StorageUnavailableException) {
+        throw unavailable
+    } catch (timedOut: StorageTimeoutException) {
+        throw timedOut
+    } catch (failure: Exception) {
+        val stream = entry.stream
+        logger.error(failure) {
+            "Parking ${stream.ref} at version ${stream.version} (sequence ${entry.position.sequence} of " +
+                "partition ${entry.position.partition} of $name): it cannot be decoded by this version."
+        }
+        UndecodableMessage.entryOf(stream.ref, entry.position, failure, version = stream.version)
+    }
+
+    private companion object {
+        private val logger = KotlinLogging.logger {}
+    }
 }

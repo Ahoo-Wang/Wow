@@ -39,6 +39,9 @@ internal class PostgresLogCatalog(
     /** The aggregate tables whose creation and registration this log has made sure of. */
     private val ensured = PostgresEnsuredTables<String, AggregateLogTable>()
 
+    /** The aggregate tables whose format version this log has verified. */
+    private val formatVerified: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Resolved non-default unique constraint names of this log's tables: `(table.base, constraint) -> key kind`. */
     private val uniqueKeys = ConcurrentHashMap<Pair<String, String>, LogUniqueKey>()
 
@@ -305,7 +308,16 @@ internal class PostgresLogCatalog(
             query.setString(1, context)
             query.executeQuery().use { rows -> rows.map { it.getString(1) } }
         }
-        return names.map { tables.aggregate(it) }.also { registered = it }
+        val resolved = names.map { tables.aggregate(it) }
+        val unverified = resolved.filter { it.base !in formatVerified }
+        if (unverified.isNotEmpty()) {
+            formatVerified += PostgresFormat.validateRegistered(
+                connection,
+                ddl,
+                unverified.map { it.base to PostgresEventLogTables.FORMAT },
+            )
+        }
+        return resolved.also { registered = it }
     }
 
     /**
@@ -331,6 +343,7 @@ internal class PostgresLogCatalog(
     /** Forgets that [aggregate]'s [table] was made sure of: it is made sure of again on its next use. */
     fun forget(aggregate: String, table: AggregateLogTable) {
         ensured.forget(aggregate, table)
+        formatVerified.remove(table.base)
         uniqueKeys.keys.removeIf { it.first == table.base }
     }
 
@@ -338,6 +351,7 @@ internal class PostgresLogCatalog(
     fun forget(aggregate: String) {
         ensured.forget(aggregate)
         val base = tables.aggregate(aggregate).base
+        formatVerified.remove(base)
         uniqueKeys.keys.removeIf { it.first == base }
     }
 

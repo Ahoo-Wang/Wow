@@ -29,17 +29,45 @@ import org.bson.Document
  * under another version is refused, and so is a collection that exists without a record (Wow did not record its
  * layout), so this version of Wow never reads or writes a layout it does not know. Nothing is converted from one
  * version to another.
+ *
+ * **Adjacent-minor schema rules**:
+ * - **Indexes are additive-only**: within the same `wow_format`, a newer minor may add an index only under a new name
+ *   and must never alter the key specification, `unique`/`sparse` options, collation or `partialFilterExpression` of
+ *   an existing named index that older minors validate. During a mixed-minor rollout, never invoke `dropUnplanned` on
+ *   an older-minor node (it does not plan the newer minor's indexes and would drop them).
+ * - **Log block protocol frozen within a format**: the partition-counter block state machine (`counters.blocks`,
+ *   `sealed`, `next`) and the log collections' unique-key layout are frozen within a `wow_format`; any change
+ *   requires incrementing `wow_format`.
  */
 @InternalWowApi
 object MongoFormat {
     /**
      * Makes sure of [structure] as [ddl] says ([Ddl.ensure]): creating it [record]s it, validating it checks its
-     * record ([validate]).
+     * record ([validate]). Under [Ddl.NONE], DDL is skipped, but any existing format record for [structure] is still
+     * checked ([checkRecorded]) so a structure recorded at another format version is refused.
      */
     fun claim(database: MongoDatabase, structure: String, version: Int, ddl: Ddl) {
         val bounded = MongoTimeouts.ddl(database)
+        if (!ddl.checks) {
+            checkRecorded(bounded, structure, version)
+            return
+        }
         ddl.ensure(structure, create = { record(bounded, structure, version) }) {
             validate(bounded, structure, version)
+        }
+    }
+
+    /**
+     * Refuses [structure] when [COLLECTION] records it at another [version]: used under [Ddl.NONE] so skipping DDL
+     * never lets this version read or write a structure recorded in an unsupported format, while still allowing a
+     * structure that does not yet exist or was created without a format record.
+     */
+    internal fun checkRecorded(database: MongoDatabase, structure: String, version: Int) {
+        val stored = database.getCollection(COLLECTION).find(Filters.eq(ID, structure)).first()?.getInteger(VERSION)
+            ?: return
+        check(stored == version) {
+            "$structure is stored in format $stored; this version of Wow reads format $version. " +
+                "Open it with the version of Wow that wrote it, or start from an empty store."
         }
     }
 
