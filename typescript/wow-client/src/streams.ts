@@ -352,42 +352,39 @@ const REQUIRED_RESULT_FIELDS: readonly (readonly [
 const RESULT_FIXTURE_HINT =
   'In tests, use commandResultOf from @ahoo-wang/wow-client/testing.';
 
+/** One field rule for {@link describeObjectShape} (internal). */
+export type ShapeField = readonly [
+  name: string,
+  expected: string,
+  valid: (value: unknown) => boolean,
+  optional?: boolean,
+];
+
 /**
- * Why `data` is not shaped like a {@link CommandResult}, or `undefined` when
- * it is: names only JSON value kinds and the required member names, never any
- * response values, so no payload data leaks into errors or logs.
+ * Why `data` is not a JSON object matching `fields`, or `undefined` when it
+ * is: names only JSON value kinds and member names, never response values
+ * (internal).
  */
-export function describeInvalidResultShape(data: unknown): string | undefined {
+export function describeObjectShape(
+  data: unknown,
+  fields: readonly ShapeField[],
+): string | undefined {
   if (!isObject(data)) {
-    return `Expected a JSON object, got ${jsonKindOf(data)}. ${RESULT_FIXTURE_HINT}`;
+    return `expected a JSON object, got ${jsonKindOf(data)}.`;
   }
-  const result = data as Record<string, unknown>;
+  const record = data as Record<string, unknown>;
   const missing: string[] = [];
   const wrongType: string[] = [];
-  if (
-    Object.prototype.hasOwnProperty.call(result, 'format') &&
-    result.format !== undefined
-  ) {
-    if (typeof result.format !== 'number') {
-      wrongType.push(
-        `format (expected number, got ${jsonKindOf(result.format)})`,
-      );
-    } else if (result.format !== COMMAND_RESULT_FORMAT) {
-      return `Unsupported result format (expected ${COMMAND_RESULT_FORMAT}). ${RESULT_FIXTURE_HINT}`;
-    }
-  }
-  for (const [key, expected] of REQUIRED_RESULT_FIELDS) {
+  for (const [key, expected, valid, optional] of fields) {
     if (
-      !Object.prototype.hasOwnProperty.call(result, key) ||
-      result[key] === undefined
+      !Object.prototype.hasOwnProperty.call(record, key) ||
+      record[key] === undefined
     ) {
-      missing.push(key);
+      if (!optional) missing.push(key);
       continue;
     }
-    const value = result[key];
-    const valid =
-      expected === 'object' ? isObject(value) : typeof value === expected;
-    if (!valid) {
+    const value = record[key];
+    if (!valid(value)) {
       wrongType.push(`${key} (expected ${expected}, got ${jsonKindOf(value)})`);
     }
   }
@@ -403,8 +400,32 @@ export function describeInvalidResultShape(data: unknown): string | undefined {
       `wrong-type ${wrongType.length === 1 ? 'field' : 'fields'}: ${wrongType.join(', ')}`,
     );
   }
-  const summary = parts.join('; ');
-  return `${summary[0].toUpperCase()}${summary.slice(1)}. ${RESULT_FIXTURE_HINT}`;
+  return `${parts.join('; ')}.`;
+}
+
+/**
+ * Why `data` is not shaped like a {@link CommandResult}, or `undefined` when
+ * it is: names only JSON value kinds and the required member names, never any
+ * response values, so no payload data leaks into errors or logs.
+ */
+export function describeInvalidResultShape(data: unknown): string | undefined {
+  if (isObject(data)) {
+    const format = (data as Record<string, unknown>).format;
+    if (typeof format === 'number' && format !== COMMAND_RESULT_FORMAT) {
+      return `Unsupported result format (expected ${COMMAND_RESULT_FORMAT}). ${RESULT_FIXTURE_HINT}`;
+    }
+  }
+  const fields: ShapeField[] = [
+    ['format', 'number', value => typeof value === 'number', true],
+    ...REQUIRED_RESULT_FIELDS.map(([key, expected]): ShapeField => [
+      key,
+      expected,
+      expected === 'object' ? isObject : value => typeof value === expected,
+    ]),
+  ];
+  const issue = describeObjectShape(data, fields);
+  if (issue === undefined) return undefined;
+  return `${issue[0].toUpperCase()}${issue.slice(1)} ${RESULT_FIXTURE_HINT}`;
 }
 
 /**

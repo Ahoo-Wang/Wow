@@ -42,7 +42,11 @@ const ROWS = [
   { id: 'b', amount: 2 },
 ];
 
-const DESCRIPTOR = { version: 'sha256:1', fields: [] };
+const DESCRIPTOR = {
+  model: QueryModels.DATASET,
+  version: 'sha256:1',
+  fields: [],
+};
 
 /** A dataset's descriptor as the V10 service answers it: two scalar columns. */
 const DATASET_DESCRIPTOR = {
@@ -186,7 +190,9 @@ describe('the V10 data sources', () => {
       /\/sales\/order\/events\/query$/,
       () =>
         new Response(
-          JSON.stringify([{ event: 'sales.order.OrderPaid', n: 2 }]),
+          JSON.stringify({
+            rows: [{ event: 'sales.order.OrderPaid', n: 2 }],
+          }),
           {
             headers: { 'Content-Type': 'application/json' },
           },
@@ -200,7 +206,7 @@ describe('the V10 data sources', () => {
         ],
         metrics: [{ type: AggregationMetricType.COUNT, alias: 'n' }],
       } as never),
-    ).toEqual([{ event: 'sales.order.OrderPaid', n: 2 }]);
+    ).toEqual({ rows: [{ event: 'sales.order.OrderPaid', n: 2 }] });
   });
 
   it('read a page whose total the service did not count as no total', async () => {

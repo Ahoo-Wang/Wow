@@ -44,6 +44,16 @@ export const PUBLISH_INTERVAL_MS = 16;
  *
  * Internal: not exported from the package.
  */
+/**
+ * Monotonic milliseconds for pacing stream publishes, immune to wall-clock
+ * steps; falls back to `Date.now()` where `performance.now` is absent (#8438).
+ */
+function nowMs(): number {
+  return typeof globalThis.performance?.now === 'function'
+    ? globalThis.performance.now()
+    : Date.now();
+}
+
 export async function readStreamRows<R>(
   stream: ReadableStream<Positioned<R>>,
   signal: AbortSignal,
@@ -61,12 +71,15 @@ export async function readStreamRows<R>(
     timer = undefined;
     if (signal.aborted || published === rows.length) return;
     published = rows.length;
-    publishedAt = Date.now();
+    publishedAt = nowMs();
     publish(rows.slice(), position);
   };
   const schedule = () => {
     if (timer !== undefined) return;
-    const wait = Math.max(0, publishedAt + PUBLISH_INTERVAL_MS - Date.now());
+    const wait = Math.min(
+      PUBLISH_INTERVAL_MS,
+      Math.max(0, publishedAt + PUBLISH_INTERVAL_MS - nowMs()),
+    );
     timer = setTimeout(flush, wait);
   };
   const cancel = () => {

@@ -22,7 +22,11 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import { FrameworkErrorCodes, WowProblemError } from './problem.js';
+import {
+  FrameworkErrorCodes,
+  PROBLEM_TYPE_PREFIX,
+  WowProblemError,
+} from './problem.js';
 import { bodyNumbers, rowNumbers } from './queryNumbers.js';
 import type {
   CountQuery,
@@ -58,6 +62,7 @@ import {
   type Positioned,
   type StreamResumeOptions,
 } from './queryStreams.js';
+import { describeObjectShape, type ShapeField } from './streams.js';
 
 /** How a list is streamed: the request's options, and how it resumes. */
 export interface StreamOptions extends RequestOptions {
@@ -111,7 +116,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: ListQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    return (await this.post('list', query, this.pageNumbers, options)).json();
+    const answer = await this.post('list', query, this.pageNumbers, options);
+    return readQueryJson(answer, 'list', LIST_RESULT_FIELDS);
   }
 
   /**
@@ -208,7 +214,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: PagedQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    return (await this.post('paged', query, this.pageNumbers, options)).json();
+    const answer = await this.post('paged', query, this.pageNumbers, options);
+    return readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
   }
 
   /** One page of a forward-only cursor over the records that match. */
@@ -224,7 +231,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: CursorQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    return (await this.post('cursor', query, this.pageNumbers, options)).json();
+    const answer = await this.post('cursor', query, this.pageNumbers, options);
+    return readQueryJson(answer, 'cursor', CURSOR_PAGE_FIELDS);
   }
 
   /**
@@ -245,14 +253,14 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: SingleQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
+    let answer: Answer;
     try {
-      return (
-        await this.post('single', query, this.textNumbers, options)
-      ).json();
+      answer = await this.post('single', query, this.textNumbers, options);
     } catch (error) {
       if (isNoMatch(error)) return undefined;
       throw error;
     }
+    return readQueryJson(answer, 'single', SINGLE_RECORD_FIELDS);
   }
 
   /** How many records match, bounded by the count's limit. */
@@ -261,7 +269,8 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     options?: RequestOptions,
   ): Promise<CountResult> {
     // A count is an integer far below 2^53: no exact numbers.
-    return (await this.post('count', query, undefined, options)).json();
+    const answer = await this.post('count', query, undefined, options);
+    return readQueryJson<CountResult>(answer, 'count', COUNT_RESULT_FIELDS);
   }
 
   /**
@@ -282,14 +291,17 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     query: AggregationQuery<FIELDS, string>,
     options?: RequestOptions,
   ): Promise<AggregationResult<ROW>> {
-    return (
-      await this.post(
-        'aggregate',
-        query,
-        rowNumbers(query, this.textNumbers),
-        options,
-      )
-    ).json();
+    const answer = await this.post(
+      'aggregate',
+      query,
+      rowNumbers(query, this.textNumbers),
+      options,
+    );
+    return readQueryJson<AggregationResult<ROW>>(
+      answer,
+      'aggregate',
+      AGGREGATION_RESULT_FIELDS,
+    );
   }
 
   /**
@@ -318,7 +330,11 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     return {
       notModified: false,
       ...(tag === undefined ? {} : { version: tag }),
-      descriptor: await answer.json<QueryModelDescriptor>(),
+      descriptor: await readQueryJson<QueryModelDescriptor>(
+        answer,
+        'describe',
+        DESCRIPTOR_FIELDS,
+      ),
     };
   }
 
@@ -358,6 +374,85 @@ function isNoMatch(error: unknown): boolean {
     (error.code === FrameworkErrorCodes.QUERY_NOT_FOUND ||
       error.code === FrameworkErrorCodes.AGGREGATE_NOT_FOUND)
   );
+}
+
+const BAD_GATEWAY = 502;
+
+const isBoolean = (value: unknown): boolean => typeof value === 'boolean';
+const isString = (value: unknown): boolean => typeof value === 'string';
+const isFiniteNumber = (value: unknown): boolean =>
+  typeof value === 'number' && Number.isFinite(value);
+
+const LIST_RESULT_FIELDS: readonly ShapeField[] = [
+  ['list', 'array', Array.isArray],
+  ['limited', 'boolean', isBoolean],
+];
+
+const PAGED_LIST_FIELDS: readonly ShapeField[] = [
+  ['list', 'array', Array.isArray],
+  ['total', 'number or null', value => value === null || isFiniteNumber(value)],
+  ['exact', 'boolean', isBoolean, true],
+];
+
+const CURSOR_PAGE_FIELDS: readonly ShapeField[] = [
+  ['list', 'array', Array.isArray],
+  ['nextCursor', 'string or null', value => value === null || isString(value)],
+];
+
+const SINGLE_RECORD_FIELDS: readonly ShapeField[] = [];
+
+const COUNT_RESULT_FIELDS: readonly ShapeField[] = [
+  ['count', 'number', isFiniteNumber],
+  ['exact', 'boolean', isBoolean],
+];
+
+const AGGREGATION_RESULT_FIELDS: readonly ShapeField[] = [
+  ['rows', 'array', Array.isArray],
+];
+
+const DESCRIPTOR_FIELDS: readonly ShapeField[] = [
+  ['model', 'string', isString],
+];
+
+const DATASET_LIST_FIELDS: readonly ShapeField[] = [
+  ['datasets', 'array', Array.isArray],
+];
+
+function invalidQueryAnswer(
+  operation: string,
+  reason: string,
+  cause?: unknown,
+): WowProblemError {
+  const code = FrameworkErrorCodes.QUERY_FAILED;
+  return new WowProblemError(
+    {
+      type: `${PROBLEM_TYPE_PREFIX}${code}`,
+      title: 'Query failed',
+      status: BAD_GATEWAY,
+      code,
+      retry: 'none',
+      detail: `The ${operation} query answer could not be read: ${reason}`,
+    },
+    cause === undefined ? {} : { cause },
+  );
+}
+
+async function readQueryJson<T>(
+  answer: Answer,
+  operation: string,
+  fields: readonly ShapeField[],
+): Promise<T> {
+  let data: unknown;
+  try {
+    data = await answer.json<unknown>();
+  } catch (error) {
+    throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
+  }
+  const issue = describeObjectShape(data, fields);
+  if (issue !== undefined) {
+    throw invalidQueryAnswer(operation, issue);
+  }
+  return data as T;
 }
 
 /**
@@ -469,7 +564,11 @@ export class DatasetClient {
       numbers: {},
       options,
     });
-    return answer.json();
+    return readQueryJson<DatasetList>(
+      answer,
+      'dataset list',
+      DATASET_LIST_FIELDS,
+    );
   }
 
   /**

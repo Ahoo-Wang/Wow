@@ -73,7 +73,7 @@ async function sent(
 ): Promise<unknown> {
   const { requests } = stubFetch(
     () =>
-      new Response('[]', {
+      new Response('{"rows":[]}', {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -86,7 +86,7 @@ describe('an event body path in an events query', () => {
   it("writes a root elementMatch's operand on a path an event marks as the number it spells", async () => {
     const { requests } = stubFetch(
       () =>
-        new Response('[]', {
+        new Response('{"list":[],"limited":false}', {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),

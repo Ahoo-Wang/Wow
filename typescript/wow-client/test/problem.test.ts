@@ -21,6 +21,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   type Problem,
   type RetryAdvice,
+  isProblem,
   readProblem,
   retryOf,
   toWowProblemError,
@@ -314,5 +315,83 @@ describe('problems', () => {
     expect(
       await toWowProblemError({ exchange: { response: new Response('{}') } }),
     ).toBeUndefined();
+  });
+
+  it('defends against non-string code and type from reverse proxies or gateways (#8438)', async () => {
+    expect(isProblem({ status: 503, code: 503 })).toBe(false);
+    expect(isProblem({ status: 502, type: 42 })).toBe(false);
+    expect(isProblem({ status: Number.NaN })).toBe(false);
+    expect(isProblem([])).toBe(false);
+    expect(isProblem({ status: 503 })).toBe(true);
+    expect(
+      isProblem({ status: 503, type: 'about:blank', code: 'wow.node.closing' }),
+    ).toBe(true);
+
+    // Gateway body {"status":503,"code":503}: drops numeric code, keeps same-request retry, isFramework does not throw.
+    const numericCodeResponse = new Response(
+      JSON.stringify({ status: 503, code: 503, detail: 'Upstream busy' }),
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    const numericCodeProblem = await readProblem(numericCodeResponse);
+    expect(numericCodeProblem.status).toBe(503);
+    expect(numericCodeProblem.code).toBeUndefined();
+    expect(numericCodeProblem.type).toBe('about:blank');
+    expect(numericCodeProblem.detail).toBe('Upstream busy');
+    expect(retryOf(numericCodeProblem)).toBe('same-request');
+    const numericCodeError = await toWowProblemError({
+      exchange: { response: numericCodeResponse },
+    });
+    expect(numericCodeError).toBeInstanceOf(WowProblemError);
+    expect(numericCodeError?.status).toBe(503);
+    expect(numericCodeError?.code).toBeUndefined();
+    expect(numericCodeError?.retry).toBe('same-request');
+    expect(numericCodeError?.isFramework).toBe(false);
+
+    // Gateway body {"status":502,"type":42}: never throws TypeError in readProblem/toWowProblemError.
+    const numericTypeResponse = new Response(
+      JSON.stringify({ status: 502, type: 42, title: 99, retry: true }),
+      { status: 502, statusText: 'Bad Gateway' },
+    );
+    const numericTypeError = await toWowProblemError({
+      exchange: { response: numericTypeResponse },
+    });
+    expect(numericTypeError).toBeInstanceOf(WowProblemError);
+    expect(numericTypeError?.status).toBe(502);
+    expect(numericTypeError?.problem.type).toBe('about:blank');
+    expect(numericTypeError?.problem.title).toBe('Bad Gateway');
+    expect(numericTypeError?.problem.retry).toBeUndefined();
+    expect(numericTypeError?.code).toBeUndefined();
+    expect(numericTypeError?.retry).toBe('same-request');
+    expect(numericTypeError?.isFramework).toBe(false);
+    expect(fromGateway(numericTypeError!.problem)).toBe(true);
+
+    // Foreign body without status: {"type":42}
+    const bareTypeError = await toWowProblemError({
+      exchange: {
+        response: new Response(JSON.stringify({ type: 42 }), {
+          status: 502,
+          statusText: 'Bad Gateway',
+        }),
+      },
+    });
+    expect(bareTypeError).toBeInstanceOf(WowProblemError);
+    expect(bareTypeError?.status).toBe(502);
+    expect(bareTypeError?.retry).toBe('same-request');
+
+    // Direct calls with non-string code still guard retryOf, fromGateway, and isFramework.
+    const foreign = {
+      type: 'about:blank',
+      title: 'T',
+      status: 503,
+      code: 503,
+    } as unknown as Problem;
+    expect(retryOf(foreign)).toBe('same-request');
+    expect(fromGateway({ ...foreign, status: 502 } as unknown as Problem)).toBe(
+      true,
+    );
+    const directError = new WowProblemError(foreign);
+    expect(directError.code).toBeUndefined();
+    expect(directError.retry).toBe('same-request');
+    expect(directError.isFramework).toBe(false);
   });
 });
