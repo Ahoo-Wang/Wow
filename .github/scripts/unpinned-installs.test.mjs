@@ -59,10 +59,8 @@ const UNPINNED = [
  * tracked: a new one fails the rule.
  */
 const KNOWN = {
-  'package-deploy.yml:npm-check':
-    'the release consumer check, on the tag scope only main does not read (#8532)',
   'package-deploy.yml:npm-smoke':
-    'the published packages from the registry after npm-deploy, on the tag scope (#8532)',
+    'the published packages from the registry after npm-deploy, on the tag scope (reads git tags)',
 };
 
 /** A step's shell text, its continuation lines joined. */
@@ -85,9 +83,25 @@ test('the scan finds the jobs that run code no lockfile pins', () => {
   for (const id of [
     'ci.yml:package',
     'ci.yml:fetcher-floor',
+    'package-deploy.yml:npm-check',
     ...Object.keys(KNOWN),
   ])
     assert.ok(ids.includes(id), `${id}: the scan no longer finds it`);
+});
+
+test('package-deploy.yml npm-check runs consumer checks in run-unpinned.sh with read-only mounts and no runner Node.js (#8532)', () => {
+  const job = workflowJobs('package-deploy.yml')['npm-check'];
+  assert.ok(job, 'package-deploy.yml has no npm-check job');
+  assert.doesNotMatch(job.body, /actions\/setup-node@/);
+  assert.match(
+    job.body,
+    /^ {6}NODE_IMAGE: node:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/m,
+  );
+  const lastStep = runText(job.steps.at(-1) ?? '');
+  assert.match(
+    lastStep,
+    /\.github\/scripts\/run-unpinned\.sh\s+--image "\$NODE_IMAGE"\s+--ro "\$RUNNER_TEMP\/unpinned:\/work"\s+--ro "\$RUNNER_TEMP\/npm-tarballs:\/tarballs"\s+--env NPM_TARBALL_SHA256\s+--\s+node \.github\/scripts\/package-check\.mjs --tarballs \/tarballs --only consumer/,
+  );
 });
 
 test('a job that runs code no lockfile pins restores and saves no cache, and runs that code only last, in run-unpinned.sh', () => {

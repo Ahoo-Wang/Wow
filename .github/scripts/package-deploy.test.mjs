@@ -187,10 +187,7 @@ test('the tarballs get their SHA-256 as they are packed, before any registry ins
   );
   const [[, check]] = consumers;
   assert.deepEqual(check.needs, ['npm-pack']);
-  assert.match(
-    check.body,
-    /^ {4}permissions:\n {6}contents: read\n {4}steps:/m,
-  );
+  assert.equal(permissionsOf(check.body, 4)?.trim(), 'contents: read');
   assert.doesNotMatch(check.body, /secrets\.|upload-artifact|^ {10}cache:/m);
   assert.match(
     check.body,
@@ -230,7 +227,7 @@ test('every check of the release gates every publish', () => {
   // after admission.
   const checks = Object.entries(jobs)
     .filter(([, { body }]) =>
-      /run: (?:node \.github\/scripts\/(?:package-check\.mjs --tarballs|release-admission\.mjs)|\.\/gradlew [^\n]*publicationCheck)/.test(
+      /(?:run:|--) node \.github\/scripts\/package-check\.mjs --tarballs|run: (?:node \.github\/scripts\/release-admission\.mjs|\.\/gradlew [^\n]*publicationCheck)/.test(
         body,
       ),
     )
