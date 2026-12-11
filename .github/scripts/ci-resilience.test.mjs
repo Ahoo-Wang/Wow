@@ -199,3 +199,31 @@ test('every playwright install --with-deps step falls back without --with-deps o
     }
   }
 });
+
+test('GA e2e OTel agent download prefers Google Maven Central mirror with Central fallback and rc-drill probes retry (#8792)', () => {
+  const cluster = readFileSync(join(ROOT, '.github/ga-e2e/cluster.sh'), 'utf8');
+  const agentFn = /agent\(\)\s*\{[\s\S]*?\n\}/.exec(cluster)?.[0] ?? '';
+  assert.ok(agentFn, '.github/ga-e2e/cluster.sh has no agent() function');
+  const mirrorPos = agentFn.indexOf(MIRROR_URL);
+  const centralPos = agentFn.indexOf('https://repo1.maven.org/maven2');
+  assert.ok(mirrorPos >= 0, 'agent() must try Google Maven Central mirror');
+  assert.ok(
+    centralPos > mirrorPos,
+    'agent() must fall back to repo1.maven.org after the mirror',
+  );
+  assert.match(
+    agentFn,
+    /sha256sum -c -/,
+    'agent() must keep SHA-256 verification',
+  );
+
+  const releaseLib = readFileSync(
+    join(ROOT, 'test/rc-drill/lib/release.sh'),
+    'utf8',
+  );
+  assert.match(
+    releaseLib,
+    /curl\s+-fsS\s+--retry\s+\d+[^\n]*https:\/\/repo1\.maven\.org\/maven2\/me\/ahoo\/wow\/\$pom/,
+    'rc-drill Maven Central probe must retry transient 429/5xx responses',
+  );
+});

@@ -509,13 +509,30 @@ test('Renovate moves the service images by digest only, the tooling images by ve
   );
   const npmGroup = rules.find(rule => rule.groupName === 'npm non-major');
   assert.ok(pin >= 0, 'a packageRule pins the digests of the docker images');
-  // One pull request a week for every image the rule covers, on the npm group's day; the Dockerfiles stay with the
-  // dockerfile manager as before.
+  // One pull request a week for every image the rule covers, on the npm group's day; the Dockerfiles keep their own
+  // weekly group with timestamp-optional so non-Docker Hub bases (Aliyun's Dragonwell) do not stay pending forever (#8528).
   assert.equal(rules[pin].groupName, 'container images');
   assert.deepEqual(rules[pin].schedule, npmGroup.schedule);
   assert.deepEqual(rules[pin].matchManagers, MANAGERS);
   // Docker Hub alone gives a release time: without this, minimumReleaseAge holds every other registry's update.
   assert.equal(rules[pin].minimumReleaseAgeBehaviour, 'timestamp-optional');
+  const dockerfileRule = rules.findIndex(
+    rule =>
+      rule.matchDatasources?.includes('docker') &&
+      rule.matchManagers?.includes('dockerfile'),
+  );
+  assert.ok(
+    dockerfileRule >= 0,
+    'a packageRule covers dockerfile base images with timestamp-optional (#8528)',
+  );
+  assert.deepEqual(rules[dockerfileRule].matchManagers, ['dockerfile']);
+  assert.equal(rules[dockerfileRule].pinDigests, true);
+  assert.equal(rules[dockerfileRule].groupName, 'dockerfile base images');
+  assert.deepEqual(rules[dockerfileRule].schedule, npmGroup.schedule);
+  assert.equal(
+    rules[dockerfileRule].minimumReleaseAgeBehaviour,
+    'timestamp-optional',
+  );
   assert.ok(
     digestOnly >= 0,
     "a packageRule keeps the service images' tags, moving their digest only",

@@ -8,10 +8,12 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './project-version.mjs';
+import { workflowJobs } from './test-support/workflow-jobs.mjs';
 import {
   fetchBreakingPullRequests,
   fetchJson,
   fetchPages,
+  fetchReleaseNotes,
   isBreaking,
   isBreakingCommit,
   isTransientServerError,
@@ -23,11 +25,12 @@ import {
   REQUIRED,
   latestRun,
   previousReleaseTag,
+  requireAdmittedRun,
   requireBreakingChangesInMinor,
   requireBreakingChangesInNotes,
+  requireCompletedRun,
   requireReleaseBranch,
   requireSuccessfulJob,
-  requireSuccessfulRun,
 } from './release-admission.mjs';
 
 const run = {
@@ -38,9 +41,50 @@ const run = {
   conclusion: 'success',
 };
 
-test('the release commit needs its own latest full (dispatch) run to succeed', () => {
+test('the release commit needs a completed full (dispatch) run whose gate and required jobs pass, even if an advisory job fails (#8814)', () => {
+  const gate = {
+    id: 1,
+    name: 'ci-gate',
+    status: 'completed',
+    conclusion: 'success',
+  };
+  const checkJob = {
+    id: 2,
+    name: 'Check (host)',
+    status: 'completed',
+    conclusion: 'success',
+  };
   assert.doesNotThrow(() =>
-    requireSuccessfulRun(latestRun([run], 'target'), 'target'),
+    requireCompletedRun(latestRun([run], 'target'), 'target'),
+  );
+  // A completed dispatch run whose overall conclusion is failure because of an
+  // advisory job outside ci-gate (such as Coverage trend) is still admitted
+  // when ci-gate and all required jobs pass.
+  const failedRun = {
+    ...run,
+    conclusion: 'failure',
+    html_url: 'https://x/runs/1',
+  };
+  assert.doesNotThrow(() =>
+    requireAdmittedRun(
+      failedRun,
+      [
+        gate,
+        checkJob,
+        {
+          id: 3,
+          name: 'Coverage trend',
+          status: 'completed',
+          conclusion: 'failure',
+        },
+      ],
+      {
+        sha: 'target',
+        workflow: 'ci.yml',
+        gate: 'ci-gate',
+        requiredJobs: ['Check (host)'],
+      },
+    ),
   );
   for (const runs of [
     [],
@@ -49,12 +93,10 @@ test('the release commit needs its own latest full (dispatch) run to succeed', (
     // the release commit.
     [{ ...run, event: 'push' }],
     [{ ...run, event: 'pull_request' }],
-    [run, { ...run, id: 2, conclusion: 'failure' }],
-    [run, { ...run, id: 2, status: 'in_progress' }],
-    [run, { ...run, id: 2, conclusion: 'cancelled' }],
+    [run, { ...run, id: 2, status: 'in_progress', conclusion: null }],
   ])
     assert.throws(() =>
-      requireSuccessfulRun(latestRun(runs, 'target'), 'target'),
+      requireCompletedRun(latestRun(runs, 'target'), 'target'),
     );
   // Newer push or pull request runs for the same commit do not shadow it.
   assert.equal(
@@ -68,14 +110,43 @@ test('the release commit needs its own latest full (dispatch) run to succeed', (
     ),
     run,
   );
+  // A failed gate or failed required job still rejects the run and names it.
   assert.throws(
     () =>
-      requireSuccessfulRun(
-        { ...run, conclusion: 'failure', html_url: 'https://x/runs/1' },
-        'target',
-        'ci.yml',
+      requireAdmittedRun(
+        failedRun,
+        [{ ...gate, conclusion: 'failure' }, checkJob],
+        {
+          sha: 'target',
+          workflow: 'ci.yml',
+          gate: 'ci-gate',
+          requiredJobs: ['Check (host)'],
+        },
       ),
-    /ci.yml: .*run https:\/\/x\/runs\/1 is failure; re-run its failed jobs/,
+    /ci-gate: must pass in that run \(run https:\/\/x\/runs\/1; re-run its failed jobs/,
+  );
+  assert.throws(
+    () =>
+      requireAdmittedRun(
+        { ...run, conclusion: 'cancelled', html_url: 'https://x/runs/2' },
+        [gate, { ...checkJob, conclusion: 'cancelled' }],
+        {
+          sha: 'target',
+          workflow: 'ci.yml',
+          gate: 'ci-gate',
+          requiredJobs: ['Check (host)'],
+        },
+      ),
+    /Check \(host\): must pass in that run \(run https:\/\/x\/runs\/2; re-run its failed jobs/,
+  );
+  // In ci.yml, coverage-trend is the only job outside ci-gate.needs.
+  const ciJobs = workflowJobs('ci.yml');
+  const gateNeeds = new Set(ciJobs['ci-gate'].needs);
+  assert.deepEqual(
+    Object.keys(ciJobs).filter(
+      name => name !== 'ci-gate' && !gateNeeds.has(name),
+    ),
+    ['coverage-trend'],
   );
 });
 
@@ -334,18 +405,101 @@ test('an x.Y.0 release names every breaking pull request in its notes', () => {
   );
 });
 
-test('admission reads the breaking-change label via the uncapped REST issues endpoint and reads release notes with 5xx retry', () => {
+test('admission reads the breaking-change label via the uncapped REST issues endpoint and admits GA notes from published or draft releases (#8814)', () => {
   const script = readFileSync(
     join(ROOT, '.github/scripts/release-admission.mjs'),
     'utf8',
   );
   assert.match(script, /labels=breaking-change/);
   assert.doesNotMatch(script, /search\/issues/);
-  assert.match(
-    script,
-    /fetchJson\(`repos\/\$\{repo\}\/releases\/tags\/\$\{tag\}`\)/,
-  );
+  assert.match(script, /fetchReleaseNotes\(/);
   assert.match(script, /firstParent: true/);
+  // package-deploy.yml grants admission contents: write so it can read draft
+  // releases, and release-notes publishes the draft (--draft=false) after all
+  // checks pass.
+  const deployJobs = workflowJobs('package-deploy.yml');
+  assert.match(deployJobs.admission.body, /^ {6}contents: write$/m);
+  assert.match(
+    deployJobs['release-notes'].body,
+    /gh release edit "\$TAG" --draft=false "\$\{flags\[@\]\}"/,
+  );
+});
+
+test('fetchReleaseNotes reads a published release directly, falls back to a draft release on 404, and rethrows other errors (#8814)', async () => {
+  // Fast path: published release exists at /releases/tags/<tag>.
+  let listed = false;
+  assert.equal(
+    await fetchReleaseNotes('Ahoo-Wang/Wow', 'v10.0.0', {
+      json: async path => {
+        assert.equal(path, 'repos/Ahoo-Wang/Wow/releases/tags/v10.0.0');
+        return { body: '## Breaking\n- #102' };
+      },
+      pages: async () => {
+        listed = true;
+        return [];
+      },
+    }),
+    '## Breaking\n- #102',
+  );
+  assert.equal(listed, false);
+
+  // Draft release path: /releases/tags/<tag> returns 404; list endpoint finds
+  // the matching draft by tag_name.
+  const notFound = () => {
+    const error = new Error('Command failed');
+    error.stderr = 'gh: Not Found (HTTP 404)';
+    throw error;
+  };
+  const seenPages = [];
+  assert.equal(
+    await fetchReleaseNotes('Ahoo-Wang/Wow', 'v10.0.0', {
+      json: async () => notFound(),
+      pages: async path => {
+        seenPages.push(path);
+        return [
+          [
+            { id: 10, tag_name: 'v10.0.0-rc.2', draft: false, body: 'rc' },
+            { id: 11, tag_name: 'v10.0.0', draft: true, body: 'older draft' },
+          ],
+          [
+            {
+              id: 12,
+              tag_name: 'v10.0.0',
+              draft: true,
+              body: '## Breaking\n- #102',
+            },
+          ],
+        ];
+      },
+    }),
+    '## Breaking\n- #102',
+  );
+  assert.deepEqual(seenPages, ['repos/Ahoo-Wang/Wow/releases?per_page=100']);
+
+  // Neither published nor draft release exists for the tag -> undefined.
+  assert.equal(
+    await fetchReleaseNotes('Ahoo-Wang/Wow', 'v10.0.0', {
+      json: async () => notFound(),
+      pages: async () => [[{ id: 10, tag_name: 'v10.0.0-rc.2', draft: false }]],
+    }),
+    undefined,
+  );
+
+  // Non-404 error (e.g. 403/500) is not swallowed as missing.
+  await assert.rejects(
+    () =>
+      fetchReleaseNotes('Ahoo-Wang/Wow', 'v10.0.0', {
+        json: async () => {
+          const error = new Error('Command failed');
+          error.stderr = 'gh: Forbidden (HTTP 403)';
+          throw error;
+        },
+        pages: async () => {
+          throw new Error('must not list on 403');
+        },
+      }),
+    /Command failed/,
+  );
 });
 
 test('fetchBreakingPullRequests paginates the uncapped REST issues endpoint and keeps only merged PRs', async () => {

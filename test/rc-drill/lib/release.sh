@@ -81,7 +81,7 @@ artifacts() {
     fi
   done
   for pom in wow-bom wow-api wow-runtime wow-spring-boot wow-mongo wow-elasticsearch wow-kafka; do
-    if curl -fsS -o /dev/null "https://repo1.maven.org/maven2/me/ahoo/wow/$pom/$version/$pom-$version.pom"; then
+    if curl -fsS --retry 5 --retry-delay 2 -o /dev/null "https://repo1.maven.org/maven2/me/ahoo/wow/$pom/$version/$pom-$version.pom"; then
       log "Maven Central me.ahoo.wow:$pom:$version"
     else
       log "missing: me.ahoo.wow:$pom:$version on Maven Central"

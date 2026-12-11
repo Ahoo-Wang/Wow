@@ -62,7 +62,10 @@ jobs:
       npm-dist-tag: ${{ steps.plan.outputs.npm-dist-tag }}
       notes: ${{ steps.plan.outputs.notes }}
     permissions:
-      contents: read
+      # Reading draft GitHub releases via the REST releases endpoint requires
+      # push-level access (contents: write) so GA releases can be admitted from
+      # a draft before release-notes publishes them (#8814).
+      contents: write
       # Release admission reads the full runs of this commit and dispatches
       # the ones it lacks (dispatch events are the one kind GITHUB_TOKEN may
       # start workflows with).
@@ -604,7 +607,7 @@ jobs:
             flags=(--prerelease=false "--latest=${LATEST}")
           fi
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" "${flags[@]}"
+            gh release edit "$TAG" --draft=false "${flags[@]}"
           else
             sed -e "s/VERSION/${version}/g" -e "s/LINE/${LINE}/g" -e "s/NPM_DIST_TAG/${NPM_DIST_TAG}/g" "$NOTES" > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" --verify-tag "${flags[@]}" \

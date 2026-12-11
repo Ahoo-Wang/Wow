@@ -86,9 +86,13 @@ log() { echo "[ga-e2e] $*"; }
 
 agent() {
   local jar="$OTEL_AGENT_DIR/opentelemetry-javaagent.jar"
+  local path="io/opentelemetry/javaagent/opentelemetry-javaagent/$OTEL_AGENT_VERSION/opentelemetry-javaagent-$OTEL_AGENT_VERSION.jar"
   mkdir -p "$OTEL_AGENT_DIR"
-  curl -fsSL -o "$jar" \
-    "https://repo1.maven.org/maven2/io/opentelemetry/javaagent/opentelemetry-javaagent/$OTEL_AGENT_VERSION/opentelemetry-javaagent-$OTEL_AGENT_VERSION.jar"
+  # The mirror this workflow's Gradle builds resolve through (.github/gradle/ci-mirror.init.gradle.kts) first:
+  # Central answers a plain download with 429 at times (#8792). Central behind it, for a release the mirror does not
+  # hold yet. The digest below decides either way.
+  curl -fsSL --retry 3 --retry-delay 2 -o "$jar" "https://maven-central.storage-download.googleapis.com/maven2/$path" ||
+    curl -fsSL --retry 3 --retry-delay 2 -o "$jar" "https://repo1.maven.org/maven2/$path"
   echo "$OTEL_AGENT_SHA256  $jar" | sha256sum -c -
 }
 
