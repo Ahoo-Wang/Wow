@@ -83,6 +83,29 @@ class SettingCredentialsTest {
         ).doesNotContain("Value:", SECRET)
     }
 
+    /**
+     * A provider option value that fails to parse during startup hides its raw text at ERROR and DEBUG (#8723).
+     */
+    @Test
+    fun `a failed parse of a provider option should hide its raw text at ERROR and DEBUG`(
+        output: CapturedOutput,
+    ) {
+        assertThrows<Exception> {
+            startHost(
+                "wow.transport" to "none",
+                "wow.kafka.command-intake.enabled" to "mongodb://admin:$SECRET@db:27017",
+                DEBUG to "debug",
+            )
+        }
+        output.all.assert().contains(
+            FAILED,
+            "Application failed to start due to an exception",
+            "Property: wow.kafka.command-intake.enabled",
+            "Boolean",
+            "the value is not shown",
+        ).doesNotContain("Value:", SECRET)
+    }
+
     companion object {
         private const val SECRET = "s3cret"
         private const val PEER = "wow.peers.ordering.url"

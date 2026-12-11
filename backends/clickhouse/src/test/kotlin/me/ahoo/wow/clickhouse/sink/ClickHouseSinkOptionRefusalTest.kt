@@ -69,7 +69,8 @@ class ClickHouseSinkOptionRefusalTest {
         )
         val failure = assertThrows<WowConfigurationException> { ClickHouseSinkProvider.options(config) }
         failure.key.assert().endsWith("aggregates.shop.order.history.ttl")
-        failure.message.assert().contains(value)
+        failure.value.assert().isNull()
+        failure.message.assert().contains("Duration", "the value is not shown").doesNotContain(value)
     }
 
     @ParameterizedTest

@@ -114,12 +114,92 @@ class ProviderOptionTest {
     }
 
     @Test
-    fun `a value that is not one of the option's type should fail naming where it was set`() {
-        val failure = assertThrows<WowConfigurationException> { size.parse("many", "wow.stores.a.batch.size") }
+    fun `a value that is not one of the option's type should fail naming where it was set without showing the raw value`() {
+        val failure = assertThrows<WowConfigurationException> { size.parse("lots", "wow.stores.a.batch.size") }
         failure.key.assert().isEqualTo("wow.stores.a.batch.size")
-        failure.message.assert().contains("many", "Integer", "how many records a batch holds.")
+        failure.value.assert().isNull()
+        failure.cause.assert().isNull()
+        failure.message.assert()
+            .contains("wow.stores.a.batch.size", "Integer", "the value is not shown", "how many records a batch holds.")
+            .doesNotContain("lots")
         assertThrows<WowConfigurationException> { enabled.parse("yes", "k") }
         assertThrows<WowConfigurationException> { timeout.parse("soon", "k") }
+    }
+
+    /**
+     * A provider option value that fails to parse has arbitrary shape and may hold a credential pasted under any key:
+     * neither the raw text nor the underlying parser's message or cause may reach the thrown exception (#8723).
+     */
+    @Test
+    fun `a credential-bearing value that fails to parse should never appear in the exception for any option type`() {
+        val secret = "s3cr3t-pass"
+        val raw = "mongodb://admin:$secret@db:27017"
+        val refresh = ProviderOption.enumeration(
+            "refresh",
+            "when writes are searchable.",
+            Refresh::class.java,
+            Refresh.WAIT_FOR,
+        )
+        val settings = ProviderOption.map("settings", "server settings every query runs under.")
+        val custom = ProviderOption(
+            key = "custom",
+            description = "a custom value.",
+            type = Int::class.javaObjectType,
+            default = null,
+            scope = ProviderOption.Scope.TYPE,
+        ) { throw IllegalArgumentException("bad input: $it") }
+
+        listOf(
+            timeout to "wow.stores.primary.connection-timeout",
+            size to "wow.stores.primary.batch.size",
+            enabled to "wow.kafka.command-intake.enabled",
+            refresh to "wow.stores.primary.refresh",
+            settings to "wow.acme.settings",
+            custom to "wow.acme.custom",
+        ).forEach { (option, where) ->
+            val failure = assertThrows<WowConfigurationException> { option.parse(raw, where) }
+            failure.key.assert().describedAs(where).isEqualTo(where)
+            failure.value.assert().describedAs(where).isNull()
+            failure.cause.assert().describedAs(where).isNull()
+            failure.suppressed.assert().describedAs(where).isEmpty()
+            failure.reason.assert().describedAs(where)
+                .contains(where, option.type.simpleName, "the value is not shown")
+                .doesNotContain(secret, raw)
+            failure.fix.assert().describedAs(where)
+                .contains(option.description)
+                .doesNotContain(secret, raw)
+            failure.message.assert().describedAs(where).doesNotContain(secret, raw)
+            if (option.values.isNotEmpty()) {
+                failure.reason.assert().describedAs(where).contains("not one of ${option.values.joinToString()}")
+            }
+            if (option.isMap) {
+                failure.reason.assert().describedAs(where).contains("a map option is read by its sub-keys")
+            }
+        }
+    }
+
+    @Test
+    fun `an overflowing numeric duration or unknown duration unit should not echo the raw input`() {
+        val hugeDigits = "99999999999999999999999999"
+        val overflow = assertThrows<WowConfigurationException> {
+            timeout.parse("${hugeDigits}s", "wow.mongo.append-timeout")
+        }
+        overflow.key.assert().isEqualTo("wow.mongo.append-timeout")
+        overflow.value.assert().isNull()
+        overflow.cause.assert().isNull()
+        overflow.message.assert()
+            .contains("wow.mongo.append-timeout", "Duration", "the value is not shown")
+            .doesNotContain(hugeDigits)
+
+        val badUnit = assertThrows<WowConfigurationException> {
+            timeout.parse("5ks", "wow.mongo.append-timeout")
+        }
+        badUnit.key.assert().isEqualTo("wow.mongo.append-timeout")
+        badUnit.value.assert().isNull()
+        badUnit.cause.assert().isNull()
+        badUnit.message.assert()
+            .contains("wow.mongo.append-timeout", "Duration", "the value is not shown")
+            .doesNotContain("5ks", "ks ")
     }
 
     @Test
