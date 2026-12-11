@@ -89,7 +89,7 @@ internal class ParkedRetryRun(
             // entry gone already, a replay's, is resolved.
             val standing = writes.resolve(parked)
             if (standing != null) {
-                restoreParked(ref, item, standing.takeIf { it.partition == parked.partition } ?: parked)
+                restoreParked(ref, item, standing.inPartitionOf(parked))
                 item.result.complete(false)
                 return
             }
@@ -165,6 +165,10 @@ internal class ParkedRetryRun(
         }
         item.result.complete(false)
     }
+
+    /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */
+    private fun ParkedAggregate.inPartitionOf(parked: ParkedAggregate): ParkedAggregate =
+        if (partition == parked.partition) this else parked
 
     private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(lock) {
         parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked)

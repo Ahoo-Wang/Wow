@@ -120,9 +120,8 @@ internal class DerivingPark(
             "Subscription $subscription parks $source from version ${execution.version} after a rejection from " +
                 "${rejected.ref}."
         }
-        val copy = position?.let { synchronized(answered) { answered.containsKey(key to it) } } == true
-        val placed = placed(runtime.ledger, entry, copy)
-        position?.let { synchronized(answered) { answered[key to it] = Unit } }
+        val placed = placed(runtime.ledger, entry, isCopy(key, position))
+        remember(key, position)
         if (!placed) {
             return true
         }
@@ -141,6 +140,19 @@ internal class DerivingPark(
             }
         }
         return true
+    }
+
+    /**
+     * Whether the rejection of [key]'s execution read at [position] is a copy of one answered here. A rejection of no
+     * known position is never taken for a copy.
+     */
+    private fun isCopy(key: Key, position: LogPosition?): Boolean =
+        position != null && synchronized(answered) { answered.containsKey(key to position) }
+
+    /** Remembers the rejection of [key]'s execution read at [position] as answered, once the ledger holds its park. */
+    private fun remember(key: Key, position: LogPosition?) {
+        position ?: return
+        synchronized(answered) { answered[key to position] = Unit }
     }
 
     /**

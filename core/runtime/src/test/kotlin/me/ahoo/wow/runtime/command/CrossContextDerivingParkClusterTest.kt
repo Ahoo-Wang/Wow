@@ -150,7 +150,10 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
      * Starts stock and two sales nodes, places an order stock rejects so it parks at version 1, waits until the holder
      * holds it back (its scan scheduled the entry), and commits version 2. Returns the order and the holder.
      */
-    private suspend fun parkedOrder(receiptsElsewhere: Boolean, spec: ParkedRetrySpec): Pair<AggregateRef, ServiceNode> {
+    private suspend fun parkedOrder(
+        receiptsElsewhere: Boolean,
+        spec: ParkedRetrySpec,
+    ): Pair<AggregateRef, ServiceNode> {
         topics.create(RECEIPTS, PARTITIONS)
         stockNode().start()
         names.forEach { salesNode(it, spec).start() }
