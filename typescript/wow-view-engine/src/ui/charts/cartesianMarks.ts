@@ -138,17 +138,35 @@ export function referenceSeries(
   }));
 }
 
+/** How far the ongoing-band caption stands outside the plot's edge. */
+const ONGOING_LABEL_DISTANCE = 5;
+
+/**
+ * The caption of the period still under way when the plan carries one, or
+ * `undefined` when every plotted period is finished.
+ */
+export function ongoingLabelText(plan: CartesianPlan): string | undefined {
+  const at = plan.data.unfinished?.at;
+  if (at === undefined) return undefined;
+  const index = plan.data.points.findIndex(point => point.x === at);
+  if (plan.names[index] === undefined) return undefined;
+  return plan.context.words?.ongoing ?? '';
+}
+
 /**
  * The period still under way (second review R2-P1-7), shaded behind its
- * marks across its whole category and named 「进行中」 at the top: it is
- * drawn, as a card's sparkline draws it, but its days so far are no period,
- * and a last bar or a line that ends low in them read as a fall. On a
- * carrier of its own, as the target bands are, so it takes no slot.
+ * marks across its whole category and named 「进行中」 just outside the
+ * plot's top (or right, when horizontal) edge so it never collides with bar
+ * tops or line peaks: it is drawn, as a card's sparkline draws it, but its
+ * days so far are no period, and a last bar or a line that ends low in them
+ * read as a fall. On a carrier of its own, as the target bands are, so it
+ * takes no slot.
  */
 export function ongoingSeries(
   plan: CartesianPlan,
   theme: ChartTheme,
   axisIndex: AxisIndex,
+  distance = ONGOING_LABEL_DISTANCE,
 ): object[] {
   const at = plan.data.unfinished?.at;
   const index = plan.data.points.findIndex(point => point.x === at);
@@ -167,7 +185,9 @@ export function ongoingSeries(
         animation: false,
         itemStyle: { color: theme.muted, opacity: 0.08 },
         label: {
-          position: plan.horizontal ? 'insideRight' : 'insideTop',
+          position: plan.horizontal ? 'right' : 'top',
+          distance,
+          ...(plan.horizontal ? {} : { align: 'right' }),
           color: theme.muted,
           textBorderColor: theme.ground,
           textBorderWidth: 2,

@@ -28,6 +28,7 @@ import {
   derivedSeries,
   extremeIndexes,
   extremeMarks,
+  ongoingLabelText,
   ongoingSeries,
   referenceSeries,
 } from './cartesianMarks.js';
@@ -261,11 +262,16 @@ export function optionOf(
   // What is drawn over the marks: reference lines and target bands, and
   // the derived lines (`cartesianMarks`).
   const references = referenceSeries(plan, theme, axisIndex);
-  const ongoing = ongoingSeries(plan, theme, axisIndex);
+  const ongoingLabel = ongoingLabelText(plan);
+  const hasOngoingLabel = ongoingLabel !== undefined && ongoingLabel !== '';
+  const hasTopMarks =
+    plan.outerTexts.some(text => text !== '') ||
+    plan.series.some(entry => plan.extremesOf(entry) !== undefined);
   const derived = derivedSeries(plan, theme, axisIndex);
 
   // The widest value label past a mark's end is the room the value side
-  // keeps on a chart lying on its side.
+  // keeps on a chart lying on its side; when an ongoing-band caption is also
+  // present it sits past the value labels so the two never collide.
   const widestLabel = Math.max(
     0,
     // Measured at the chart's text size, a step over the label's: the room
@@ -274,6 +280,18 @@ export function optionOf(
       measureText(text, theme.text.family, theme.text.size),
     ),
   );
+  const ongoingWidth = hasOngoingLabel
+    ? measureText(ongoingLabel, theme.text.family, theme.text.size)
+    : 0;
+  const labelLine = theme.text.labelSize + 2;
+  const ongoingDistance = horizontal
+    ? widestLabel > 0
+      ? Math.ceil(widestLabel) + LABEL_DISTANCE + 6
+      : LABEL_DISTANCE
+    : hasTopMarks
+      ? LABEL_DISTANCE + labelLine + 4
+      : LABEL_DISTANCE;
+  const ongoing = ongoingSeries(plan, theme, axisIndex, ongoingDistance);
 
   return {
     // A long axis is read, not watched: zoomed, every refit of its names
@@ -293,16 +311,23 @@ export function optionOf(
     grid: {
       left: 4,
       right: horizontal
-        ? Math.max(16, Math.ceil(widestLabel) + LABEL_DISTANCE + 4)
+        ? Math.max(
+            16,
+            hasOngoingLabel
+              ? ongoingDistance + Math.ceil(ongoingWidth) + 4
+              : Math.ceil(widestLabel) + LABEL_DISTANCE + 4,
+          )
         : 16,
-      // A line of text over the tallest mark: a value label, or the word by
-      // the highest point.
-      top:
-        !horizontal &&
-        (plan.outerTexts.some(text => text !== '') ||
-          plan.series.some(entry => plan.extremesOf(entry) !== undefined))
-          ? 24
-          : 16,
+      // A line of text over the tallest mark: a value label or the word by
+      // the highest point, plus a separate row above it for the ongoing-band
+      // caption when both are shown.
+      top: horizontal
+        ? 16
+        : hasTopMarks && hasOngoingLabel
+          ? 24 + labelLine + 4
+          : hasTopMarks || hasOngoingLabel
+            ? 24
+            : 16,
       // Under the plot, room for the zoom's slider where there is one.
       bottom: zoom ? 4 + SLIDER_ROOM : 4,
       outerBoundsMode: 'same',
