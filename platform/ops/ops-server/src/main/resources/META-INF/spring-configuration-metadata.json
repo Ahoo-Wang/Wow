@@ -8,6 +8,10 @@
     "type" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
     "description" : "How the console connects to the view store service.",
     "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties"
+  }, {
+    "name" : "wow.ops.topology",
+    "type" : "me.ahoo.wow.ops.server.topology.TopologyProperties",
+    "description" : "The topology's settings, `wow.ops.topology.*`: the contexts whose Manifests `GET /ops/topology/manifests` relays. Each context this service does not serve itself is read as a peer described by its Manifest, so it is registered with `wow.peers.<context>.contract: manifest` (and its address); one that is not answers as unavailable."
   } ],
   "properties" : [ {
     "name" : "wow.console.view-store.base-path",
@@ -33,5 +37,16 @@
     "description" : "Optional internal HTTP or HTTPS base URL of the view store service for the server-side relay.",
     "sourceType" : "me.ahoo.wow.ops.server.ConsoleProperties$ViewStore",
     "defaultValue" : ""
+  }, {
+    "name" : "wow.ops.topology.contexts",
+    "type" : "java.util.List<java.lang.String>",
+    "description" : "The contexts the topology draws, in the order it lists them; none by default.",
+    "sourceType" : "me.ahoo.wow.ops.server.topology.TopologyProperties"
+  }, {
+    "name" : "wow.ops.topology.read-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long the read of one context's Manifest may take before that context is answered as unavailable.",
+    "sourceType" : "me.ahoo.wow.ops.server.topology.TopologyProperties",
+    "defaultValue" : "PT5S"
   } ]
 }

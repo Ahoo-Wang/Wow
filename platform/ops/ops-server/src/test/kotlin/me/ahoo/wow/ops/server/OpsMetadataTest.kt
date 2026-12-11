@@ -14,17 +14,21 @@
 package me.ahoo.wow.ops.server
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.ops.server.topology.TopologyProperties
 import me.ahoo.wow.spring.boot.ConfigurationMetadata
 import org.junit.jupiter.api.Test
 
 /**
  * The configuration metadata of the ops service's own keys, `META-INF/spring-configuration-metadata.json`, generated
- * from its properties class and its KDoc ([ConfigurationMetadata]): so the host knows the keys, refuses any other, and
- * every key has a description. `WOW_UPDATE_SNAPSHOTS=1` rewrites it.
+ * from its properties classes and their KDoc ([ConfigurationMetadata]): so the host knows the keys, refuses any other,
+ * and every key has a description. `WOW_UPDATE_SNAPSHOTS=1` rewrites it.
  */
 class OpsMetadataTest {
     private val metadata = ConfigurationMetadata(
-        listOf(ConsoleProperties::class.java to ConsoleProperties.PREFIX),
+        listOf(
+            ConsoleProperties::class.java to ConsoleProperties.PREFIX,
+            TopologyProperties::class.java to TopologyProperties.PREFIX,
+        ),
     )
 
     @Test

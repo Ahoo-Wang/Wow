@@ -15,7 +15,11 @@ package me.ahoo.wow.ops.server
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.ops.server.topology.TopologyProperties
+import me.ahoo.wow.ops.server.topology.TopologyRoute
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
@@ -28,6 +32,7 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
+import kotlin.time.toKotlinDuration
 
 /**
  * The ops service's beans: who calls it, and what each caller may send.
@@ -58,7 +63,7 @@ import org.springframework.web.reactive.function.server.ServerResponse
  * edge refuses a caller of another tenant that does (#7510).
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ConsoleProperties::class)
+@EnableConfigurationProperties(ConsoleProperties::class, TopologyProperties::class)
 class OpsConfiguration {
     /** The records no caller may forge ([OpsAuthorizer]), refused whoever the operators are. */
     @Bean
@@ -95,6 +100,23 @@ class OpsConfiguration {
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
         (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+    )
+
+    /**
+     * `GET /ops/topology/manifests` ([TopologyRoute]): the Manifests of `wow.ops.topology.contexts`, this node's own
+     * contexts from its [Manifest], every other read as the caller with the node's [WowClient] from the peer
+     * `wow.peers.<context>.contract: manifest` registers.
+     */
+    @Bean
+    fun opsTopologyRoute(
+        properties: TopologyProperties,
+        client: ObjectProvider<WowClient>,
+        manifest: ObjectProvider<Manifest>,
+    ): TopologyRoute = TopologyRoute(
+        contexts = properties.contexts,
+        local = { manifest.ifAvailable },
+        manifests = { context, caller -> client.getObject().manifestOf(context, caller) },
+        readTimeout = properties.readTimeout.toKotlinDuration(),
     )
 
     companion object {

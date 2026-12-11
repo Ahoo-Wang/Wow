@@ -25,6 +25,21 @@ The ops server serves the console's build as static files (`spring.web.resources
 
 By default saved views stay in browser storage (`wow.console.view-store.enabled: false`). To store views and preferences in `view-store-service` instead, enable `wow.console.view-store.enabled: true` on the ops server (read by the browser from `GET /console-config.json`): either route `/view-store/**` (optionally under a same-origin `wow.console.view-store.base-path`) through your gateway, or set `wow.console.view-store.upstream-url` to enable the server-side `/view-store/**` relay.
 
+The context topology reads the services' Manifests through the ops server, `GET /ops/topology/manifests`, which relays them and computes nothing: the console merges them. List the contexts it draws, in order, in `wow.ops.topology.contexts` (none by default; `wow.ops.topology.read-timeout` bounds each read, 5 seconds by default). The ops service's own context, `ops`, is answered from its own Manifest. Every other context is read from its service by the ops server's client, on the request of the operator who asks; register it as a peer described by its Manifest:
+
+```yaml
+wow:
+  ops:
+    topology:
+      contexts: ops, eshop-ordering
+  peers:
+    eshop-ordering:
+      url: http://eshop-ordering:9090 # its internal port, in the default service mode
+      contract: manifest
+```
+
+In the default service mode the client reads the peer's internal port, where any service the peer trusts reads its Manifest, internal commands included, and it keeps each Manifest a minute for every operator: the roles below are what keep the topology to the operators. A context whose Manifest is not read is listed as unavailable with a code for its reason, and the others are still drawn: its service's refusal code (`wow.auth.forbidden` when it refuses the ops service, `wow.peer.unavailable` when it cannot be reached, `http.<status>` when the answer carries no code), `timeout` when it does not answer in time, or `unreadable` when the ops server could not read its Manifest, either because the context is not registered as `wow.peers.<context>.contract: manifest`, or because its Manifest has a format or a `requires` marker this ops server does not know (a service on a newer Wow). Only an operator holding `ops.viewer` or `ops.operator` reads the topology (403 `wow.auth.forbidden` otherwise).
+
 ## Develop
 
 From the repository root, once:

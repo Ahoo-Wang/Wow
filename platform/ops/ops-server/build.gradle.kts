@@ -8,6 +8,11 @@ plugins {
     id("me.ahoo.wow.service")
 }
 
+// The module's own service routes (the topology's) belong to the ops context.
+wow {
+    context = "ops"
+}
+
 application {
     mainClass.set("me.ahoo.wow.ops.server.OpsServerKt")
 }

@@ -184,3 +184,10 @@ export interface SkipRequested {
   failedAt: string;
   reason?: string | null;
 }
+
+
+/** - key: `ops.TopologyManifests` */
+export interface TopologyManifests {
+  contexts: { context: string; reason?: string | null; service?: string | null; status: string; version?: string | null; }[];
+  manifests: Record<string, Record<string, unknown>>;
+}

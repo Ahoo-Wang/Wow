@@ -2,7 +2,7 @@
 
 import { MANIFEST_FORMAT, type RoutingManifest } from '@ahoo-wang/wow-client';
 
-/** The routes of `ops`'s commands, as its Manifest lists them: what its command clients send by, with no Manifest fetched and no schema. */
+/** The routes of `ops`'s commands and service routes, as its Manifest lists them: what its clients send by, with no Manifest fetched and no schema. */
 export const OpsManifest: RoutingManifest = {
   format: MANIFEST_FORMAT,
   contexts: [
@@ -19,6 +19,9 @@ export const OpsManifest: RoutingManifest = {
             { name: 'wow.snapshot.RebuildSnapshot', routes: [{ method: 'POST', path: '/ops/parked/wow.snapshot.rebuild-snapshot' }] },
           ],
         },
+      ],
+      routes: [
+        { name: 'topologyManifests', route: { method: 'GET', path: '/ops/topology/manifests' } },
       ],
     },
   ],

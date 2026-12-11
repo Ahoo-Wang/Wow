@@ -35,6 +35,18 @@ wow:
       enabled: false
       base-path: ""
       upstream-url: ""
+  # The console's topology (GET /ops/topology/manifests): the contexts whose Manifests it relays, none by default. This
+  # service's own context, ops, is answered from its own Manifest; every other context is read as the caller from a peer
+  # registered by its Manifest (wow.peers.<context>.contract: manifest); one that is not answers as unavailable
+  # (unreadable).
+  # ops:
+  #   topology:
+  #     contexts: ops, eshop-ordering
+  #     read-timeout: 5s
+  # peers:
+  #   eshop-ordering:
+  #     url: http://eshop-ordering:9090
+  #     contract: manifest
 ---
 # CoSec (roadmap P.15) behind the CoSec gateway (decision D296): the gateway verifies each request's credential and
 # forwards the identity it verified in CoSec-Identity, which CoSec's gateway mode here reads, with no secret, no

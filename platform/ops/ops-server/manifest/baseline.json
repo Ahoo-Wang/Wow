@@ -229,6 +229,17 @@
       "code" : "ops.parked.stale",
       "status" : 409,
       "description" : "The action names a parking the entry no longer records: it was parked again since; read it again."
+    } ],
+    "routes" : [ {
+      "name" : "topologyManifests",
+      "route" : {
+        "method" : "GET",
+        "path" : "/ops/topology/manifests"
+      },
+      "response" : {
+        "$ref" : "#/$defs/ops.TopologyManifests"
+      },
+      "description" : "The Manifests of the configured contexts, as the caller may read them."
     } ]
   } ],
   "errors" : [ {
@@ -463,6 +474,44 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
+    "ops.TopologyManifests" : {
+      "type" : "object",
+      "properties" : {
+        "contexts" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "context" : {
+                "type" : "string"
+              },
+              "reason" : {
+                "type" : [ "string", "null" ]
+              },
+              "service" : {
+                "type" : [ "string", "null" ]
+              },
+              "status" : {
+                "type" : "string"
+              },
+              "version" : {
+                "type" : [ "string", "null" ]
+              }
+            },
+            "required" : [ "context", "status" ],
+            "x-wow-class" : "me.ahoo.wow.ops.server.topology.ContextRead"
+          }
+        },
+        "manifests" : {
+          "type" : "object",
+          "additionalProperties" : {
+            "type" : "object"
+          }
+        }
+      },
+      "required" : [ "contexts", "manifests" ],
+      "x-wow-class" : "me.ahoo.wow.ops.server.topology.TopologyManifests"
+    },
     "ops.parked" : {
       "type" : "object",
       "properties" : {
