@@ -58,10 +58,9 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         )
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, fifth) }
-        // Evolved from the stored snapshot, never replayed from the first stream. Whether the log is read at all depends
-        // on how entries 3 to 5 meet in the lane: handled together, the latest reads the tail from 3; one at a time,
-        // each evolves the one before it in hand and nothing is read. So only where a read may start is asserted.
-        log.reads.all { it in 3..4 }.assert().isTrue()
+        // Evolved from the stored snapshot, never replayed from the first stream: the read starts at the snapshot's
+        // own version (2) to prove it against the log.
+        log.reads.all { it in 2..4 }.assert().isTrue()
         val snapshot = store.load(ref("a"))!!
         snapshot.version.assert().isEqualTo(5)
         snapshot.state.assert().isEqualTo("""{"total":5}""")
@@ -84,7 +83,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             val third = log.read(ref("a"), 3, 3).toList().single()
             log.reads.clear()
 
-            // The stored snapshot is at 2, the entry at 3: the entry in hand is the whole tail.
+            // The stored snapshot is at 2, the entry at 3: the log is read from 2 to prove the snapshot and fold 3.
             val next = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
             val counts = next.writeCounts()
             val resumed = runtime(
@@ -94,11 +93,11 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             resumed.start(setOf(0))
             eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
             resumed.stop()
-            log.reads.assert().isEmpty()
-            listOf(counts.loads, counts.loadCalls, counts.tails).assert().containsExactly(1L, 1L, 0L)
+            log.reads.assert().containsExactly(2)
+            listOf(counts.loads, counts.loadCalls, counts.tails).assert().containsExactly(1L, 1L, 1L)
             store.load(ref("a"))!!.state.assert().isEqualTo("""{"total":3}""")
 
-            // The stored snapshot is at 3, the one entry past the checkpoint at 5: the log's tail is read from 4.
+            // The stored snapshot is at 3, the one entry past the checkpoint at 5: the log's tail is read from 3.
             repeat(2) { elsewhere.execute(counter, add("a", WaitPlan.COMMITTED)) }
             val fifth = log.read(ref("a"), 5, 5).toList().single()
             log.reads.clear()
@@ -110,7 +109,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
             )
             gapped.start(setOf(0))
             eventually { gapped.hasHandled(SystemSubscriptions.SNAPSHOT, fifth) }
-            log.reads.assert().containsExactly(4)
+            log.reads.assert().containsExactly(3)
             listOf(gapCounts.loads, gapCounts.loadCalls, gapCounts.tails).assert().containsExactly(1L, 1L, 1L)
             store.load(ref("a"))!!.state.assert().isEqualTo("""{"total":5}""")
         }
@@ -249,7 +248,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         ).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_DELETED)
         log.reads.assert().containsExactly(3)
 
-        // The restore is written from the stored snapshot, one version before it, evolved with the entry in hand.
+        // The restore is written from the stored snapshot, proven against stream 3 before folding version 4.
         val restored = elsewhere.execute(counter, command("a", RestoreAggregate())) as CommandOutcome.Committed
         log.reads.clear()
         val other = SnapshotSubscription("shop", listOf(counter), store, kernel, log, codec)
@@ -259,7 +258,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         )
         resumed.start(setOf(0))
         eventually { resumed.hasHandled(SystemSubscriptions.SNAPSHOT, restored.stream) }
-        log.reads.assert().isEmpty()
+        log.reads.assert().containsExactly(3)
         val snapshot = store.load(ref("a"))!!
         snapshot.version.assert().isEqualTo(4)
         snapshot.deleted.assert().isFalse()

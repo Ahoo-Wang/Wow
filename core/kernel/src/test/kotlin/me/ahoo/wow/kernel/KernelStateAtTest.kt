@@ -64,13 +64,21 @@ class KernelStateAtTest {
 
     /** Commits four streams; returns the snapshot of version 2. */
     private suspend fun history(): SnapshotRecord {
-        send(CreateCart("ahoo"), owned)
+        val first = send(CreateCart("ahoo"), owned)
         val second = send(AddItem("apple", 1))
         send(AddItem("pear", 2))
         send(AddItem("apple", 3))
         cache.calls = 0
         log.streamsRead = 0
-        return codec.snapshotOf(cartModel, ref, second.state as CartState, 2, owned, 0, 0)
+        return codec.snapshotOf(
+            cartModel,
+            ref,
+            second.state as CartState,
+            2,
+            owned,
+            first.stream.commitTime,
+            second.stream.commitTime,
+        )
     }
 
     private fun CachedState?.items(): Map<String, Int> = (this!!.state as CartState).items

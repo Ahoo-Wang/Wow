@@ -135,11 +135,16 @@ class CachedState(
     var first: FirstCommit? = null
         internal set
 
+    /** Whether this state was loaded from a verified snapshot rather than replayed from version 1. */
+    var fromSnapshot: Boolean = false
+        internal set
+
     internal fun with(state: Any, version: Int, metadata: KernelLifecycle.Metadata): CachedState =
         CachedState(state, version, metadata.scope, metadata.deleted, metadata.schedules)
             .also {
                 it.requests = requests
                 it.first = first
+                it.fromSnapshot = fromSnapshot
             }
 
     @InternalWowApi

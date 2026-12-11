@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.FirstCommit
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -39,7 +40,8 @@ import tools.jackson.core.JacksonException
  * 3. otherwise the state rebuilt from the nearest base before the version: the latest view before it
  *    ([SharedStates.floor], such as the one this reader rebuilt for the aggregate's previous commit) or the aggregate's
  *    snapshot in [snapshots], whichever is later, evolved with the log's tail up to the version ([Kernel.stateAt]);
- *    a base at the version right before the stream's is evolved with the stream in hand instead, reading no log;
+ *    a stored snapshot is proven against the log at its own version first (against the stream in hand when at the same
+ *    version, else via [Kernel.stateAt]), and ignored if it disagrees with the log;
  * 4. without either (no view, and no snapshot or one already past the version), the log replayed up to the version.
  *
  * A rebuild (3. and 4.) runs one an aggregate at a time across the readers of the [views] ([SharedStates.rebuild]):
@@ -103,48 +105,69 @@ class SharedStateReader(
         while (true) {
             // Decided once an attempt: the length the gate is asked about is the replay the rebuild makes.
             val base = baseOf(stream, snapshot)
-            val streams = stream.version - (base?.version ?: 0)
+            val streams = when (base) {
+                is Base.Verified -> stream.version - base.version
+                is Base.Unverified -> stream.version - base.version + 1
+                null -> stream.version
+            }
             views.rebuild(stream.ref, streams) { rebuilt(stream, base) }?.let { return it }
             held(stream)?.let { return it }
         }
     }
 
     /**
-     * The state a rebuild of the state after [stream] evolves with the log's streams after it: the latest view before
-     * it or [snapshot], whichever is later, decoded, so a view or a snapshot that does not decode is no base and the
-     * other, or none, is; null to replay the log from version 1.
+     * The state a rebuild of the state after [stream] starts from: the latest view before it or [snapshot], whichever
+     * is later, decoded, so a view or a snapshot that does not decode is no base and the other, or none, is; a stored
+     * snapshot at [stream]'s version is proven against [stream] in memory and ignored if it disagrees, while an earlier
+     * stored snapshot is left for [Kernel.stateAt] to prove against the log at its version; null to replay the log from
+     * version 1.
      */
-    private fun baseOf(stream: EventStreamRecord, snapshot: SnapshotRecord?): CachedState? {
+    private fun baseOf(stream: EventStreamRecord, snapshot: SnapshotRecord?): Base? {
         val model = modelOf(stream.ref.type)
         val version = stream.version
-        val fitting = snapshot?.takeIf { it.ref == stream.ref && it.version <= version }
-            ?.let { kernel.snapshotState(model, it) }
-        val view = views.floor(stream.ref, version)?.takeIf { fitting == null || it.version >= fitting.version }
-            ?.let { baseOf(model, it) }
-        return view ?: fitting
+        val view = views.floor(stream.ref, version)?.let { found ->
+            baseOf(model, found)?.let { Base.Verified(it, found.first) }
+        }
+        val candidate = snapshot?.takeIf { it.ref == stream.ref && it.version <= version }
+            ?.takeIf { view == null || it.version > view.version }
+            ?: return view
+        if (candidate.version == version) {
+            if (kernel.snapshotMatches(candidate, stream)) {
+                return kernel.snapshotState(model, candidate)?.let { Base.Verified(it, FirstCommit.of(candidate)) }
+                    ?: view
+            }
+            logger.warn {
+                "The snapshot of ${candidate.ref} at version ${candidate.version} does not match its log; replaying it."
+            }
+            return view
+        }
+        return if (kernel.snapshotState(model, candidate) != null) Base.Unverified(candidate) else view
     }
 
-    private suspend fun rebuilt(stream: EventStreamRecord, base: CachedState?): SerializedState {
+    private suspend fun rebuilt(stream: EventStreamRecord, base: Base?): SerializedState {
         val ref = stream.ref
         val version = stream.version
         val model = modelOf(ref.type)
-        val state = when {
-            // The base is one the log's tail would be folded onto ([baseOf]: of this aggregate, at or before the
-            // version, of the model's revision and schema), and the tail after it is the stream in hand alone: the log
-            // would read only what the caller holds.
-            base != null && base.version == version - 1 -> kernel.evolved(model, base, stream)
-            base != null -> {
+        val state = when (base) {
+            is Base.Verified -> if (base.version == version) {
+                base.state
+            } else {
                 logRead()
-                kernel.stateAt(model, ref, version, base)
+                kernel.stateAt(model, ref, version, base.state)
             }
-            else -> {
+            is Base.Unverified -> {
+                logRead()
+                // Proves the snapshot against the log at its version before evolving, and replays from 1 if stale.
+                kernel.stateAt(model, ref, version, base.snapshot, maxReplay = Int.MAX_VALUE)
+            }
+            null -> {
                 logRead()
                 // A subscription sees the state of every commit it handles, however long the history: no replay limit.
                 kernel.stateAt(model, ref, version, maxReplay = Int.MAX_VALUE)
             }
         }
         checkNotNull(state) { "The log does not hold $ref@$version." }
-        return keep(ref, state)
+        return keep(ref, state, state.first ?: (base as? Base.Verified)?.first)
     }
 
     /**
@@ -154,27 +177,44 @@ class SharedStateReader(
     private fun inHand(stream: EventStreamRecord): SerializedState? {
         val ref = stream.ref
         val model = modelOf(ref.type)
-        val base = if (stream.version == 1) {
-            CachedState(model.initialState(ref), 0)
+        val (base, first) = if (stream.version == 1) {
+            CachedState(model.initialState(ref), 0) to FirstCommit.of(stream)
         } else {
-            views.floor(ref, stream.version)?.takeIf { it.version == stream.version - 1 }?.let { baseOf(model, it) }
-        } ?: return null
-        return kernel.evolved(model, base, stream)?.let { keep(ref, it) }
+            val prior = views.floor(ref, stream.version)?.takeIf { it.version == stream.version - 1 } ?: return null
+            val decoded = baseOf(model, prior) ?: return null
+            decoded to prior.first
+        }
+        return kernel.evolved(model, base, stream)?.let { keep(ref, it, first) }
     }
 
     /** [state], rebuilt by this reader, as a view shared with the other readers, and passed. */
-    private fun keep(ref: AggregateRef, state: CachedState): SerializedState {
+    private fun keep(ref: AggregateRef, state: CachedState, first: FirstCommit?): SerializedState {
         val view =
             SerializedState(
                 state.version,
                 codec.stateText(state.state),
                 state.scope,
                 state.deleted,
-                state.schedules
+                state.schedules,
+                first,
             )
         views.put(ref, view)
         pass(ref, view.version)
         return view
+    }
+
+    private sealed interface Base {
+        val version: Int
+
+        /** A verified state (an in-memory view, or a snapshot proven against the stream at the same version). */
+        class Verified(val state: CachedState, val first: FirstCommit?) : Base {
+            override val version: Int get() = state.version
+        }
+
+        /** A stored snapshot at an earlier version, whose own stream the log must prove before evolving. */
+        class Unverified(val snapshot: SnapshotRecord) : Base {
+            override val version: Int get() = snapshot.version
+        }
     }
 
     /**

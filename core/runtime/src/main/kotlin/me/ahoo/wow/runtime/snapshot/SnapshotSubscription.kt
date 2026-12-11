@@ -12,6 +12,7 @@
  */
 package me.ahoo.wow.runtime.snapshot
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -86,7 +87,7 @@ class SnapshotSubscription(
     context: String,
     models: Collection<AggregateModel<*>>,
     private val store: SnapshotStore,
-    kernel: Kernel,
+    private val kernel: Kernel,
     private val log: EventLog,
     private val codec: EventCodec = EventCodec(),
     views: SharedStates? = null,
@@ -201,11 +202,23 @@ class SnapshotSubscription(
         }
         val stored = loads.load(ref)
         if (stored != null && stored.version >= version) {
-            remember(ref, FirstCommit.of(stored), stored.version)
+            val first = if (stored.version == version) {
+                if (kernel.snapshotMatches(stored, stream)) {
+                    FirstCommit.of(stored)
+                } else {
+                    logger.warn {
+                        "The snapshot of $ref at version $version does not match its log; skipping stale snapshot."
+                    }
+                    known
+                }
+            } else {
+                known
+            }
+            remember(ref, first, stored.version)
             return
         }
-        val first = known ?: stored?.let(FirstCommit::of) ?: firstOf(ref)
         val state = entry.state(stored)
+        val first = known ?: state.first ?: firstOf(ref)
         save(snapshotOf(model, stream, state.state, first, state.deleted, state.schedules), partition)
     }
 
@@ -245,13 +258,13 @@ class SnapshotSubscription(
     }
 
     /** The store holds [ref] at [version] or later: this subscription is done with its views up to [version]. */
-    private fun remember(ref: AggregateRef, first: FirstCommit, version: Int) {
+    private fun remember(ref: AggregateRef, first: FirstCommit?, version: Int) {
         written[ref] = Written(first, version)
         reader.pass(ref, version)
     }
 
     /** What this subscription knows the store holds of an aggregate: a lower bound of the stored version. */
-    private class Written(val first: FirstCommit, val version: Int)
+    private class Written(val first: FirstCommit?, val version: Int)
 
     /** What the snapshot keeps of [ref]'s first stream, read from the log. */
     private suspend fun firstOf(ref: AggregateRef): FirstCommit {
@@ -261,6 +274,7 @@ class SnapshotSubscription(
     }
 
     internal companion object {
+        private val logger = KotlinLogging.logger {}
         private val OWN = setOf(SystemSubscriptions.SNAPSHOT)
         private val QUERIED = setOf(SystemSubscriptions.QUERYABLE)
         private val OWN_AND_QUERIED = OWN + QUERIED

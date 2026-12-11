@@ -506,6 +506,14 @@ class Kernel(
         source.stateOf(model, snapshot)
 
     /**
+     * Whether [snapshot] matches [stream], the stream the log holds at its version: the same aggregate, version,
+     * commit time, scope and operator. A snapshot of a history the log lost disagrees with the stream the new history
+     * committed at its version.
+     */
+    fun snapshotMatches(snapshot: SnapshotRecord, stream: EventStreamRecord): Boolean =
+        StateSourcing.matches(snapshot, stream)
+
+    /**
      * [store] as a cache-miss load reads it: a snapshot that fails to load, or gives no answer within
      * [KernelOptions.snapshotLoadTimeout], is none, so the state is replayed from the log; each failure is counted
      * (`wow.store.fallbacks`), the first logged as a warning.

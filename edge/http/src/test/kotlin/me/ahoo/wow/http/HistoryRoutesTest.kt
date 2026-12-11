@@ -13,13 +13,13 @@
 
 package me.ahoo.wow.http
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -81,7 +81,19 @@ class HistoryRoutesTest {
         runBlocking {
             // A snapshot claiming more items than the log holds shows it is the one read.
             val state = Cart().apply { items = 30 }
-            node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, state, 2, Scope("alice"), 1000L, 2000L))
+            val second = node.log.read(ref, 2, 2).toList().single()
+            node.snapshots.save(
+                EventCodec().snapshotOf(
+                    cartModel,
+                    ref,
+                    state,
+                    2,
+                    second.scope,
+                    1000L,
+                    second.commitTime,
+                    operator = second.operator,
+                ),
+            )
         }
         at("1970-01-01T00:00:03Z").body!!["state"]["items"].asInt().assert().isEqualTo(33)
         at("1970-01-01T00:00:01Z").body!!["state"]["items"].asInt().assert().isEqualTo(1)
