@@ -22,9 +22,12 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.seconds
 
 class DecidedAtTest {
     data class Open(val occurredAt: Long? = null)
@@ -117,5 +120,46 @@ class DecidedAtTest {
         val settled = secondBatch.single() as BatchOutcome.Done
         val committed = settled.outcome as CommandOutcome.Committed
         committed.stream.commitTime.assert().isEqualTo(futureNow)
+    }
+
+    @Test
+    fun `SlotWaits awaitLate and AttemptScopes open should honor command decidedAt directly`(): Unit = runBlocking {
+        val realClock = Instant.parse("2026-10-01T00:00:00Z").toEpochMilli()
+        val futureDue = Instant.parse("2026-10-20T06:00:00Z").toEpochMilli()
+        val ref = AggregateType("test", "record").ref("t1", "r-4")
+        val slotWaits = SlotWaits(clock = { realClock }, maxEarlyWait = 5.seconds)
+
+        val dueSchedule = ScheduleContext("t#k@1", "k", 1L, futureDue)
+        val onTime = Command("c-1", "req-1", ref, Stamp("due"), headers = dueSchedule.headers(), decidedAt = futureDue)
+        slotWaits.awaitLate(onTime).assert().isNull()
+
+        val early =
+            Command("c-2", "req-2", ref, Stamp("early"), headers = dueSchedule.headers(), decidedAt = futureDue - 1)
+        assertThrownBy(ScheduleNotDueException::class.java) {
+            runBlocking { slotWaits.awaitLate(early) }
+        }
+
+        val log = InMemoryEventLog()
+        val scopes = AttemptScopes(
+            ids = IdGenerators.DEFAULT,
+            clock = { realClock },
+            reservations = null,
+            log = log,
+            options = KernelOptions(),
+            observer = Observer.NONE,
+            commandTypes = CommandTypes.NONE,
+            codec = EventCodec(),
+        )
+        val cached = CachedState(Record(), 0)
+        val encode = scopes.encoder(model)
+
+        val overrideAttempt = scopes.open(onTime, cached, wait = null, encode = encode)
+        overrideAttempt.now.assert().isEqualTo(futureDue)
+        overrideAttempt.writtenAt.assert().isEqualTo(futureDue)
+
+        val defaultClockCmd = Command("c-3", "req-3", ref, Stamp("real"))
+        val realAttempt = scopes.open(defaultClockCmd, cached, wait = null, encode = encode)
+        realAttempt.now.assert().isEqualTo(realClock)
+        realAttempt.writtenAt.assert().isEqualTo(realClock)
     }
 }

@@ -24,6 +24,7 @@ import me.ahoo.wow.api.client.toCommandRequest
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
@@ -50,8 +51,10 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterChannel
+import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -158,7 +161,9 @@ class ScheduleOpsRoutesTest {
         nodes.forEach { it.stop() }
     }
 
-    private suspend fun startNode(): Pair<ServiceNode, InMemoryTimerStore> {
+    private suspend fun startNode(
+        validators: List<CommandValidator> = emptyList(),
+    ): Pair<ServiceNode, InMemoryTimerStore> {
         val timers = InMemoryTimerStore()
         val backends = ContextBackends(
             log = InMemoryEventLog(partitions = 2),
@@ -199,6 +204,7 @@ class ScheduleOpsRoutesTest {
                 timers = TimerOptions(pollInterval = 20.milliseconds, lookahead = 2.seconds, claimTtl = 5.seconds),
             ),
             subscriptions = SubscriptionBindings(mapOf("shop" to handlers)),
+            admission = AdmissionPlugins(validators = validators),
         )
         nodes += node
         node.start()
@@ -388,6 +394,7 @@ class ScheduleOpsRoutesTest {
 
         listOf(
             null,
+            "",
             "{}",
             "[]",
             "{",
@@ -397,8 +404,10 @@ class ScheduleOpsRoutesTest {
             """{"context":"shop","job":"sweep","now":12345}""",
             """{"context":"shop","job":"sweep","aggregateIds":[]}""",
             """{"context":"shop","job":"sweep","aggregateIds":[""]}""",
+            """{"context":"shop","job":"sweep","aggregateIds":[123]}""",
             """{"context":"shop","job":"sweep","aggregateIds":"o-1"}""",
             """{"context":"shop","job":"sweep","partition":-1}""",
+            """{"context":"shop","job":"sweep","partition":9999999999999}""",
             """{"context":"shop","job":"sweep","partition":"0"}""",
             """{"context":"shop","job":"sweep","partition":0}""",
         ).forEach { invalid ->
@@ -414,4 +423,38 @@ class ScheduleOpsRoutesTest {
             """{"context":"shop","aggregate":"missing","id":"1","key":"k"}""",
         ).status.assert().isEqualTo(404)
     }
+
+    @Test
+    fun `routes should accept explicit null optionals, default route wiring, and serialize error violations`(): Unit =
+        runBlocking {
+            val validator = CommandValidator { command ->
+                if (command.body is CancelOrder) {
+                    listOf(Violation("reason", "not.allowed", "Cancellation blocked by policy"))
+                } else {
+                    emptyList()
+                }
+            }
+            val (node, _) = startNode(validators = listOf(validator))
+            val runPath = "${OpsPaths.SCHEDULES}/${OpsPaths.RUN_JOB}"
+
+            // Default scheduleOpsRoutes(ops, manifest) uses CallerResolver.ANONYMOUS and denies with 403 without an authorizer.
+            val defaultWeb = WebTestClient.bindToRouterFunction(scheduleOpsRoutes(node.schedules, manifest)).build()
+            defaultWeb.postOps(runPath, """{"context":"shop","job":"sweep"}""", user = null)
+                .status.assert().isEqualTo(403)
+
+            // Explicit JSON nulls for optional fields are treated as absent, and validation violations serialize.
+            val web = client(node)
+            val answer = web.postOps(
+                runPath,
+                """{"context":"shop","job":"sweep","tenantId":null,"aggregateIds":null,"partition":null,"now":null}""",
+                tenant = Caller.DEFAULT_TENANT,
+            )
+            answer.status.assert().isEqualTo(200)
+            answer.body!!["status"].asString().assert().isEqualTo("executed")
+            val command = answer.body!!["commands"][0]
+            command["status"].asString().assert().isEqualTo("rejected")
+            command["error"]["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            command["error"]["violations"].size().assert().isEqualTo(1)
+            command["error"]["violations"][0]["path"].asString().assert().isEqualTo("reason")
+        }
 }
