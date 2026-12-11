@@ -20,7 +20,10 @@ import { accessToken } from "./testing.ts";
 import { DevelopmentCallerHeaders } from "@ahoo-wang/wow-client";
 
 /** The ops service, answering every request with `status` (and `body`). */
-function service(status: number, body = status === 200 ? "[]" : "{}") {
+function service(
+  status: number,
+  body = status === 200 ? '{"list":[],"limited":false}' : "{}",
+) {
   const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
     async () =>
       new Response(body, {
