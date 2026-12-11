@@ -153,11 +153,14 @@ class SubscriptionRuntime internal constructor(
     /** The registered subscriptions by name, read by waits from any thread. */
     private val directory = ConcurrentHashMap<String, Subscription>()
 
+    /** Maps each member handler name of a shared saga subscription to its owning subscription's name. */
+    private val memberToSubscription = ConcurrentHashMap<String, String>()
+
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
-    private val workerStarts = WorkerStarts(group, shown, source, checkpoints, options, cutover, earlierReaders)
+    private val workerStarts = WorkerStarts(group, shown, source, checkpoints, ledger, options, cutover, earlierReaders)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)
@@ -166,7 +169,14 @@ class SubscriptionRuntime internal constructor(
     private var running: Running? = null
 
     /** How far the subscriptions have come: the running workers', else the saved checkpoints. */
-    private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
+    private val progressOf = SubscriptionProgress(
+        group,
+        source,
+        checkpoints,
+        ledger,
+        directory,
+        ::subscriptionNameOf,
+    ) { running?.workers }
 
     /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
     private val stalls = StalledPartitions(shown, options)
@@ -193,6 +203,9 @@ class SubscriptionRuntime internal constructor(
                 "wow.subscriptions.[${subscription.context}.${subscription.name}].retry.timeout)."
         }
         directory[subscription.name] = subscription
+        subscription.memberNames.forEach { member ->
+            memberToSubscription[member] = subscription.name
+        }
     }
 
     /** Whether the runtime is running. */
@@ -380,6 +393,7 @@ class SubscriptionRuntime internal constructor(
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             subscriptions.remove(subscription.name)
             directory.remove(subscription.name)
+            subscription.memberNames.forEach { memberToSubscription.remove(it, subscription.name) }
             throw failure
         }
         run.partitions.values.forEach { part -> part.runner.attach(worker(run, part, starts.getValue(part.partition))) }
@@ -503,12 +517,24 @@ class SubscriptionRuntime internal constructor(
         running?.workers?.get(subscription to partition)?.awaitRetry(ref)
     }
 
-    override fun kindOf(context: String, subscription: String): FunctionKind? =
-        directory[subscription]?.takeIf { it.filter.context == context }?.kind
+    /**
+     * Resolves [name] to the registered subscription's name in this group: [name] itself when directly registered, or
+     * the shared subscription that owns the member handler [name]; null when unknown.
+     */
+    internal fun subscriptionNameOf(name: String): String? = when {
+        directory.containsKey(name) -> name
+        else -> memberToSubscription[name]
+    }
+
+    override fun kindOf(context: String, subscription: String): FunctionKind? {
+        val resolved = subscriptionNameOf(subscription) ?: return null
+        return directory[resolved]?.takeIf { it.filter.context == context }?.kind
+    }
 
     /** Whether [subscription]'s filter takes streams of [type]: its context, and its aggregates when it names any. */
     override fun covers(subscription: String, type: AggregateType): Boolean {
-        val filter = directory[subscription]?.filter ?: return false
+        val resolved = subscriptionNameOf(subscription) ?: return false
+        val filter = directory[resolved]?.filter ?: return false
         return filter.context == type.context && (filter.aggregates.isEmpty() || type.name in filter.aggregates)
     }
 

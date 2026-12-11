@@ -129,6 +129,12 @@ class Subscription private constructor(
      * or a receipt whose deriving handler is gone) wait for an operator's skip or a release (#7456).
      */
     internal val rejectionsUnrecoverable: Boolean = false,
+    /**
+     * The former standalone member names (`processor.member`) of a shared ordered saga subscription: valid `handled`
+     * hops answered by this subscription, and the former subscriptions whose checkpoints and parked entries this
+     * subscription takes over when it starts without its own checkpoint in a partition.
+     */
+    internal val memberNames: List<String> = emptyList(),
 ) {
     /**
      * With a [handler] that reports nothing of what it did: a saga, which reports what it derived, is made with [saga].
@@ -180,7 +186,7 @@ class Subscription private constructor(
     /** The names a wait's hop gives this subscription for an aggregate of [type]; none when no hop names it. */
     internal fun hopsOf(type: AggregateType): Set<String> = answers?.invoke(type) ?: named
 
-    private val named: Set<String> = setOf(name)
+    private val named: Set<String> = (listOf(name) + memberNames).toSet()
 
     /** Whether a lane runs its live entries together: a subscription that [coalesces] or is made [batching]. */
     internal val runsTogether: Boolean get() = coalesces || runHandler != null
@@ -220,6 +226,7 @@ class Subscription private constructor(
             models: Collection<AggregateModel<*>> = emptyList(),
             context: String = filter.context,
             retry: HandlerRetry? = null,
+            memberNames: List<String> = emptyList(),
             handler: suspend (SubscribedEntry) -> HandledEntry,
         ): Subscription = Subscription(
             name,
@@ -231,6 +238,7 @@ class Subscription private constructor(
             EntryHandler { handler(it) },
             context = context,
             retry = retry,
+            memberNames = memberNames,
         )
 
         /**

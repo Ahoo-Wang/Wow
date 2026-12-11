@@ -46,6 +46,10 @@ import me.ahoo.wow.api.schedule.Misfire
  *   as its `@Sends(calls)` declares, each referred to as [derives] refers to a command; null when it
  *   declares none. A wait chain may follow the saga's hop into their contexts too, but they need no command topic:
  *   the node calls their gateways, at the addresses its host configures.
+ * - [handlers] lists the member handlers of a shared ordered saga subscription (`@OnEvent(subscription = "…")`), in
+ *   source order, each with its own name (`processor.member`), the events it takes and the commands it sends; empty
+ *   for a single-handler subscription. No `requires` marker is set for it, so a reader that ignores `handlers` sees
+ *   one subscription.
  *
  * A command of [derives], [calls], [rejected], [committed] or [schedules] is referred to by its name on the wire, its
  * full type name (`inventory.stock.ReserveStock`) or a system command's system name (`wow.lifecycle.TransferOwner`),
@@ -71,6 +75,7 @@ class SubscriptionManifest @InternalWowApi constructor(
     val committed: List<String>? = null,
     val job: JobManifest? = null,
     val calls: List<String>? = null,
+    val handlers: List<SubscriptionHandlerManifest> = emptyList(),
 ) {
     /** Whether it is a saga's `@OnRejected` or `@OnCommitted` handler: it reads receipts, not the log. */
     val isReceiptHandler: Boolean get() = rejected != null || committed != null
@@ -91,7 +96,8 @@ class SubscriptionManifest @InternalWowApi constructor(
 
     override fun toString(): String =
         "SubscriptionManifest(name=$name, kind=$kind, source=$source, function=$function, derives=$derives, " +
-            "rejected=$rejected, start=$start, schedules=$schedules, retry=$retry, committed=$committed, job=$job, calls=$calls)"
+            "rejected=$rejected, start=$start, schedules=$schedules, retry=$retry, committed=$committed, job=$job, " +
+            "calls=$calls, handlers=$handlers)"
 
     private fun valueFields(): List<Any?> = listOf(
         name,
@@ -106,7 +112,33 @@ class SubscriptionManifest @InternalWowApi constructor(
         committed,
         job,
         calls,
+        handlers,
     )
+}
+
+/**
+ * One member handler of a shared ordered saga subscription (`@OnEvent(subscription = "…")`): its [name]
+ * (`processor.member`), the [events] it handles, and the commands it sends ([derives], [schedules], [calls], referred
+ * to as [SubscriptionManifest] refers to commands).
+ *
+ * Fields may be added: pass the constructor's arguments by name.
+ */
+class SubscriptionHandlerManifest @InternalWowApi constructor(
+    val name: String,
+    val events: List<String> = emptyList(),
+    val derives: List<String>? = null,
+    val schedules: List<String>? = null,
+    val calls: List<String>? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        this === other || other is SubscriptionHandlerManifest && valueFields() == other.valueFields()
+
+    override fun hashCode(): Int = valueFields().hashCode()
+
+    override fun toString(): String =
+        "SubscriptionHandlerManifest(name=$name, events=$events, derives=$derives, schedules=$schedules, calls=$calls)"
+
+    private fun valueFields(): List<Any?> = listOf(name, events, derives, schedules, calls)
 }
 
 /**

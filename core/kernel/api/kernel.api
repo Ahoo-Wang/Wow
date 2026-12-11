@@ -311,9 +311,11 @@ public final class me/ahoo/wow/kernel/ProcessorBinding {
 	public final fun getCommits ()Ljava/util/List;
 	public final fun getContext ()Ljava/lang/String;
 	public final fun getEventType ()Ljava/lang/Class;
+	public final fun getEventTypes ()Ljava/util/List;
 	public final fun getFunction ()Ljava/lang/String;
 	public final fun getJob ()Lme/ahoo/wow/kernel/schedule/ScheduleJob;
 	public final fun getKind ()Lme/ahoo/wow/api/result/FunctionKind;
+	public final fun getMembers ()Ljava/util/List;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getNullableState ()Z
 	public final fun getProcessor ()Ljava/lang/String;
@@ -323,12 +325,14 @@ public final class me/ahoo/wow/kernel/ProcessorBinding {
 	public final fun getStartFrom ()Lme/ahoo/wow/kernel/StartFrom;
 	public final fun getStateType ()Ljava/lang/Class;
 	public final fun invoke (Lme/ahoo/wow/api/subscribe/StateEvent;Lme/ahoo/wow/api/subscribe/SubscriptionContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun isShared ()Z
 	public final fun isSourced (Ljava/lang/String;)Z
 	public static final fun project (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLme/ahoo/wow/kernel/StartFrom;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public static final fun react (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLme/ahoo/wow/kernel/StartFrom;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public final fun rejectionHandlerOf (Ljava/lang/Class;)Lme/ahoo/wow/kernel/RejectionBinding;
 	public static final fun saga (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLme/ahoo/wow/kernel/StartFrom;Ljava/util/List;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public static final fun schedule (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/kernel/schedule/ScheduleJob;ZLjava/util/List;Lme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/ProcessorBinding;
+	public static final fun sharedSaga (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;Ljava/util/List;Lme/ahoo/wow/kernel/StartFrom;Ljava/util/List;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public final fun skips (Ljava/util/List;)Z
 	public final fun startIn (Ljava/lang/String;)Lme/ahoo/wow/kernel/StartFrom;
 	public fun toString ()Ljava/lang/String;
@@ -343,6 +347,8 @@ public final class me/ahoo/wow/kernel/ProcessorBinding$Companion {
 	public static synthetic fun saga$default (Lme/ahoo/wow/kernel/ProcessorBinding$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLme/ahoo/wow/kernel/StartFrom;Ljava/util/List;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;Ljava/lang/Class;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public final fun schedule (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/kernel/schedule/ScheduleJob;ZLjava/util/List;Lme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/ProcessorBinding;
 	public static synthetic fun schedule$default (Lme/ahoo/wow/kernel/ProcessorBinding$Companion;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/kernel/schedule/ScheduleJob;ZLjava/util/List;Lme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lme/ahoo/wow/kernel/ProcessorBinding;
+	public final fun sharedSaga (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;Ljava/util/List;Lme/ahoo/wow/kernel/StartFrom;Ljava/util/List;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;)Lme/ahoo/wow/kernel/ProcessorBinding;
+	public static synthetic fun sharedSaga$default (Lme/ahoo/wow/kernel/ProcessorBinding$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;Ljava/util/List;Lme/ahoo/wow/kernel/StartFrom;Ljava/util/List;Ljava/util/List;ZLme/ahoo/wow/kernel/HandlerRetry;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/kernel/ProcessorBinding;
 }
 
 public final class me/ahoo/wow/kernel/RejectionBinding {
@@ -373,6 +379,23 @@ public final class me/ahoo/wow/kernel/RejectionBindingKt {
 public final class me/ahoo/wow/kernel/ResultsKt {
 	public static final fun decisionOf (Ljava/lang/Object;)Lme/ahoo/wow/api/decide/Decision;
 	public static final fun eventsOf (Ljava/lang/Object;)Ljava/util/List;
+}
+
+public final class me/ahoo/wow/kernel/SagaMemberBinding {
+	public static final field Companion Lme/ahoo/wow/kernel/SagaMemberBinding$Companion;
+	public final fun getBlocking ()Z
+	public final fun getEventType ()Ljava/lang/Class;
+	public final fun getFunction ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getProcessor ()Ljava/lang/String;
+	public final fun matches (Ljava/lang/Object;)Z
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLjava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/SagaMemberBinding;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/kernel/SagaMemberBinding$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLjava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;)Lme/ahoo/wow/kernel/SagaMemberBinding;
+	public static synthetic fun of$default (Lme/ahoo/wow/kernel/SagaMemberBinding$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;ZLjava/util/List;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lme/ahoo/wow/kernel/SagaMemberBinding;
 }
 
 public final class me/ahoo/wow/kernel/StartFrom : java/lang/Enum {

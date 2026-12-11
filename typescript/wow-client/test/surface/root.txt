@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 125 names, from src/index.ts.
+# @ahoo-wang/wow-client — 126 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -89,6 +89,7 @@ type  StateTraceOptions
 type  StreamAccess
 type  StreamOptions
 type  StreamResumeOptions
+type  SubscriptionHandlerManifest
 type  SubscriptionManifest
 type  SystemEvent
 type  TargetScope

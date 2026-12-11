@@ -204,6 +204,15 @@ object ManifestTree {
                 "misfire" to WireNames.of(it.misfire),
             )
         },
+        "handlers" to subscription.handlers.ifEmpty { null }?.map(::writeSubscriptionHandler),
+    )
+
+    private fun writeSubscriptionHandler(handler: SubscriptionHandlerManifest): Map<String, Any?> = obj(
+        "name" to handler.name,
+        "events" to handler.events,
+        "derives" to handler.derives,
+        "schedules" to handler.schedules,
+        "calls" to handler.calls,
     )
 
     /** The markers of a `requires`, sorted and distinct, so the written Manifest is byte-stable; null for none. */
@@ -532,8 +541,17 @@ object ManifestTree {
             schedules = node.stringsOrNull("schedules"),
             retry = node.objOrNull("retry")?.let(::readRetry),
             job = job,
+            handlers = node.objects("handlers").map(::readSubscriptionHandler),
         )
     }
+
+    private fun readSubscriptionHandler(node: Node): SubscriptionHandlerManifest = SubscriptionHandlerManifest(
+        name = node.string("name"),
+        events = node.strings("events"),
+        derives = node.stringsOrNull("derives"),
+        schedules = node.stringsOrNull("schedules"),
+        calls = node.stringsOrNull("calls"),
+    )
 
     /** The job of [node], or null, told, when its `scope` or `misfire` has a value this reader does not know. */
     private fun readJob(node: Node): JobManifest? {

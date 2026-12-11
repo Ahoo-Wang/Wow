@@ -402,7 +402,7 @@ class ProcessorSpec internal constructor(
     private fun reject(rejected: CommandReceipt.Rejected<*>, command: KClass<*>, expect: ProcessorExpectations.() -> Unit) {
         require(kind == FunctionKind.SAGA) { "Only a saga takes the rejections of the commands it derived." }
         val subscription = rejected.executionId.subscription
-        val saga = handlers.firstOrNull { it.name == subscription }
+        val saga = handlers.firstOrNull { it.matchesSubscription(subscription) }
         if (saga == null) {
             // A command a receipt handler derived: as the runtime does, its rejection goes to no handler (a compensation
             // does not compensate itself), and parks the aggregate at once.
@@ -476,7 +476,7 @@ class ProcessorSpec internal constructor(
     private fun commit(committed: CommandReceipt.Committed<*>, command: KClass<*>, expect: ProcessorExpectations.() -> Unit) {
         require(kind == FunctionKind.SAGA) { "Only a saga takes the receipts of the commands it derived." }
         val subscription = committed.executionId.subscription
-        val saga = handlers.firstOrNull { it.name == subscription } ?: throw IllegalArgumentException(
+        val saga = handlers.firstOrNull { it.matchesSubscription(subscription) } ?: throw IllegalArgumentException(
             "$subscription, which derived ${committed.commandId}, is not a handler of $processor.",
         )
         val onCommitted = saga.committedHandlerOf(command.java) ?: throw AssertionError(
@@ -517,9 +517,15 @@ class ProcessorSpec internal constructor(
     }
 
     private fun find(handler: String): ProcessorBinding<*> =
-        handlers.firstOrNull { it.function == handler || it.name == handler } ?: throw IllegalArgumentException(
+        handlers.firstOrNull {
+            it.function == handler || it.name == handler ||
+                it.members.any { member -> member.function == handler || member.name == handler }
+        } ?: throw IllegalArgumentException(
             "$processor has no handler $handler: its handlers are ${handlers.map { it.function }}.",
         )
+
+    private fun ProcessorBinding<*>.matchesSubscription(subscription: String): Boolean =
+        name == subscription || members.any { it.name == subscription }
 
     /** The commands of one handling, the schedules it set or cancelled among them, and the commands it [calls]. */
     internal data class Handled(val commands: List<Command<*>>, val calls: List<Command<*>> = emptyList())

@@ -79,7 +79,10 @@ class Manifest @InternalWowApi constructor(
                 context.subscriptions.flatMap { subscription ->
                     val commands = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
                         subscription.committed.orEmpty() + subscription.calls.orEmpty() +
-                        subscription.schedules.orEmpty()
+                        subscription.schedules.orEmpty() +
+                        subscription.handlers.flatMap {
+                            it.derives.orEmpty() + it.calls.orEmpty() + it.schedules.orEmpty()
+                        }
                     subscription.source.eventSchemas.filter(::isSchemaRef) + commands.filter(::isSchemaRef)
                 } + context.routes.flatMap { route -> listOfNotNull(route.request, route.response).flatMap(::refsOf) }
         }

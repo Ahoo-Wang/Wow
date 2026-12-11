@@ -38,10 +38,12 @@ import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.kernel.MemberCallRejectedException
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.committedContextOf
 import me.ahoo.wow.kernel.contextOf
+import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.rejectionContextOf
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.ProcessorSpec.Handled
@@ -116,38 +118,81 @@ internal class ProcessorHandling(
                     }
                 }
             }
-            // As the runtime does: the handler sends only what it declares (@Sends).
-            // The context the handler is bound in, as its binding names it (the compiler gives every binding it
-            // generates the module's), which names its executions as the runtime names them; else, for a binding
-            // written by hand that names none, the context of the aggregate whose commit it is.
-            val context = contextOf(
-                handler.kind,
-                handler.context ?: event.ref.type.context,
-                handler.name,
-                event,
-                ids,
-                named,
-                answering,
-                queries,
-                handler.sends,
-            )
             // The call's rejection is handed over within the attempt, its time the attempt's, as a node does.
-            val derived = runBlocking {
-                attempt(handler, event) {
-                    try {
-                        call(handler, event, context).onEach { derivedBy[it.admitted().id] = context.executionId }
-                    } catch (rejected: CommandRejectedException) {
-                        if (kind != FunctionKind.SAGA) throw rejected
-                        // The compensations its @OnRejected handler derived, kept with that handler's execution
-                        // (reject), as a node keeps them: their own rejection parks, a compensation not compensated.
-                        callRejected(handler, rejected, rejectedCalls[rejected.result.commandId], context.executionId)
-                    }
-                }
+            commands += if (handler.isShared) {
+                handleShared(handler, event, answering, rejectedCalls)
+            } else {
+                handleSingle(handler, event, answering, rejectedCalls)
             }
-            commands += derived
         }
         failing = null
         Handled(commands, calls)
+    }
+
+    private fun handleShared(
+        handler: ProcessorBinding<*>,
+        event: StateEvent<*>,
+        answering: CommandCalls,
+        rejectedCalls: Map<String, Command<*>>,
+    ): List<Command<*>> = runBlocking {
+        attempt(handler, event) {
+            try {
+                handler.invokeShared(
+                    contextName = handler.context ?: event.ref.type.context,
+                    event = event,
+                    ids = ids,
+                    commandTypes = named,
+                    codec = codec,
+                    calls = { answering },
+                    queries = queries,
+                ).map { entry ->
+                    entry.command.admitted().also { derivedBy[it.id] = entry.executionId }
+                }
+            } catch (rejected: MemberCallRejectedException) {
+                callRejected(
+                    handler,
+                    rejected.rejected,
+                    rejectedCalls[rejected.rejected.result.commandId],
+                    rejected.executionId,
+                )
+            }
+        }
+    }
+
+    private fun handleSingle(
+        handler: ProcessorBinding<*>,
+        event: StateEvent<*>,
+        answering: CommandCalls,
+        rejectedCalls: Map<String, Command<*>>,
+    ): List<Command<*>> {
+        val context = contextOf(
+            handler.kind,
+            handler.context ?: event.ref.type.context,
+            handler.name,
+            event,
+            ids,
+            named,
+            answering,
+            queries,
+            handler.sends,
+        )
+        return runBlocking {
+            attempt(handler, event) {
+                try {
+                    call(handler, event, context).onEach { derivedBy[it.admitted().id] = context.executionId }
+                } catch (rejected: CommandRejectedException) {
+                    if (kind != FunctionKind.SAGA) throw rejected
+                    // The compensations its @OnRejected handler derived, kept with that handler's execution
+                    // (reject), as a node keeps them: their own rejection parks, a compensation not compensated.
+                    callRejected(
+                        handler,
+                        rejected,
+                        rejectedCalls[rejected.result.commandId],
+                        context.executionId,
+                    )
+                }
+            }
+        }
     }
 
     /**

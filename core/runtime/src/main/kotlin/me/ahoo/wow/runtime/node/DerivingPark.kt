@@ -69,15 +69,16 @@ internal class DerivingPark(
         val source = execution.ref
         val group = context.logGroups.firstOrNull { source.type in it.types } ?: return false
         val runtime = group.subscriptions
-        if (runtime.kindOf(source.type.context, execution.subscription) != FunctionKind.SAGA ||
-            !runtime.covers(execution.subscription, source.type)
+        val targetSubscription = runtime.subscriptionNameOf(execution.subscription) ?: return false
+        if (runtime.kindOf(source.type.context, targetSubscription) != FunctionKind.SAGA ||
+            !runtime.covers(targetSubscription, source.type)
         ) {
             return false
         }
-        val subscription = SubscriptionId(context.context, execution.subscription)
+        val subscription = SubscriptionId(context.context, targetSubscription)
         val partition = Partitioner.partitionOf(source, group.log.partitions)
         // Wait for an active retry on this node to settle before writing, so its resolve cannot erase this park.
-        runtime.awaitRetry(execution.subscription, partition, source)
+        runtime.awaitRetry(targetSubscription, partition, source)
         val now = clock.millis()
         val key = Key(subscription, source, execution.version)
         val retries = synchronized(attempts) { attempts[key] ?: 0 }

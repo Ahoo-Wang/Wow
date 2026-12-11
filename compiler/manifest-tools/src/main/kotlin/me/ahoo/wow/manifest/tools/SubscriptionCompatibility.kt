@@ -13,14 +13,16 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.SubscriptionHandlerManifest
 import me.ahoo.wow.manifest.SubscriptionManifest
 
 // The comparison of a subscription with its baseline, as [ManifestCompatibility] states it.
 
 /**
- * Reports [old] removed, breaking: its checkpoint and executions are lost. When a handler of the same processor
- * reading the same source is added in [current], it is likely [old]'s function renamed, and the report says to
- * keep the subscription with `@Name("<old function>")` on it.
+ * Reports [old] removed, breaking: its checkpoint and executions are lost — unless [old] moved into a shared ordered
+ * saga subscription in [current], which takes over its checkpoint and parked entries (additive). When a handler of the
+ * same processor reading the same source is added in [current], it is likely [old]'s function renamed, and the report
+ * says to keep the subscription with `@Name("<old function>")` on it.
  */
 internal fun Changes.removedSubscription(
     path: String,
@@ -28,8 +30,15 @@ internal fun Changes.removedSubscription(
     baseline: List<SubscriptionManifest>,
     current: List<SubscriptionManifest>,
 ) {
+    if (old.handlers.isEmpty()) {
+        val shared = current.firstOrNull { candidate -> candidate.handlers.any { it.name == old.name } }
+        if (shared != null) {
+            movedIntoShared(path, old, shared, shared.handlers.first { it.name == old.name })
+            return
+        }
+    }
     val names = baseline.map { it.name }.toSet()
-    val renamed = current.filter { it.name !in names }.firstOrNull { added ->
+    val renamed = current.filter { it.name !in names && it.handlers.isEmpty() }.firstOrNull { added ->
         added.kind == old.kind && added.function.processor == old.function.processor &&
             added.source.context == old.source.context &&
             added.source.aggregates.toSet() == old.source.aggregates.toSet()
@@ -39,6 +48,50 @@ internal fun Changes.removedSubscription(
             "subscription, its checkpoint and its executions"
     }.orEmpty()
     breaking(path, "subscription removed$hint")
+}
+
+private fun Changes.movedIntoShared(
+    path: String,
+    old: SubscriptionManifest,
+    shared: SubscriptionManifest,
+    member: SubscriptionHandlerManifest,
+) {
+    var incompatible = false
+    if (shared.kind != old.kind) {
+        breaking("$path.kind", "kind changed from ${old.kind} to ${shared.kind}")
+        incompatible = true
+    }
+    if (shared.function.processor != old.function.processor) {
+        breaking(
+            "$path.function",
+            "moved from processor ${old.function.processor} into ${shared.name} of ${shared.function.processor}",
+        )
+        incompatible = true
+    }
+    if (old.source.context != shared.source.context ||
+        old.source.aggregates.toSet() != shared.source.aggregates.toSet()
+    ) {
+        breaking(
+            "$path.source",
+            "source stream changed from ${old.source.context}${old.source.aggregates} to " +
+                "${shared.source.context}${shared.source.aggregates}: its checkpoint belongs to the old one",
+        )
+        incompatible = true
+    }
+    if (incompatible) {
+        return
+    }
+    additive(path, "handler moved into shared subscription ${shared.name}")
+    if (old.source.events.toSet() != member.events.toSet()) {
+        additive("$path.source.events", "events changed from ${old.source.events} to ${member.events}")
+    }
+    compareDerives("$path.derives", old.derives, member.derives)
+    compareCommands(
+        "$path.calls",
+        commands.recorded(old.calls.orEmpty()),
+        commands.built(member.calls.orEmpty()),
+        "called command",
+    )
 }
 
 internal fun Changes.compareSubscription(path: String, baseline: SubscriptionManifest, current: SubscriptionManifest) {
@@ -60,16 +113,7 @@ internal fun Changes.compareSubscription(path: String, baseline: SubscriptionMan
     if (oldSource.events.toSet() != newSource.events.toSet()) {
         additive("$path.source.events", "events changed from ${oldSource.events} to ${newSource.events}")
     }
-    val oldDerives = baseline.derives?.let(commands::recorded)
-    val newDerives = current.derives?.let(commands::built)
-    if (oldDerives != null && newDerives != null) {
-        compareCommands("$path.derives", oldDerives, newDerives, "derived command")
-    } else if (oldDerives != newDerives) {
-        additive(
-            "$path.derives",
-            if (newDerives == null) "derived commands no longer declared" else "derived commands declared"
-        )
-    }
+    compareDerives("$path.derives", baseline.derives, current.derives)
     compareCommands(
         "$path.calls",
         commands.recorded(baseline.calls.orEmpty()),
@@ -88,6 +132,52 @@ internal fun Changes.compareSubscription(path: String, baseline: SubscriptionMan
         current.committed?.let(commands::built),
         "commits",
     )
+    compareSharedHandlers(path, baseline, current)
+}
+
+private fun Changes.compareDerives(path: String, baseline: List<String>?, current: List<String>?) {
+    val oldDerives = baseline?.let(commands::recorded)
+    val newDerives = current?.let(commands::built)
+    if (oldDerives != null && newDerives != null) {
+        compareCommands(path, oldDerives, newDerives, "derived command")
+    } else if (oldDerives != newDerives) {
+        additive(path, if (newDerives == null) "derived commands no longer declared" else "derived commands declared")
+    }
+}
+
+private fun Changes.compareSharedHandlers(
+    path: String,
+    baseline: SubscriptionManifest,
+    current: SubscriptionManifest,
+) {
+    if (baseline.handlers.isEmpty() && current.handlers.isEmpty()) {
+        return
+    }
+    val oldMembers = baseline.handlers.associateBy { it.name }
+    val newMembers = current.handlers.associateBy { it.name }
+    oldMembers.forEach { (name, oldMember) ->
+        val newMember = newMembers[name]
+        if (newMember == null) {
+            breaking("$path.handlers.$name", "member handler $name left shared subscription ${baseline.name}")
+        } else {
+            if (oldMember.events.toSet() != newMember.events.toSet()) {
+                additive(
+                    "$path.handlers.$name.events",
+                    "events changed from ${oldMember.events} to ${newMember.events}",
+                )
+            }
+            compareDerives("$path.handlers.$name.derives", oldMember.derives, newMember.derives)
+            compareCommands(
+                "$path.handlers.$name.calls",
+                commands.recorded(oldMember.calls.orEmpty()),
+                commands.built(newMember.calls.orEmpty()),
+                "called command",
+            )
+        }
+    }
+    newMembers.keys.filterNot { it in oldMembers }.forEach { name ->
+        additive("$path.handlers.$name", "member handler $name added to shared subscription ${current.name}")
+    }
 }
 
 /**

@@ -82,7 +82,7 @@ class ExecutionContext @InternalWowApi constructor(
 class ExecutionSagaContext @InternalWowApi constructor(
     override val executionId: ExecutionId,
     private val event: StateEvent<*>,
-    ids: Ids,
+    private val rawIds: Ids,
     private val commandTypes: CommandTypes,
     private val codec: EventCodec = EventCodec(),
     private val calls: CommandCalls = CommandCalls.NONE,
@@ -106,7 +106,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
     }
 
     /** The ids this handling draws, which no command it sends may name its target by ([SagaDerivation]). */
-    private val drawn = DrawnIds(ids)
+    private val drawn = DrawnIds(rawIds)
 
     override val ids: Ids get() = drawn
 
@@ -132,6 +132,26 @@ class ExecutionSagaContext @InternalWowApi constructor(
     /** The commands of [requests], in order, then those [schedule] and [cancel] recorded, in the order of the calls. */
     @InternalWowApi
     fun commandsOf(requests: List<CommandRequest<*>>): List<Command<*>> = derivation.commandsOf(requests)
+
+    /** The commands of [requests] alone, in order, without draining scheduled commands ([invokeShared]). */
+    internal fun deriveReturned(requests: List<CommandRequest<*>>): List<Command<*>> =
+        derivation.deriveReturned(requests)
+
+    /** Drains the scheduled commands recorded so far, in call order ([invokeShared]). */
+    internal fun takeRecorded(): List<Command<*>> = derivation.takeRecorded()
+
+    /** A sibling context with the same collaborators for a shared saga member ([ProcessorBinding.invoke]). */
+    internal suspend fun invokeShared(binding: ProcessorBinding<*>, stateEvent: StateEvent<*>): List<Command<*>> =
+        binding.invokeShared(
+            contextName = executionId.context,
+            event = stateEvent,
+            ids = rawIds,
+            commandTypes = commandTypes,
+            codec = codec,
+            calls = { calls },
+            queries = contextQueries,
+            dispatchBlocking = false,
+        ).map { it.command }
 
     override fun schedule(key: String, rule: ScheduleRule, request: CommandRequest<*>) =
         derivation.schedule(key, rule, request)
@@ -257,9 +277,18 @@ internal class SagaDerivation(
     private val tenantId: String get() = executionId.ref.tenantId
 
     /** The commands of [requests], in order, then those [schedule] and [cancel] recorded, in the order of the calls. */
-    fun commandsOf(requests: List<CommandRequest<*>>): List<Command<*>> {
+    fun commandsOf(requests: List<CommandRequest<*>>): List<Command<*>> =
+        deriveReturned(requests) + synchronized(recorded) { recorded.toList() }
+
+    /** The commands of [requests] alone, in order, checking `@Sends(derives)`. */
+    fun deriveReturned(requests: List<CommandRequest<*>>): List<Command<*>> {
         requests.forEach { sends?.checkDerives(executionId.subscription, it.command.javaClass) }
-        return requests.map(::commandOf) + synchronized(recorded) { recorded.toList() }
+        return requests.map(::commandOf)
+    }
+
+    /** Returns and clears the scheduled commands recorded so far, in call order. */
+    fun takeRecorded(): List<Command<*>> = synchronized(recorded) {
+        if (recorded.isEmpty()) emptyList() else recorded.toList().also { recorded.clear() }
     }
 
     /**

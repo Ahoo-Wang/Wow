@@ -170,6 +170,22 @@ object ManifestMerger {
         context.subscriptions.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
             add("subscription $it of context ${context.name} is declared twice in $source")
         }
+        val memberNames = context.subscriptions.flatMap { subscription ->
+            subscription.handlers.map { it.name to subscription.name }
+        }
+        val subscriptionNames = context.subscriptions.map { it.name }.toSet()
+        memberNames.filter { (member, _) -> member in subscriptionNames }.forEach { (member, owner) ->
+            add(
+                "shared subscription $owner member $member of context ${context.name} conflicts with subscription $member in $source"
+            )
+        }
+        memberNames.groupBy({ it.first }, { it.second }).filterValues { it.size > 1 }.forEach { (member, owners) ->
+            add(
+                "member handler $member of context ${context.name} is declared twice (${owners.joinToString(
+                    " and "
+                )}) in $source"
+            )
+        }
         context.aggregates.forEach { aggregate ->
             NameRules.reservedAggregateProblem(aggregate.name)?.let { problem ->
                 add("aggregate ${context.name}.${aggregate.name} of $source $problem")

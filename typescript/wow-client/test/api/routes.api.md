@@ -314,6 +314,19 @@ interface StateManifest {
 }
 
 // @public
+interface SubscriptionHandlerManifest {
+    // (undocumented)
+    readonly calls?: readonly string[];
+    // (undocumented)
+    readonly derives?: readonly string[];
+    // (undocumented)
+    readonly events: readonly string[];
+    readonly name: string;
+    // (undocumented)
+    readonly schedules?: readonly string[];
+}
+
+// @public
 interface SubscriptionManifest {
     // (undocumented)
     readonly calls?: readonly string[];
@@ -323,6 +336,7 @@ interface SubscriptionManifest {
     readonly derives?: readonly string[];
     // (undocumented)
     readonly function: FunctionManifest;
+    readonly handlers?: readonly SubscriptionHandlerManifest[];
     // (undocumented)
     readonly job?: JobManifest;
     // (undocumented)

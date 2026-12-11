@@ -97,13 +97,19 @@ internal data class HandlerBinding(
     val job: JobBinding? = null,
     /** The event a handler of each event of a type takes; null for a handler of the whole stream. */
     val event: EventParameter? = null,
+    /** `@OnEvent(subscription)`: the shared ordered subscription name on a saga member; null for standalone. */
+    val sharedSubscription: String? = null,
+    /** The member handlers of a shared ordered saga subscription, in source order; empty for standalone. */
+    val members: List<HandlerBinding> = emptyList(),
 ) {
     /** The context of the aggregates it reads, when `@OnEvent(aggregates)` names them. */
     val sourceContext: String? get() = aggregates.firstOrNull()?.substringBefore('.')
 
     /** Whether the handler reads another context's events: an aggregate of it, or its events by type. */
     fun readsPeer(context: String): Boolean =
-        (sourceContext != null && sourceContext != context) || event?.peerEvents.orEmpty().isNotEmpty()
+        (sourceContext != null && sourceContext != context) ||
+            event?.peerEvents.orEmpty().isNotEmpty() ||
+            members.any { it.readsPeer(context) }
 
     /**
      * Where its subscription starts, `BEGINNING`, `END` or `JOIN`, in a module of [context]: its declared

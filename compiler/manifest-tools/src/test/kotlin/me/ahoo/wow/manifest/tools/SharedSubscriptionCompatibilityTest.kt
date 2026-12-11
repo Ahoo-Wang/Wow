@@ -1,0 +1,201 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.manifest.FunctionManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SubscriptionHandlerManifest
+import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.SubscriptionSource
+import me.ahoo.wow.manifest.SubscriptionStart
+import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.BASELINE
+import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
+import org.junit.jupiter.api.Test
+
+/** `checkWowManifest` compatibility rules and `ContractSources.Wait` generation for shared saga subscriptions (#7453). */
+class SharedSubscriptionCompatibilityTest {
+    private val onA = SubscriptionManifest(
+        name = "OrderSaga.onA",
+        kind = SubscriptionKind.SAGA,
+        source = SubscriptionSource("shop", listOf("cart"), listOf("ItemAdded")),
+        function = FunctionManifest(FunctionKind.SAGA, "shop", "OrderSaga", "onA"),
+        derives = listOf("shop.cart.Checkout"),
+        calls = listOf("risk.check.Verify"),
+        start = SubscriptionStart.END,
+    )
+
+    private val onB = SubscriptionManifest(
+        name = "OrderSaga.onB",
+        kind = SubscriptionKind.SAGA,
+        source = SubscriptionSource("shop", listOf("cart"), listOf("ItemRemoved")),
+        function = FunctionManifest(FunctionKind.SAGA, "shop", "OrderSaga", "onB"),
+        derives = listOf("shop.cart.Clear"),
+        start = SubscriptionStart.END,
+    )
+
+    private val onC = SubscriptionManifest(
+        name = "OrderSaga.onC",
+        kind = SubscriptionKind.SAGA,
+        source = SubscriptionSource("shop", listOf("cart"), listOf("CartClosed")),
+        function = FunctionManifest(FunctionKind.SAGA, "shop", "OrderSaga", "onC"),
+        derives = listOf("shop.cart.Archive"),
+        start = SubscriptionStart.END,
+    )
+
+    private val sharedAB = SubscriptionManifest(
+        name = "OrderSaga.stock",
+        kind = SubscriptionKind.SAGA,
+        source = SubscriptionSource("shop", listOf("cart"), listOf("ItemAdded", "ItemRemoved")),
+        function = FunctionManifest(FunctionKind.SAGA, "shop", "OrderSaga", "stock"),
+        derives = listOf("shop.cart.Checkout", "shop.cart.Clear"),
+        calls = listOf("risk.check.Verify"),
+        start = SubscriptionStart.END,
+        handlers = listOf(
+            SubscriptionHandlerManifest(
+                name = "OrderSaga.onA",
+                events = listOf("ItemAdded"),
+                derives = listOf("shop.cart.Checkout"),
+                calls = listOf("risk.check.Verify"),
+            ),
+            SubscriptionHandlerManifest(
+                name = "OrderSaga.onB",
+                events = listOf("ItemRemoved"),
+                derives = listOf("shop.cart.Clear"),
+            ),
+        ),
+    )
+
+    private fun manifestWith(vararg subscriptions: SubscriptionManifest): Manifest =
+        BASELINE.context { it.copyWith(subscriptions = subscriptions.toList()) }
+
+    @Test
+    fun `moving standalone handlers into a new shared subscription should be additive`() {
+        val report = ManifestCompatibility.compare(manifestWith(onA, onB), manifestWith(sharedAB))
+        report.breaking.assert().isEmpty()
+        report.additive.map { it.toString() }.assert().contains(
+            "ADDITIVE contexts[shop].subscriptions[OrderSaga.onA]: handler moved into shared subscription OrderSaga.stock",
+            "ADDITIVE contexts[shop].subscriptions[OrderSaga.onB]: handler moved into shared subscription OrderSaga.stock",
+            "ADDITIVE contexts[shop].subscriptions[OrderSaga.stock]: subscription added",
+        )
+    }
+
+    @Test
+    fun `moving another standalone handler into an existing shared subscription should be additive`() {
+        val sharedABC = sharedAB.copyWith(
+            source = sharedAB.source.copyWith(events = listOf("CartClosed", "ItemAdded", "ItemRemoved")),
+            derives = listOf("shop.cart.Archive", "shop.cart.Checkout", "shop.cart.Clear"),
+            handlers = sharedAB.handlers + SubscriptionHandlerManifest(
+                name = "OrderSaga.onC",
+                events = listOf("CartClosed"),
+                derives = listOf("shop.cart.Archive"),
+            ),
+        )
+        val report = ManifestCompatibility.compare(manifestWith(sharedAB, onC), manifestWith(sharedABC))
+        report.breaking.assert().isEmpty()
+        report.additive.map { it.toString() }.assert().contains(
+            "ADDITIVE contexts[shop].subscriptions[OrderSaga.onC]: handler moved into shared subscription OrderSaga.stock",
+            "ADDITIVE contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onC: member handler OrderSaga.onC added to shared subscription OrderSaga.stock",
+        )
+    }
+
+    @Test
+    fun `member leaving a shared subscription should be breaking`() {
+        val sharedWithoutB = sharedAB.copyWith(
+            source = sharedAB.source.copyWith(events = listOf("ItemAdded")),
+            derives = listOf("shop.cart.Checkout"),
+            handlers = listOf(sharedAB.handlers.first()),
+        )
+        val report = ManifestCompatibility.compare(manifestWith(sharedAB), manifestWith(sharedWithoutB, onB))
+        report.breaking.map { it.toString() }.assert().contains(
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onB: member handler OrderSaga.onB left shared subscription OrderSaga.stock",
+        )
+
+        // Dissolving the entire shared subscription back into standalone handlers is also breaking.
+        val dissolved = ManifestCompatibility.compare(manifestWith(sharedAB), manifestWith(onA, onB))
+        dissolved.breaking.any {
+            it.toString().startsWith("BREAKING contexts[shop].subscriptions[OrderSaga.stock]: subscription removed")
+        }.assert().isTrue()
+    }
+
+    @Test
+    fun `incompatible move into shared subscription or member command removal should be breaking`() {
+        val wrongSource = sharedAB.copyWith(
+            source = SubscriptionSource("billing", listOf("invoice"), listOf("ItemAdded"))
+        )
+        val wrongProcessor = sharedAB.copyWith(
+            function = sharedAB.function.copyWith(processor = "OtherSaga"),
+        )
+        val wrongKind = sharedAB.copyWith(kind = SubscriptionKind.REACTOR)
+        ManifestCompatibility.compare(manifestWith(onA), manifestWith(wrongSource)).breaking
+            .any { it.toString().contains("source stream changed") }.assert().isTrue()
+        ManifestCompatibility.compare(manifestWith(onA), manifestWith(wrongProcessor)).breaking
+            .any { it.toString().contains("moved from processor") }.assert().isTrue()
+        ManifestCompatibility.compare(manifestWith(onA), manifestWith(wrongKind)).breaking
+            .any { it.toString().contains("kind changed") }.assert().isTrue()
+
+        val droppedDeriveOnMove = sharedAB.copyWith(
+            handlers = listOf(
+                sharedAB.handlers[0].copyWith(derives = emptyList(), events = listOf("ItemAdded", "Extra")),
+                sharedAB.handlers[1],
+            ),
+        )
+        val moveReport = ManifestCompatibility.compare(manifestWith(onA, onB), manifestWith(droppedDeriveOnMove))
+        moveReport.breaking.map { it.toString() }.assert().contains(
+            "BREAKING contexts[shop].subscriptions[OrderSaga.onA].derives: derived command shop.cart.Checkout removed",
+        )
+        moveReport.additive.any { it.toString().contains("events changed") }.assert().isTrue()
+
+        val memberChanged = sharedAB.copyWith(
+            handlers = listOf(
+                sharedAB.handlers[0].copyWith(
+                    events = listOf("ItemAdded", "Other"),
+                    derives = emptyList(),
+                    calls = emptyList(),
+                ),
+                sharedAB.handlers[1],
+            ),
+        )
+        val memberReport = ManifestCompatibility.compare(manifestWith(sharedAB), manifestWith(memberChanged))
+        memberReport.breaking.map { it.toString() }.assert().contains(
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onA.derives: derived command shop.cart.Checkout removed",
+            "BREAKING contexts[shop].subscriptions[OrderSaga.stock].handlers.OrderSaga.onA.calls: called command risk.check.Verify removed",
+        )
+        memberReport.additive.any { it.toString().contains("handlers.OrderSaga.onA.events") }.assert().isTrue()
+    }
+
+    @Test
+    fun `ContractSources should emit Wait hop constants for both shared subscription and its member names`() {
+        val manifest = manifestWith(sharedAB)
+        val generated = ContractSources.of(
+            manifest.contexts.single(),
+            manifest.defs,
+            mapOf("shop" to "sample.shop"),
+            queryFields = false,
+        ).text
+        generated.assert()
+            .contains(
+                "public val ORDER_SAGA__STOCK: me.ahoo.wow.api.result.Hop = me.ahoo.wow.api.result.Hop.handled(\"OrderSaga.stock\"",
+            )
+            .contains(
+                "public val ORDER_SAGA__ON_A: me.ahoo.wow.api.result.Hop = me.ahoo.wow.api.result.Hop.handled(\"OrderSaga.onA\"",
+            )
+            .contains(
+                "public val ORDER_SAGA__ON_B: me.ahoo.wow.api.result.Hop = me.ahoo.wow.api.result.Hop.handled(\"OrderSaga.onB\"",
+            )
+    }
+}

@@ -191,9 +191,11 @@ class ContractDirectory @InternalWowApi constructor(
      */
     fun idPropertyOf(commandType: String): String? = commands.idPropertyOf(commandType)
 
-    /** The subscription [name] (`processor.function`) of [context]. */
+    /** The subscription [name] (`processor.function`), or the shared subscription owning member [name], of [context]. */
     fun subscriptionOf(context: String, name: String): SubscriptionManifest? =
-        contextOf(context)?.subscriptions?.firstOrNull { it.name == name }
+        contextOf(context)?.subscriptions?.firstOrNull { sub ->
+            sub.name == name || sub.handlers.any { it.name == name }
+        }
 
     /**
      * The kind of [subscription] of [context], as the context's Manifest lists it, or the built-in snapshot

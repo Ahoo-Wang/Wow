@@ -310,6 +310,7 @@ public abstract interface annotation class me/ahoo/wow/api/annotation/OnCommitte
 public abstract interface annotation class me/ahoo/wow/api/annotation/OnEvent : java/lang/annotation/Annotation {
 	public abstract fun aggregates ()[Ljava/lang/String;
 	public abstract fun start ()Lme/ahoo/wow/api/annotation/OnEvent$Start;
+	public abstract fun subscription ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/api/annotation/OnEvent$Start : java/lang/Enum {

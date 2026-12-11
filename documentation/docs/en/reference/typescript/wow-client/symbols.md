@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 125 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 126 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -103,6 +103,7 @@ Every name `@ahoo-wang/wow-client` exports — 125 — with its kind and the fir
 | `StreamAccess` | type | The `access` of an event stream: the aggregate's current owner and space beside its declared access attributes `A`. | — |
 | `StreamOptions` | interface | How a list is streamed: the request's options, and how it resumes. | — |
 | `StreamResumeOptions` | interface | How a streamed list resumes. | — |
+| `SubscriptionHandlerManifest` | interface | One member handler of a shared ordered saga subscription. | — |
 | `SubscriptionManifest` | interface | A subscription of a bounded context: what it reads and what its handler derives. | — |
 | `SystemEvent` | type | The system events the kernel gives every aggregate: the lifecycle events and the schedule events. | — |
 | `TargetScope` | interface | The scope a caller allowed to act across scopes acts in: the `Wow-Scope` header. | — |

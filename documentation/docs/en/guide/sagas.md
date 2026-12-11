@@ -25,7 +25,7 @@ fun onOrderSubmitted(
 - **What it costs.** A `StateEvent<S>` handler takes every commit of its aggregates: each is decoded and its state read before the handler sees it. A handler that names its event (`E`, or `StateTypedEvent<S, E>` when it needs the state) is passed over for a commit without one, before that work: its position moves on, and a wait at its hop is answered at once. So name the event a handler acts on. An operator then sees no `handle <subscription>` span and no `wow.subscription.lag` sample for a commit the handler does not take.
 - **What it returns.** One `CommandRequest`, several (a `List`, any `Iterable`, a `Sequence`, a `Flow`, or a Reactor `Mono` or `Flux`), or `null`, an empty list or `Unit` for none. The runtime turns each request into a deterministic command (below).
 - **Which commands.** When the return type names the command classes (`CommandRequest<ReserveStock>`, a list of them, a sealed type), the compiler knows them. When it does not, as with `List<CommandRequest<*>>`, declare them in `@Sends(derives = [...])`, so the Manifest lists them and a wait can follow the saga into their contexts; a handler that does neither does not compile. The runtime holds the handler to them: sending a class it does not declare fails the handling for good, and the aggregate parks at once.
-- **Its name.** Each handler is a subscription of its own, `<processor>.<function>`, with its own checkpoint, and nothing orders it with the saga's other handlers ([Order between handlers](#order-between-handlers)): `OrderProcessSaga.onOrderAwaitingValidation`. `@Name("…")` on the function names it instead, so renaming the function with `@Name("<its former name>")` keeps the subscription, its checkpoint and its executions. The processor's name and the handler's are each a name by the [rule of every name](./aggregates) (`[A-Za-z][A-Za-z0-9_-]*`).
+- **Its name.** Each handler is a subscription of its own, `<processor>.<function>`, with its own checkpoint, and nothing orders it with the saga's other handlers ([Order between handlers](#order-between-handlers)): `OrderProcessSaga.onOrderAwaitingValidation`. `@Name("…")` on the function names it instead, so renaming the function with `@Name("<its former name>")` keeps the subscription, its checkpoint and its executions. To order several typed handlers of one saga together without merging them into one function, give them the same `@OnEvent(subscription = "…")` ([Share one ordered subscription](#share-one-ordered-subscription)); `@Name` stays each handler's own name. The processor's name, each handler's name and any shared subscription's name follow the [rule of every name](./aggregates) (`[A-Za-z][A-Za-z0-9_-]*`).
 - **Its dependencies.** The saga's constructor parameters, bound from the application's beans.
 
 ## Build the commands
@@ -97,30 +97,40 @@ fun onOrderCancelled(
 }
 ```
 
-In a quiet system the reservations are sent long before any cancellation, and the commands arrive in order. After a backlog, an order cancelled while it awaits its validation may have its release reach a stock first: the stock holds nothing for the order yet, so the release changes nothing, and the reservation that follows holds the units for good, with no rejection and no parked entry. A step whose target rejects it while its prerequisite is missing fails the other way, as a stock rejects a `CommitReservation` with `no-reservation` when it holds nothing for the order: an `@OnRejected` handler that accepts every code drops that step, with an INFO line as its only trace ([Handle a rejection](#handle-a-rejection)). What holds today:
+In a quiet system the reservations are sent long before any cancellation, and the commands arrive in order. After a backlog, an order cancelled while it awaits its validation may have its release reach a stock first: the stock holds nothing for the order yet, so the release changes nothing, and the reservation that follows holds the units for good, with no rejection and no parked entry. A step whose target rejects it while its prerequisite is missing fails the other way, as a stock rejects a `CommitReservation` with `no-reservation` when it holds nothing for the order: an `@OnRejected` handler that accepts every code drops that step, with an INFO line as its only trace ([Handle a rejection](#handle-a-rejection)).
 
-- **Steps that depend on each other are derived by one handler.** Its subscription keeps the order. A handler of the whole commit (`StateEvent<S>`) dispatches on each event's type. A handler of each event of a type takes the events' common sealed or interface supertype, `StateTypedEvent<S, E>` with `E` that supertype, and is called once for each such event of a commit, in their order. Here `OrderStockStep` is a sealed interface that `OrderAwaitingValidation`, `OrderCancelled` and `OrderShipped` implement, declared beside them in the api:
+### Share one ordered subscription {#share-one-ordered-subscription}
 
-  <!-- sample: fragment -->
+When several typed `@OnEvent` handlers of one `@Saga` read the same source aggregate and their derived commands must arrive in commit order, put them in one shared subscription with `@OnEvent(subscription = "…")`:
 
-  ```kotlin
-  @OnEvent
-  @Sends(derives = [ReserveStock::class, ReleaseReservation::class, CommitReservation::class])
-  fun onStockStep(event: StateTypedEvent<OrderState, OrderStockStep>): List<CommandRequest<*>> =
-      when (event.event) {
-          OrderAwaitingValidation -> event.state.quantities().map { (productId, quantity) ->
-              ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
-          }
-          is OrderCancelled -> event.state.products().map { ReleaseReservation(event.ref.id).toCommandRequest(it) }
-          OrderShipped -> event.state.products().map { CommitReservation(event.ref.id).toCommandRequest(it) }
-      }
-  ```
+<!-- sample: fragment -->
 
-  Its subscription lists each event of `E` in the Manifest, and a commit without one is still passed over before its state is read. For another context's stream, `E` is one of that context's api event classes or a sealed type of them: a plain interface is refused, and a subscriber cannot add a sealed parent to a peer's api, so where the api has none over the events, the one handler takes `StateEvent<S>` and dispatches on each event.
+```kotlin
+@OnEvent(subscription = "stock")
+fun onOrderAwaitingValidation(
+    event: StateTypedEvent<OrderState, OrderAwaitingValidation>
+): List<CommandRequest<ReserveStock>> = event.state.quantities().map { (productId, quantity) ->
+    ReserveStock(event.ref.id, quantity).toCommandRequest(productId)
+}
 
-  Merging handlers that already run keeps one name's checkpoint (`@Name`) and leaves the others' behind ([Renaming and rewinding](../concepts/subscriptions#renaming-and-rewinding)), and the merged handler derives every step under the kept name, so the dropped handlers' steps get new request ids: the commits between a dropped handler's checkpoint and the kept one are handled again, their commands sent as new requests, or never get that handler's steps. So merge at a point where nothing lies between them: stop the writes to the source aggregate type (the commands that commit on it, those sagas derive and those that fall due), let every handler being merged reach `wow.subscription.backlog` 0 with no parked aggregate (`wow.subscription.parked.aggregates` 0), deploy the merged handler, then let the writes resume. The dropped handlers' checkpoints stay behind, which each node names at its first start, and their settings go with them: a node refuses to start on a `wow.subscriptions.[<context>.<processor.function>].*` setting of a subscription it does not have.
+@OnEvent(subscription = "stock")
+fun onOrderCancelled(
+    event: StateTypedEvent<OrderState, OrderCancelled>
+): List<CommandRequest<ReleaseReservation>> = event.state.products().map { productId ->
+    ReleaseReservation(event.ref.id).toCommandRequest(productId)
+}
+```
+
+- **Declaration and rules.** Sagas only. The `@OnEvent` handlers of one `@Saga` that name the same `subscription` compile into one ordered subscription, `<processor>.<subscription>` (`OrderProcessSaga.stock`), while `@Name` stays each member's own name. Every member handles each event (`StateTypedEvent<S, E>` or `E`; `StateEvent<S>` is refused), and all members must share the same source aggregates, state type, `start` and `@Retry` budget. The shared name must differ from every handler name of the processor and have at least two members.
+- **Dispatch and failure.** A commit's events are dispatched in order, and for each event every matching member runs in source declaration order; the commit's derived commands are executed once, after every member has run. The subscription's event filter is the union of its members' event types, so commits none of them takes are still passed over before state is read. One retry budget governs the whole handling of a commit, and a parked commit holds the source aggregate's later commits for every member. Across contexts, a shared subscription orders the arrival of its commands at each target aggregate, not their business success.
+- **Identity, receipts and waits.** Each member keeps its own execution identity, `ExecutionId(context, "<processor>.<member>", ref, version)`, so every command id and request id it derives is identical to running it alone, and `@OnRejected` / `@OnCommitted` receipts still route by the member's name. The failure ledger, `wow.subscriptions.[<context>.<processor.subscription>].*` settings, metrics and spans name the shared subscription (`OrderProcessSaga.stock`); an unhandled cross-context rejection receipt for any member parks the source aggregate under the shared subscription. Every member's name remains a valid `handled` hop, answered by the shared subscription.
+- **Seamless migration (taking over).** Moving existing standalone handlers into a shared subscription is additive in `checkWowManifest` (leaving a shared subscription is breaking). When the shared subscription starts in a partition where it has no checkpoint of its own and no operator `wow.subscriptions.[<context>.<processor.subscription>].start` override is set, it reads its members' former checkpoints there, starts at the lowest of them, and takes over their parked entries into the shared subscription's ledger entry. Any commits re-handled between the former checkpoints derive the exact same deterministic request ids, so targets deduplicate them without losing or repeating commands.
+
+Other ways to order dependent steps:
+
+- **One handler over a sealed parent or `StateEvent<S>`.** Its subscription keeps the order too. A handler of the whole commit (`StateEvent<S>`) dispatches on each event's type, or a handler of `StateTypedEvent<S, E>` takes a common sealed supertype `E` declared beside the events in the api. When the events come from another context whose api has no sealed parent over them, or when you want to keep typed handlers and migrate live checkpoints without draining writes, prefer `@OnEvent(subscription = "…")` above.
 - **A dependent step is derived from the event its prerequisite commits**, when the saga reads the target's stream, or from the prerequisite's receipt in an `@OnCommitted` handler ([Opt in to a receipt](#act-on-a-command-s-success)): it then follows its prerequisite whichever handler runs ahead, as for the commands of one handler ([Handle a rejection](#handle-a-rejection)).
-- **A rejection that means "not there yet" is not accepted.** The handler names the codes it accepts with `rejected.accept(code, …)` and leaves that one out: the source aggregate parks under the subscription of the handler that derived the command, at that execution's version, and is retried automatically (`wow.subscription.parked.*`: first after three minutes, doubling, ten retries, set per subscription with `wow.subscriptions.[<context>.<processor.function>].parked.*`). The retry runs that handler again, which derives the same command, and the target decides it anew, since a rejection without events commits nothing: once the prerequisite has committed, the command commits. That holds for a command to another context too: its rejection receipt parks the source aggregate under the deriving handler's subscription rather than `wow.receipts.<context>`, so the retry runs the deriving handler again (and any later commits of that aggregate, with the same ids).
+- **A rejection that means "not there yet" is not accepted.** The handler names the codes it accepts with `rejected.accept(code, …)` and leaves that one out: the source aggregate parks under the subscription of the handler that derived the command (or its shared subscription), at that execution's version, and is retried automatically (`wow.subscription.parked.*`: first after three minutes, doubling, ten retries, set per subscription with `wow.subscriptions.[<context>.<processor.function>].parked.*`). The retry runs that handler again, which derives the same command, and the target decides it anew, since a rejection without events commits nothing: once the prerequisite has committed, the command commits. That holds for a command to another context too: its rejection receipt parks the source aggregate under the deriving subscription rather than `wow.receipts.<context>`, so the retry runs the deriving handler again (and any later commits of that aggregate, with the same ids).
 
 ## Learn that a command succeeded
 

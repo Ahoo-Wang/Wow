@@ -26,9 +26,11 @@ import me.ahoo.wow.kernel.BlockingDispatcher
 import me.ahoo.wow.kernel.CallRejectedHandlingException
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.Dependencies
+import me.ahoo.wow.kernel.MemberCallRejectedException
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.contextOf
+import me.ahoo.wow.kernel.invokeShared
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.manifest.Manifest
@@ -100,9 +102,10 @@ import me.ahoo.wow.spi.wait.WaitContext
 class SubscriptionBindings(private val processors: Map<String, List<ProcessorBinding<*>>>) : SubscriptionFactory {
     init {
         processors.forEach { (context, bound) ->
-            bound.groupBy { it.name }.filterValues { it.size > 1 }.keys.forEach {
-                throw IllegalArgumentException("Context $context has two handlers named $it.")
-            }
+            bound.flatMap { listOf(it.name) + it.members.map { member -> member.name } }
+                .groupingBy { it }.eachCount().filterValues { it > 1 }.keys.forEach {
+                    throw IllegalArgumentException("Context $context has two handlers named $it.")
+                }
         }
     }
 
@@ -130,7 +133,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             val filter = handlerFilter(
                 context.context,
                 read(handler, context.models),
-                handler.eventType,
+                handler.eventTypes,
                 // A job's subscription reads its job's instances alone, not every job's ticks.
                 ids = handler.job?.let {
                     ScheduleJobModel.instanceIds(context.context, it, context.backends.log.partitions)
@@ -144,7 +147,8 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     handler.startIn(context.context),
                     decoder,
                     context.models,
-                    retry = handler.retry
+                    retry = handler.retry,
+                    memberNames = handler.members.map { it.name },
                 ) { entry ->
                     // A handler of each event of a type skips a stream without one, its state undecoded.
                     if (onlyRetired(entry) || handler.skips(entry.events)) {
@@ -192,7 +196,8 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                     filter,
                     handler.startIn(context.context),
                     context = context.context,
-                    retry = handler.retry
+                    retry = handler.retry,
+                    memberNames = handler.members.map { it.name },
                 ) { entry ->
                     val events = publishedEventsOf(entry, handler, context)
                     if (handler.skips(events)) {
@@ -285,7 +290,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 }
             }
         } ?: application
-        handler.eventType?.let { type ->
+        handler.eventTypes.forEach { type ->
             require(read.any { it.eventNamesOf(type).isNotEmpty() }) {
                 "${handler.name} takes ${type.name}, which no aggregate of its context " +
                     "(${read.joinToString { model -> model.type.toString() }}) has as an event: a handler of another " +
@@ -376,10 +381,37 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             receipts: SagaReceipts,
         ): HandledEntry {
             val name = handler.name
-            val wait = DerivedCommands.waitOf(entry.transport?.wait, context.context, name)
+            val hops = if (handler.isShared) {
+                (listOf(name) + handler.members.map { it.name }).toSet()
+            } else {
+                setOf(name)
+            }
+            val wait = DerivedCommands.waitOf(entry.transport?.wait, context.context, hops)
             // The tenant the execution acts for, its commit's or its job instance's: its calls' and its derived commands'.
             val acting = event.ref.tenantId
             val calls = SagaCalls(context.caller, context.served, context.commandTypes, wait, acting)
+            if (handler.isShared) {
+                val derivedCommands = try {
+                    handler.invokeShared(
+                        contextName = context.context,
+                        event = event,
+                        ids = context.ids,
+                        commandTypes = context.commandTypes,
+                        codec = context.codec,
+                        calls = { calls },
+                        queries = context.queries,
+                    )
+                } catch (rejected: MemberCallRejectedException) {
+                    return callRejected(rejected.rejected, calls, rejected.executionId, receipts)
+                }
+                val commands = derivedCommands.map { it.command }
+                val executionByCommandId = derivedCommands.associate { it.command.id to it.executionId }
+                receipts.checkReads(name, commands)
+                val replyTo = replyTo(handler, context.context) { executionByCommandId.getValue(it.id) }
+                val executed = derived.execute(commands, acting, wait, replyTo)
+                val withCalls = executed.copy(executed = calls.called + executed.executed)
+                return sagaHandled(withCalls, { executionByCommandId.getValue(it.id) }, receipts, wait)
+            }
             val execution = executionOf(handler, name, event, context, calls)
             val commands = try {
                 call(handler, event, execution)
@@ -424,19 +456,32 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             execution: ExecutionId,
             receipts: SagaReceipts,
             wait: WaitContext? = null,
+        ): HandledEntry = sagaHandled(executed, { execution }, receipts, wait)
+
+        private suspend fun sagaHandled(
+            executed: DerivedCommands.Executed,
+            executionOf: (Command<*>) -> ExecutionId,
+            receipts: SagaReceipts,
+            wait: WaitContext? = null,
         ): HandledEntry {
             // The receipts carry the commands' chain on past their commit, through the @OnCommitted handler's hop.
             val next = wait?.afterCommitted()
             executed.committed.forEach { committed ->
-                receipts.committed(committed.toReceipt(execution), committed.command.body.javaClass, next)
+                receipts.committed(
+                    committed.toReceipt(executionOf(committed.command)),
+                    committed.command.body.javaClass,
+                    next,
+                )
             }
             if (executed.rejected.isEmpty()) {
                 return HandledEntry(executed.executed)
             }
             val unhandled = ArrayList<DerivedCommands.Rejected>()
             val compensations = executed.rejected.flatMap { rejected ->
-                receipts.rejected(rejected.toReceipt(execution), rejected.command.body.javaClass)
-                    ?: emptyList<String>().also { unhandled += rejected }
+                receipts.rejected(
+                    rejected.toReceipt(executionOf(rejected.command)),
+                    rejected.command.body.javaClass,
+                ) ?: emptyList<String>().also { unhandled += rejected }
             }
             unhandled.parking()?.let { throw it }
             return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
@@ -452,8 +497,18 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             handler: ProcessorBinding<*>,
             context: String,
             execution: ExecutionId,
+        ): (Command<*>) -> ReplyTo? = replyTo(handler, context) { execution }
+
+        private fun replyTo(
+            handler: ProcessorBinding<*>,
+            context: String,
+            executionOf: (Command<*>) -> ExecutionId,
         ): (Command<*>) -> ReplyTo? = { command ->
-            ReplyTo.of(context, execution, committed = handler.committedHandlerOf(command.body.javaClass) != null)
+            ReplyTo.of(
+                context,
+                executionOf(command),
+                committed = handler.committedHandlerOf(command.body.javaClass) != null
+            )
         }
 
         /**
@@ -522,7 +577,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             context: ContextNode,
         ): List<Any> {
             val record = checkNotNull(entry.published) { "${entry.ref}@${entry.version} was not read from a topic." }
-            context.peerEvents.requireRevisions(record.ref.type, record.events, handler.eventType)
+            handler.eventTypes.forEach { context.peerEvents.requireRevisions(record.ref.type, record.events, it) }
             return context.peerEvents.decode(record.ref.type, record.events, context.codec)
         }
 
@@ -569,9 +624,18 @@ internal fun handlerFilter(
     models: List<AggregateModel<*>>,
     eventType: Class<*>?,
     ids: Set<String> = emptySet(),
+): SubscriptionFilter = handlerFilter(context, models, listOfNotNull(eventType), ids)
+
+internal fun handlerFilter(
+    context: String,
+    models: List<AggregateModel<*>>,
+    eventTypes: Collection<Class<*>>,
+    ids: Set<String> = emptySet(),
 ): SubscriptionFilter {
     val aggregates = models.mapTo(LinkedHashSet()) { it.type.name }
-    val events = eventType?.let { type -> models.flatMapTo(LinkedHashSet()) { it.eventNamesOf(type) } }.orEmpty()
+    val events = eventTypes.flatMapTo(LinkedHashSet()) { type ->
+        models.flatMap { it.eventNamesOf(type) }
+    }
     if (events.isEmpty()) {
         return SubscriptionFilter(context, aggregates, ids = ids)
     }

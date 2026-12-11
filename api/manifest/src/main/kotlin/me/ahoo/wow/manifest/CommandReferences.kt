@@ -86,7 +86,12 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
             context.aggregates.flatMap { aggregate ->
                 aggregate.schedules.orEmpty() + aggregate.commands.flatMap { it.transformsTo.orEmpty() }
             } + context.commands.flatMap { it.transformsTo.orEmpty() } + context.subscriptions
-                .flatMap { subscription -> REFERENCES.flatMap { list -> list(subscription).orEmpty() } }
+                .flatMap { subscription ->
+                    REFERENCES.flatMap { list -> list(subscription).orEmpty() } +
+                        subscription.handlers.flatMap { handler ->
+                            HANDLER_REFERENCES.flatMap { list -> list(handler).orEmpty() }
+                        }
+                }
         }
         val rewritten = references.filter(Manifest::isSchemaRef).distinct()
             .mapNotNull { ref -> wireNameOf(ref, manifest.defs)?.let { ref to it } }.toMap()
@@ -114,6 +119,13 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
                             rejected = named(it.rejected, rewritten),
                             committed = named(it.committed, rewritten),
                             schedules = named(it.schedules, rewritten),
+                            handlers = it.handlers.map { handler ->
+                                handler.copyWith(
+                                    derives = named(handler.derives, rewritten),
+                                    calls = named(handler.calls, rewritten),
+                                    schedules = named(handler.schedules, rewritten),
+                                )
+                            },
                         )
                     },
                 )
@@ -132,3 +144,7 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
 /** The lists of a subscription that refer to commands. */
 private val REFERENCES: List<(SubscriptionManifest) -> List<String>?> =
     listOf({ it.derives }, { it.calls }, { it.rejected }, { it.committed }, { it.schedules })
+
+/** The lists of a shared subscription's member handler that refer to commands. */
+private val HANDLER_REFERENCES: List<(SubscriptionHandlerManifest) -> List<String>?> =
+    listOf({ it.derives }, { it.calls }, { it.schedules })

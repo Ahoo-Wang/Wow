@@ -107,8 +107,15 @@ object PeerSources {
         if (peerContexts.size > 1) {
             problems += "$where takes events of the contexts ${peerContexts.joinToString()}: a handler reads one context"
         }
+        val multipleSharedAggregates = subscription.handlers.isNotEmpty() && found.size > 1
+        if (multipleSharedAggregates) {
+            problems += "$where takes events of multiple aggregates (${found.joinToString()}): " +
+                "every member of a shared subscription reads the same source aggregate"
+        }
         // A schema without its one owner is a problem recorded above; several schemas of one owner are not (#6840).
-        if (aggregates.any { it == null } || peerContexts.size != 1) return subscription
+        if (aggregates.any { it == null } || peerContexts.size != 1 || multipleSharedAggregates) {
+            return subscription
+        }
         // The event schemas are resolved into the context and aggregates that publish them.
         return subscription.copyWith(
             source = source.copyWith(

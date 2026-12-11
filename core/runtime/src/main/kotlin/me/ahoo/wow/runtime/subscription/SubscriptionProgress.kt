@@ -29,6 +29,7 @@ internal class SubscriptionProgress(
     private val checkpoints: CheckpointStore,
     private val ledger: FailureLedger,
     private val directory: Map<String, Subscription>,
+    private val resolveName: (String) -> String? = { it.takeIf(directory::containsKey) },
     private val workers: () -> Map<Pair<String, Int>, SubscriptionWorker>?,
 ) {
     /**
@@ -37,10 +38,11 @@ internal class SubscriptionProgress(
      * aggregate is not parked.
      */
     suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean {
-        val id = directory[subscription]?.takeIf { it.filter.context == stream.ref.type.context }?.id ?: return false
+        val target = resolveName(subscription) ?: return false
+        val id = directory[target]?.takeIf { it.filter.context == stream.ref.type.context }?.id ?: return false
         val position = source.positionOf(stream.ref, stream.version) ?: return false
-        val progress = workers()?.get(subscription to position.partition)?.watermark
-            ?: checkpoints.load(group, subscription, position.partition)
+        val progress = workers()?.get(target to position.partition)?.watermark
+            ?: checkpoints.load(group, target, position.partition)
             ?: 0L
         return progress >= position.sequence && !ledger.isParked(id, stream.ref)
     }

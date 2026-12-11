@@ -2064,6 +2064,19 @@ type StringFilter<FIELDS extends string = string> = {
 export function stringifyJson(value: unknown, marks?: TextNumbers): string;
 
 // @public
+export interface SubscriptionHandlerManifest {
+    // (undocumented)
+    readonly calls?: readonly string[];
+    // (undocumented)
+    readonly derives?: readonly string[];
+    // (undocumented)
+    readonly events: readonly string[];
+    readonly name: string;
+    // (undocumented)
+    readonly schedules?: readonly string[];
+}
+
+// @public
 export interface SubscriptionManifest {
     // (undocumented)
     readonly calls?: readonly string[];
@@ -2073,6 +2086,7 @@ export interface SubscriptionManifest {
     readonly derives?: readonly string[];
     // (undocumented)
     readonly function: FunctionManifest;
+    readonly handlers?: readonly SubscriptionHandlerManifest[];
     // (undocumented)
     readonly job?: JobManifest;
     // (undocumented)

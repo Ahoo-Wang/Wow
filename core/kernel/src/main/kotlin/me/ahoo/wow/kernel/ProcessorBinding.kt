@@ -95,6 +95,11 @@ class ProcessorBinding<S> private constructor(
      * in. Null when the compiler knew none, or a binding written by hand names none.
      */
     val context: String? = null,
+    /**
+     * The member handlers of a shared ordered saga subscription (`@OnEvent(subscription = "…")`), in source order;
+     * empty for a single-handler subscription.
+     */
+    val members: List<SagaMemberBinding<S, *>> = emptyList(),
     private val call: suspend (StateEvent<S>, SubscriptionContext) -> List<CommandRequest<*>>,
 ) {
     init {
@@ -136,11 +141,26 @@ class ProcessorBinding<S> private constructor(
      */
     fun committedHandlerOf(command: Class<*>): CommittedBinding<*>? = CommittedBinding.handlerOf(commits, command)
 
+    /** Whether this binding is a shared ordered saga subscription of multiple member handlers. */
+    val isShared: Boolean get() = members.isNotEmpty()
+
+    /** The event types this handler takes: all members' event types for a shared saga, else [eventType]. */
+    val eventTypes: List<Class<*>>
+        get() = if (members.isNotEmpty()) {
+            members.map { it.eventType }
+        } else {
+            listOfNotNull(eventType)
+        }
+
     /**
      * Whether [events], a stream's decoded events, hold none this handler takes: a handler of each event of an
-     * [eventType] skips a stream without one.
+     * [eventType] (or a shared saga of [members]) skips a stream without one.
      */
-    fun skips(events: List<Any>): Boolean = eventType != null && events.none { eventType.isInstance(it) }
+    fun skips(events: List<Any>): Boolean = when {
+        members.isNotEmpty() -> events.none { event -> members.any { it.matches(event) } }
+        eventType != null -> events.none { eventType.isInstance(it) }
+        else -> false
+    }
 
     /**
      * This handler reading [aggregates], `context.aggregate`: those of another context whose events it takes by type
@@ -149,7 +169,7 @@ class ProcessorBinding<S> private constructor(
     @InternalWowApi
     fun reading(aggregates: List<String>): ProcessorBinding<S> = ProcessorBinding(
         processor, function, kind, stateType, startFrom, blocking, rejections, aggregates, nullableState, retry,
-        commits, job, eventType, sends, context, call,
+        commits, job, eventType, sends, context, members, call,
     )
 
     /** The subscription the handler is compiled into: `processor.function`. */
@@ -180,6 +200,12 @@ class ProcessorBinding<S> private constructor(
      */
     @Suppress("UNCHECKED_CAST") // The subscription reads only the aggregates whose state is a stateType.
     suspend fun invoke(event: StateEvent<*>, context: SubscriptionContext): List<Command<*>> {
+        if (members.isNotEmpty()) {
+            require(context is ExecutionSagaContext) {
+                "$context derives no commands: a shared saga gets an ExecutionSagaContext."
+            }
+            return context.invokeShared(this, event)
+        }
         val requests = call(event as StateEvent<S>, context)
         return if (kind == FunctionKind.SAGA) derivationOf(context).commandsOf(requests) else emptyList()
     }
@@ -307,6 +333,60 @@ class ProcessorBinding<S> private constructor(
             ) { e, c ->
                 handle(e, c as SagaContext)
             }
+
+        /**
+         * A `@Saga`'s shared ordered subscription [subscription] of [processor], combining [members] (at least two)
+         * into one subscription named `processor.subscription`. Each member handles its own event type in commit and
+         * source order while keeping its own execution identity (`processor.member`).
+         */
+        @JvmStatic
+        fun <S> sharedSaga(
+            processor: String,
+            subscription: String,
+            stateType: Class<S & Any>?,
+            members: List<SagaMemberBinding<S, *>>,
+            startFrom: StartFrom? = null,
+            rejections: List<RejectionBinding<*>> = emptyList(),
+            aggregates: List<String> = emptyList(),
+            nullableState: Boolean = stateType == null,
+            retry: HandlerRetry? = null,
+            commits: List<CommittedBinding<*>> = emptyList(),
+            context: String? = null,
+        ): ProcessorBinding<S> {
+            require(members.size >= 2) {
+                "$processor.$subscription is a shared saga subscription and requires at least two members, not ${members.size}."
+            }
+            members.forEach {
+                require(it.processor == processor) { "$it is not a member of $processor." }
+                require(it.function != subscription) {
+                    "$processor.$subscription shares its name with member ${it.name}."
+                }
+            }
+            members.groupBy { it.function }.filterValues { it.size > 1 }.keys.forEach {
+                throw IllegalArgumentException("$processor.$subscription lists member $it more than once.")
+            }
+            val unionSends = SagaSends(
+                derives = members.flatMap { it.sends.derives }.distinct(),
+                schedules = members.flatMap { it.sends.schedules }.distinct(),
+                calls = members.flatMap { it.sends.calls }.distinct(),
+            )
+            return ProcessorBinding(
+                processor = processor,
+                function = subscription,
+                kind = FunctionKind.SAGA,
+                stateType = stateType,
+                startFrom = startFrom,
+                blocking = members.any { it.blocking },
+                rejections = rejections,
+                aggregates = aggregates,
+                nullableState = nullableState,
+                retry = retry,
+                commits = commits,
+                sends = unionSends,
+                context = context,
+                members = members.toList(),
+            ) { _, _ -> emptyList() }
+        }
 
         /**
          * A `@Saga`'s `@OnSchedule` handler [function] of [processor], running [job]: a saga handler of

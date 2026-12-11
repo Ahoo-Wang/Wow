@@ -588,6 +588,49 @@
         },
         "job" : {
           "$ref" : "#/$defs/Job"
+        },
+        "handlers" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/SubscriptionHandler"
+          },
+          "description" : "The member handlers of a shared ordered saga subscription, in source order."
+        }
+      }
+    },
+    "SubscriptionHandler" : {
+      "type" : "object",
+      "description" : "One member handler of a shared ordered saga subscription.",
+      "required" : [ "name", "events" ],
+      "properties" : {
+        "name" : {
+          "type" : "string",
+          "pattern" : "^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*)*$",
+          "description" : "processor.function"
+        },
+        "events" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "derives" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "schedules" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        },
+        "calls" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
         }
       }
     },
