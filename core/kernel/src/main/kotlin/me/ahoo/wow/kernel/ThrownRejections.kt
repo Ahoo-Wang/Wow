@@ -38,8 +38,9 @@ internal interface OriginCarrier {
  * - a [RejectedException] ([me.ahoo.wow.api.decide.DecideScope.reject]): its rejection;
  * - a [CommandRejectedException] of a Wow client call to another context: a rejection with the target's code;
  * - an [IllegalArgumentException] itself (`require`, `requireNotNull`, or a direct throw) raised from the domain's own
- *   code (the handler's or state's package or subpackages, excluding JDK and Kotlin standard library packages):
- *   [FrameworkCodes.COMMAND_INVALID].
+ *   code (the handler's, state's, or non-system command's package and subpackages, their shared service/bounded-context
+ *   root, `.domain`/`.api` layer root, or organization root, excluding JDK, Kotlin standard library, and shared
+ *   vendor/framework namespaces): [FrameworkCodes.COMMAND_INVALID].
  *
  * Everything else stays a failure of the command's handling (`wow.command.failed`, 500, logged without relaying the
  * exception's message):
@@ -53,31 +54,119 @@ internal interface OriginCarrier {
  * - any other exception, a remote call's `IOException` or timeout included.
  */
 internal object ThrownRejections {
-    /** Standard library prefixes whose `IllegalArgumentException` is never a domain refusal. */
+    /** Standard library and JVM platform prefixes whose `IllegalArgumentException` is never a domain refusal. */
     private val EXCLUDED_PREFIXES: List<String> = listOf(
         "java.",
         "javax.",
+        "jakarta.",
         "jdk.",
         "sun.",
         "com.sun.",
+        "org.w3c.",
+        "org.xml.",
+        "org.ietf.",
+        "org.omg.",
         "kotlin.",
         "kotlinx.",
     )
+
+    /** Two-segment code-hosting namespaces where the third segment names the organization (`io.github.<org>`). */
+    private val HOSTING_PREFIXES: Set<String> = setOf(
+        "io.github",
+        "com.github",
+        "io.gitlab",
+        "com.gitlab",
+        "org.bitbucket",
+        "com.bitbucket",
+        "io.gitee",
+        "com.gitee",
+        "net.sourceforge",
+        "org.codeberg",
+    )
+
+    /** Second-level labels used in reversed country-code TLDs (`uk.co.*`, `cn.com.*`, `jp.co.*`, `au.com.*`). */
+    private val SECOND_LEVEL_TLDS: Set<String> = setOf(
+        "co",
+        "com",
+        "org",
+        "net",
+        "edu",
+        "gov",
+        "ac",
+        "ne",
+        "or",
+        "go",
+    )
+
+    /** Non-reversed two-label country TLDs commonly seen in JVM packages (`com.cn.*`, `co.uk.*`, `co.jp.*`). */
+    private val NON_REVERSED_TWO_LABEL_TLDS: Set<String> = setOf(
+        "com.cn",
+        "org.cn",
+        "net.cn",
+        "co.uk",
+        "org.uk",
+        "ac.uk",
+        "co.jp",
+        "ne.jp",
+        "or.jp",
+        "com.au",
+        "org.au",
+        "com.tw",
+        "com.hk",
+        "com.sg",
+        "co.kr",
+        "com.br",
+        "co.in",
+        "co.nz",
+        "co.za",
+    )
+
+    /**
+     * Multi-project umbrella namespaces that host both applications and unrelated libraries; widening an origin to one
+     * of these would misclassify sibling library `IllegalArgumentException`s (such as Guava `com.google.common.*` or
+     * Wow's own `me.ahoo.wow.*`) as domain refusals.
+     */
+    private val SHARED_VENDOR_PREFIXES: Set<String> = setOf(
+        "me.ahoo",
+        "com.google",
+        "org.apache",
+        "org.eclipse",
+        "org.jetbrains",
+        "com.amazon",
+        "software.amazon",
+        "com.microsoft",
+        "com.azure",
+        "com.squareup",
+    )
+
+    /** Framework-level prefixes deeper than two segments that are still too broad to act as a widened domain root. */
+    private val TOO_BROAD_PREFIXES: Set<String> = setOf(
+        "me.ahoo.wow",
+        "me.ahoo.wow.api",
+    )
+
+    /** Standard Wow module layer segments whose prefix captures sibling packages within a service's layer. */
+    private val LAYER_SEGMENTS: Set<String> = setOf("domain", "api")
 
     /** The underlying domain handler class of [handler], unwrapping any internal [OriginCarrier]. */
     fun originClassOf(handler: Any): Class<*> = (handler as? OriginCarrier)?.originClass ?: handler.javaClass
 
     /**
-     * The rejection [thrown] stands for when raised by a decide function or after hook whose [handlerClass] and
-     * [stateClass] define its domain origin, or null when it is a failure.
+     * The rejection [thrown] stands for when raised by a decide function or after hook whose [handlerClass],
+     * [stateClass], and optional [commandClass] define its domain origin, or null when it is a failure.
      */
-    fun rejectionOf(thrown: Throwable, handlerClass: Class<*>, stateClass: Class<*>): Rejection? {
+    fun rejectionOf(
+        thrown: Throwable,
+        handlerClass: Class<*>,
+        stateClass: Class<*>,
+        commandClass: Class<*>? = null,
+    ): Rejection? {
         if (thrown is CancellationException) return null
         val rejection = when {
             thrown is RejectedException -> thrown.rejection
             thrown is CommandRejectedException -> Rejection(thrown.code, thrown.error.message, thrown.error.extensions)
             thrown.javaClass == IllegalArgumentException::class.java -> {
-                if (isFromDomain(thrown, handlerClass, stateClass)) {
+                if (isFromDomain(thrown, handlerClass, stateClass, commandClass)) {
                     Rejection(FrameworkCodes.COMMAND_INVALID, thrown.message.orEmpty())
                 } else {
                     logFailure(thrown)
@@ -108,18 +197,118 @@ internal object ThrownRejections {
             thrown.javaClass == IllegalArgumentException::class.java
         )
 
-    /** Whether [thrown]'s top stack frame lies within [handlerClass]'s or [stateClass]'s domain package tree. */
-    internal fun isFromDomain(thrown: Throwable, handlerClass: Class<*>, stateClass: Class<*>): Boolean {
+    /**
+     * Whether [thrown]'s top stack frame lies within the domain package roots derived from [handlerClass],
+     * [stateClass], and [commandClass].
+     */
+    internal fun isFromDomain(
+        thrown: Throwable,
+        handlerClass: Class<*>,
+        stateClass: Class<*>,
+        commandClass: Class<*>? = null,
+    ): Boolean {
         val top = thrown.stackTrace.firstOrNull() ?: return false
-        val className = top.className
-        if (EXCLUDED_PREFIXES.any { className.startsWith(it) }) return false
-        return matchesOrigin(className, handlerClass) || matchesOrigin(className, stateClass)
+        val handlerPkg = validPackageOf(handlerClass)
+        val statePkg = validPackageOf(stateClass)
+        val commandPkg = commandClass
+            ?.takeIf { KernelLifecycle.systemNameOf(it) == null }
+            ?.let(::validPackageOf)
+        return matchesDomainOrigins(top.className, handlerPkg, statePkg, commandPkg)
     }
 
-    private fun matchesOrigin(className: String, originClass: Class<*>): Boolean {
-        val pkg = originClass.packageName
-        return pkg.isNotEmpty() && className.startsWith("$pkg.")
+    /** Whether [className] falls under the domain roots derived from [handlerPkg], [statePkg], and [commandPkg]. */
+    internal fun matchesDomainOrigins(
+        className: String,
+        handlerPkg: String?,
+        statePkg: String?,
+        commandPkg: String? = null,
+    ): Boolean {
+        if (isExcluded(className)) return false
+        val roots = domainRoots(
+            handlerPkg?.takeIf { it.isNotEmpty() && !isExcluded("$it.") },
+            statePkg?.takeIf { it.isNotEmpty() && !isExcluded("$it.") },
+            commandPkg?.takeIf { it.isNotEmpty() && !isExcluded("$it.") },
+        )
+        return roots.any { matchesPackage(className, it) }
     }
+
+    private fun domainRoots(handlerPkg: String?, statePkg: String?, commandPkg: String?): Set<String> {
+        val origins = listOfNotNull(handlerPkg, statePkg, commandPkg).distinct()
+        if (origins.isEmpty()) return emptySet()
+        val roots = LinkedHashSet<String>(origins.size * 2)
+        for (pkg in origins) {
+            roots += pkg
+            layerRoot(pkg)?.let { roots += it }
+        }
+        for (i in origins.indices) {
+            for (j in i + 1 until origins.size) {
+                commonPackagePrefix(origins[i], origins[j])
+                    ?.takeIf(::isSafeBroadRoot)
+                    ?.let { roots += it }
+            }
+        }
+        // Organization root is derived from handler/state only so an external command DTO cannot widen its vendor root.
+        handlerPkg?.let(::organizationRoot)?.let { roots += it }
+        statePkg?.let(::organizationRoot)?.let { roots += it }
+        return roots
+    }
+
+    private fun validPackageOf(originClass: Class<*>): String? {
+        val pkg = originClass.packageName
+        if (pkg.isEmpty() || isExcluded("$pkg.")) return null
+        return pkg
+    }
+
+    private fun isExcluded(name: String): Boolean = EXCLUDED_PREFIXES.any { name.startsWith(it) }
+
+    private fun matchesPackage(className: String, pkg: String): Boolean = className.startsWith("$pkg.")
+
+    private fun commonPackagePrefix(a: String, b: String): String? {
+        val left = a.split('.')
+        val right = b.split('.')
+        val limit = minOf(left.size, right.size)
+        var common = 0
+        while (common < limit && left[common] == right[common]) {
+            common++
+        }
+        return if (common == 0) null else left.subList(0, common).joinToString(".")
+    }
+
+    private fun layerRoot(pkg: String): String? {
+        val segments = pkg.split('.')
+        val layerIndex = segments.indexOfLast { it in LAYER_SEGMENTS }
+        if (layerIndex < 2 || layerIndex >= segments.lastIndex) return null
+        return segments.subList(0, layerIndex + 1).joinToString(".").takeIf(::isSafeBroadRoot)
+    }
+
+    private fun organizationRoot(pkg: String): String? {
+        val segments = pkg.split('.')
+        if (segments.size < 3) return null
+        val two = "${segments[0]}.${segments[1]}"
+        return when {
+            isTwoLabelTld(segments[0], segments[1], two) || two in HOSTING_PREFIXES -> {
+                if (segments.size < 4) return null
+                "$two.${segments[2]}".takeIf(::isSafeBroadRoot)
+            }
+            two in SHARED_VENDOR_PREFIXES -> null
+            else -> two.takeIf(::isSafeBroadRoot)
+        }
+    }
+
+    private fun isSafeBroadRoot(prefix: String): Boolean {
+        val segments = prefix.split('.')
+        if (segments.size < 2 || isExcluded("$prefix.")) return false
+        val two = "${segments[0]}.${segments[1]}"
+        if (segments.size == 2) {
+            return !isTwoLabelTld(segments[0], segments[1], two) &&
+                two !in HOSTING_PREFIXES &&
+                two !in SHARED_VENDOR_PREFIXES
+        }
+        return prefix !in TOO_BROAD_PREFIXES
+    }
+
+    private fun isTwoLabelTld(first: String, second: String, two: String): Boolean =
+        (first.length == 2 && second in SECOND_LEVEL_TLDS) || two in NON_REVERSED_TWO_LABEL_TLDS
 
     private fun logFailure(thrown: Throwable) {
         val top = thrown.stackTrace.firstOrNull()

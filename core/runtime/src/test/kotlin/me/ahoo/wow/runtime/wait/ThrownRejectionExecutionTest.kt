@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.wait
 
+import com.example.order.api.PlaceOrder
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import java.net.URI
 import java.time.Clock
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -55,7 +57,12 @@ class ThrownRejectionExecutionTest {
                 "error" -> error("secret-unreachable-branch")
                 "uuid" -> UUID.fromString("secret-token-value")
                 "uri" -> URI.create("secret://[bad-host")
+                "localDate" -> LocalDate.parse("secret-date-value")
             }
+            Decision.NoOp
+        }
+        decide<PlaceOrder> { _, body ->
+            body.validate()
             Decision.NoOp
         }
         evolve<Opened> { }
@@ -81,12 +88,18 @@ class ThrownRejectionExecutionTest {
             refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
             refused.error!!.message.assert().isEqualTo("Amount must be positive.")
 
+            val apiRefused = local.execute(model, Command("c-api", "r-api", ref, PlaceOrder(0)), null).committed
+            apiRefused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            apiRefused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            apiRefused.error!!.message.assert().isEqualTo("Order quantity must be positive.")
+
             listOf(
                 "check" to "secret-state-invariant",
                 "checkNotNull" to "secret-missing-field",
                 "error" to "secret-unreachable-branch",
                 "uuid" to "secret-token-value",
                 "uri" to "secret://[bad-host",
+                "localDate" to "secret-date-value",
             ).forEachIndexed { index, (kind, secret) ->
                 val settlement = local.execute(model, Command("c-${index + 2}", "r-${index + 2}", ref, Run(kind)), null)
                 val result = settlement.committed
