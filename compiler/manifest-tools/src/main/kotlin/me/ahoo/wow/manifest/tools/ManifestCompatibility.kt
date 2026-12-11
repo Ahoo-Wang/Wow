@@ -157,8 +157,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   there the gate cannot tell a rename from a removal, which the description says.
  * - A marker of `requires` added breaks, on the Manifest, on a context or on an aggregate, a new context's or
  *   aggregate's included: a reader that does not understand it refuses the whole Manifest. One removed is additive.
- * - Descriptions, the state fingerprint (derived from the schema), query indexes, schedules, retry budgets and start
- *   positions are not contract and are not compared.
+ * - Descriptions, the state fingerprint (derived from the schema), query indexes, retry budgets and start
+ *   positions are not contract and are not compared. An aggregate's or a subscription's `schedules` are not compared
+ *   as wire contract either, but every command the baseline schedules has its body persisted by pending timers, so
+ *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482).
  */
 object ManifestCompatibility {
     /**
@@ -175,17 +177,25 @@ object ManifestCompatibility {
         peers: List<Manifest>,
         baselineSource: String,
         currentSource: String,
+        eventTombstones: Map<String, EventTombstone> = emptyMap(),
     ): CompatibilityReport {
         val changes = Changes(
             SchemaCompatibility(baseline.defs, current.defs, baselineSource, currentSource),
             ReferencedCommands(baseline, current, peers),
+            ScheduledCommands(baseline, peers),
+            eventTombstones,
         )
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
     }
 }
 
-internal class Changes(val schemas: SchemaCompatibility, val commands: ReferencedCommands) {
+internal class Changes(
+    val schemas: SchemaCompatibility,
+    val commands: ReferencedCommands,
+    val scheduled: ScheduledCommands,
+    val eventTombstones: Map<String, EventTombstone> = emptyMap(),
+) {
     val list = mutableListOf<ManifestChange>()
 
     fun breaking(path: String, description: String) {
@@ -318,9 +328,14 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
      * A command's or an event's former names: one removed breaks and one added is additive, while one rewritten between
      * its simple and its full name ([sameName]) is the same name, and no change (#6843).
      */
-    fun compareAliases(path: String, baseline: List<String>, current: List<String>) {
-        baseline.filter { old -> current.none { sameName(old, it) } }.forEach { breaking(path, "alias $it removed") }
-        current.filter { new -> baseline.none { sameName(new, it) } }.forEach { additive(path, "alias $it added") }
+    fun compareAliases(
+        path: String,
+        baseline: List<String>,
+        current: List<String>,
+        same: (String, String) -> Boolean = ::sameName,
+    ) {
+        baseline.filter { old -> current.none { same(old, it) } }.forEach { breaking(path, "alias $it removed") }
+        current.filter { new -> baseline.none { same(new, it) } }.forEach { additive(path, "alias $it added") }
     }
 
     /** Values of a set-like list: a removed one breaks, an added one is additive. */

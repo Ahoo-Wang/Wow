@@ -1,0 +1,119 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.CommandReferences
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.spi.SystemCommandGroups
+
+// Scheduled commands whose bodies are persisted in `wow.schedule.ScheduleSet`, snapshot schedules and timer rows
+// (`wow_timer__<context>__<aggregate>`) and later decoded by `ContextTimers` via `ClusterCodec.storedCommand` (#8482).
+
+/**
+ * The commands the baseline Manifest may have persisted in pending timers: every command referenced by any aggregate's
+ * `schedules` (`@OnCommand(schedules)`) or any subscription's `schedules` (`@Sends(schedules)`, including `@OnSchedule`
+ * jobs), resolved to its wire name where known.
+ */
+internal class ScheduledCommands(baseline: Manifest, peers: List<Manifest>) {
+    private val names: Set<String>
+    private val schemas: Set<String>
+
+    init {
+        val systemCommands = SystemCommandGroups.SENT_BY_A_SAGA.namesByClass
+        val recorded = CommandReferences(listOf(baseline), systemCommands)
+        val peerNames = CommandReferences(peers, systemCommands)
+        val resolvedNames = hashSetOf<String>()
+        val unresolvedSchemas = hashSetOf<String>()
+        baseline.contexts.forEach { context ->
+            val refs = context.aggregates.flatMap { it.schedules.orEmpty() } +
+                context.subscriptions.flatMap { it.schedules.orEmpty() }
+            refs.forEach { ref ->
+                val name = recorded.wireNameOf(ref, baseline.defs) ?: peerNames.wireNameOf(ref, baseline.defs)
+                if (name != null) {
+                    resolvedNames += name
+                } else if (Manifest.isSchemaRef(ref)) {
+                    unresolvedSchemas += ref
+                }
+            }
+        }
+        names = resolvedNames
+        schemas = unresolvedSchemas
+    }
+
+    /** Whether pending timers may hold a stored body of [command] of the aggregate [scope] (`context.aggregate`). */
+    fun isScheduled(scope: String, command: CommandManifest): Boolean {
+        if (command.mounted) return false
+        if (command.schema in schemas) return true
+        return (listOf(command.name) + command.aliases).any { storedName(scope, it) in names }
+    }
+}
+
+/**
+ * A command removed from the aggregate [scope]: always breaks clients, and when pending timers may hold its stored
+ * body ([ScheduledCommands.isScheduled]) also leaves those timers unreadable, which no version allows (#8482).
+ */
+internal fun Changes.removedCommand(path: String, scope: String, command: CommandManifest) {
+    breaking(path, "command removed")
+    if (!scheduled.isScheduled(scope, command)) return
+    unreadable(
+        path,
+        "scheduled command removed: pending timers holding ${storedName(scope, command.name)} can no longer decode " +
+            "their command when they fire. Keep the command, or if it was renamed keep its former name with " +
+            "@Alias(\"${command.name}\")",
+    )
+}
+
+/**
+ * Former names removed from a scheduled command: pending timers written under an earlier name fail to resolve the
+ * command type when they fire (#8482).
+ */
+internal fun Changes.compareScheduledCommandAliases(
+    path: String,
+    scope: String,
+    baseline: List<String>,
+    current: List<String>,
+    same: (String, String) -> Boolean,
+) {
+    baseline.filter { old -> current.none { same(old, it) } }.forEach { alias ->
+        unreadable(
+            path,
+            "scheduled command alias $alias removed: pending timers holding ${storedName(scope, alias)} can no " +
+                "longer decode their command when they fire. Keep it with @Alias(\"$alias\")",
+        )
+    }
+}
+
+/**
+ * A scheduled command's body schema compared as stored JSON ([SchemaDirection.STORED]): `ClusterCodec.storedCommand`
+ * ignores unknown properties and has no revision or `@Upgrade`, so removing a field stays a client break alone while
+ * any narrowing or new required field leaves pending timers unreadable (#8482).
+ */
+internal fun Changes.compareScheduledCommandSchema(
+    path: String,
+    scope: String,
+    baseline: CommandManifest,
+    current: CommandManifest,
+) {
+    schemas.compare(path, baseline.schema, current.schema, direction = SchemaDirection.STORED)
+        .filter { it.kind == ChangeKind.UNREADABLE }
+        .forEach { change ->
+            unreadable(
+                change.path,
+                "${change.description}: pending timers holding ${storedName(scope, baseline.name)} can no longer " +
+                    "decode their stored command body (scheduled commands have no revision or @Upgrade). Keep the " +
+                    "field optional or give it a default, or keep the former type",
+            )
+        }
+}

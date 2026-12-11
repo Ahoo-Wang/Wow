@@ -51,25 +51,17 @@ internal object BaselineGate {
         }
         val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
-        val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
-        if (recorded.generatorRevision != built.generatorRevision) {
-            val message = generatorRevisionMismatch(
-                owner,
-                baseline.name,
-                recorded.generatorRevision,
-                built.generatorRevision,
-                update,
-            )
-            report.writeText("$message\n")
-            error(message)
-        }
+        val builtManifest = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
+        checkGeneratorRevision(recorded, builtManifest, owner, baseline.name, update, report)
         val result = ManifestCompatibility.compare(
             recorded.manifest,
-            built.manifest,
+            builtManifest.manifest,
             peerContracts(classpath),
             baseline.name,
             current.name,
+            recorded.eventTombstones,
         )
+        val built = builtManifest.copy(eventTombstones = EventTombstones.next(recorded, builtManifest.manifest))
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         report.writeText(result.render() + lineOf(recorded.line, version, allowed))
         val within = result.breaking.takeUnless { allowed }.orEmpty()
@@ -107,13 +99,13 @@ internal object BaselineGate {
         // An unreadable baseline compares nothing, so recording over it gives up what either flag guards.
         val anew = allowBreaking && discardHistory
         val (existing, unreadableReason) = readExistingBaseline(baseline, anew, owner)
-        val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
-        val revisionChanged = existing != null && existing.generatorRevision != recorded.generatorRevision
+        val recordedBase = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
+        val revisionChanged = existing != null && existing.generatorRevision != recordedBase.generatorRevision
         val peers = peerContracts(classpath)
         val (result, malformedReason) = if (revisionChanged) {
             null to null
         } else {
-            compareForRecord(existing, recorded, peers, baseline, manifest, anew)
+            compareForRecord(existing, recordedBase, peers, baseline, manifest, anew)
         }
         val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
@@ -127,6 +119,9 @@ internal object BaselineGate {
                     "-P$ALLOW_BREAKING.\n"
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
+        val recorded = recordedBase.copy(
+            eventTombstones = nextTombstones(existing, recordedBase, revisionChanged, replacedUnreadable),
+        )
         recorded.write(baseline)
         val revisionNote = revisionChangedNote(existing, recorded, baseline.name)
         revisionNote?.let(warn::accept)
@@ -186,8 +181,14 @@ internal object BaselineGate {
     ): Pair<CompatibilityReport?, String?> {
         if (existing == null) return null to null
         return try {
-            ManifestCompatibility.compare(existing.manifest, recorded.manifest, peers, baseline.name, manifest.name) to
-                null
+            ManifestCompatibility.compare(
+                existing.manifest,
+                recorded.manifest,
+                peers,
+                baseline.name,
+                manifest.name,
+                existing.eventTombstones,
+            ) to null
         } catch (malformed: MalformedSchemaException) {
             if (malformed.source != baseline.name) throw malformed
             if (!anew) {
@@ -227,6 +228,37 @@ internal object BaselineGate {
         "Compatibility line ${line ?: "(none)"}, version ${version ?: "(none)"}: " +
             (if (allowed) "breaking changes allowed (a later major, or an open pre-release)" else "breaking changes fail") +
             "; unreadable changes fail on every line\n"
+
+    private fun checkGeneratorRevision(
+        recorded: Baseline,
+        built: Baseline,
+        owner: String,
+        baseline: String,
+        update: String,
+        report: File,
+    ) {
+        if (recorded.generatorRevision == built.generatorRevision) return
+        val message = generatorRevisionMismatch(
+            owner,
+            baseline,
+            recorded.generatorRevision,
+            built.generatorRevision,
+            update,
+        )
+        report.writeText("$message\n")
+        error(message)
+    }
+
+    private fun nextTombstones(
+        existing: Baseline?,
+        recorded: Baseline,
+        revisionChanged: Boolean,
+        replacedUnreadable: String?,
+    ): Map<String, EventTombstone> = if (revisionChanged || replacedUnreadable != null) {
+        emptyMap()
+    } else {
+        EventTombstones.next(existing, recorded.manifest, recorded.generatorRevision)
+    }
 
     private fun generatorRevisionMismatch(
         owner: String,

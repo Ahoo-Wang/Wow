@@ -87,11 +87,13 @@ class ScheduleManifestTest {
         package sample
 
         import me.ahoo.wow.api.annotation.OnEvent
+        import me.ahoo.wow.api.annotation.OnSchedule
         import me.ahoo.wow.api.annotation.Sends
         import me.ahoo.wow.api.annotation.Saga
         import me.ahoo.wow.api.client.CommandRequest
         import me.ahoo.wow.api.decide.Command
         import me.ahoo.wow.api.schedule.ScheduleRule
+        import me.ahoo.wow.api.schedule.ScheduleTick
         import me.ahoo.wow.api.subscribe.SagaContext
         import me.ahoo.wow.api.subscribe.StateEvent
         import kotlin.time.Duration.Companion.hours
@@ -102,6 +104,10 @@ class ScheduleManifestTest {
             fun onEvent(event: StateEvent<Order>, context: SagaContext) {
                 context.schedule("remind", ScheduleRule.after(1.hours), CommandRequest.to(event.ref, CancelOrder("reminder")))
             }
+
+            @OnSchedule(name = "nightly", cron = "0 0 3 * * *")
+            @Sends(schedules = [CancelOrder::class])
+            fun onJob(tick: ScheduleTick, context: SagaContext) = Unit
 
             @OnEvent
             fun undeclared(event: StateEvent<Order>, context: SagaContext) = Unit
@@ -118,7 +124,11 @@ class ScheduleManifestTest {
         context.aggregates.single().schedules.assert()
             .isEqualTo(listOf("#/\$defs/sample.ReleaseStock", "shop.order.CancelOrder"))
         context.subscriptions.associate { it.name to it.schedules }.assert().isEqualTo(
-            mapOf("Reminder.onEvent" to listOf("shop.order.CancelOrder"), "Reminder.undeclared" to null),
+            mapOf(
+                "Reminder.onEvent" to listOf("shop.order.CancelOrder"),
+                "Reminder.onJob" to listOf("shop.order.CancelOrder"),
+                "Reminder.undeclared" to null,
+            ),
         )
     }
 
