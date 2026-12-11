@@ -261,4 +261,148 @@ class ManifestCompatibilityFunctionalTest {
         updatedRevision.output.assert().contains("Schema generator revision changed from 2 to 1")
         baseline.readText().assert().contains("\"generatorRevision\" : 1")
     }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end Gradle TestKit fixture for #8486 and #8482.
+    fun `the gate should guard event field tombstones and scheduled command readability across majors`() {
+        write("settings.gradle.kts", """rootProject.name = "shop"""")
+        write(
+            "gradle.properties",
+            """
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.jvmargs=-Xmx1g
+            """,
+        )
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("org.jetbrains.kotlin.jvm")
+                id("me.ahoo.wow.service")
+            }
+
+            version = "1.0.0"
+
+            repositories {
+                ${FixtureRepositories.central}
+                maven { url = uri("${System.getProperty("wow-test.fixture.repository")}") }
+            }
+
+            dependencies {
+                implementation(files(${classpath("wow-test.fixture.compileClasspath")}))
+                ksp(files(${classpath("wow-test.fixture.processorClasspath")}))
+                wowTools(files(${classpath("wow-test.fixture.toolsClasspath")}))
+            }
+            """,
+        )
+        fun writeOrder(
+            cancelFields: String,
+            eventFields: String,
+            cancelCall: String = """CancelOrder("timeout")""",
+            revision: Int = 1,
+            includeUpgrade: Boolean = false,
+        ) {
+            val revisionAnn = if (revision > 1) "@Revision($revision)" else ""
+            val upgrade = if (includeUpgrade) {
+                """
+                @Upgrade(event = OrderPlaced::class, from = 1)
+                fun upgrade(old: tools.jackson.databind.node.ObjectNode): tools.jackson.databind.node.ObjectNode = old
+                """.trimIndent()
+            } else {
+                ""
+            }
+            write(
+                "src/main/kotlin/sample/Order.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.BoundedContext
+                import me.ahoo.wow.api.annotation.CreateAggregate
+                import me.ahoo.wow.api.annotation.OnCommand
+                import me.ahoo.wow.api.annotation.Revision
+                import me.ahoo.wow.api.annotation.Upgrade
+                import me.ahoo.wow.api.decide.DecideScope
+                import me.ahoo.wow.api.schedule.ScheduleRule
+                import kotlin.time.Duration.Companion.minutes
+
+                @BoundedContext(name = "shop")
+                object ShopContext
+
+                @CreateAggregate
+                data class PlaceOrder(val orderId: String)
+                data class CancelOrder($cancelFields)
+
+                $revisionAnn
+                data class OrderPlaced($eventFields)
+                data class OrderCancelled(val reason: String)
+
+                $upgrade
+
+                @AggregateRoot
+                class Order(val id: String) {
+                    @OnCommand(schedules = [CancelOrder::class])
+                    fun onCommand(command: PlaceOrder, scope: DecideScope): OrderPlaced {
+                        scope.schedule("timeout", ScheduleRule.after(5.minutes), $cancelCall)
+                        return OrderPlaced(command.orderId)
+                    }
+
+                    fun onCommand(command: CancelOrder): OrderCancelled = OrderCancelled(command.reason)
+                    fun onSourcing(event: OrderPlaced) = Unit
+                    fun onSourcing(event: OrderCancelled) = Unit
+                }
+                """,
+            )
+        }
+
+        val baseline = File(projectDir, WowPlugin.BASELINE_FILE)
+        val build = File(projectDir, "build.gradle.kts")
+
+        // Release 1.0.0: OrderPlaced(orderId, count: Int) + scheduled CancelOrder(reason: String).
+        writeOrder(cancelFields = "val reason: String", eventFields = "val orderId: String, val count: Int = 0")
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+
+        // Release 2.0.0 (#8486 step 1): remove count from OrderPlaced at revision 1 -> records tombstone.
+        build.writeText(build.readText().replace("""version = "1.0.0"""", """version = "2.0.0""""))
+        writeOrder(cancelFields = "val reason: String", eventFields = "val orderId: String")
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        baseline.readText().assert().contains("\"eventTombstones\"", "\"shop.order.OrderPlaced\"")
+
+        // Release 3.0.0 (#8486 step 2): re-add optional count: String? at rev 1 -> UNREADABLE even on a new major!
+        build.writeText(build.readText().replace("""version = "2.0.0"""", """version = "3.0.0""""))
+        writeOrder(cancelFields = "val reason: String", eventFields = "val orderId: String, val count: String? = null")
+        runner("check").buildAndFail().output.assert().contains(
+            "leave the service's own stored history unreadable, which no version allows",
+            "contexts[shop].aggregates[order].events[OrderPlaced].schema.count",
+            "field 'count' was previously removed from OrderPlaced at revision 1",
+        )
+
+        // Raising @Revision(2) with @Upgrade clears the tombstone and passes.
+        writeOrder(
+            cancelFields = "val reason: String",
+            eventFields = "val orderId: String, val count: String? = null",
+            revision = 2,
+            includeUpgrade = true,
+        )
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
+            .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        baseline.readText().assert().doesNotContain("\"eventTombstones\"")
+
+        // Release 4.0.0 (#8482): adding a required field to scheduled CancelOrder -> UNREADABLE even on a new major!
+        build.writeText(build.readText().replace("""version = "3.0.0"""", """version = "4.0.0""""))
+        writeOrder(
+            cancelFields = "val reason: String, val actor: String = \"sys\", val ticketId: String",
+            eventFields = "val orderId: String, val count: String? = null",
+            cancelCall = """CancelOrder("timeout", ticketId = "t1")""",
+            revision = 2,
+            includeUpgrade = true,
+        )
+        runner("check").buildAndFail().output.assert().contains(
+            "leave the service's own stored history unreadable, which no version allows",
+            "contexts[shop].aggregates[order].commands[CancelOrder].schema.ticketId",
+            "pending timers holding shop.order.CancelOrder",
+        )
+    }
 }

@@ -26,7 +26,7 @@ import me.ahoo.wow.manifest.EventManifest
 internal fun sameStoredName(scope: String, left: String, right: String): Boolean =
     storedName(scope, left) == storedName(scope, right)
 
-private fun storedName(scope: String, name: String): String = if ('.' in name) name else "$scope.$name"
+internal fun storedName(scope: String, name: String): String = if ('.' in name) name else "$scope.$name"
 
 /**
  * An event the current Manifest no longer has: retired when each name its records

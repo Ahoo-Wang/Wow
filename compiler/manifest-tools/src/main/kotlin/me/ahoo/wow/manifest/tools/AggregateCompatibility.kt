@@ -63,8 +63,10 @@ internal fun Changes.compareAggregate(
         current.commands,
         { it.name },
         "command",
-        { entry, old, new -> compareCommand(entry, old, new, owned) },
+        { entry, old, new -> compareCommand(entry, old, new, owned, scope, same) },
         { it.aliases },
+        same,
+        removed = { entry, old -> removedCommand(entry, scope, old) },
     )
     compareNamed(
         "$path.events",
@@ -72,7 +74,7 @@ internal fun Changes.compareAggregate(
         current.events,
         { it.name },
         "event",
-        { entry, old, new -> compareEvent(entry, old, new, exposure, current.retired, same) },
+        { entry, old, new -> compareEvent(entry, old, new, exposure, current.retired, scope, same) },
         { it.aliases },
         same,
         renamed = { entry, old, new -> renamedEvent(entry, old, new, exposure) },
@@ -197,15 +199,26 @@ private fun Changes.readerBreaks(
 
 /** A context's own command, a schedule job's: compared as an aggregate's, with no id source to change. */
 internal fun Changes.compareContextCommand(path: String, baseline: CommandManifest, current: CommandManifest) =
-    compareCommand(path, baseline, current, owned = null)
+    compareCommand(path, baseline, current, owned = null, scope = null, same = ::sameName)
 
 /**
  * A command; [owned] is the side whose aggregate's id is its owner's when the id source changed: its routes by no
  * id that the other side lacks are that change's, already reported.
  */
-private fun Changes.compareCommand(path: String, baseline: CommandManifest, current: CommandManifest, owned: Side?) {
-    compareAliases("$path.aliases", baseline.aliases, current.aliases)
+private fun Changes.compareCommand(
+    path: String,
+    baseline: CommandManifest,
+    current: CommandManifest,
+    owned: Side?,
+    scope: String?,
+    same: (String, String) -> Boolean,
+) {
+    compareAliases("$path.aliases", baseline.aliases, current.aliases, same)
     list += schemas.compare("$path.schema", baseline.schema, current.schema, commandBody = true)
+    if (scope != null && scheduled.isScheduled(scope, baseline)) {
+        compareScheduledCommandAliases("$path.aliases", scope, baseline.aliases, current.aliases, same)
+        compareScheduledCommandSchema("$path.schema", scope, baseline, current)
+    }
     compareInternal("$path.internal", baseline.internal, current.internal)
     compareOccurredAt("$path.occurredAtProperty", baseline.occurredAtProperty, current.occurredAtProperty)
     compareIdProperty("$path.idProperty", baseline.idProperty, current.idProperty)
@@ -296,6 +309,7 @@ private fun Changes.compareEvent(
     current: EventManifest,
     exposure: Exposure,
     retired: List<String>,
+    scope: String,
     same: (String, String) -> Boolean,
 ) {
     compareEventAliases("$path.aliases", baseline.aliases, current.aliases, retired, same)
@@ -345,12 +359,38 @@ private fun Changes.compareEvent(
         }
     }
     list += own
+    checkEventTombstones(path, baseline, current, scope)
     // An unreadable change is the service's own; what the same change breaks for its readers is reported beside it.
     readerBreaks("$path.schema", baseline.schema, current.schema, own, exposure.events)
     if (current.revision == baseline.revision) {
         sensitiveAdded(path, baseline, current, exposure.topics)
         writeOnlyRemoved(path, baseline, current, exposure.topics)
     }
+}
+
+/** Checks [current] against any removed-field tombstones recorded for [baseline] at the same revision (#8486). */
+private fun Changes.checkEventTombstones(
+    path: String,
+    baseline: EventManifest,
+    current: EventManifest,
+    scope: String,
+) {
+    val tombstoneBreaks = EventTombstones.check(
+        path,
+        baseline,
+        current,
+        eventTombstones["$scope.${baseline.name}"],
+        schemas.currentDefs,
+        schemas.baselineSource,
+        schemas.currentSource,
+    )
+    if (tombstoneBreaks.isEmpty()) return
+    // Re-adding a tombstoned field with an incompatible shape is unreadable, not an additive optional field.
+    list.removeAll { change ->
+        change.kind == ChangeKind.ADDITIVE &&
+            tombstoneBreaks.any { it.path == change.path || it.path.isUnder(change.path) }
+    }
+    list += tombstoneBreaks
 }
 
 /**

@@ -45,6 +45,7 @@ internal data class Baseline(
     val manifest: Manifest,
     val line: Int?,
     val generatorRevision: Int = SchemaIntrospector.REVISION,
+    val eventTombstones: Map<String, EventTombstone> = emptyMap(),
 ) {
     init {
         require(generatorRevision >= 1) { "A schema generator revision starts at 1, got $generatorRevision." }
@@ -56,6 +57,9 @@ internal data class Baseline(
 
         /** The baseline's property of the schema-generator revision that produced it, beside [LINE]. */
         const val GENERATOR_REVISION = "generatorRevision"
+
+        /** The baseline's per-event removed-field tombstones at each event's current revision (#8486). */
+        const val EVENT_TOMBSTONES = "eventTombstones"
 
         private val mapper = jacksonObjectMapper()
         private val OPEN = Regex("""\d+\.0\.0-.+""")
@@ -77,6 +81,7 @@ internal data class Baseline(
                 else -> unreadable(file, "at $LINE: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
             }
             val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
+            val eventTombstones = EventTombstones.read(file, tree[EVENT_TOMBSTONES])
             val manifest = try {
                 ManifestTree.read(tree, ManifestTree.REFUSE)
             } catch (failure: IllegalArgumentException) {
@@ -84,7 +89,7 @@ internal data class Baseline(
             } catch (failure: IllegalStateException) {
                 unreadable(file, failure.message ?: "invalid Manifest structure", failure)
             }
-            return Baseline(manifest, line, generatorRevision)
+            return Baseline(manifest, line, generatorRevision, eventTombstones)
         }
 
         private fun readGeneratorRevision(file: File, raw: Any?): Int = when (raw) {
@@ -107,10 +112,12 @@ internal data class Baseline(
             manifest: Manifest,
             line: Int?,
             generatorRevision: Int = SchemaIntrospector.REVISION,
+            eventTombstones: Map<String, EventTombstone> = emptyMap(),
         ): Baseline = Baseline(
             manifest.copyWith(service = manifest.service?.copyWith(version = null)),
             line,
             generatorRevision,
+            eventTombstones,
         )
 
         /** The major version of [version] (`10` of `10.1.0`), null for none or one that is no number. */
@@ -138,6 +145,9 @@ internal data class Baseline(
                 if (line != null) tree[LINE] = line
                 tree[GENERATOR_REVISION] = generatorRevision
             }
+        }
+        if (eventTombstones.isNotEmpty()) {
+            tree[EVENT_TOMBSTONES] = EventTombstones.write(eventTombstones)
         }
         file.parentFile.mkdirs()
         file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree) + "\n")
