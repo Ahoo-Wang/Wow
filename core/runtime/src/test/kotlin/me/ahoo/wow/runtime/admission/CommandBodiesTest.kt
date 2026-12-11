@@ -47,6 +47,8 @@ class CommandBodiesTest {
         val label: String get() = "order of ${product.id}"
     }
 
+    data class ChangePin(val pin: Int)
+
     private val bodies = CommandBodies(WowJson.mapper)
 
     /** A command whose constructor fails with a failure whose causes loop: A caused by B caused by A (#7338). */
@@ -146,8 +148,6 @@ class CommandBodiesTest {
 
     @Test
     fun `a decode failure logs path and expected type, never the body's values (#8115)`() {
-        data class ChangePin(val pin: Int)
-
         val secret = "12a4-secret-pin"
         val logger = LoggerFactory.getLogger("me.ahoo.wow.runtime.admission") as Logger
         val previousLevel = logger.level

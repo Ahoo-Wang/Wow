@@ -27,6 +27,8 @@ import org.junit.jupiter.api.assertThrows
 
 /** The kernel's values are plain classes compared by value (findings R5.A-3, A-11, A-13). */
 class KernelValuesTest {
+    private data class Locker(val pin: String)
+
     private val stream = mockk<EventStreamRecord>()
 
     @Test
@@ -51,7 +53,6 @@ class KernelValuesTest {
 
     @Test
     fun `a commit's outcome should name its state by class and its results by their keys (#7658)`() {
-        data class Locker(val pin: String)
         val committed = CommandOutcome.Committed(stream, LogPosition(0, 1), Locker("1234"), mapOf("pin" to "1234"))
         committed.toString().assert().doesNotContain("1234")
             .contains("state=${Locker::class.java.name}, results=[pin], ")

@@ -55,6 +55,8 @@ class Box(val id: String) {
  * not the state the command was answered with.
  */
 class UnwrittenEventValueTest {
+    private data class PinChanged(val pin: Int)
+
     private fun model(vararg events: (OpenBox) -> Any) = aggregate<Box>("probe", "box") {
         initial { Box(it.id) }
         decide<OpenBox>(Creation.REQUIRED) { _, body -> Decision.events(*events.map { it(body) }.toTypedArray()) }
@@ -103,7 +105,6 @@ class UnwrittenEventValueTest {
 
     @Test
     fun `an unreadable event exception names the path and expected type, never the event's value (#8115)`() {
-        data class PinChanged(val pin: Int)
         val secret = "12a4-secret-pin"
         val jackson = assertThrows<RuntimeException> {
             me.ahoo.wow.spi.json.WowJson.mapper.readValue("""{"pin":"$secret"}""", PinChanged::class.java)
