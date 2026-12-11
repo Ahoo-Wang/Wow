@@ -107,18 +107,12 @@ internal class OffsetGaps(
         if (from in start..end) {
             return from
         }
+        if (from > end) {
+            throw pastEnd(topic, partition, from, start, end)
+        }
         gaps.incrementAndGet()
         observer.observed(ObservedEvent.OffsetGap(topic, partition))
         val gap = OffsetGapException(topic, partition, from, start, end)
-        if (from > end) {
-            logger.error(
-                "{} The read ends, whatever wow.kafka.offset-gap says. A topic created again is read from its start " +
-                    "once its subscriptions join it; a truncated partition is read on only once it holds this offset " +
-                    "again, and what is written below it meanwhile is not read.",
-                gap.message,
-            )
-            throw gap
-        }
         return when (policy) {
             OffsetGapPolicy.FAIL -> {
                 logger.error(
@@ -134,6 +128,24 @@ internal class OffsetGaps(
                 start
             }
         }
+    }
+
+    /**
+     * Records and returns the [OffsetGapException] for a partition that ends at [end] (starting at [start]), before
+     * [offset], whether [offset] is where a read was placed or the target of a bounded read: whatever [policy] says,
+     * the read ends.
+     */
+    fun pastEnd(topic: String, partition: Int, offset: Long, start: Long, end: Long): OffsetGapException {
+        gaps.incrementAndGet()
+        observer.observed(ObservedEvent.OffsetGap(topic, partition))
+        val gap = OffsetGapException(topic, partition, offset, start, end)
+        logger.error(
+            "{} The read ends, whatever wow.kafka.offset-gap says. A topic created again is read from its start " +
+                "once its subscriptions join it; a truncated partition is read on only once it holds this offset " +
+                "again, and what is written below it meanwhile is not read.",
+            gap.message,
+        )
+        return gap
     }
 
     /** The leader epochs a read of [partition] of [topic] compares, counting here what they find ([LeaderEpochs]). */

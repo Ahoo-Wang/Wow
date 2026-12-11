@@ -15,9 +15,11 @@ package me.ahoo.wow.runtime.source
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -183,10 +185,10 @@ internal class TopicIncarnations(
 
     /**
      * [source] as the subscriptions of [incarnation] read it: each read it places, each read of a partition's offsets
-     * and each read at offsets first asks the source which incarnation the topic is now, so none is placed in another
-     * incarnation; a read at offsets asks again once it has read, before it answers. Another incarnation is refused by
-     * name ([TopicIncarnationException]) until the subscriptions join it. [source] itself for a source that tells no
-     * incarnation: nothing is asked then.
+     * and each bounded read first asks the source which incarnation the topic is now, so none is placed in another
+     * incarnation; a bounded read asks again once it has read (whether it finishes its range or its collector stops
+     * early), before it answers. Another incarnation is refused by name ([TopicIncarnationException]) until the
+     * subscriptions join it. [source] itself for a source that tells no incarnation: nothing is asked then.
      *
      * A read placed hands the source's messages on as they are, asked nothing more: nothing is added per message. A
      * topic deleted and created again after the read's check is met as the source meets it. One of Kafka goes on
@@ -240,17 +242,23 @@ internal class TopicIncarnations(
             }
         }
 
-        /** [read] once [topic] is checked, its messages handed on as the source's flow emits them. */
-        private fun guarded(topic: String, read: () -> Flow<SourceMessage>): Flow<SourceMessage> = flow {
+        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
             check(topic)
-            emitAll(read())
+            emitAll(source.read(topic, partition, from))
         }
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
-            guarded(topic) { source.read(topic, partition, from) }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-            guarded(topic) { source.read(topic, partition, from, until) }
+        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
+            check(topic)
+            try {
+                emitAll(source.read(topic, partition, from, until))
+            } catch (aborted: CancellationException) {
+                if (currentCoroutineContext().isActive) {
+                    check(topic)
+                }
+                throw aborted
+            }
+            check(topic)
+        }
 
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {
             check(topic)
