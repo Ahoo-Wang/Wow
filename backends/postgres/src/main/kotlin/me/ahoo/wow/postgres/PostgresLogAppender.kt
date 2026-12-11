@@ -107,7 +107,11 @@ internal class PostgresLogAppender(
         return when (failure.sqlState) {
             UNDEFINED_TABLE -> {
                 catalog.forget(type.name, table)
-                (typeRefusals.refusalOf(connection, type) ?: typeRefusals.missingRefusal(connection, type))
+                (
+                    typeRefusals.refusalOf(connection, type)
+                        ?: typeRefusals.missingRefusal(connection, type)
+                        ?: typeRefusals.countersMissingRefusal(connection)
+                    )
                     ?.let { refused(it, one.grouped) }
                     ?: try {
                         val again = catalog.tableOf(connection, type)

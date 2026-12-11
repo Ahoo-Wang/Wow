@@ -112,31 +112,58 @@ internal class PostgresTypeRefusals(
     ): Boolean {
         val pending = group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
         return when (refused.sqlState) {
-            UNDEFINED_TABLE -> {
-                val first = !rounds.remade
-                if (first) {
-                    rounds.remade = true
-                    pending.forEach { catalog.forget(it.name) }
-                    // Once a partition ran, a type that already ran in one cannot be refused, and a privilege the
-                    // re-check lacks (direct or wrapped) is thrown: no new refusal over committed streams (#8202).
-                    refuseIn(connection, group, refusals, grants = !rounds.ran, unrefusable = rounds.ranTypes)
-                }
-                val missing = if (rounds.ran) {
-                    0
-                } else {
-                    pending.filter { it !in refusals }.count { type ->
-                        missingRefusal(connection, type)?.also { refusals[type] = it } != null
-                    }
-                }
-                first || missing > 0
-            }
-
-            INSUFFICIENT_PRIVILEGE -> !rounds.ran && pending.count { type ->
-                ungrantedRefusal(connection, type)?.also { refusals[type] = it } != null
-            } > 0
-
+            UNDEFINED_TABLE -> refuseMissing(connection, group, pending, refusals, rounds)
+            INSUFFICIENT_PRIVILEGE -> !rounds.ran && refuseUngranted(connection, pending, refusals)
             else -> false
         }
+    }
+
+    private fun refuseMissing(
+        connection: Connection,
+        group: List<Append>,
+        pending: List<AggregateType>,
+        refusals: MutableMap<AggregateType, IllegalStateException>,
+        rounds: Rounds,
+    ): Boolean {
+        val first = !rounds.remade
+        if (first) {
+            rounds.remade = true
+            pending.forEach { catalog.forget(it.name) }
+            // Once a partition ran, a type that already ran in one cannot be refused, and a privilege the
+            // re-check lacks (direct or wrapped) is thrown: no new refusal over committed streams (#8202).
+            refuseIn(connection, group, refusals, grants = !rounds.ran, unrefusable = rounds.ranTypes)
+        }
+        val missing = if (rounds.ran) {
+            0
+        } else {
+            val remaining = pending.filter { it !in refusals }
+            val tablesMissing = remaining.count { type ->
+                missingRefusal(connection, type)?.also { refusals[type] = it } != null
+            }
+            val countersMissing = if (remaining.size > tablesMissing) {
+                countersMissingRefusal(connection)?.let { refusal ->
+                    remaining.filter { it !in refusals }.onEach { refusals[it] = refusal }.size
+                } ?: 0
+            } else {
+                0
+            }
+            tablesMissing + countersMissing
+        }
+        return first || missing > 0
+    }
+
+    private fun refuseUngranted(
+        connection: Connection,
+        pending: List<AggregateType>,
+        refusals: MutableMap<AggregateType, IllegalStateException>,
+    ): Boolean {
+        val tablesUngranted = pending.count { type ->
+            ungrantedTableRefusal(connection, type)?.also { refusals[type] = it } != null
+        }
+        if (tablesUngranted > 0) return true
+        val countersRefusal = countersUngrantedRefusal(connection) ?: return false
+        pending.forEach { refusals[it] = countersRefusal }
+        return true
     }
 
     /**
@@ -146,49 +173,96 @@ internal class PostgresTypeRefusals(
      */
     fun missingRefusal(connection: Connection, type: AggregateType): IllegalStateException? {
         val table = tables.aggregate(type.name)
+        return missingTableOrRefusal(connection, table.log) {
+            "The log table ${table.base} of the aggregate ${type.name} in ${type.context} does not exist, and the " +
+                "store did not create it: PostgreSQL refused the append, which wrote nothing. Create the table " +
+                "first, or open the log under ddl auto."
+        }
+    }
+
+    /**
+     * After a statement that met no table (`42P01`), which ran nothing: the refusal when the context's partition
+     * counters table itself does not exist, since every append of the context updates it and the store never recreates
+     * it under a running log (#8088, #8760). Null when it exists, or when the read fails: the failure is then answered
+     * as before.
+     */
+    fun countersMissingRefusal(connection: Connection): IllegalStateException? =
+        missingTableOrRefusal(connection, tables.partitions) {
+            "The partition counters table ${tables.partitionsBase} of ${tables.context} does not exist: " +
+                "PostgreSQL refused the append, which wrote nothing. Restore ${tables.partitionsBase} with its " +
+                "log tables."
+        }
+
+    private fun missingTableOrRefusal(
+        connection: Connection,
+        relation: String,
+        message: () -> String,
+    ): IllegalStateException? {
         val exists = try {
-            PostgresSchema.exists(connection, table.log, PostgresSchema.Kind.TABLE)
+            PostgresSchema.exists(connection, relation, PostgresSchema.Kind.TABLE)
         } catch (refused: IllegalStateException) {
             return refused
         } catch (_: SQLException) {
             return null
         }
-        if (exists) return null
-        return IllegalStateException(
-            "The log table ${table.base} of the aggregate ${type.name} in ${type.context} does not exist, and the " +
-                "store did not create it: PostgreSQL refused the append, which wrote nothing. Create the table " +
-                "first, or open the log under ddl auto."
-        )
+        return if (exists) null else IllegalStateException(message())
     }
 
     /**
      * After a statement PostgreSQL refused for a privilege (`42501`), which ran nothing: the refusal of [type] when the
-     * store's account may not insert into or read its table, as each append of it does. Null when it may, when the
-     * table does not exist, or when the read fails: the failure is then answered as before.
+     * store's account may not insert into or read its table, or may not update or read the context's partition counters
+     * table, as each append of it does (#8756). Null when it may, when the table does not exist, or when the read
+     * fails: the failure is then answered as before.
      */
-    fun ungrantedRefusal(connection: Connection, type: AggregateType): IllegalStateException? {
+    fun ungrantedRefusal(connection: Connection, type: AggregateType): IllegalStateException? =
+        ungrantedTableRefusal(connection, type) ?: countersUngrantedRefusal(connection)
+
+    private fun ungrantedTableRefusal(connection: Connection, type: AggregateType): IllegalStateException? {
         val table = tables.aggregate(type.name)
-        val lacking = try {
-            connection.prepareStatement(TABLE_PRIVILEGES).use { query ->
-                query.setString(1, table.log)
-                query.executeQuery().use { rows ->
-                    if (!rows.next()) return null
-                    listOfNotNull(
-                        "INSERT".takeUnless { rows.getBoolean(1) },
-                        "SELECT".takeUnless { rows.getBoolean(2) },
-                    )
-                }
-            }
-        } catch (_: SQLException) {
-            return null
-        }
-        if (lacking.isEmpty()) return null
+        val lacking = lackingPrivileges(connection, TABLE_PRIVILEGES, table.log, "INSERT", "SELECT") ?: return null
         val privileges = lacking.joinToString(" and ")
         return IllegalStateException(
             "The store's account lacks $privileges on the log table ${table.base} of the aggregate ${type.name} in " +
                 "${type.context}, which an append of it needs: PostgreSQL refused the append, which wrote nothing. " +
                 "Grant $privileges on ${table.base} to the store's account."
         )
+    }
+
+    /**
+     * After a statement PostgreSQL refused for a privilege (`42501`), which ran nothing: the refusal when the store's
+     * account may not update or read the context's partition counters table, which every append bumps (#8756). Null
+     * when it may, when the table does not exist, or when the read fails: the failure is then answered as before.
+     */
+    fun countersUngrantedRefusal(connection: Connection): IllegalStateException? {
+        val lacking = lackingPrivileges(connection, COUNTERS_PRIVILEGES, tables.partitions, "UPDATE", "SELECT")
+            ?: return null
+        val privileges = lacking.joinToString(" and ")
+        return IllegalStateException(
+            "The store's account lacks $privileges on the partition counters table ${tables.partitionsBase} of " +
+                "${tables.context}, which every append needs: PostgreSQL refused the append, which wrote nothing. " +
+                "Grant $privileges on ${tables.partitionsBase} to the store's account."
+        )
+    }
+
+    private fun lackingPrivileges(
+        connection: Connection,
+        sql: String,
+        relation: String,
+        first: String,
+        second: String,
+    ): List<String>? = try {
+        connection.prepareStatement(sql).use { query ->
+            query.setString(1, relation)
+            query.executeQuery().use { rows ->
+                if (!rows.next()) return null
+                listOfNotNull(
+                    first.takeUnless { rows.getBoolean(1) },
+                    second.takeUnless { rows.getBoolean(2) },
+                ).takeIf { it.isNotEmpty() }
+            }
+        }
+    } catch (_: SQLException) {
+        null
     }
 
     private companion object {
@@ -198,6 +272,15 @@ internal class PostgresTypeRefusals(
          */
         const val TABLE_PRIVILEGES =
             "SELECT has_any_column_privilege(r, 'INSERT'), has_any_column_privilege(r, 'SELECT') " +
+                "FROM (SELECT to_regclass(?) AS r) t WHERE r IS NOT NULL"
+
+        /**
+         * Whether the current account may update `sequence` and read `partition` and `sequence` on the partition
+         * counters table, by its quoted name; no row when no table is.
+         */
+        const val COUNTERS_PRIVILEGES =
+            "SELECT has_column_privilege(r, 'sequence', 'UPDATE'), " +
+                "has_column_privilege(r, 'partition', 'SELECT') AND has_column_privilege(r, 'sequence', 'SELECT') " +
                 "FROM (SELECT to_regclass(?) AS r) t WHERE r IS NOT NULL"
     }
 }

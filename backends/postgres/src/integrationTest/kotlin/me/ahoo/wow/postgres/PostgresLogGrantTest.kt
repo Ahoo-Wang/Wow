@@ -158,9 +158,33 @@ class PostgresLogGrantTest {
         }
     }
 
+    @Test
+    fun `an account without UPDATE on the partition counters table is refused at start and starts once granted`() {
+        withAccount(
+            registryGrant = "SELECT, INSERT, UPDATE",
+            logGrant = "SELECT, INSERT, UPDATE",
+            countersGrant = "SELECT",
+        ) { schema, account ->
+            val tables = PostgresEventLogTables(CONTEXT)
+            listOf(Ddl.VALIDATE, Ddl.NONE, Ddl.AUTO).forEach { ddl ->
+                assertThrownBy<IllegalStateException> { account.open(walking = false, ddl = ddl) }
+                    .hasMessageContaining(
+                        "This store's account may not update the partition counters table ${tables.partitionsBase} " +
+                            "of $CONTEXT"
+                    )
+                    .hasMessageContaining("Grant the store's account UPDATE on ${tables.partitionsBase}.")
+            }
+
+            // Column-level UPDATE (sequence) satisfies the startup check and allows appends.
+            executeAsAdmin("GRANT UPDATE (sequence) ON TABLE $schema.${tables.partitions} TO ${account.role}")
+            account.append(ORDER, "o-2").assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+    }
+
     private fun withAccount(
         registryGrant: String,
         logGrant: String,
+        countersGrant: String = "SELECT, INSERT, UPDATE",
         block: (schema: String, account: Account) -> Unit,
     ) {
         val suffix = UUID.randomUUID().toString().replace("-", "").take(SUFFIX_LENGTH)
@@ -178,7 +202,7 @@ class PostgresLogGrantTest {
             val orderTable = tables.aggregate(ORDER).log
             executeAsAdmin("GRANT USAGE ON SCHEMA $schema TO $role")
             executeAsAdmin("GRANT SELECT ON TABLE $schema.${PostgresFormat.TABLE} TO $role")
-            executeAsAdmin("GRANT SELECT, INSERT, UPDATE ON TABLE $schema.${tables.partitions} TO $role")
+            executeAsAdmin("GRANT $countersGrant ON TABLE $schema.${tables.partitions} TO $role")
             executeAsAdmin("GRANT $registryGrant ON TABLE $schema.${PostgresEventLogTables.REGISTRY} TO $role")
             executeAsAdmin("GRANT $logGrant ON TABLE $schema.$orderTable TO $role")
 

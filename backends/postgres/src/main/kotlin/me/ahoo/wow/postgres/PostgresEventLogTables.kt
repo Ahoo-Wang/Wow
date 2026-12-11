@@ -397,6 +397,10 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
 
     val currentVersion = "SELECT coalesce(max(version), 0) FROM $log WHERE aggregate_id = ? AND tenant_id = ?"
 
+    /** The highest surviving stream position in this table (partition and sequence), if any; voids are ignored. */
+    val highestEntry = "SELECT partition, sequence FROM $log WHERE partition >= 0 " +
+        "ORDER BY partition DESC, sequence DESC LIMIT 1"
+
     /** A page of an aggregate's streams by version ([me.ahoo.wow.spi.log.VersionPages]): from, to, and the page's size last. */
     val read = "SELECT $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version BETWEEN ? AND ? " +
         "ORDER BY version LIMIT ?"
