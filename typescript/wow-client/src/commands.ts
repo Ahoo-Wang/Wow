@@ -20,11 +20,13 @@ import {
 } from './answerBound.js';
 import {
   type Answer,
+  executeCall,
   newRequestId,
   pathSegment,
+  prepareCall,
+  type PreparedCall,
   type RequestOptions,
   resolveClientOptions,
-  send,
   type TargetScope,
   withRequestId,
   type WowClientOptions,
@@ -48,6 +50,7 @@ import {
   FrameworkErrorCodes,
   WowProblemError,
 } from './problem.js';
+import { sanitizeCause } from './sanitizeError.js';
 import {
   commandResults,
   type CommandResultStream,
@@ -360,7 +363,8 @@ function commandHeaders(
  * the same grace. The service answers `wow.wait.timeout` at the wait's end,
  * so a node that has not answered by then never will: past the bound the
  * request is aborted, its connection closed, and the call rejects with
- * `wow.command.unknown`. So does an answer lost or unreadable after its head:
+ * `wow.command.unknown`. So does any transport failure or shorter fetcher
+ * timeout before the response head, and an answer lost or unreadable after it:
  * the command may have committed, and a retry with its request id is
  * answered as the duplicate it is. An abort of the request's own `signal`
  * rejects with the abort's reason.
@@ -504,20 +508,36 @@ export class CommandClient {
     requestId: string,
     accept?: string,
   ): Promise<{ answer: Answer; bound: AnswerBound }> {
-    const declared = await this.commandOf(request);
-    const idProperty = declared.idProperty;
-    const route = routeOf(
-      request,
-      declared.routes,
-      idProperty === undefined ? request.aggregateId : undefined,
-    );
-    const scope = request.targetScope;
-    const bodyNumbers = this.textNumbers[request.command];
-    const body =
-      route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
     const bound = new AnswerBound(boundOf(plan, this.options), request.signal);
+    let declared: RoutingCommand;
     try {
-      const answer = await send(this.options, {
+      declared = await this.commandOf(request, bound.signal);
+    } catch (error) {
+      bound.clear();
+      if (
+        bound.passed &&
+        !(error instanceof TypeError) &&
+        !(error instanceof WowProblemError)
+      ) {
+        throw manifestBoundError(bound.ms, error);
+      }
+      throw error;
+    }
+    let prepared: PreparedCall;
+    try {
+      if (bound.abandoned) throw request.signal?.reason;
+      if (bound.passed) throw manifestBoundError(bound.ms, bound.signal.reason);
+      const idProperty = declared.idProperty;
+      const route = routeOf(
+        request,
+        declared.routes,
+        idProperty === undefined ? request.aggregateId : undefined,
+      );
+      const scope = request.targetScope;
+      const bodyNumbers = this.textNumbers[request.command];
+      const body =
+        route.method === 'DELETE' ? {} : { body: bodyOf(request, idProperty) };
+      prepared = prepareCall(this.options, {
         method: route.method,
         path: route.path,
         headers: commandHeaders(request, plan, requestId, accept),
@@ -535,19 +555,24 @@ export class CommandClient {
         },
         ...('abortController' in bound.sending ? bound.sending : {}),
       });
+    } catch (error) {
+      bound.clear();
+      throw error;
+    }
+    try {
+      const answer = await executeCall(prepared);
       return { answer, bound };
     } catch (error) {
       bound.clear();
-      // No head within the bound: a node that took the request and went
-      // silent. A problem the service did answer is its own.
-      if (bound.passed && !(error instanceof WowProblemError)) {
-        throw unknownOutcome(
-          `The command was not answered within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`,
-          requestId,
-          error,
-        );
-      }
-      throw error;
+      if (error instanceof WowProblemError) throw error;
+      if (bound.abandoned) throw request.signal?.reason ?? error;
+      throw unknownOutcome(
+        bound.passed
+          ? `The command was not answered within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
+          : 'The command was not answered before a response began: whether it committed is unknown.',
+        requestId,
+        error,
+      );
     }
   }
 
@@ -557,7 +582,10 @@ export class CommandClient {
    * name listed alone or as a full type name; a system
    * command among its type's, else among its context's (a job's).
    */
-  private async commandOf(request: CommandRequest): Promise<RoutingCommand> {
+  private async commandOf(
+    request: CommandRequest,
+    signal: AbortSignal,
+  ): Promise<RoutingCommand> {
     const command = request.command;
     const system = command.startsWith(SYSTEM_PREFIX);
     const type = request.type ?? (system ? undefined : typeNamed(command));
@@ -570,7 +598,7 @@ export class CommandClient {
     const name = command.startsWith(prefix)
       ? command.slice(prefix.length)
       : command;
-    const context = (await this.manifest.read(request.signal)).contexts.find(
+    const context = (await this.manifest.read(signal)).contexts.find(
       item => item.name === type.context,
     );
     const declared =
@@ -631,3 +659,12 @@ function settled<R>(
 const KNOWN_STATUSES: ReadonlySet<string> = new Set(
   Object.values(CommandResultStatus),
 );
+
+function manifestBoundError(ms: number, cause: unknown): Error {
+  return Object.assign(
+    new Error(
+      `The service's Manifest (GET /wow/manifest) could not be read within ${ms} ms.`,
+    ),
+    { cause: sanitizeCause(cause) },
+  );
+}

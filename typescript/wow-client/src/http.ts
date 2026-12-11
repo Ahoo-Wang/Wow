@@ -19,6 +19,7 @@ import {
   type TextNumbers,
 } from './exactJson.js';
 import { rememberRequestId, toWowProblemError } from './problem.js';
+import { sanitizeCause } from './sanitizeError.js';
 
 /**
  * The request headers of a Wow service's public port.
@@ -356,9 +357,10 @@ export interface Call {
   /** Answers a 304 rather than rejecting with it. */
   readonly notModified?: boolean;
   /**
-   * The controller the request is sent with, in place of a signal: the
-   * fetcher aborts it at its own timeout as well (internal; a command's
-   * bound).
+   * The controller the request is sent with, in place of a signal: fetcher 5
+   * applies its `timeout` only when no `signal` is given (and aborts this
+   * controller on timeout), while fetcher 8 combines its own timeout signal
+   * without mutating it (internal; a command's bound and Manifest read).
    */
   readonly abortController?: AbortController;
 }
@@ -470,17 +472,30 @@ function checkHeaders(
   }
 }
 
+/** A validated request ready to hand to its fetcher (internal). */
+export interface PreparedCall {
+  readonly fetcher: Fetcher;
+  readonly url: string;
+  readonly init: {
+    readonly method: Call['method'];
+    readonly headers: Record<string, string>;
+    readonly body?: string | object;
+    readonly signal?: AbortSignal;
+    readonly abortController?: AbortController;
+  };
+  readonly answerNumbers: TextNumbers | undefined;
+  readonly notModified: boolean;
+}
+
 /**
- * Sends one request through the client's fetcher and answers its response;
- * a response that is not 2xx rejects with a {@link WowProblemError}.
- *
- * @param client - The client's options
- * @param call - The request
+ * Validates `call`'s options and headers and builds its URL, headers and body
+ * without invoking the fetcher (internal). Any error thrown here happened
+ * before anything was sent.
  */
-export async function send(
+export function prepareCall(
   client: WowClientOptions,
   call: Call,
-): Promise<Answer> {
+): PreparedCall {
   const resolved = resolveClientOptions(client);
   const options = call.options ?? {};
   const spaceHeader = resolveSpaceHeader(resolved);
@@ -507,31 +522,61 @@ export async function send(
     headers['Content-Type'] = 'application/json';
   }
   const url = `${resolved.basePath ?? ''}${call.path}${queryString(call.query)}`;
-  try {
-    const response = await resolved.fetcher.fetch(url, {
+  const body =
+    call.body === undefined
+      ? undefined
+      : exact
+        ? stringifyJson(call.body, call.numbers.body)
+        : (call.body as object);
+  return {
+    fetcher: resolved.fetcher,
+    url,
+    init: {
       method: call.method,
       headers,
-      ...(call.body === undefined
-        ? {}
-        : {
-            body: exact
-              ? stringifyJson(call.body, call.numbers.body)
-              : (call.body as object),
-          }),
+      ...(body === undefined ? {} : { body }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(call.abortController === undefined
         ? {}
         : { abortController: call.abortController }),
-    });
-    return new Answer(response, call.numbers.answer);
+    },
+    answerNumbers: call.numbers.answer,
+    notModified: call.notModified === true,
+  };
+}
+
+/**
+ * Sends a {@link PreparedCall} through its fetcher and answers its response;
+ * a response that is not 2xx rejects with a {@link WowProblemError}, and any
+ * other failure is redacted so fetcher exchanges never leak through thrown
+ * errors (internal).
+ */
+export async function executeCall(prepared: PreparedCall): Promise<Answer> {
+  try {
+    const response = await prepared.fetcher.fetch(prepared.url, prepared.init);
+    return new Answer(response, prepared.answerNumbers);
   } catch (error) {
     const response = (error as { exchange?: { response?: Response } })?.exchange
       ?.response;
-    if (call.notModified && response?.status === 304) {
+    if (prepared.notModified && response?.status === 304) {
       return new Answer(response, undefined);
     }
-    throw (await toWowProblemError(error)) ?? error;
+    throw (await toWowProblemError(error)) ?? sanitizeCause(error);
   }
+}
+
+/**
+ * Sends one request through the client's fetcher and answers its response;
+ * a response that is not 2xx rejects with a {@link WowProblemError}.
+ *
+ * @param client - The client's options
+ * @param call - The request
+ */
+export async function send(
+  client: WowClientOptions,
+  call: Call,
+): Promise<Answer> {
+  return executeCall(prepareCall(client, call));
 }
 
 /**

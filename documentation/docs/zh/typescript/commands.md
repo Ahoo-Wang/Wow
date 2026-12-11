@@ -31,7 +31,7 @@ export const orderStates = new OrderStateClient(ordering);
 
 每个路由都以它的上下文开头，例如 `/eshop-ordering/order/…`，所以放在一个按这个前缀路由的网关上的 Fetcher 能服务所有服务；`basePath` 在每个路由前加上网关自己的前缀。
 
-生成的客户端按它所在上下文的 `manifest.ts` 里的路由发送，即生成器根据服务的 Manifest 写出的 `<Context>Manifest`，所以运行时从不去拉取 Manifest。自己构建的 `CommandClient`，`new CommandClient(options, { manifest })`，同样接收这样的 Manifest；不给时它为所有等待它的命令只拉取一次 `GET /wow/manifest`，只在拉取失败后才再拉取；而服务只有设置了 `wow.http.manifest.enabled: true`（默认关闭）才会应答这个请求，否则请把生成的 Manifest 交给客户端。每条命令的等待各自独立：它的 `signal` 结束它自己的等待，拉取仍为其他命令继续；拉取失败时，每条命令各自以自己的错误拒绝（同一个 problem，或一个指明这次拉取并保留其 cause 的 `Error`），携带该命令自己的请求 ID。客户端的名字是 `CommandClient`，与 Kotlin 一致：Wow 所说的命令网关，指的是服务端的准入。
+生成的客户端按它所在上下文的 `manifest.ts` 里的路由发送，即生成器根据服务的 Manifest 写出的 `<Context>Manifest`，所以运行时从不去拉取 Manifest。自己构建的 `CommandClient`，`new CommandClient(options, { manifest })`，同样接收这样的 Manifest；不给时它为所有等待它的命令只拉取一次 `GET /wow/manifest`，以 30 秒为界（命令自身的等待边界更短时则受其约束），在拉取失败、超时或所有等待它的调用方全部放弃时重置共享读取，让后续调用重新拉取；而服务只有设置了 `wow.http.manifest.enabled: true`（默认关闭）才会应答这个请求，否则请把生成的 Manifest 交给客户端。每条命令的等待各自独立：它的 `signal` 结束它自己的等待，拉取仍为其他命令继续；拉取失败时，每条命令各自以自己的错误拒绝（同一个 problem，或一个指明这次拉取并保留其 cause 的 `Error`），携带该命令自己的请求 ID。客户端的名字是 `CommandClient`，与 Kotlin 一致：Wow 所说的命令网关，指的是服务端的准入。
 
 ## 发送命令 {#send-a-command}
 
@@ -218,7 +218,7 @@ try {
 }
 ```
 
-命令的整个应答都有界：以它的计划声明的等待再加 5 秒为界，与 Kotlin 客户端一样。没有计划的命令（既无 `wait` 也无 `timeout`）不声明等待，等待服务的默认时长（`wow.wait.default-timeout`），客户端并不知道这个时长，所以以客户端选项的 `defaultWaitMs` 再加同样的 5 秒为界：没有给出时是一分钟，即服务默认等待的最大值，除非服务调大了 `wow.wait.max-timeout`。服务默认等待更久的部署，在构建客户端的选项里设置 `defaultWaitMs`（`new OrderCommandClient({ fetcher, defaultWaitMs: 120_000 })`），或者让每条命令声明它的等待。服务在等待结束时应答 `wow.wait.timeout`，所以到那时仍未应答的节点不会再应答：请求被中止、连接关闭，调用以 `wow.command.unknown` reject。`wait` 或 `send` 的应答在开始之后丢失或无法读取时也是如此。中止请求自己的 `signal` 时，以中止的原因 reject，`requestIdOf` 同样能读出请求 ID。
+命令的整个应答都有界：以它的计划声明的等待再加 5 秒为界，与 Kotlin 客户端一样。没有计划的命令（既无 `wait` 也无 `timeout`）不声明等待，等待服务的默认时长（`wow.wait.default-timeout`），客户端并不知道这个时长，所以以客户端选项的 `defaultWaitMs` 再加同样的 5 秒为界：没有给出时是一分钟，即服务默认等待的最大值，除非服务调大了 `wow.wait.max-timeout`。服务默认等待更久的部署，在构建客户端的选项里设置 `defaultWaitMs`（`new OrderCommandClient({ fetcher, defaultWaitMs: 120_000 })`），或者让每条命令声明它的等待。服务在等待结束时应答 `wow.wait.timeout`，所以到那时仍未应答的节点不会再应答：请求被中止、连接关闭，调用以 `wow.command.unknown` reject。响应头到来前的传输故障（例如连接重置）或更短的 Fetcher 超时，以及 `wait` 或 `send` 的应答在开始之后丢失或无法读取时也是如此；`requestIdOf` 仍交回该命令的请求 ID 以便安全重试，并且错误的 `cause` 链会剥离 Fetcher 的 exchange 与请求头。中止请求自己的 `signal` 时，以中止的原因 reject，`requestIdOf` 同样能读出请求 ID。
 
 `WowProblemError` 的 `retry` 说明重试能做什么，由错误目录按它的代码声明：`none`，重试同样失败；`same-request`，以同一个请求 ID 再发；`new-request`，原样再发。客户端不认识的 `retry` 值（更新的服务写出的）按不存在读取：取错误目录为该代码声明的值，与 Kotlin 客户端一样。`retryAfterMs` 说明要先等多久（`Retry-After`，秒数或 HTTP 日期；其他写法按不存在读取，于是采用错误目录的等待）。每条命令都带着一个请求 ID（`Wow-Request-Id`）：选项中给出的，或者客户端生成的 UUIDv7（`newRequestId`，按生成时的毫秒排序，与 Kotlin 客户端一致），两种错误的 `requestId` 都会把它交回来。用同一个 ID 重试，会被当作第一次提交的重复请求来回答，绝不会执行两次，所以用它重试 `wow.command.unknown` 和 `wow.wait.timeout`。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为服务只按命令类型识别复用的 ID、不比较命令体（同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答）。重试可能来自别处时（例如页面重新加载），从一开始就传入 `requestId`：
 

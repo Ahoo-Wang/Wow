@@ -51,10 +51,17 @@ export class AnswerBound {
   private readonly timer: ReturnType<typeof setTimeout>;
   private expired = false;
   /**
+   * Aborts once the bound passes or the caller's own signal aborts: used to
+   * bound pre-send work such as reading the service's Manifest.
+   */
+  readonly signal: AbortSignal;
+  /**
    * What the request is sent with. Without a signal of the caller's, the
-   * bound's own `abortController`, which a fetcher aborts at its own timeout
-   * too: fetcher 5 applies its `timeout` only to a request that carries no
-   * `signal`. With one, a signal that aborts with the caller's or the bound.
+   * bound's own `abortController`: fetcher 5 applies its `timeout` only to a
+   * request that carries no `signal` (and aborts that controller on timeout),
+   * while fetcher 8 combines its own timeout signal without mutating it. With
+   * a caller signal, a combined signal that aborts with either the caller or
+   * the bound.
    */
   readonly sending:
     | { readonly abortController: AbortController }
@@ -68,10 +75,14 @@ export class AnswerBound {
     readonly ms: number,
     private readonly caller?: AbortSignal,
   ) {
+    this.signal =
+      caller === undefined
+        ? this.passing.signal
+        : AbortSignal.any([caller, this.passing.signal]);
     this.sending =
       caller === undefined
         ? { abortController: this.passing }
-        : { signal: AbortSignal.any([caller, this.passing.signal]) };
+        : { signal: this.signal };
     this.timer = setTimeout(() => {
       this.expired = true;
       this.passing.abort(
@@ -83,8 +94,8 @@ export class AnswerBound {
   }
 
   /**
-   * Whether the bound passed before the caller gave up: its own time, not a
-   * fetcher's timeout, which aborts the same controller.
+   * Whether this bound's own timer expired before the caller gave up (as
+   * distinct from a shorter fetcher timeout or transport failure).
    */
   get passed(): boolean {
     return this.expired && !this.abandoned;

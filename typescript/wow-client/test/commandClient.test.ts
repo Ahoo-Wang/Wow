@@ -611,16 +611,24 @@ describe('CommandClient', () => {
     expect(generated).toMatch(UUID);
     expect(requests[1].headers.get('Wow-Request-Id')).toBe('mine');
 
-    // The network fails: no answer, the error carries the id sent.
+    // The network fails before a response head: unknown outcome carrying the id sent (#8437).
     answer = () => Promise.reject(new TypeError('Failed to fetch'));
     const lost = await commands.wait(rename).catch((error: unknown) => error);
-    expect(lost).toBeInstanceOf(Error);
-    expect(lost).not.toBeInstanceOf(WowProblemError);
+    expect(lost).toBeInstanceOf(WowProblemError);
+    expect(lost).toMatchObject({
+      code: 'wow.command.unknown',
+      retry: 'same-request',
+    });
     expect(requestIdOf(lost)).toBe(requests[2].headers.get('Wow-Request-Id'));
     expect(requestIdOf(lost)).toMatch(UUID);
     const streamLost = await commands
       .stream({ ...rename, requestId: 's1' })
       .catch((error: unknown) => error);
+    expect(streamLost).toBeInstanceOf(WowProblemError);
+    expect(streamLost).toMatchObject({
+      code: 'wow.command.unknown',
+      retry: 'same-request',
+    });
     expect(requestIdOf(streamLost)).toBe('s1');
     const deleteLost = await commands
       .wait({
@@ -629,6 +637,11 @@ describe('CommandClient', () => {
         aggregateId: 'p1',
       })
       .catch((error: unknown) => error);
+    expect(deleteLost).toBeInstanceOf(WowProblemError);
+    expect(deleteLost).toMatchObject({
+      code: 'wow.command.unknown',
+      retry: 'same-request',
+    });
     expect(requestIdOf(deleteLost)).toBe(
       requests[4].headers.get('Wow-Request-Id'),
     );

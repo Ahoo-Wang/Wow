@@ -50,14 +50,26 @@ describe('client edges', () => {
     expect(requests[0].signal).toBeDefined();
   });
 
-  it('rethrows a failure no server answered', async () => {
+  it('rethrows a failure no server answered on reads, and maps one on a command to wow.command.unknown (#8437)', async () => {
     stubFetch(() => {
       throw new TypeError('network');
     });
-    const error = await new CommandClient(client(), { manifest: TEST_MANIFEST })
+    const readError = await new StateClient(PRODUCT, client())
+      .get('p1')
+      .catch((e: unknown) => e);
+    expect(readError).not.toBeInstanceOf(WowProblemError);
+    expect(readError).toBeInstanceOf(Error);
+
+    const commandError = await new CommandClient(client(), {
+      manifest: TEST_MANIFEST,
+    })
       .wait({ command: 'c.a.X' })
       .catch((e: unknown) => e);
-    expect(error).not.toBeInstanceOf(WowProblemError);
+    expect(commandError).toBeInstanceOf(WowProblemError);
+    expect(commandError).toMatchObject({
+      code: 'wow.command.unknown',
+      retry: 'same-request',
+    });
   });
 
   it('keeps a problem without a type, or with a type of its own', async () => {
