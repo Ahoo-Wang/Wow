@@ -428,6 +428,168 @@ test('retryAfterMs reads seconds or an HTTP date, bounded at a minute', () => {
   assert.equal(retryAfterMs('soon', now), 5_000);
 });
 
+test('registryReader sends Basic auth only to auth.docker.io for Docker Hub, and falls back to anonymous without credentials', async () => {
+  const expectedBasic = `Basic ${Buffer.from('ahoowang:dckr_pat_secret').toString('base64')}`;
+  const seen = [];
+  const fetch = async (url, init = {}) => {
+    seen.push({ url, auth: init.headers?.authorization ?? null });
+    if (url.startsWith('https://auth.docker.io/token'))
+      return response(200, JSON.stringify({ token: 'hub-bearer' }));
+    if (init.headers?.authorization === 'Bearer hub-bearer')
+      return response(200, '', {
+        'content-type': MANIFEST,
+        'docker-content-digest': digestOf('ok'),
+      });
+    return response(401, '', {
+      'www-authenticate':
+        'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:ahoowang/wow-service:pull"',
+    });
+  };
+
+  // Authenticated Docker Hub token request uses Basic auth on auth.docker.io/token,
+  // then Bearer on registry-1.docker.io.
+  const authed = registryReader({
+    fetch,
+    sleep: async () => {},
+    dockerHub: { username: 'ahoowang', token: 'dckr_pat_secret' },
+  });
+  const read = await authed.manifest(
+    'registry-1.docker.io',
+    'ahoowang/wow-service',
+    STABLE,
+    { head: true },
+  );
+  assert.equal(read.status, 200);
+  assert.equal(read.digest, digestOf('ok'));
+  assert.deepEqual(seen, [
+    {
+      url: `https://registry-1.docker.io/v2/ahoowang/wow-service/manifests/${STABLE}`,
+      auth: null,
+    },
+    {
+      url: 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Aahoowang%2Fwow-service%3Apull',
+      auth: expectedBasic,
+    },
+    {
+      url: `https://registry-1.docker.io/v2/ahoowang/wow-service/manifests/${STABLE}`,
+      auth: 'Bearer hub-bearer',
+    },
+  ]);
+
+  // Anonymous fallback when credentials are omitted, partial, or blank.
+  for (const dockerHub of [
+    undefined,
+    {},
+    { username: 'ahoowang', token: '' },
+    { username: '', token: 'dckr_pat_secret' },
+    { username: '   ', token: 'dckr_pat_secret' },
+  ]) {
+    seen.length = 0;
+    const anon = registryReader({ fetch, sleep: async () => {}, dockerHub });
+    const res = await anon.manifest(
+      'registry-1.docker.io',
+      'ahoowang/wow-service',
+      STABLE,
+      { head: true },
+    );
+    assert.equal(res.status, 200);
+    assert.equal(seen[1].auth, null);
+  }
+});
+
+test('registryReader never leaks Docker Hub credentials to other hosts, non-HTTPS realms, or error messages', async () => {
+  const secretUser = 'hub-user-secret';
+  const secretToken = 'dckr_pat_never_leak';
+  const expectedBasic = `Basic ${Buffer.from(`${secretUser}:${secretToken}`).toString('base64')}`;
+
+  // Non-Docker-Hub hosts (including one pointing its realm at auth.docker.io)
+  // and non-auth.docker.io or plain-HTTP realms for Docker Hub never get Basic auth.
+  const cases = [
+    {
+      name: 'GHCR token realm',
+      host: 'ghcr.io',
+      repo: 'ahoo-wang/wow-ops-server',
+      realm: 'https://ghcr.io/token',
+    },
+    {
+      name: 'Aliyun token realm',
+      host: 'registry.cn-shanghai.aliyuncs.com',
+      repo: 'ahoo/wow-ops-server',
+      realm: 'https://dockerauth.cn-shanghai.aliyuncs.com/auth',
+    },
+    {
+      name: 'non-Docker-Hub host claiming auth.docker.io realm',
+      host: 'ghcr.io',
+      repo: 'ahoo-wang/wow-ops-server',
+      realm: 'https://auth.docker.io/token',
+    },
+    {
+      name: 'Docker Hub challenge pointing to foreign host',
+      host: 'registry-1.docker.io',
+      repo: 'ahoowang/wow-ops-server',
+      realm: 'https://auth.docker.io.evil.example/token',
+    },
+    {
+      name: 'Docker Hub challenge downgrading realm to HTTP',
+      host: 'registry-1.docker.io',
+      repo: 'ahoowang/wow-ops-server',
+      realm: 'http://auth.docker.io/token',
+    },
+  ];
+  for (const { name, host, repo, realm } of cases) {
+    const tokenAuthHeaders = [];
+    const fetch = async (url, init = {}) => {
+      if (url.startsWith(realm)) {
+        tokenAuthHeaders.push(init.headers?.authorization ?? null);
+        return response(200, JSON.stringify({ token: 'anon-t' }));
+      }
+      if (init.headers?.authorization === 'Bearer anon-t')
+        return response(404, '');
+      return response(401, '', {
+        'www-authenticate': `Bearer realm="${realm}",service="${host}",scope="repository:${repo}:pull"`,
+      });
+    };
+    const r = registryReader({
+      fetch,
+      sleep: async () => {},
+      dockerHub: { username: secretUser, token: secretToken },
+    });
+    const res = await r.manifest(host, repo, STABLE, { head: true });
+    assert.equal(res.status, 404, name);
+    assert.deepEqual(tokenAuthHeaders, [null], name);
+  }
+
+  // A refused authenticated Docker Hub token names the refusal without leaking secrets.
+  const deniedFetch = async url => {
+    if (url.startsWith('https://auth.docker.io/token'))
+      return response(401, 'unauthorized');
+    return response(401, '', {
+      'www-authenticate':
+        'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:ahoowang/wow-service:pull"',
+    });
+  };
+  const r = registryReader({
+    fetch: deniedFetch,
+    sleep: async () => {},
+    dockerHub: { username: secretUser, token: secretToken },
+  });
+  await assert.rejects(
+    r.manifest('registry-1.docker.io', 'ahoowang/wow-service', STABLE, {
+      head: true,
+    }),
+    error => {
+      assert.match(
+        error.message,
+        /^https:\/\/auth\.docker\.io refused an authenticated token for repository:ahoowang\/wow-service:pull: 401$/,
+      );
+      assert.ok(!error.message.includes(secretUser));
+      assert.ok(!error.message.includes(secretToken));
+      assert.ok(!error.message.includes(expectedBasic));
+      return true;
+    },
+  );
+});
+
 const BOM = `<project>
   <groupId>me.ahoo.wow</groupId>
   <artifactId>wow-bom</artifactId>

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   NEW_REPOSITORY,
+  dockerHubCredentials,
   outputLines,
   parseArgs,
   pushPlan,
@@ -271,4 +272,115 @@ test('chart-check refuses a chart whose manifest differs between the registries'
   assert.deepEqual((await checkChart(version, reader)).problems, [
     `wow-service:${version} differs between the registries: GHCR ${D}, Docker Hub ${E}`,
   ]);
+});
+
+test('dockerHubCredentials reads both env vars when present and falls back to undefined otherwise', () => {
+  assert.deepEqual(
+    dockerHubCredentials({
+      DOCKERHUB_USERNAME: 'ahoowang',
+      DOCKERHUB_TOKEN: 'dckr_pat_test',
+    }),
+    { username: 'ahoowang', token: 'dckr_pat_test' },
+  );
+  for (const env of [
+    {},
+    { DOCKERHUB_USERNAME: 'ahoowang' },
+    { DOCKERHUB_TOKEN: 'dckr_pat_test' },
+    { DOCKERHUB_USERNAME: '', DOCKERHUB_TOKEN: 'dckr_pat_test' },
+    { DOCKERHUB_USERNAME: 'ahoowang', DOCKERHUB_TOKEN: '   ' },
+  ])
+    assert.equal(dockerHubCredentials(env), undefined);
+});
+
+test('readTags authenticates only Docker Hub token requests and isolates GHCR and Aliyun', async () => {
+  const username = 'ahoowang';
+  const token = 'dckr_pat_push_probe';
+  const expectedBasic = `Basic ${Buffer.from(`${username}:${token}`).toString('base64')}`;
+  const tokenRequests = [];
+  const realms = {
+    'ghcr.io': 'https://ghcr.io/token',
+    'registry-1.docker.io': 'https://auth.docker.io/token',
+    'registry.cn-shanghai.aliyuncs.com':
+      'https://dockerauth.cn-shanghai.aliyuncs.com/auth',
+  };
+  const fetch = async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/token' || parsed.pathname === '/auth') {
+      tokenRequests.push({
+        origin: parsed.origin,
+        authorization: init.headers?.authorization ?? null,
+      });
+      return new Response(JSON.stringify({ token: `tok-${parsed.host}` }), {
+        status: 200,
+      });
+    }
+    const realm = realms[parsed.host];
+    const realmHost = new URL(realm).host;
+    if (init.headers?.authorization === `Bearer tok-${realmHost}`)
+      return new Response(null, { status: 404 });
+    return new Response(null, {
+      status: 401,
+      headers: {
+        'www-authenticate': `Bearer realm="${realm}",service="${parsed.host}",scope="repository:test:pull"`,
+      },
+    });
+  };
+  const reads = await readTags(
+    IMAGE_REGISTRIES,
+    'wow-ops-server',
+    '10.0.0',
+    registryReader({
+      fetch,
+      sleep: async () => {},
+      dockerHub: dockerHubCredentials({
+        DOCKERHUB_USERNAME: username,
+        DOCKERHUB_TOKEN: token,
+      }),
+    }),
+  );
+  assert.deepEqual(reads, [
+    absent('GHCR'),
+    absent('Docker Hub'),
+    absent('Aliyun'),
+  ]);
+  assert.deepEqual(tokenRequests, [
+    { origin: 'https://ghcr.io', authorization: null },
+    { origin: 'https://auth.docker.io', authorization: expectedBasic },
+    {
+      origin: 'https://dockerauth.cn-shanghai.aliyuncs.com',
+      authorization: null,
+    },
+  ]);
+
+  // Refused authenticated Docker Hub token does not append the anonymous-read advice or leak credentials.
+  const failingFetch = async url => {
+    if (url.startsWith('https://auth.docker.io/token'))
+      return new Response('denied', { status: 401 });
+    return new Response(null, {
+      status: 401,
+      headers: {
+        'www-authenticate':
+          'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:ahoowang/wow-service:pull"',
+      },
+    });
+  };
+  await assert.rejects(
+    readTags(
+      CHART_REGISTRIES.slice(1),
+      'wow-service',
+      '10.0.0',
+      registryReader({
+        fetch: failingFetch,
+        sleep: async () => {},
+        dockerHub: { username, token },
+      }),
+    ),
+    error =>
+      /^Docker Hub: wow-service:10\.0\.0 could not be read \(.*refused an authenticated token.*401\), so nothing is pushed$/.test(
+        error.message,
+      ) &&
+      !error.message.includes(NEW_REPOSITORY) &&
+      !error.message.includes(token) &&
+      !error.message.includes(expectedBasic),
+  );
 });

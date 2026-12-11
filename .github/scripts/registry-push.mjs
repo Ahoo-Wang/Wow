@@ -19,8 +19,11 @@ import {
 //   node .github/scripts/registry-push.mjs image <name> --version <v>
 //   node .github/scripts/registry-push.mjs chart --version <v>
 //
-// It reads each registry's version tag anonymously, as a user's `docker pull`
-// or `helm pull` does, so it needs no credential. GHCR is the source: an image
+// It reads each registry's version tag anonymously by default, as a user's
+// `docker pull` or `helm pull` does; when DOCKERHUB_USERNAME and
+// DOCKERHUB_TOKEN are set in the environment, Docker Hub's token request uses
+// Basic auth to `https://auth.docker.io/token` so shared runners do not hit
+// anonymous 429 rate limits (#8854). GHCR is the source: an image
 // is built once and pushed there, then that index is copied to the others; the
 // chart is pushed there first, and Docker Hub gets a carbon copy of its
 // manifest. So:
@@ -151,12 +154,31 @@ export function parseArgs(args) {
   };
 }
 
+/** Docker Hub credentials from the environment, when both are set. */
+export function dockerHubCredentials(env = process.env) {
+  const username = env.DOCKERHUB_USERNAME;
+  const token = env.DOCKERHUB_TOKEN;
+  if (
+    typeof username === 'string' &&
+    username.trim().length > 0 &&
+    typeof token === 'string' &&
+    token.trim().length > 0
+  )
+    return { username, token };
+  return undefined;
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const { kind, name, version, registries } = parseArgs(process.argv.slice(2));
-  const reads = await readTags(registries, name, version, registryReader());
+  const reads = await readTags(
+    registries,
+    name,
+    version,
+    registryReader({ dockerHub: dockerHubCredentials() }),
+  );
   for (const { registry, status, digest } of reads)
     console.log(
       `${registry}: ${name}:${version} ${status === 200 ? (digest ?? 'with no digest') : status === 404 ? 'absent (404)' : `answered ${status}`}`,
