@@ -30,8 +30,9 @@ import javax.sql.DataSource
  * #8088 on PostgreSQL, for a store's account that lacks a grant: a privilege missing while the store makes sure of a
  * type's table (`42501` from the check), or a statement PostgreSQL refused for a privilege (`42501` at the write) on a
  * type whose table the account may not insert into, refuses that type alone: thrown by an append of it, answered
- * [AppendOutcome.Unwritable] for its streams in a group, whose other types commit. A `42501` no type's table grant
- * explains (row-level security, the partition counters) keeps its unknown answer.
+ * [AppendOutcome.Unwritable] for its streams in a group, whose other types commit. Revoking `UPDATE` on the partition
+ * counters table refuses every type of the context the same way (#8756). A `42501` no table grant explains (row-level
+ * security) keeps its unknown answer.
  *
  * The groups across partitions are [PostgresCrossPartitionGrantRefusalTest]'s; the account each test acts as is
  * [PostgresGrantRefusalFixture]'s.
@@ -249,22 +250,26 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         }
 
     @Test
-    fun `the partition counters denied leave the chunk and an append alone unknown`() =
+    fun `the partition counters denied refuse the chunk unwritable and an append alone, naming UPDATE`() =
         withAccount(mapOf(ORDER to ALL, REFUND to ALL)) { account ->
             runBlocking {
                 val log = account.open(Ddl.VALIDATE)
                 log.append(stream(order.ref("t", "w"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-                val counters = PostgresEventLogTables(CONTEXT).partitions
-                account.admin("REVOKE UPDATE ON TABLE ${account.schema}.$counters FROM ${account.role}")
+                val tables = PostgresEventLogTables(CONTEXT)
+                account.admin("REVOKE UPDATE ON TABLE ${account.schema}.${tables.partitions} FROM ${account.role}")
                 val group = listOf(stream(order.ref("t", "a"), 1), stream(refund.ref("t", "x"), 1))
 
                 val outcomes = log.appendAll(group.map { Append.of(it) })
-
-                outcomes.forEach { outcome ->
-                    outcome.assert().isInstanceOf(AppendOutcome.Unknown::class.java)
-                    outcome.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE)
+                val alone = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
                 }
-                log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+
+                alone.message.assert().isEqualTo(
+                    "The store's account lacks UPDATE on the partition counters table ${tables.partitionsBase} of " +
+                        "$CONTEXT, which every append needs: PostgreSQL refused the append, which wrote nothing. " +
+                        "Grant UPDATE on ${tables.partitionsBase} to the store's account."
+                )
+                outcomes.forEach { it.assertRefusedAs(alone) }
                 log.head(0).assert().isEqualTo(1L)
             }
         }
@@ -322,7 +327,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
                     .isEqualTo(listOf("Unknown", "Unknown"))
                 outcomes.forEach { it.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE) }
-                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS))
+                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS, GRANTS))
                 log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 account.rows(REFUND).assert().isEqualTo(1)
                 account.rows(ORDER).assert().isEqualTo(0)
@@ -379,7 +384,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
                     .isEqualTo(listOf("Unknown", "Unknown"))
                 outcomes.forEach { it.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE) }
-                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS))
+                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS, GRANTS))
                 account.exists(REFUND).assert().isFalse()
                 account.rows(ORDER).assert().isEqualTo(0)
             }

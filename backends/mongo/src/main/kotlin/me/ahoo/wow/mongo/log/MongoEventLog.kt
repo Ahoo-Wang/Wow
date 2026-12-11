@@ -241,15 +241,20 @@ class MongoEventLog(
         // Every step is idempotent, so nodes creating a new log at once all succeed. The partition count
         // is recorded before any counter, so a node that finds counters also finds the count the log was created with
         // and refuses another one before it adds a counter.
-        val existingCounters = counters.countDocuments()
-        val count = if (existingCounters > 0) existingCounters.toInt() else partitions
+        val existingIds = counters.find().projection(Projections.include(ID))
+            .mapTo(HashSet()) { it.getInteger(ID) }
+        val count = if (existingIds.isNotEmpty()) existingIds.size else partitions
         val recorded = collections.recordedPartitions(count)
         check(recorded == partitions) {
             "The log of $context has $recorded partitions, not $partitions: changing it is a repartition."
         }
-        // Each counter carries its partition's lineage: no parent, epoch 0, reserved for the splits of 10.x.
-        for (partition in 0 until partitions) {
-            upsertOnce(counters, partition, SEQUENCE to 0L, PARENT to null, EPOCH to 0)
+        val missing = (0 until partitions).filter { it !in existingIds }
+        if (missing.isNotEmpty()) {
+            collections.checkNoSurvivingEntries(counters, missing)
+            // Each counter carries its partition's lineage: no parent, epoch 0, reserved for the splits of 10.x.
+            for (partition in missing) {
+                upsertOnce(counters, partition, SEQUENCE to 0L, PARENT to null, EPOCH to 0)
+            }
         }
         val existing = counters.countDocuments()
         check(existing == partitions.toLong()) {

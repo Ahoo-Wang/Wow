@@ -62,7 +62,10 @@ internal class PostgresLogCatalog(
             val structures = listOf(tables.partitionsBase, PostgresEventLogTables.REGISTRY)
                 .map { it to PostgresEventLogTables.FORMAT }
             PostgresFormat.schema(connection, ddl, structures, tables.ddl()) {
-                connection.createStatement().use { it.execute(tables.initializePartitions(partitions)) }
+                if (!hasPartitionCounters(connection)) {
+                    checkNoSurvivingEntries(connection)
+                    connection.createStatement().use { it.execute(tables.initializePartitions(partitions)) }
+                }
             }
             if (ddl.creates) {
                 // Read again on first use, with the tables created from now on.
@@ -72,6 +75,9 @@ internal class PostgresLogCatalog(
                 query.executeQuery().use { rows ->
                     rows.next()
                     val existing = rows.getInt(1)
+                    if (existing == 0) {
+                        checkNoSurvivingEntries(connection)
+                    }
                     // None at all, under validate, is a schema applied without its counters, which auto writes: say
                     // so, not that the count changed.
                     check(existing != 0) {
@@ -84,7 +90,63 @@ internal class PostgresLogCatalog(
                     }
                 }
             }
+            verifyCountersGrant(connection)
             ensureServed(connection)
+        }
+    }
+
+    /**
+     * Verifies, taking no lock and writing nothing, that this store's account may `UPDATE` `sequence` on the context's
+     * partition counters table, which every append bumps (#8756). Uses `has_column_privilege`, so both table-level
+     * `UPDATE` and column-level `UPDATE (sequence)` satisfy it.
+     */
+    private fun verifyCountersGrant(connection: Connection) {
+        val granted = connection.prepareStatement(CHECK_COUNTERS_UPDATE).use { query ->
+            query.setString(1, tables.partitions)
+            query.executeQuery().use { rows ->
+                rows.next()
+                rows.getBoolean(1)
+            }
+        }
+        check(granted) {
+            "This store's account may not update the partition counters table ${tables.partitionsBase} of $context, " +
+                "which every append updates to allocate a sequence. Grant the store's account UPDATE on " +
+                "${tables.partitionsBase}."
+        }
+    }
+
+    private fun hasPartitionCounters(connection: Connection): Boolean =
+        connection.prepareStatement("SELECT 1 FROM ${tables.partitions} LIMIT 1").use { query ->
+            query.executeQuery().use { it.next() }
+        }
+
+    /**
+     * Refuses to initialize or treat an empty counter table as a new log when any registered log table of [context]
+     * still holds stream entries (#8746): filling counters at sequence 0 under surviving entries would leave every
+     * append answering Unknown, head null and tails delivering nothing.
+     */
+    private fun checkNoSurvivingEntries(connection: Connection) {
+        if (!PostgresFormat.tableExists(connection, PostgresEventLogTables.REGISTRY)) return
+        val registered = connection.prepareStatement(tables.registered).use { query ->
+            query.setString(1, context)
+            query.executeQuery().use { rows -> rows.map { tables.aggregate(it.getString(1)) } }
+        }
+        for (table in registered) {
+            if (!PostgresFormat.tableExists(connection, table.base)) continue
+            connection.prepareStatement(table.highestEntry).use { query ->
+                query.executeQuery().use { rows ->
+                    if (rows.next()) {
+                        val partition = rows.getInt(1)
+                        val sequence = rows.getLong(2)
+                        error(
+                            "The log of $context has no partition counters (${tables.partitionsBase} is empty or " +
+                                "missing), while ${table.base} still holds entries (partition $partition up to " +
+                                "sequence $sequence): refusing to initialize counters at sequence 0. Restore " +
+                                "${tables.partitionsBase} with its log tables."
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -282,6 +344,9 @@ internal class PostgresLogCatalog(
 
         private val VERSION_KEY_COLUMNS = AggregateLogTable.VERSION_KEY.toSet()
         private val REQUEST_KEY_COLUMNS = AggregateLogTable.REQUEST_KEY.toSet()
+
+        private const val CHECK_COUNTERS_UPDATE =
+            "SELECT has_column_privilege(to_regclass(?), 'sequence', 'UPDATE')"
     }
 }
 

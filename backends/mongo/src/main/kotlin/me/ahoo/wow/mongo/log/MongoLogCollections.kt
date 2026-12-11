@@ -23,6 +23,7 @@ import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
@@ -365,6 +366,38 @@ internal class MongoLogCollections(
         if (!ddl.checks || served.isEmpty()) return
         val listed = register().mapTo(HashSet()) { it.aggregate }
         served.keys.filter { it in listed }.forEach { of(it) }
+    }
+
+    /**
+     * Refuses to recreate missing partition counters ([missing]) at sequence 0 when any registered log collection of
+     * [context] still holds entries in one of those partitions (#8736). Re-checks [counters] once an entry is found,
+     * so a concurrent first start that created the counter and appended to it is not mistaken for a damaged store.
+     */
+    fun checkNoSurvivingEntries(counters: MongoCollection<Document>, missing: List<Int>) {
+        val collections = register()
+        if (collections.isEmpty()) return
+        for (partition in missing) {
+            val filter = Filters.and(
+                Filters.eq(PARTITION, partition),
+                Filters.gte(ID, MongoEventLog.positionId(partition, 1)),
+                Filters.lte(ID, MongoEventLog.lastPositionId(partition)),
+            )
+            for (collection in collections) {
+                val found = collection.log.find(filter)
+                    .sort(Sorts.descending(ID))
+                    .limit(1)
+                    .projection(Projections.include(MongoEventLog.SEQUENCE))
+                    .first()
+                if (found != null && counters.find(Filters.eq(ID, partition)).first() == null) {
+                    val sequence = found.getLong(MongoEventLog.SEQUENCE)
+                    error(
+                        "The log of $context has no counter of partition $partition, while ${collection.name} still " +
+                            "holds entries up to sequence $sequence: refusing to recreate the counter at sequence 0. " +
+                            "Restore $countersName with its log collections."
+                    )
+                }
+            }
+        }
     }
 
     /** Reads the registry again: the aggregate collections of the context, in registry order. */

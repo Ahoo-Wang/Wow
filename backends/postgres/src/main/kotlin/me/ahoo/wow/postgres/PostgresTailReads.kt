@@ -54,7 +54,7 @@ internal class PostgresTailReads(
                 query.setInt(index, tailBatch)
             }
             query.executeQuery().use { rows ->
-                var head = 0L
+                var head: Long? = null
                 val entries = ArrayList<LogEntry>()
                 while (rows.next()) {
                     head = rows.getLong("head")
@@ -63,7 +63,7 @@ internal class PostgresTailReads(
                         entries += logRows.entryOf(partition, known[branch].aggregate, rows)
                     }
                 }
-                head to entries
+                checkNotNull(head) { "The log of $context has no counter of partition $partition." } to entries
             }
         }
         val run = contiguousRun(entries, last)
