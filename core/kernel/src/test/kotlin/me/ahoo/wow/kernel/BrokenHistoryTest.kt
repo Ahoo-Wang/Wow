@@ -249,24 +249,58 @@ class BrokenHistoryTest {
     @Test
     fun `stateAt instant answers null and warns without domain data on duplicate or missing versions`(): Unit = runTest {
         val s = sampleStreams()
-        val cases = listOf(
-            InstantCase("duplicate v3 at MAX, no snapshot", listOf(s.v1, s.v2, s.v3, s.v3Dup), Instant.MAX, null),
-            InstantCase(
-                "duplicate v3 at t=3000",
-                listOf(s.v1, s.v2, s.v3, s.v3Dup),
-                Instant.ofEpochMilli(3_000L),
-                null,
+        assertStateAtInstantRefused(
+            listOf(
+                InstantCase("duplicate v3 at MAX, no snapshot", listOf(s.v1, s.v2, s.v3, s.v3Dup), Instant.MAX, null),
+                InstantCase(
+                    "duplicate v3 at t=3000",
+                    listOf(s.v1, s.v2, s.v3, s.v3Dup),
+                    Instant.ofEpochMilli(3_000L),
+                    null,
+                ),
+                InstantCase(
+                    "duplicate v3 at MAX, matching v2 snapshot",
+                    listOf(s.v1, s.v2, s.v3, s.v3Dup),
+                    Instant.MAX,
+                    s.snapV2,
+                ),
+                InstantCase("missing v2 at MAX, no snapshot", listOf(s.v1, s.v3), Instant.MAX, null),
+                InstantCase("missing v3 at MAX, matching v2 snapshot", listOf(s.v1, s.v2, s.v4), Instant.MAX, s.snapV2),
+                InstantCase("missing v1 at MAX", listOf(s.v2, s.v3), Instant.MAX, null),
             ),
-            InstantCase(
-                "duplicate v3 at MAX, matching v2 snapshot",
-                listOf(s.v1, s.v2, s.v3, s.v3Dup),
-                Instant.MAX,
-                s.snapV2,
-            ),
-            InstantCase("missing v2 at MAX, no snapshot", listOf(s.v1, s.v3), Instant.MAX, null),
-            InstantCase("missing v3 at MAX, matching v2 snapshot", listOf(s.v1, s.v2, s.v4), Instant.MAX, s.snapV2),
-            InstantCase("missing v1 at MAX", listOf(s.v2, s.v3), Instant.MAX, null),
         )
+    }
+
+    @Test
+    fun `stateAt instant checks contiguity of the terminating stream after the cutoff`(): Unit = runTest {
+        val s = sampleStreams()
+        val v3Later = s.v3Dup.copyWith(commitTime = 3_500L)
+        val v2Later = s.v2Dup.copyWith(commitTime = 2_500L)
+        val at2000 = Instant.ofEpochMilli(2_000L)
+        val at2500 = Instant.ofEpochMilli(2_500L)
+        val at3000 = Instant.ofEpochMilli(3_000L)
+        assertStateAtInstantRefused(
+            listOf(
+                InstantCase(
+                    "duplicate v3 later timestamp, no snapshot",
+                    listOf(s.v1, s.v2, s.v3, v3Later),
+                    at3000,
+                    null,
+                ),
+                InstantCase(
+                    "duplicate v3 later timestamp, snapV2",
+                    listOf(s.v1, s.v2, s.v3, v3Later),
+                    at3000,
+                    s.snapV2,
+                ),
+                InstantCase("duplicate v2 at snapV2 later timestamp", listOf(s.v1, s.v2, v2Later), at2000, s.snapV2),
+                InstantCase("missing v3 after cutoff, no snapshot", listOf(s.v1, s.v2, s.v4), at2500, null),
+                InstantCase("missing v3 after cutoff, snapV2", listOf(s.v1, s.v2, s.v4), at2500, s.snapV2),
+            ),
+        )
+    }
+
+    private suspend fun assertStateAtInstantRefused(cases: List<InstantCase>) {
         for (case in cases) {
             val kernel = Kernel(BrokenEventLog(ref, case.streams), codec)
             val warnings = warningsOf {
@@ -372,6 +406,8 @@ class BrokenHistoryTest {
         val warnings = warningsOf {
             kernel.stateAt(cartModel, ref, 3, s.snapV2)!!.version.assert().isEqualTo(3)
             kernel.stateAt(cartModel, ref, Instant.MAX, s.snapV2)!!.version.assert().isEqualTo(3)
+            kernel.stateAt(cartModel, ref, Instant.ofEpochMilli(2_500L))!!.version.assert().isEqualTo(2)
+            kernel.stateAt(cartModel, ref, Instant.ofEpochMilli(2_500L), s.snapV2)!!.version.assert().isEqualTo(2)
             val baseV1 = kernel.stateAt(cartModel, ref, 1)!!
             kernel.stateAt(cartModel, ref, 3, baseV1)!!.version.assert().isEqualTo(3)
             kernel.fromSnapshot(cartModel, s.snapV2, kernel.snapshotState(cartModel, s.snapV2)!!, 3)!!

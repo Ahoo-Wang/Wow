@@ -197,17 +197,6 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
             val full = backing.read(broken).toList()
             val log = BrokenWalkLog(backing, broken, override = listOf(full[0], full[2]))
             val walking = walkingWithSkips(log)
-            // Complete a walk whose heads do not cover the follower's entry so AccessStamping invokes stampCurrent.
-            val stamping = AccessStamping(
-                "office",
-                listOf(model),
-                Kernel(log),
-                { log },
-                options,
-                walking = walking,
-                observer = observer,
-                time = walkTime,
-            )
 
             // Direct follower stampCurrent throws IllegalStateException rather than returning null.
             assertThrows<IllegalStateException> {
@@ -236,7 +225,6 @@ class AccessWalkGapTest : AccessWalkingFixtures() {
             assertThrows<IllegalStateException> {
                 runBlocking { follower.subscription.handle(entry) }
             }
-            stamping.toString().assert().isNotBlank()
         }
 
     @Test

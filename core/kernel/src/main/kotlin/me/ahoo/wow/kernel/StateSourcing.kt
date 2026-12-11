@@ -138,7 +138,9 @@ internal class StateSourcing(
             // The first stream must be the snapshot's own: else the snapshot is beyond the log or of another history,
             // and nothing is folded.
             .takeWhile { stream ->
-                if (current != null) {
+                val base = current
+                if (base != null) {
+                    checkContiguous(base, stream)
                     stream.commitTime <= committedBy
                 } else {
                     first = stream
@@ -153,7 +155,6 @@ internal class StateSourcing(
                     restored.fromSnapshot = true
                     restored
                 } else {
-                    checkContiguous(base, stream)
                     if (++replayed > maxReplay) {
                         throw ReplayLimitExceededException(snapshot.ref, maxReplay)
                     }
@@ -186,8 +187,9 @@ internal class StateSourcing(
     ): CachedState = streams.fold(initial) { current, stream -> evolve(model, current, stream) }
 
     /**
-     * Evolves [initial] with [streams] of [ref] as they are read, never holding them, as the other
-     * [replay] does; [ReplayLimitExceededException] before folding a stream past [maxReplay].
+     * Evolves [initial] with [streams] of [ref] as they are read, never holding them, as the other [replay] does,
+     * stopping before the first stream committed after [committedBy] (epoch milliseconds) once its version contiguity
+     * is verified; [ReplayLimitExceededException] before folding a stream past [maxReplay].
      */
     internal suspend fun <S : Any> replay(
         model: AggregateModel<S>,
@@ -195,10 +197,19 @@ internal class StateSourcing(
         initial: CachedState,
         streams: Flow<EventStreamRecord>,
         maxReplay: Int,
+        committedBy: Long = Long.MAX_VALUE,
     ): CachedState {
         var current = initial
         var replayed = 0
-        streams.collect { stream ->
+        val selected = if (committedBy == Long.MAX_VALUE) {
+            streams
+        } else {
+            streams.takeWhile { stream ->
+                checkContiguous(current, stream)
+                stream.commitTime <= committedBy
+            }
+        }
+        selected.collect { stream ->
             checkContiguous(current, stream)
             if (++replayed > maxReplay) {
                 throw ReplayLimitExceededException(ref, maxReplay)

@@ -14,7 +14,6 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -139,8 +138,7 @@ internal class StateHistory(
                     return@contiguous it
                 }
             }
-            val streams = log.read(ref).takeWhile { it.commitTime <= by }
-            source.replay(model, ref, CachedState(model.initialState(ref), 0), streams, maxReplay)
+            source.replay(model, ref, CachedState(model.initialState(ref), 0), log.read(ref), maxReplay, by)
                 .takeIf { it.version > 0 }
         }
     }
