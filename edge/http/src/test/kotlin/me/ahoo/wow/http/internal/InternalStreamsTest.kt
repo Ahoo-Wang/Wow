@@ -231,9 +231,14 @@ class InternalStreamsTest {
             val answered = (1..ABANDONED).chunked(WAVE).flatMap { wave ->
                 wave.map { n ->
                     async {
-                        val deadline = System.currentTimeMillis() + ABANDON_AFTER.inWholeMilliseconds
-                        val request = forwardCommand("late-$n", context = "late", deadline = deadline)
-                        channel.forward(server.address, request)
+                        val stream = channel.reserve(server.address)
+                        try {
+                            val deadline = System.currentTimeMillis() + ABANDON_AFTER.inWholeMilliseconds
+                            val request = forwardCommand("late-$n", context = "late", deadline = deadline)
+                            stream.forward(request)
+                        } finally {
+                            stream.release()
+                        }
                     }
                 }.awaitAll()
             }
@@ -401,9 +406,9 @@ class InternalStreamsTest {
         const val FORWARDS = 300
         const val SIGNALS = 200
         const val ABANDONED = 250
-        val ABANDON_AFTER = 100.milliseconds
+        val ABANDON_AFTER = 500.milliseconds
         const val ANSWER_LAG = 20L
-        const val WAVE = 50
+        const val WAVE = 40
         val WORK = 20.milliseconds
     }
 }

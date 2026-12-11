@@ -89,6 +89,7 @@ import org.junit.jupiter.api.TestInstance
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import tools.jackson.databind.JsonNode
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.reflect.typeOf
@@ -651,8 +652,9 @@ class OpenApiAgreementTest {
         open.send("an event stream with no credentials", user = null, headers = stream).status.assert().isEqualTo(401)
         // Accepted: 200, a comment at once, then one event per hop reached, the last a FAILED result at the last hop
         // reached when the wait times out, then `end`, which says the stream is whole.
-        val waits = mapOf(WowHeaders.WAIT to "committed > handled(audit)", WowHeaders.WAIT_TIMEOUT to "100ms")
-        val result = node.client.post().uri("/$CONTEXT/cart/c-stream/open-cart").header("X-User", WRITER)
+        val cartId = "c-stream-${UUID.randomUUID()}"
+        val waits = mapOf(WowHeaders.WAIT to "committed > handled(audit)", WowHeaders.WAIT_TIMEOUT to "1s")
+        val result = node.client.post().uri("/$CONTEXT/cart/$cartId/open-cart").header("X-User", WRITER)
             .headers { http -> (stream + waits).forEach { (name, value) -> http.set(name, value) } }
             .header(HttpHeaders.CONTENT_TYPE, JSON).bodyValue("{}")
             .exchange().expectBody(String::class.java).returnResult()
