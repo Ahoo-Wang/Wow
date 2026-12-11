@@ -29,8 +29,10 @@ private val logger = KotlinLogging.logger {}
  *
  * The framework's codes (`wow.*`) carry the framework's meaning: their HTTP status, and whether a client retries
  * them. Only the framework's own commands, whose types are in the `wow.` namespace, decide one, and a domain command's
- * thrown `require` and `check` are answered with [FrameworkCodes.COMMAND_INVALID] and [FrameworkCodes.COMMAND_REFUSED]
- * ([ThrownRejections]); a domain command that rejects with another is answered [FrameworkCodes.COMMAND_FAILED] instead, with its message and the code it chose
+ * thrown `require` is answered with [FrameworkCodes.COMMAND_INVALID] ([ThrownRejections]), while
+ * [FrameworkCodes.COMMAND_REFUSED] remains allowed when relayed from a peer's `CommandRejectedException`; a domain
+ * command that rejects with another is answered [FrameworkCodes.COMMAND_FAILED] instead, with its message and the code
+ * it chose
  * ([REJECTED_CODE]). A domain's other full codes stay as they are: a shared model's codes (`tree.node-not-found`) are
  * named after the model rather than the context, and the edge looks a code's status up in the command's own context.
  */

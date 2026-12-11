@@ -16,17 +16,16 @@ outline: deep
 | --- | --- |
 | 返回 `Decision.reject(code, message)` | 该错误码及其状态（默认 422） |
 | 调用 `reject(code, message)`（`me.ahoo.wow.api.decide` 的顶层函数，或作用域的），或抛出 `RejectedException(Rejection.of(code, message))`（Java） | 与返回拒绝相同 |
-| 调用 `require`、`requireNotNull`（`IllegalArgumentException`） | `wow.command.invalid`（400） |
-| 调用 `check`、`checkNotNull` 或 `error`（`IllegalStateException`） | `wow.command.refused`（409）：聚合的当前状态拒绝该命令 |
-| 抛出其他任何异常 | 命令以 `wow.command.failed`（500）**失败**：什么都不写，重试也同样失败 |
+| 在聚合自身代码中调用 `require`、`requireNotNull` 或直接抛出 `IllegalArgumentException` | `wow.command.invalid`（400） |
+| 调用 `check`、`checkNotNull`、`error`（`IllegalStateException`），或抛出其他任何异常 | 命令以 `wow.command.failed`（500）**失败**：什么都不写，原因记入日志且不透传其消息，重试也同样失败 |
 
-只有这两个类本身才算拒绝：它们的子类，例如 `NumberFormatException` 或某个库自己的异常类，是失败，取消也是。失败是程序或它的服务的缺陷，绝不是对调用方请求的回答。Wow 对自身 API 用法的检查抛出的正是这样的子类，所以函数碰上它时命令失败：返回的事件里有 null、空的 `Decision.events()`、错误码为空或属于框架的拒绝，或者 Wow 拒绝的定时值（空的键或命令类型、没有表达式或时区的 cron、早于提交的延迟）。
+只有聚合自身代码（决定函数、后置钩子或状态所在包及其子包）直接抛出的精确 `IllegalArgumentException` 才算拒绝：它们的子类（例如 `NumberFormatException` 或某个库自己的异常类）、任何 `IllegalStateException`（`check`、`checkNotNull`、`error`）以及取消都是失败。失败是程序或它的服务的缺陷，绝不是对调用方请求的回答。Wow 对自身 API 用法的检查抛出的正是这样的子类，所以函数碰上它时命令失败：返回的事件里有 null、空的 `Decision.events()`、错误码为空或属于框架的拒绝，或者 Wow 拒绝的定时值（空的键或命令类型、没有表达式或时区的 cron、早于提交的延迟）。
 
-看的是类，不是谁抛出的：库自己抛出 `IllegalArgumentException` 时（`URI.create` 读不出文本时就是这样），命令和 `require` 一样被拒绝为 `wow.command.invalid`（400），它的消息（可能引用那个值）去往拒绝去往的地方：调用方、回执、等待者，以及派生命令被停放的原因。Wow 不靠调用栈猜测来源，同一个调用也可能两者都有：`UUID.fromString` 对形状不对的文本抛出 `IllegalArgumentException`，是拒绝；对形状对但含非十六进制数字的文本抛出 `NumberFormatException`（一个子类），是失败。所以把状态里的值交给库之前先检查它，并决定它读不出来意味着什么：用聚合的错误码拒绝，或者由领域抛出一个失败；来自命令的值在聚合决定之前由命令的约束检查。不要用 `catch (e: Exception)` 包住 `reject`、`require` 或 `check`：那会吞掉拒绝，命令照常继续。
+异常类与抛出源同时决定归类：在聚合自身包树之外抛出的 `IllegalArgumentException`——包括 JDK（`URI.create`、`UUID.fromString`）、Kotlin 标准库（`Duration.parse`）、框架或第三方库——都会让命令以 `wow.command.failed`（500）失败并记录日志，绝不会把库内部的原始消息泄漏给调用方、回执、等待者或停放原因。同样，`check`、`checkNotNull` 与 `error` 在运行时均编译为 `IllegalStateException` 且一律按失败处理，避免不可达分支（`error("unreachable")`）或内部不变量破损被误当成业务拒绝。当聚合的当前状态拒绝命令时，请用声明过的 `@ErrorCode` 显式调用 `Decision.reject` 或 `reject`。不要用 `catch (e: Exception)` 包住 `reject` 或 `require`：那会吞掉拒绝，命令照常继续。
 
 决策函数调用另一个系统时，由它决定那次调用的失败对命令意味着什么：捕获失败，再用聚合的错误码拒绝。应用的 problem 映射器（[HTTP API](../reference/http#mapped-failures)）绝不回答命令的失败：那是命令的结果。
 
-请求在聚合的当前状态下、或对它的调用方无法满足时拒绝：结账时为空的购物车、要发货却未支付的订单、库存不足、不拥有该购物车的买家。调用方要根据原因行动时，优先使用声明过的错误码（`Decision.reject` 或 `reject`）；消息就足够的守卫条件适合 `require` 和 `check`。
+请求在聚合的当前状态下、或对它的调用方无法满足时拒绝：结账时为空的购物车、要发货却未支付的订单、库存不足、不拥有该购物车的买家。调用方要根据原因行动，或聚合状态拒绝命令时，优先使用声明过的错误码（`Decision.reject` 或 `reject`）；消息就足够的简单参数守卫适合 `require`。
 
 只关乎命令本身形状的规则，例如数量不为正、名称为空白、订单没有条目，不是拒绝：它是命令类上的 Jakarta 约束，网关在聚合决定之前以 `wow.command.invalid`（400）拒绝该命令（[编写聚合](./aggregates#check-its-shape)）。于是聚合只为需要它状态的规则声明错误码。
 
@@ -168,7 +167,7 @@ rejected.violations.single().path.assert().isEqualTo("items")
 
 ## 决定函数里的远程调用 {#remote-calls-in-a-decide-function}
 
-版本冲突后，以及调用方重试一个没有提交的命令时，决定函数会再执行一次，所以其中的远程调用要么保留下来、在每次尝试中都是同一个调用，要么被撤销（[撤销对外部的操作](./aggregates#undo-an-outside-act)）。保留下来的调用是幂等的：Wow 的客户端从正在决定的命令的聚合类型和租户、它的请求 ID 和调用的顺序推导所发命令的请求 ID，只要调用保持顺序，重复的调用就是同一个请求，即使准入为重试给不带聚合 ID 的创建命令另一个 ID 也是如此；重新决定时请求了别的东西（另一个目标、命令类型或命令体）的调用会让命令失败。推导依据的是请求 ID 而不是命令 ID：调用方重试时保留请求 ID，到达时却带着新的命令 ID。在 `onAppendFailure` 中撤销的调用以 `scope.attemptKey()` 作为它的 `CommandRequest.requestId`，这样下一次尝试，或者调用方在被拒绝之后的重试，就不会拿它撤销过的调用来回答；`CommandRequest.requestId` 可以给任何调用一个自己的键。同一次决定里并发发出的命令，其序号没有稳定的顺序，所以要逐个发送，或者在重发必须去重时传入 `CommandRequest.requestId`；`JavaCommandClient` 的 future 不会推导任何东西，所以在那里也要显式传入请求 ID；第三方调用需要自己的幂等键，在 `onAppendFailure` 中撤销的调用用 `attemptKey()`。返回 `Mono` 或 `Flux` 的决定函数，在它返回或等待的 `mono { … }`、`flux { … }` 里调用客户端时同样推导；标注 `@Blocking` 的决定函数在自己线程上的 `runBlocking { … }` 里调用客户端时也一样；从另一个作用域启动的协程里、或者在 `runBlocking` 切换到的调度器上调用，则什么都不推导，要显式传入请求 ID。通常更好的做法是在决定之前把远程的事实带进来：用 `CommandTransformer` 补全命令，或者让 Saga 调用后再发送结果。Wow 客户端调用抛出的 `CommandRejectedException` 会被当作本命令的拒绝：目标的错误码是领域错误码、`wow.command.invalid` 或 `wow.command.refused` 时带上它；目标的其他框架错误码回答为 `wow.command.failed`（500），目标的错误码放在扩展 `rejectedCode` 中；目标失败、超时或返回未知结果则是失败，任何客户端的 I/O 错误和超时也是。如果第三方库在瞬时错误时抛出普通的 `IllegalStateException`，要把调用包起来，免得它被当成拒绝。
+版本冲突后，以及调用方重试一个没有提交的命令时，决定函数会再执行一次，所以其中的远程调用要么保留下来、在每次尝试中都是同一个调用，要么被撤销（[撤销对外部的操作](./aggregates#undo-an-outside-act)）。保留下来的调用是幂等的：Wow 的客户端从正在决定的命令的聚合类型和租户、它的请求 ID 和调用的顺序推导所发命令的请求 ID，只要调用保持顺序，重复的调用就是同一个请求，即使准入为重试给不带聚合 ID 的创建命令另一个 ID 也是如此；重新决定时请求了别的东西（另一个目标、命令类型或命令体）的调用会让命令失败。推导依据的是请求 ID 而不是命令 ID：调用方重试时保留请求 ID，到达时却带着新的命令 ID。在 `onAppendFailure` 中撤销的调用以 `scope.attemptKey()` 作为它的 `CommandRequest.requestId`，这样下一次尝试，或者调用方在被拒绝之后的重试，就不会拿它撤销过的调用来回答；`CommandRequest.requestId` 可以给任何调用一个自己的键。同一次决定里并发发出的命令，其序号没有稳定的顺序，所以要逐个发送，或者在重发必须去重时传入 `CommandRequest.requestId`；`JavaCommandClient` 的 future 不会推导任何东西，所以在那里也要显式传入请求 ID；第三方调用需要自己的幂等键，在 `onAppendFailure` 中撤销的调用用 `attemptKey()`。返回 `Mono` 或 `Flux` 的决定函数，在它返回或等待的 `mono { … }`、`flux { … }` 里调用客户端时同样推导；标注 `@Blocking` 的决定函数在自己线程上的 `runBlocking { … }` 里调用客户端时也一样；从另一个作用域启动的协程里、或者在 `runBlocking` 切换到的调度器上调用，则什么都不推导，要显式传入请求 ID。通常更好的做法是在决定之前把远程的事实带进来：用 `CommandTransformer` 补全命令，或者让 Saga 调用后再发送结果。Wow 客户端调用抛出的 `CommandRejectedException` 会被当作本命令的拒绝：目标的错误码是领域错误码、`wow.command.invalid` 或 `wow.command.refused` 时带上它；目标的其他框架错误码回答为 `wow.command.failed`（500），目标的错误码放在扩展 `rejectedCode` 中；目标失败、超时或返回未知结果则是失败，任何客户端的 I/O 错误、超时以及第三方库抛出的 `IllegalStateException` 或 `IllegalArgumentException` 也是。
 
 ## 框架用来拒绝的错误码 {#codes-the-framework-rejects-with}
 
