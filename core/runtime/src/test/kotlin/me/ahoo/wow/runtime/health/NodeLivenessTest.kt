@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.ExecutorOptions
+import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
@@ -271,19 +272,33 @@ class NodeLivenessTest : NodeHealthFixtures() {
             val asked = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val release = List(PARTITIONS) { CompletableDeferred<Unit>() }
             val gating = AtomicBoolean()
-            val options = fastNodeOptions().copyWith(cluster = fastOptions(leaseParallelism = 1))
+            val options = fastNodeOptions().copyWith(
+                cluster = ClusterOptions(
+                    leaseTtl = 1_500.milliseconds,
+                    renewInterval = 300.milliseconds,
+                    memberTtl = 1_500.milliseconds,
+                    heartbeatInterval = 300.milliseconds,
+                    // Only the renewal round's wake starts the reconcile, once every lost gate is marked (#8475).
+                    reconcileInterval = 1.minutes,
+                    routeRefreshInterval = 100.milliseconds,
+                    forwardTimeout = 1.seconds,
+                    drainTimeout = 5.seconds,
+                    leaseParallelism = 1,
+                ),
+            )
             val node = node(options = options, backends = backendsOn(steppedLeases(gating, asked, release)))
             val stallTimeout = 800.milliseconds
             val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = stallTimeout))
             node.start()
             start(health)
             val ownership = node.context(BANK).ownership
-            eventually { ownership.owned.size == PARTITIONS }
+            eventually { ownership.owned.size == PARTITIONS && ownership.reconcilingFor == null }
             try {
                 gating.set(true)
                 leases.losing = true
                 asked[0].await()
                 leases.losing = false
+                ownership.owned.assert().isEmpty()
                 repeat(PARTITIONS - 1) { index ->
                     asked[index].await()
                     eventually { (ownership.stalledFor ?: Duration.ZERO) >= 300.milliseconds }

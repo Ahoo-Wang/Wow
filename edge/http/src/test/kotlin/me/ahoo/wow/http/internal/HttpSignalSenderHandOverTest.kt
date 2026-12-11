@@ -14,10 +14,14 @@
 package me.ahoo.wow.http.internal
 
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Delay
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
@@ -32,6 +36,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.ContinuationInterceptor
@@ -51,8 +56,7 @@ class HttpSignalSenderHandOverTest {
         Delay {
         private val timers = ArrayDeque<Runnable>()
 
-        @Volatile
-        var atHandOver: (() -> Unit)? = null
+        val atHandOver = AtomicReference<(() -> Unit)?>(null)
 
         val timersRegistered = AtomicInteger()
 
@@ -63,11 +67,7 @@ class HttpSignalSenderHandOverTest {
                 override val context: CoroutineContext get() = continuation.context
 
                 override fun resumeWith(result: Result<T>) {
-                    val landing = atHandOver
-                    if (landing != null) {
-                        atHandOver = null
-                        landing()
-                    }
+                    atHandOver.getAndSet(null)?.invoke()
                     continuation.resumeWith(result)
                 }
             }
@@ -97,22 +97,37 @@ class HttpSignalSenderHandOverTest {
 
     private fun origin() = Origin("bank-service", "node-1")
 
+    /**
+     * Resolves to [server]'s address and completes [firstDelivered] once the first delivery coroutine finishes its
+     * HTTP round trip and exits, so its `sendAsync().await()` resumption cannot steal [HandOver.atHandOver] (#8648).
+     */
+    private fun originsTrackingFirst(firstDelivered: CompletableDeferred<Unit>): OriginResolver = OriginResolver {
+        if (!firstDelivered.isCompleted) {
+            currentCoroutineContext()[Job]!!.invokeOnCompletion { firstDelivered.complete(Unit) }
+        }
+        server.address
+    }
+
     @Test
     fun `a signal handed over as idleTimeout fires is dispatched, never dropped`(): Unit = runBlocking {
         val handOver = HandOver()
+        val firstDelivered = CompletableDeferred<Unit>()
         val sender = HttpSignalSender(
             options = HttpSignalSenderOptions(idleTimeout = 5.seconds),
             context = handOver,
-            origins = OriginResolver { server.address },
+            origins = originsTrackingFirst(firstDelivered),
         ).also { senders += it }
 
-        // First signal opens the outbox, runs to delivery, and leaves the outbox suspended on the next receive().
+        // First signal opens the outbox, finishes delivery completely, and leaves the outbox suspended on receive().
         sender.send(origin(), signal(1), deadline())
-        eventually { received.size == 1 && handOver.timersRegistered.get() >= 2 }
+        withTimeout(10.seconds) { firstDelivered.await() }
+        eventually { handOver.timersRegistered.get() >= 2 }
+        received.size.assert().isEqualTo(1)
 
         // Fire idleTimeout at the exact handover of signal(2) from queue.receive().
-        handOver.atHandOver = { handOver.timeOut() }
+        handOver.atHandOver.set { handOver.timeOut() }
         sender.send(origin(), signal(2), deadline())
+        handOver.atHandOver.get().assert().isNull()
 
         eventually { received.size == 2 }
         received.map { it.waitId }.assert().containsExactlyInAnyOrder("w-1", "w-2")
@@ -122,6 +137,7 @@ class HttpSignalSenderHandOverTest {
     @Test
     fun `a signal handed over as close cancels the outbox is dropped as CLOSED exactly once`(): Unit = runBlocking {
         val handOver = HandOver()
+        val firstDelivered = CompletableDeferred<Unit>()
         val drops = CopyOnWriteArrayList<ObservedEvent.SignalDropped>()
         val observer = object : Observer {
             override fun observed(event: ObservedEvent) {
@@ -134,15 +150,18 @@ class HttpSignalSenderHandOverTest {
             observer = observer,
             options = HttpSignalSenderOptions(idleTimeout = 5.seconds),
             context = handOver,
-            origins = OriginResolver { server.address },
+            origins = originsTrackingFirst(firstDelivered),
         ).also { senders += it }
 
         sender.send(origin(), signal(1), deadline())
-        eventually { received.size == 1 && handOver.timersRegistered.get() >= 2 }
+        withTimeout(10.seconds) { firstDelivered.await() }
+        eventually { handOver.timersRegistered.get() >= 2 }
+        received.size.assert().isEqualTo(1)
 
         // Close cancels the outbox scope at the exact handover of signal(2) from queue.receive().
-        handOver.atHandOver = { sender.close() }
+        handOver.atHandOver.set { sender.close() }
         sender.send(origin(), signal(2), deadline())
+        handOver.atHandOver.get().assert().isNull()
 
         eventually { sender.dropped == 1L }
         sender.dropped.assert().isEqualTo(1L)

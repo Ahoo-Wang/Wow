@@ -133,12 +133,20 @@ internal class LeaseRenewals(
                 ) { "$node failed to renew ${held.size} leases of ${group.display}; retrying on the next round." }
                 null
             }
+            var woke = false
             held.forEach { (partition, gate) ->
                 when (renewalOf(partition, gate, asked, renewed)) {
+                    Renewal.NEWLY_LOST -> {
+                        lost++
+                        woke = true
+                    }
                     Renewal.LOST -> lost++
                     Renewal.FAILED -> failed++
                     Renewal.RENEWED -> Unit
                 }
+            }
+            if (woke) {
+                wake()
             }
         }
         report(RenewalRound(group, node, held.size + overdue, lost, failed, started.elapsedNow()))
@@ -147,7 +155,7 @@ internal class LeaseRenewals(
     /** How [partition]'s lease fared in a round asked at [asked]: [renewed] the partitions renewed, null on a failure. */
     private fun renewalOf(partition: Int, gate: PartitionGate, asked: TimeMark, renewed: Set<Int>?): Renewal {
         if (renewed == null) {
-            return if (loseIfOverdue(partition, gate)) Renewal.LOST else Renewal.FAILED
+            return if (loseIfOverdue(partition, gate)) Renewal.NEWLY_LOST else Renewal.FAILED
         }
         if (gate.lost) {
             // Taken as lost while the round ran, overdue: the round reports it.
@@ -166,8 +174,7 @@ internal class LeaseRenewals(
         logger.warn { "$node lost the lease of partition $partition of ${group.display}." }
         gate.lost = true
         gate.accepting = false
-        wake()
-        return Renewal.LOST
+        return Renewal.NEWLY_LOST
     }
 
     private fun report(round: RenewalRound) {
@@ -202,8 +209,12 @@ internal class LeaseRenewals(
             loseIfOverdue(partition, gate).also { if (it && gate.current) lapsed++ }
         }
         // Renewals that stopped succeeding are the store failing; a lease overdue on arrival is a slow answer.
+        // Hold acquisitions before waking the reconciler so it never asks the store before the gate is HOLDING.
         if (lapsed > 0) {
             acquisitions?.failed("renewing $lapsed leases of ${group.display} for $unrenewedLimit", hold = true)
+        }
+        if (lost > 0) {
+            wake()
         }
         return lost
     }
@@ -219,11 +230,10 @@ internal class LeaseRenewals(
         }
         gate.lost = true
         gate.accepting = false
-        wake()
         return true
     }
 
-    private enum class Renewal { RENEWED, LOST, FAILED }
+    private enum class Renewal { RENEWED, LOST, NEWLY_LOST, FAILED }
 
     private companion object {
         // The lines moved from the ownership keep its logger's name.
