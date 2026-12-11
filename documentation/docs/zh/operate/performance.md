@@ -137,7 +137,7 @@ Apple M5 Max, 18 cores, 64 GB，JDK 25.0.5+8，构建 `ae85af0c93`；同一台�
 | --- | --- | --- |
 | 单个聚合 | 工作站上单一热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,124.2/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->10,332.7/s<!-- /perf -->（构建 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`1e79800e1f`<!-- /perf -->，<!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->） | 把负载分散到多个聚合 |
 | 一个分区承载许多聚合 | 未测 | 在首次部署前选定分区数（[节点与分区](./scaling#nodes-and-partitions)） |
-| 数据库 | 它在每条命令上消耗的 CPU，需在你自己的机器上测（本页不给出） | 更大或更少共享的数据库；MongoDB 分片；把另一种聚合的日志放到另一个存储上 |
+| 数据库 | 它在每条命令上消耗的 CPU（[每条命令的单位成本](#unit-costs)给出了单台机器的实测值；请在你自己的硬件与负载上实测） | 更大或更少共享的数据库；MongoDB 分片；把另一种聚合的日志放到另一个存储上 |
 | 连接 | 不是测量值：每个节点的连接池，再加一个池，不超过 `max_connections` | [确定连接池大小](./postgresql#size-the-pools) |
 | 下游写入（Sink） | 本页未测 | 它给日志所在数据库增加的负载未测 |
 | 落后的订阅 | 不是速率：`wow.subscription.backlog` | 更快的处理器，或更多节点（[订阅](./scaling#subscriptions)） |

@@ -23,11 +23,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -100,29 +100,77 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
 
     @Test
     fun `an append's later round trips take what is left of its bound, not a bound each`(): Unit = runBlocking {
-        // The reservation waits 700 ms of the 1 s for the counter; the insert then meets its position held, and has
-        // what is left. With a bound each, the insert would take 1 s more and its placeholder another.
+        // Reserve, insert (conflicts on version_key), lookups and placeholder all share one AppendDeadline. Checking
+        // each command's maxTimeMS holds the rule directly without depending on wall-clock completion on a loaded host.
         val context = MongoLogFixture.newContext()
-        val log = log(context)
-        val order = collection(context, "order")
-        val first = MongoEventLog.positionId(0, 1)
-        holding(MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(order), insert = first) {
-            val started = TimeSource.Monotonic.markNow()
-            val outcome = holding(counters(context), Filters.eq("_id", 0), releaseAfter = HELD) {
-                log.append(stream("a", 1, aggregate = AggregateType(context, "order")))
-            }
+        val order = AggregateType(context, "order")
+        log(context).append(stream("a", 1, aggregate = order)).assert()
+            .isInstanceOf(AppendOutcome.Committed::class.java)
 
-            outcome.assert().isInstanceOf(AppendOutcome.Unknown::class.java)
-            started.elapsedNow().assert().isLessThan(APPEND_TIMEOUT + HELD)
+        val firstInsert = AtomicBoolean(true)
+        val client = faulty(
+            real = CountedMongo.client,
+            reserve = { Thread.sleep(STEP.inWholeMilliseconds) },
+            insert = { _, write ->
+                if (firstInsert.compareAndSet(true, false)) {
+                    try {
+                        write()
+                    } finally {
+                        Thread.sleep(STEP.inWholeMilliseconds)
+                    }
+                } else {
+                    write()
+                }
+            },
+        )
+        val log = log(
+            context,
+            client,
+            appendTimeout = REMAINING_APPEND_TIMEOUT,
+            operationTimeout = REMAINING_OPERATION_TIMEOUT,
+        )
+
+        val (outcome, sent) = CountedMongo.commandsOf {
+            runBlocking { log.append(stream("a", 1, aggregate = order)) }
+        }
+
+        outcome.assert().isInstanceOf(AppendOutcome.Conflict::class.java)
+        val countersName = countersCollection(context)
+        val orderName = collection(context, "order")
+        // Leave out the one-time registry read (`wow_log_aggregate`) that seeds the block's known collections.
+        val bounded = sent.filter { it.collection != MongoEventLog.REGISTRY }
+        bounded.assert().containsExactly(
+            CountedMongo.Sent("findAndModify", countersName),
+            CountedMongo.Sent("insert", orderName),
+            CountedMongo.Sent("find", orderName),
+            CountedMongo.Sent("find", orderName),
+            CountedMongo.Sent("insert", orderName),
+        )
+        val bounds = bounded.map { checkNotNull(it.maxTimeMS) { "Command ${it.name} carried no maxTimeMS." } }
+        val reserveBound = bounds[0]
+        val insertBound = bounds[1]
+        val laterBounds = bounds.drop(2)
+        val minDrop = (STEP - BOUND_MARGIN).inWholeMilliseconds
+        val fullBound = REMAINING_APPEND_TIMEOUT.inWholeMilliseconds
+
+        reserveBound.assert().isPositive().isLessThanOrEqualTo(fullBound)
+        insertBound.assert().isPositive().isLessThanOrEqualTo(reserveBound - minDrop)
+        laterBounds.forEach { bound ->
+            bound.assert().isPositive().isLessThanOrEqualTo(insertBound - minDrop)
         }
     }
 
-    private fun log(context: String, client: MongoClient = MongoLogFixture.client) = MongoEventLog(
+    private fun log(
+        context: String,
+        client: MongoClient = MongoLogFixture.client,
+        appendTimeout: Duration = APPEND_TIMEOUT,
+        operationTimeout: Duration = OPERATION_TIMEOUT,
+    ) = MongoEventLog(
         client,
         MongoLogFixture.DATABASE,
         context,
         1,
-        options = MongoEventLogOptions(appendTimeout = APPEND_TIMEOUT, operationTimeout = OPERATION_TIMEOUT),
+        options = MongoEventLogOptions(appendTimeout = appendTimeout, operationTimeout = operationTimeout),
     ).also {
         it.createSchema()
         it.createCollection("order")
@@ -132,36 +180,30 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
 
     /**
-     * Runs [block] while a transaction holds the document [filter] matches in [collection] (an update of it), or the
-     * `_id` [insert] (an insert of it): a write that needs it waits. With [releaseAfter], the transaction ends then.
+     * Runs [block] while a transaction holds the document [filter] matches in [collection] (an update of it): a write
+     * that needs it waits.
      */
     private inline fun <T> holding(
         collection: com.mongodb.client.MongoCollection<Document>,
-        filter: org.bson.conversions.Bson? = null,
-        insert: Long? = null,
-        releaseAfter: Duration? = null,
+        filter: org.bson.conversions.Bson,
         block: () -> T,
     ): T = MongoLogFixture.client.startSession().use { session: ClientSession ->
         session.startTransaction()
-        filter?.let { collection.updateOne(session, it, Updates.inc("held", 1)) }
-        insert?.let { collection.insertOne(session, Document("_id", it).append("partition", 0).append("sequence", 1L)) }
-        val release = releaseAfter?.let {
-            thread {
-                Thread.sleep(it.inWholeMilliseconds)
-                session.abortTransaction()
-            }
-        }
+        collection.updateOne(session, filter, Updates.inc("held", 1))
         try {
             block()
         } finally {
-            release?.join() ?: session.abortTransaction()
+            session.abortTransaction()
         }
     }
 
     private companion object {
         val APPEND_TIMEOUT = 1.seconds
         val OPERATION_TIMEOUT = 6.seconds
-        val HELD = 700.milliseconds
+        val REMAINING_APPEND_TIMEOUT = 30.seconds
+        val REMAINING_OPERATION_TIMEOUT = 60.seconds
+        val STEP = 500.milliseconds
+        val BOUND_MARGIN = 150.milliseconds
         const val SLOW_MILLIS = 3_000
     }
 }
