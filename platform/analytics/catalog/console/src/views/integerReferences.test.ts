@@ -155,13 +155,14 @@ describe("a dataset's integer reference past 2^53", () => {
     );
   }
 
-  it("is read as its exact text, and its row action reaches that aggregate", async () => {
+  it("is read as its digits, a safe one as its number, and its row action reaches that aggregate", async () => {
     const relayed = catalog();
     const fetcher = new Fetcher({ baseURL: "http://catalog.test" });
     const read = await rows(fetcher);
-    // What the grid shows: the id the table holds, digit for digit.
+    // What the grid shows: the id the table holds, digit for digit; a safe
+    // one the number it is.
     expect(read.map((row) => (row.data as { member: unknown }).member)).toEqual(
-      ["9007199254740993", "9007199254740992", "42"],
+      ["9007199254740993", "9007199254740992", 42],
     );
     const routes = referenceRoutes(fetcher);
     const harness = actionHarness(referenceActions(ACTIONS, routes.send), read);

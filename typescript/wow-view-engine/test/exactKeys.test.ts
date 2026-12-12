@@ -14,16 +14,20 @@
 import { Fetcher } from '@ahoo-wang/fetcher';
 import { DatasetClient, QueryModelClient } from '@ahoo-wang/wow-client';
 import {
+  AggregationFunction,
   AggregationGroupType,
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { drillConditions } from '../src/analysis/index.js';
+import { measure, UNMEASURED } from '../src/analysis/chartRows.js';
+import { pageSummaries } from '../src/record/summaries.js';
 import {
   builtinFieldKindRegistry,
   compileFilter,
   DEFAULT_RUNTIME_LIMITS,
   type FilterNode,
+  type RecordRow,
 } from '../src/index.js';
 import { dataViewRuntime } from '../src/runtime/recordRuntime.js';
 import type { RecordDataViewRuntime } from '../src/runtime/recordRuntime.js';
@@ -77,31 +81,40 @@ function exactSource() {
 
 /**
  * A dataset's client, no marks given, over a stubbed fetch: its descriptor
- * declares `id` an integer (#8975); its page holds two ids that differ by
- * one past 2^53. The bodies it posted.
+ * declares `id` and `quantity` integers (#8975). A page holds ids on both
+ * sides of 2^53; an aggregation answers `aggregate`. The bodies it posted.
  */
-function datasetSource() {
+function datasetSource(aggregate = '{"rows":[]}') {
   const bodies: string[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      const json = (text: string) =>
+        new Response(text, {
+          headers: { 'Content-Type': 'application/json' },
+        });
       if ((init?.method ?? 'GET') === 'GET') {
-        return new Response(
+        return json(
           JSON.stringify({
             model: 'dataset',
-            fields: [
-              { path: 'id', types: ['integer'], kind: 'scalar', aliases: [] },
-            ],
+            fields: ['id', 'quantity'].map(path => ({
+              path,
+              types: ['integer'],
+              kind: 'scalar',
+              aliases: [],
+            })),
             elements: [],
             dynamic: [],
           }),
-          { headers: { 'Content-Type': 'application/json' } },
         );
       }
-      bodies.push(String(init?.body));
-      return new Response(
-        `{"total":2,"list":[{"id":${KEY},"amount":1},{"id":9007199254740992,"amount":2}]}`,
-        { headers: { 'Content-Type': 'application/json' } },
+      const body = String(init?.body);
+      bodies.push(body);
+      return json(
+        body.includes('"kind":"aggregate"')
+          ? aggregate
+          : `{"total":3,"list":[{"id":${KEY},"quantity":12345},` +
+              `{"id":12345,"quantity":2},{"id":9007199254740992,"quantity":3}]}`,
       );
     }),
   );
@@ -171,31 +184,101 @@ describe('an int64 key read as exact text', () => {
   });
 });
 
-describe("a dataset's integer id, read as its descriptor declares it (#8975)", () => {
+describe("a dataset's integers, a safe one a number and one past 2^53 its digits (#8975)", () => {
   const words: MessageFormatters = {
     label: key => formatMessage(en, key),
     say: value => value,
     issue: () => '',
     issues: () => '',
   };
+  const text = (value: unknown) =>
+    cellText(value, { kind: 'number' }, words, {
+      locale: 'en-GB',
+      timeZone: 'UTC',
+    });
 
-  it('shows every digit in its cell, and goes back as the number it spells', async () => {
+  it('shows each in its cell, keeps the order the source answered, and sums the page over both', async () => {
     const { source, bodies } = datasetSource();
     const page = await recordSource(source).paged({
       filter: { op: FilterOperator.MATCH_ALL },
+      sort: [{ field: 'id', direction: 'DESC' }],
     } as never);
-    expect(
-      page.list.map(row =>
-        cellText(row.id, { kind: 'number' }, words, {
-          locale: 'en-GB',
-          timeZone: 'UTC',
-        }),
-      ),
-    ).toEqual(['9007199254740993', '9007199254740992']);
+    // The source sorts; the page keeps its order, one column holding both.
+    expect(page.list.map(row => row.id)).toEqual([
+      KEY,
+      12345,
+      '9007199254740992',
+    ]);
+    expect(bodies[0]).toContain('"sort":[{"field":"id","direction":"DESC"}]');
+    // A safe integer grouped as any number is; one past 2^53, every digit.
+    expect(page.list.map(row => text(row.id))).toEqual([
+      '9007199254740993',
+      '12,345',
+      '9007199254740992',
+    ]);
+    const rows = page.list.map(
+      (data, index) => ({ key: String(index), data }) as RecordRow,
+    );
+    const summary = pageSummaries(
+      [
+        {
+          field: 'id',
+          label: 'Id',
+          function: AggregationFunction.MAX,
+          value: null,
+        },
+        {
+          field: 'id',
+          label: 'Id',
+          function: AggregationFunction.MIN,
+          value: null,
+        },
+        {
+          field: 'quantity',
+          label: 'Quantity',
+          function: AggregationFunction.SUM,
+          value: null,
+        },
+      ],
+      rows,
+    );
+    expect(summary.cells.map(cell => cell.value)).toEqual([KEY, 12345, 12350]);
+  });
 
+  it('goes back as the number it spells when a record is read by it', async () => {
+    const { source, bodies } = datasetSource();
     await expect(runtimeOver(source).fetchRecord(KEY)).resolves.toMatchObject({
       id: KEY,
     });
     expect(bodies[bodies.length - 1]).toContain(`"field":"id","value":${KEY}`);
+  });
+
+  it('charts a stored value of a safe integer, and a board filter takes its group key', async () => {
+    const { source } = datasetSource(
+      '{"rows":[{"q":42,"last":5},{"q":9007199254740993,"last":9007199254740993}]}',
+    );
+    const result = await recordSource(source).aggregate({
+      groupBy: [
+        { type: AggregationGroupType.TERMS, field: 'quantity', alias: 'q' },
+      ],
+      metrics: [{ type: 'last', field: 'quantity', alias: 'last' }],
+    } as never);
+    const [small, large] = result.rows;
+    // Measured, as on `main`: a safe integer stays a number.
+    expect(measure(small!, 'last')).toBe(5);
+    // Past 2^53 its digits, which no chart draws rather than draw another value.
+    expect(large).toEqual({ q: KEY, last: KEY });
+    expect(measure(large!, 'last')).toBe(UNMEASURED);
+    // A press on the group sends its key to a number filter, as on `main`.
+    const numbers = builtinFieldKindRegistry.get('number')!;
+    expect(
+      numbers.validate({
+        value: [small!.q],
+        operator: 'in',
+        field: { name: 'quantity', label: 'Quantity', kind: 'number' },
+        kinds: builtinFieldKindRegistry,
+        path: [],
+      }),
+    ).toEqual([]);
   });
 });

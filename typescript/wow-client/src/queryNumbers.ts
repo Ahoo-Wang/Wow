@@ -16,7 +16,7 @@ import type {
   AggregationMetric,
   AggregationQuery,
 } from './dsl/aggregation/index.js';
-import { marksNumberAt, recordNumbers, type TextNumbers } from './exactJson.js';
+import { numberMarkAt, recordNumbers, type TextNumbers } from './exactJson.js';
 import { filterNumbers } from './filterNumbers.js';
 
 /**
@@ -122,26 +122,28 @@ export function rowNumbers(
   const inner = innerScope(elementScopes(query.elements));
   const aliases = [
     ...(query.groupBy ?? []).flatMap(group =>
-      group.type === 'terms' &&
-      group.field !== undefined &&
-      marksNumberAt(
-        records,
-        `${group.scope === 'root' ? '' : inner}${group.field}`,
-      )
-        ? [group.alias]
+      group.type === 'terms' && group.field !== undefined
+        ? [
+            [
+              group.alias,
+              numberMarkAt(
+                records,
+                `${group.scope === 'root' ? '' : inner}${group.field}`,
+              ),
+            ] as const,
+          ]
         : [],
     ),
     // A caller without types may leave `metrics` out: the service answers it.
     ...(query.metrics ?? []).flatMap(metric => {
       const field = storedField(metric);
-      return field !== undefined && marksNumberAt(records, `${inner}${field}`)
-        ? [metric.alias]
-        : [];
+      return field === undefined
+        ? []
+        : [[metric.alias, numberMarkAt(records, `${inner}${field}`)] as const];
     }),
   ];
-  return aliases.length === 0
-    ? undefined
-    : {
-        rows: { '*': Object.fromEntries(aliases.map(alias => [alias, true])) },
-      };
+  // Each alias read as its field is: a key of a field read past 2^53 only
+  // as its text is a number below it (#8975).
+  const marked = recordNumbers(Object.fromEntries(aliases));
+  return marked === undefined ? undefined : { rows: { '*': marked } };
 }

@@ -15,7 +15,7 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import { textNumbersOr, type TextNumbers } from './exactJson.js';
+import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
 import {
   pathSegment,
   type RequestOptions,
@@ -59,14 +59,17 @@ export class DatasetClient {
   /**
    * The query client of the dataset `context.dataset`. A dataset is
    * registered at run time, so no Manifest declares its rows' exact numbers:
-   * its descriptor does. Without `textNumbers`, the client reads every
-   * integer field its descriptor declares as its digits, a `string`, as a
-   * generated client reads an `int64` field (#8975): it takes them from
-   * each descriptor it reads ({@link QueryModelClient.describe}), and reads
-   * the descriptor first when a read comes before any. A read whose
-   * descriptor cannot be read fails with that answer, rather than read the
-   * rows rounded. `textNumbers` given, the client reads with those alone,
-   * and `{}` reads every number as JSON does.
+   * its descriptor does. Without `textNumbers`, the client reads a value of
+   * an integer field its descriptor declares as its digits, a `string`, when
+   * `Number.isSafeInteger` refuses it (past ±(2^53 − 1)), and as the `number`
+   * it is otherwise (#8975): one column may hold both, and none is rounded.
+   * Such a string goes back in a filter as the number it spells. The client
+   * takes the fields from each descriptor it reads
+   * ({@link QueryModelClient.describe}), and reads the descriptor first when
+   * a read comes before any. A read whose descriptor cannot be read fails
+   * with that answer, rather than read the rows rounded. `textNumbers`
+   * given, the client reads with those alone, and `{}` reads every number as
+   * JSON does.
    *
    * @typeParam R - The row's type.
    * @typeParam FIELDS - The dataset's field paths.
@@ -135,14 +138,15 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   }
 }
 
-/** The value types a double cannot hold exactly: a whole number past 2^53. */
+/** The value types whose values a double may round: a whole number past 2^53. */
 const EXACT_TYPES: ReadonlySet<string> = new Set(['integer']);
 
 /**
- * A number read as its text, or an array of them: a descriptor's types are
- * its items', and an array of arrays of numbers is not one a dataset serves.
+ * A number read as its text where a double would round it, or an array of
+ * them: a descriptor's types are its items', and an array of arrays of
+ * numbers is not one a dataset serves.
  */
-const EXACT: TextNumbers = textNumbersOr({ '*': true });
+const EXACT: TextNumbers = pastSafeIntegers({ '*': pastSafeIntegers() });
 
 /** The marks of a member path, built up path by path. */
 interface Node {
@@ -155,9 +159,10 @@ const node = (): Node => ({ exact: false, members: new Map() });
 /**
  * The exact numbers of a dataset's records, as its descriptor declares
  * them (internal): each field, and each dynamic key's pattern, whose value
- * types hold an integer, at its logical path and at each of its aliases. An array of elements is
- * crossed by `'*'`, as a map's `{key}` is; an array of numbers is read
- * through its items. `undefined` when no field holds an integer.
+ * types hold an integer, at its logical path and at each of its aliases,
+ * read as its text past ±(2^53 − 1) ({@link pastSafeIntegers}). An array of
+ * elements is crossed by `'*'`, as a map's `{key}` is; an array of numbers
+ * is read through its items. `undefined` when no field holds an integer.
  */
 export function descriptorNumbers(
   descriptor: QueryModelDescriptor,
@@ -210,10 +215,10 @@ function step(at: Node, name: string): Node {
 /** A node's marks: its members', and a number of its own read as its text. */
 function marks(at: Node): TextNumbers {
   if (at.members.size === 0) return EXACT;
-  return at.exact ? textNumbersOr(members(at)) : members(at);
+  return at.exact ? pastSafeIntegers(members(at)) : members(at);
 }
 
-function members(at: Node): TextNumbers {
+function members(at: Node): Record<string, TextNumbers> {
   return Object.fromEntries(
     [...at.members].map(([name, child]) => [name, marks(child)]),
   );

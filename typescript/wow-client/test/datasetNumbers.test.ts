@@ -33,8 +33,9 @@ import {
 } from './fixtures/fetchStub.js';
 
 // A dataset is registered at run time, so no Manifest marks its rows' exact
-// numbers: its descriptor does (#8975). Each integer field is read as its
-// digits, never through a double.
+// numbers: its descriptor does (#8975). A value of an integer field that
+// `Number.isSafeInteger` refuses is read as its digits, never through a
+// double; a safe one stays the number it was.
 
 const PATH = '/wow/dataset/shop/orders/query';
 const client = () => ({ fetcher: testFetcher() });
@@ -84,7 +85,7 @@ const ROWS = `[
 const EXACT = [
   { id: 'o-1', member: '9007199254740993', paid: true, price: 1.5 },
   { id: 'o-2', member: '9007199254740992', paid: false, price: 2 },
-  { id: 'o-3', member: '42', paid: true, price: null },
+  { id: 'o-3', member: 42, paid: true, price: null },
 ];
 
 const json = (text: string, headers: Record<string, string> = {}) =>
@@ -115,6 +116,37 @@ const matchAll = { filter: filter.matchAll() };
 afterEach(() => vi.unstubAllGlobals());
 
 describe("a dataset's integers, read as its descriptor declares them (#8975)", () => {
+  it('keeps a safe integer a number and reads one Number.isSafeInteger refuses as its digits, in one column', async () => {
+    const values = [
+      '42',
+      '9007199254740991',
+      '9007199254740992',
+      '9007199254740993',
+      '-42',
+      '-9007199254740991',
+      '-9007199254740992',
+      '-9007199254740993',
+    ];
+    service(() =>
+      json(
+        `{"list":[${values.map(value => `{"member":${value}}`).join(',')}],"limited":false}`,
+      ),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.list(matchAll)).list).toEqual([
+      // 2^53 − 1, the largest safe integer, and below: numbers.
+      { member: 42 },
+      { member: 9007199254740991 },
+      // 2^53, the first integer `Number.isSafeInteger` refuses, and past it.
+      { member: '9007199254740992' },
+      { member: '9007199254740993' },
+      { member: -42 },
+      { member: -9007199254740991 },
+      { member: '-9007199254740992' },
+      { member: '-9007199254740993' },
+    ]);
+  });
+
   it('reads them as their digits, describing the dataset before its first read', async () => {
     const { requests } = service(() =>
       json(`{"list":${ROWS},"limited":false}`),
@@ -201,7 +233,8 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     const { requests } = service(() =>
       json(
         '{"rows":[{"m":9007199254740993,"any":9007199254740993,"n":2},' +
-          '{"m":9007199254740992,"any":9007199254740992,"n":1}]}',
+          '{"m":9007199254740992,"any":9007199254740992,"n":1},' +
+          '{"m":42,"any":42,"n":5}]}',
       ),
     );
     const orders = new DatasetClient(client()).dataset('shop', 'orders');
@@ -213,6 +246,7 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     expect(result.rows).toEqual([
       { m: '9007199254740993', any: '9007199254740993', n: 2 },
       { m: '9007199254740992', any: '9007199254740992', n: 1 },
+      { m: 42, any: 42, n: 5 },
     ]);
     expect(requests[1]!.text).toContain('"value":9007199254740992');
   });
