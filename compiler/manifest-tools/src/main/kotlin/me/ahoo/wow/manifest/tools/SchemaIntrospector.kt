@@ -445,6 +445,7 @@ internal class SchemaIntrospector(
             .withIgnoreCheck(WrittenSchemaParity::excludedByJackson)
             .withRequiredCheck(requiredness::required)
             .withNullableCheck(requiredness::takesNull)
+            .withDefaultResolver(StateViewDefaults::jsonPropertyDefault)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>(overrides::declares))
@@ -456,6 +457,7 @@ internal class SchemaIntrospector(
             .withReadOnlyCheck(requiredness::readOnly)
             .withRequiredCheck(requiredness::required)
             .withNullableCheck(requiredness::takesNull)
+            .withDefaultResolver(StateViewDefaults::jsonPropertyDefault)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
