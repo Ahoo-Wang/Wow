@@ -18,10 +18,12 @@ import {
   MemoryViewStore,
   ViewEngine,
   type AnalysisViewConfig,
+  type ViewInstance,
   type ViewSource,
 } from '../src/index.js';
 import { autoRunMembers } from '../src/model/config.js';
 import { AUTO_APPLY_DELAY_MS, autoApplyDue } from '../src/runtime/autoApply.js';
+import { comparePending } from '../src/runtime/pending.js';
 import { DataViewRuntime } from '../src/runtime/viewRuntime.js';
 import { RecordDataViewRuntime } from '../src/runtime/recordRuntime.js';
 import { RequestRunner } from '../src/runtime/requestRunner.js';
@@ -263,6 +265,77 @@ describe('改了就跑: the analysis runs again on its own', () => {
         autoApply: true,
       }),
     ).toBe(false);
+  });
+});
+
+/** The analysis as another writer saved it: what 「重新载入」 hands `adoptSaved`. */
+function stored(config: AnalysisViewConfig): ViewInstance {
+  return {
+    id: 'analysis-1',
+    definitionId: 'orders',
+    title: 'By warehouse',
+    scope: 'personal',
+    revision: '9',
+    config,
+  };
+}
+
+describe('改了就跑: a view reloaded from the store (#9067)', () => {
+  it('runs the adopted question as an edit to it would, with auto-apply on', () => {
+    const { runtime, clock, source } = analysis();
+    const before = vi.mocked(source.aggregate).mock.calls.length;
+
+    runtime.adoptSaved(stored(analysisConfig(topFive())));
+    clock.advance(AUTO_APPLY_DELAY_MS);
+
+    const state = runtime.getSnapshot();
+    expect(state.dirty).toBe(false);
+    expect(state.applied).toMatchObject({ limit: 5 });
+    expect(vi.mocked(source.aggregate).mock.calls.length).toBe(before + 1);
+    expect(clock.timers).toBe(0);
+  });
+
+  it('keeps the applied question when the adopted one is refused, as revert does', () => {
+    const { runtime, clock, source } = analysis();
+    const applied = runtime.getSnapshot().applied;
+    const before = vi.mocked(source.aggregate).mock.calls.length;
+
+    runtime.adoptSaved(
+      stored(
+        analysisConfig({
+          groups: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'nowhere',
+              alias: 'nowhere',
+            },
+          ],
+        }),
+      ),
+    );
+    clock.advance(AUTO_APPLY_DELAY_MS * 2);
+
+    expect(runtime.getSnapshot().applied).toBe(applied);
+    expect(vi.mocked(source.aggregate).mock.calls.length).toBe(before);
+  });
+
+  it('leaves the adopted question waiting for Apply with auto-apply off, and says it waits', () => {
+    const { runtime, clock, source } = analysis();
+    runtime.setAutoApply(false);
+    const applied = runtime.getSnapshot().applied;
+    const before = vi.mocked(source.aggregate).mock.calls.length;
+
+    runtime.adoptSaved(stored(analysisConfig(topFive())));
+    clock.advance(AUTO_APPLY_DELAY_MS * 2);
+
+    const state = runtime.getSnapshot();
+    expect(state.applied).toBe(applied);
+    expect(vi.mocked(source.aggregate).mock.calls.length).toBe(before);
+    // What the 正在显示 band and the Apply dot read: the rows on screen do
+    // not answer the draft.
+    expect(
+      comparePending(state.draft, state.applied, state.issues).pending,
+    ).toBe(true);
   });
 });
 

@@ -454,7 +454,13 @@ export class DataViewRuntime<
     this.store.setState(this.store.baseline(stored));
   }
 
-  /** Replaces the draft with the store's state, used by "reload" on a conflict. */
+  /**
+   * Replaces the draft with the store's state, used by "reload" on a
+   * conflict. The adopted draft lands as an edit to it would (#9067): with
+   * 改了就跑 on it runs once it admits (`syncAutoApply`), and a question
+   * refused keeps the one applied, as `revert` does; with it off it waits
+   * for Apply, which the 正在显示 band and the Apply dot say.
+   */
   adoptSaved(instance: ViewInstance): void {
     if (this.disposed) return;
     const draft = instance.config as C;
@@ -467,6 +473,7 @@ export class DataViewRuntime<
       dirty: false,
       write: null,
     });
+    this.syncAutoApply();
   }
 
   /** Called by `ViewEngine` with the outcome of a write it dispatched. */
