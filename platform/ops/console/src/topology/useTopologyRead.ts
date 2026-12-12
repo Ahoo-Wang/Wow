@@ -19,7 +19,7 @@ import type { TopologyService } from "./topologyService.ts";
 /** The topology page's read of the estate, as the page holds it. */
 export interface TopologyEstate {
   records: TopologyRecord[];
-  /** The read stopped at its bound: the records are the first ones by id (#9105). */
+  /** The read stopped at its bound: the records are the first ones by name (#9105). */
   cut: boolean;
   loading: boolean;
   /** Reads the estate again, stopping a read still running. */

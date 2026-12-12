@@ -27,7 +27,7 @@ export const TOPOLOGY_MAX_READS = 50;
 /** The active contexts, and whether the read stopped at its bound before the last. */
 export interface TopologyRead {
   records: TopologyRecord[];
-  /** The records are the first ones by aggregate id (`service:context`), not the whole estate. */
+  /** The records are the first ones by aggregate id, the context's name, not the whole estate. */
   cut: boolean;
 }
 
@@ -44,8 +44,8 @@ export function topologyService(fetcher: Fetcher): TopologyService {
   return {
     /**
      * Every active context, page by page through the service's cursor, by
-     * aggregate id ascending: the service orders and compares the ids, and
-     * names no page size, so its default decides (#9105).
+     * aggregate id (the context's name) ascending: the service orders and
+     * compares the ids, and names no page size, so its default decides (#9105).
      */
     async list(signal) {
       const read = await readPages(

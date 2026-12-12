@@ -44,13 +44,13 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-/** A snapshot of the active context `name`, under the aggregate id `id`. */
-function snapshot(id: string, name: string): {
+/** A snapshot of the active context `name`, whose aggregate id is its name, as a service syncs it. */
+function snapshot(name: string): {
   aggregateId: string;
   state: TopologyState;
 } {
   return {
-    aggregateId: id,
+    aggregateId: name,
     state: {
       context: {
         name,
@@ -61,7 +61,7 @@ function snapshot(id: string, name: string): {
       },
       digest: "d",
       removed: false,
-      service: id.split(":")[0],
+      service: `${name}-service`,
       status: "active",
       syncedAt: "1760000000000",
       version: "1.0.0",
@@ -69,16 +69,11 @@ function snapshot(id: string, name: string): {
   };
 }
 
-/** `count` contexts from `from`: `svc-<n>:ctx-<n>`. */
+/** `count` contexts from `from`: `ctx-<n>`. */
 function contexts(from: number, count: number) {
   return Array.from({ length: count }, (_, index) =>
-    snapshot(`svc-${from + index}:ctx-${from + index}`, `ctx-${from + index}`),
+    snapshot(`ctx-${from + index}`),
   );
-}
-
-/** The context of id `<name>:ctx`, named `<name>`. */
-function contextOf(id: string) {
-  return snapshot(id, id.split(":")[0]);
 }
 
 type PageBody = { status?: number } & Record<string, unknown>;
@@ -275,20 +270,34 @@ describe("topologyService", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("hands each page's request the read's signal", async () => {
+    const fetchMock = pagedFetch([
+      { list: contexts(0, 1), nextCursor: "c1" },
+      { list: [], nextCursor: null },
+    ]);
+    const controller = new AbortController();
+    await topologyService(new Fetcher({ baseURL: "" })).list(controller.signal);
+    const signals = fetchMock.mock.calls.map(([, init]) => init?.signal);
+    expect(signals).toHaveLength(2);
+    expect(signals.every((signal) => signal && !signal.aborted)).toBe(true);
+    controller.abort();
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
+  });
+
   it("hands the service its own cursor back and never compares ids itself, whatever their characters", async () => {
     // Ids whose order differs by collation (case, accents, digits): the
     // service sorts and compares them, so the console only passes back the
     // opaque cursor it answered and keeps every row it sent.
-    const odd = ["Svc-Z:ctx", "svc-10:ctx", "svc-9:ctx", "svc-É:ctx", "svc-a:ctx"];
+    const odd = ["Ctx-Z", "ctx-10", "ctx-9", "ctx-É", "ctx-a"];
     const fetchMock = pagedFetch([
-      { list: odd.slice(0, 3).map(contextOf), nextCursor: "opaque/+=" },
-      { list: odd.slice(3).map(contextOf), nextCursor: null },
+      { list: odd.slice(0, 3).map(snapshot), nextCursor: "opaque/+=" },
+      { list: odd.slice(3).map(snapshot), nextCursor: null },
     ]);
     const { records } = await topologyService(
       new Fetcher({ baseURL: "" }),
     ).list();
     expect(records.map((record) => record.name).sort()).toEqual(
-      odd.map((id) => id.split(":")[0]).sort(),
+      [...odd].sort(),
     );
     expect(bodies(fetchMock)[1]).toMatchObject({
       cursor: "opaque/+=",

@@ -135,7 +135,9 @@ describe("the entry history's read", () => {
       [{ field: "version", direction: "desc" }],
       [{ field: "version", direction: "desc" }],
     ]);
-    expect(queries[1].filter.operands?.[1]).toMatchObject({ op: "lt", value: 2 });
+    expect(queries[1].filter.operands).toContainEqual(
+      expect.objectContaining({ op: "lt", field: "version", value: 2 }),
+    );
   });
 
   it("reads a history that fits one request in one request", async () => {

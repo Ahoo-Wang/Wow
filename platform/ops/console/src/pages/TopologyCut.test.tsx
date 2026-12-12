@@ -30,7 +30,7 @@ import { createOpsEngine } from "@/views/engine.ts";
 /*
  * The topology page reads the estate in pages (#9105). When the read stops at
  * its bound, the map, the inspector's counts and search say they hold the
- * first contexts by id; a read that fails shows its failure, not a part of
+ * first contexts by name; a read that fails shows its failure, not a part of
  * the estate; leaving the page stops the read.
  */
 
@@ -82,13 +82,13 @@ function renderTopology(
 }
 
 describe("the topology page's read of a large estate", () => {
-  it("says the map, the inspector's counts and search hold the first contexts by id when the read was cut", async () => {
+  it("says the map, the inspector's counts and search hold the first contexts by name when the read was cut", async () => {
     renderTopology(async () => ({ records: RECORDS, cut: true }));
     expect(await screen.findByTestId("topology-cut")).toHaveTextContent(
-      "The map shows the first 2 active contexts by id (service:context): the estate holds more than one read takes, and the rest are not shown.",
+      "The map shows the first 2 active contexts by name: the estate holds more than one read takes, and the rest are not shown.",
     );
     expect(screen.getByTestId("inspector-of-first")).toHaveTextContent(
-      "Of the first 2 contexts by id",
+      "Of the first 2 contexts by name",
     );
     await userEvent.type(
       screen.getByPlaceholderText(
@@ -97,17 +97,17 @@ describe("the topology page's read of a large estate", () => {
       "ctx",
     );
     expect(
-      await screen.findAllByText("Of the first 2 contexts by id"),
+      await screen.findAllByText("Of the first 2 contexts by name"),
     ).toHaveLength(2);
   });
 
   it("says so in Chinese too", async () => {
     renderTopology(async () => ({ records: RECORDS, cut: true }), "zh-CN");
     expect(await screen.findByTestId("topology-cut")).toHaveTextContent(
-      "地图只显示按 ID（服务:上下文）排序的前 2 个活跃上下文",
+      "地图只显示按名称排序的前 2 个活跃上下文",
     );
     expect(screen.getByTestId("inspector-of-first")).toHaveTextContent(
-      "仅含按 ID 排序的前 2 个上下文",
+      "仅含按名称排序的前 2 个上下文",
     );
   });
 
@@ -118,7 +118,7 @@ describe("the topology page's read of a large estate", () => {
     expect(screen.queryByTestId("inspector-of-first")).toBeNull();
   });
 
-  it("shows a read that failed midway as a failure, with no part of the estate", async () => {
+  it("shows a read that fails as a failure, with no map (a page failing midway fails the read: topologyService's row)", async () => {
     renderTopology(async () => {
       throw new Error("storage down");
     });
