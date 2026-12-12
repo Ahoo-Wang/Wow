@@ -531,8 +531,17 @@ internal fun mergeQueryValues(matches: List<QueryValueMatch>): QueryValueSchema?
     if (matches.none { it.complete }) return null
     val values = matches.map { it.value }.distinct()
     if (values.size == 1) return values.single()
-    return QueryValueSchema(kind = QueryValueKind.UNION, alternatives = values)
+    val complete = matches.filter { it.complete }.map { it.value }
+    return QueryValueSchema(
+        kind = QueryValueKind.UNION,
+        title = complete.sharedText { it.title },
+        description = complete.sharedText { it.description },
+        alternatives = values,
+    )
 }
+
+private fun List<QueryValueSchema>.sharedText(selector: (QueryValueSchema) -> String?): String? =
+    mapNotNull { selector(it)?.takeIf(String::isNotBlank) }.distinct().singleOrNull()
 
 /** The metric types whose results a backend may estimate. */
 private val APPROXIMABLE_METRICS: Set<String> = setOf("DISTINCT_COUNT", "PERCENTILE")
