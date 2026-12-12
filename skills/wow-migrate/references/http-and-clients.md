@@ -68,6 +68,7 @@ An application written against a V10 pre-release of wow-client renames these; wh
 | `CommandRequest.targetTenant` beside `targetScope: { ownerId?, spaceId? }` | one `targetScope: { tenantId?, ownerId?, spaceId? }` (Kotlin's `CommandRequest.targetScope`) |
 | `CursorPage` with mutable `list` and `nextCursor` | both `readonly`, `list` a `readonly T[]` |
 | `pagedList(…)` | a `PagedList` literal `{ total, exact, list }` |
+| `CommandClientOptions.bodyNumbers` | `textNumbers`, by the command's full type name (`'<context>.<aggregate>.<Command>'`) |
 | `StreamEnd`, `StreamEndReason`, `FRAMEWORK_RETRIES`, `FrameworkRetry`, `FRAMEWORK_ERROR_PREFIX`, `PROBLEM_TYPE_PREFIX`, `parseRetryAfter`, `DynamicDocument`, `DynamicDocumentArray`, `MAX_CURSOR_SIZE` | gone from the entries: a problem's retry is `WowProblemError.retry` and `retryAfterMs`, a row of unknown shape a `Record<string, unknown>` |
 
 ### `@ahoo-wang/wow-view-engine` type names (V10 pre-release)
@@ -104,9 +105,9 @@ A host written against a V10 pre-release of the view engine, wow-view-store or w
 | `ViewStore.list(definitionId, signal?)` → `ViewInstanceSummary[]` | `list(definitionId, { cursor?, signal? })` → `ViewListPage { items, nextCursor }`, a page at a time |
 | `ViewStore.get(id, signal?)`, `getPreferences(id, signal?)` | `get(id, { signal? })`, `getPreferences(id, { signal? })` (`ReadOptions`) |
 | `WriteContext` | `WriteOptions` (`{ requestId, signal? }`) |
-| `ViewStore.listLimit`, `MemoryViewStoreOptions.listLimit` | gone: the engine pages to `RuntimeLimits.listedViews` (1000); `MemoryViewStoreOptions.pageSize` sets the memory store's page |
+| `ViewStore.listLimit`, `MemoryViewStoreOptions.listLimit` | gone: the engine pages to `RuntimeLimits.maxListedViews` (1000); `MemoryViewStoreOptions.pageSize` sets the memory store's page |
 | `ViewEngine.list(id)`, `preferences(id)`, `open(id, options)` | `list(id, { signal })`, `preferences(id, { signal })`, `open(id, { …, signal })` |
-| `new DatasetResources(engine, catalogs, onError?, onWordingError?, options?)`, `DatasetResourcesOptions` | `new DatasetResources(engine, { catalogs, onError?, onWordingError?, onDuplicate?, onCatalogError? })` (`DatasetResourcesInit`); `refresh({ signal })` |
+| `new DatasetResources(engine, catalogs, onError?, onWordingError?, options?)`, `DatasetResourcesOptions` | `new DatasetResources(engine, { catalogs, onError?, onWordingError?, onDuplicate?, onCatalogError? })` (`DatasetResourcesOptions`); `refresh({ signal })` |
 | `DatasetCatalog.list()`, `DatasetWordingStore.list(signal?)` | `list({ signal })` (`ReadOptions`) |
 | `DatasetDirectoryEntry { contextName, name, title: string \| null, version: string \| null }` | `{ context, dataset, title?, version? }`; a directory lists only what it serves, so no `null` version |
 | `SHARED_OWNER_ID`, `SYSTEM_OWNER_ID`, `SYSTEM_TENANT_ID` (wow-view-store) | gone from the entry: name an audience by `SHARED_SCOPE` / `SYSTEM_SCOPE` (`Wow-Scope`); no path carries an owner |
@@ -131,7 +132,7 @@ A host written against a V10 pre-release of the view engine, wow-view-store or w
 | `useViewEngine(options)` (`/react`); `useEngine` (`/ui`) | `useCreateViewEngine(options)`; `useEngine` from `/react` |
 | `DashboardPanel` component, `DashboardPanelProps` (`/ui`) | `DashboardPanelCard`, `DashboardPanelCardProps` (the model's `DashboardPanel` type is unchanged) |
 | `const served = await resources.refresh()`; `resources.duplicates` | `const { datasets, duplicates } = await resources.refresh()` (`DatasetRefresh`), or `onDuplicate` |
-| `useDatasets(resources, key)`, `useDatasets(resources, null)` | `useDatasets(resources, { key })`, `useDatasets(resources, { paused: true })` (`DatasetsReading`) |
+| `useDatasets(resources, key)`, `useDatasets(resources, null)` | `useDatasets(resources, { key })`, `useDatasets(resources, { paused: true })` (`UseDatasetsOptions`) |
 | `datasetBindings(served, { route, options })` | `datasetBindings(served, { route, binding })`; the dataset APIs are no longer `@beta` |
 | `loading` on `OpenViewState`, `ViewListState`, `DatasetsState`, `RecordTableController`, `RefreshController`, `DashboardController`, `RecordDetailController` | `status: QueryStatus` and `error: Issue \| null` on every async hook (the hooks reference's "Async state"); `DatasetsState.error` is an `Issue`, not the caught value |
 | `ViewListState.preferences` / `preferencesError` / `preferencesSettled` | `preferences: { value, status, error }` (`ViewListPreferences`) |

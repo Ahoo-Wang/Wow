@@ -33,6 +33,8 @@ import { trackedFiles } from './docs-layout.mjs';
 // are gone fail. A sample's imports are its source's, which compiles.
 //
 // Read: the site's pages, the root READMEs, and the Skills (not their evals).
+//
+// The Skills' artifact names are held too: see `artifactProblems` below.
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -221,14 +223,116 @@ export function sampleProblems(page, text, root = ROOT, declared) {
   return problems;
 }
 
+// The Skills name Wow's artifacts by their ids (`wow-kernel`), and a 9.x one
+// named as V10's sends a reader's build to a module 10.x does not publish
+// (#9126). A `wow-*` name in a Skill (not in its evals) is an artifact a 10.x
+// release publishes (a module with an ABI dump, the libraries published without
+// one, the BOM and wow-dependencies, as the root build lists them), a
+// TypeScript package of the repository, a Skill, or one of
+// ARTIFACT_EXCEPTIONS. Any other, such as a 9.x starter, is named only as
+// 9.x: on a line that says `9.x`, or in the first column of a table whose
+// first header starts with `9.x`.
+
+/** `wow-*` names in the Skills that are no artifact, each with what it is. */
+export const ARTIFACT_EXCEPTIONS = new Map([
+  [
+    'wow-project-template',
+    'the official project template, a repository of its own',
+  ],
+  ['wow-view-store-server', "the view store service's container image"],
+]);
+
+/** The artifact ids a 10.x release publishes, read from the root build and the ABI dumps under `root`. */
+export function publishedArtifacts(root = ROOT) {
+  const build = readFileSync(join(root, 'build.gradle.kts'), 'utf8');
+  const renamed = new Map(
+    [
+      ...(/^val artifactIds = mapOf\((.*)\)$/m.exec(build)?.[1] ?? '').matchAll(
+        /"([\w-]+)" to "([\w-]+)"/g,
+      ),
+    ].map(match => [match[1], match[2]]),
+  );
+  const projects = [
+    ...trackedFiles(root)
+      .map(path => /(?:^|\/)api\/([^/]+)\.api$/.exec(path)?.[1])
+      .filter(Boolean),
+    ...[
+      ...(/^val publishedLibraries = .*$/m.exec(build)?.[0] ?? '').matchAll(
+        /":([\w-]+)"/g,
+      ),
+    ].map(match => match[1]),
+    ...[
+      ...build.matchAll(
+        /^val (?:bomProject|dependenciesProject) = project\(":([\w-]+)"\)/gm,
+      ),
+    ].map(match => match[1]),
+  ];
+  return new Set(
+    projects.map(name =>
+      name.startsWith('wow-') ? name : (renamed.get(name) ?? `wow-${name}`),
+    ),
+  );
+}
+
+/** Every `wow-*` name a Skill may give besides the 9.x ones: the published artifacts, the packages, the Skills and the exceptions. */
+export function knownArtifacts(root = ROOT) {
+  const files = trackedFiles(root);
+  const packages = files
+    .filter(path => /^typescript\/[^/]+\/package\.json$/.test(path))
+    .map(path => JSON.parse(readFileSync(join(root, path), 'utf8')).name)
+    .map(name => /^@ahoo-wang\/(wow-[\w-]+)$/.exec(name ?? '')?.[1])
+    .filter(Boolean);
+  const skills = files
+    .map(path => /^skills\/(wow-[\w-]+)\//.exec(path)?.[1])
+    .filter(Boolean);
+  return new Set([
+    ...publishedArtifacts(root),
+    ...packages,
+    ...skills,
+    ...ARTIFACT_EXCEPTIONS.keys(),
+  ]);
+}
+
+const ARTIFACT = /(?<![\w/.:@-])wow-[a-z0-9]+(?:-[a-z0-9]+)*(?![\w-])/g;
+const cells = line => line.split(/(?<!\\)\|/).slice(1, -1);
+
+/** The problems of one Skill page: a `wow-*` name that is not in `known` and not named as 9.x. */
+export function artifactProblems(page, text, known) {
+  const problems = [];
+  let header;
+  text.split('\n').forEach((line, index) => {
+    const row = line.startsWith('|') ? cells(line) : undefined;
+    const ninexRow = row && header && /^\s*9\.x\b/.test(header[0]);
+    if (!row) header = undefined;
+    else header ??= row;
+    if (/\b9\.x\b/.test(line)) return;
+    for (const match of line.matchAll(ARTIFACT)) {
+      if (known.has(match[0])) continue;
+      if (ninexRow && row !== header && match.index <= row[0].length + 1)
+        continue;
+      problems.push(
+        `${page}:${index + 1}: ${match[0]} is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module`,
+      );
+    }
+  });
+  return problems;
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const pages = trackedFiles().filter(isSampled);
-  const problems = pages.flatMap(page =>
-    sampleProblems(page, readFileSync(join(ROOT, page), 'utf8')),
-  );
+  const known = knownArtifacts();
+  const problems = pages.flatMap(page => {
+    const text = readFileSync(join(ROOT, page), 'utf8');
+    return [
+      ...sampleProblems(page, text),
+      ...(page.startsWith('skills/')
+        ? artifactProblems(page, text, known)
+        : []),
+    ];
+  });
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
   console.log(

@@ -10,8 +10,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { trackedFiles } from './docs-layout.mjs';
 import {
+  ARTIFACT_EXCEPTIONS,
   abiNames,
+  artifactProblems,
   isSampled,
+  knownArtifacts,
+  publishedArtifacts,
   sampleProblems,
   sampleText,
 } from './docs-samples.mjs';
@@ -245,5 +249,77 @@ test('a block that is no sample imports from Wow only what the ABI dumps declare
       declared,
     ),
     [],
+  );
+});
+
+test('the published artifacts are the modules with an ABI dump, the libraries without one, the BOM and wow-dependencies', () => {
+  const published = publishedArtifacts();
+  for (const artifact of [
+    'wow-kernel',
+    'wow-spring-boot',
+    'wow-mongo',
+    'wow-test',
+    'wow-migrate-data',
+    'wow-manifest-tools',
+    'wow-bom',
+    'wow-dependencies',
+  ])
+    assert.ok(published.has(artifact), artifact);
+  for (const gone of [
+    'wow-test-dsl',
+    'wow-spring-boot-starter',
+    'wow-redis',
+    'wow-core',
+  ])
+    assert.ok(!published.has(gone), gone);
+});
+
+test('the exceptions are named, each with what it is, and are known beside the packages and the Skills', () => {
+  assert.deepEqual(
+    [...ARTIFACT_EXCEPTIONS.keys()],
+    ['wow-project-template', 'wow-view-store-server'],
+  );
+  for (const what of ARTIFACT_EXCEPTIONS.values()) assert.ok(what.length > 0);
+  const known = knownArtifacts();
+  for (const name of [
+    'wow-project-template',
+    'wow-view-store-server',
+    'wow-view-engine',
+    'wow-client',
+    'wow-migrate',
+  ])
+    assert.ok(known.has(name), name);
+});
+
+test('a Skill names an artifact 10.x does not publish only as 9.x', () => {
+  const known = new Set(['wow-spring-boot', 'wow-mongo']);
+  assert.deepEqual(
+    artifactProblems(
+      'p.md',
+      page(
+        '| Wow | Keep the base `wow-spring-boot-starter`. |',
+        '',
+        'Use `wow-spring-boot` and `wow-mongo`; the 9.x `wow-redis` is gone.',
+        '| 9.x | V10 |',
+        '|---|---|',
+        '| `wow-spring-boot-starter` with `mongo-support` | `wow-spring-boot`, `wow-mongo` |',
+        '| `wow-core` | `wow-runtime` |',
+        '`wow-dispatch-N` threads, the 9.x project `:wow-spring`, `@ahoo-wang/wow-react`',
+      ),
+      known,
+    ),
+    [
+      'p.md:1: wow-spring-boot-starter is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+      'p.md:7: wow-runtime is no artifact a 10.x release publishes; name it as 9.x, or name the V10 module',
+    ],
+  );
+  // The 9.x column is the first only: a name in the V10 column is held.
+  assert.deepEqual(
+    artifactProblems(
+      'p.md',
+      page('| Before | After |', '|---|---|', '| `wow-core` | x |'),
+      known,
+    ).length,
+    1,
   );
 });
