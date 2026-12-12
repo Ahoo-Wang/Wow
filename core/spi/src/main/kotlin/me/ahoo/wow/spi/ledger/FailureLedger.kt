@@ -99,6 +99,9 @@ interface FailureLedger {
      * - **The owner of the partition the aggregate's key maps to now**, after its source gained partitions: it
      *   re-homes the entry there ([entry]'s partition), [from] the partition it parked in, so the due scan, an
      *   operator's request and a skip reach the owner that holds the aggregate's later entries back.
+     * - **A cross-context rejection that finds its source aggregate parked** (#8834), on whichever node reads it: it
+     *   parks the aggregate anew in the entry's place, the same partition, version and position at a later failure
+     *   time, naming the parking it replaces ([parking]), so a retry that ran from that parking leaves it standing.
      *
      * Fenced by the partition, not by the revision: a worker whose retry ends after the entry was re-homed writes
      * nothing (the entry is no longer in [from]), while an operator's change during the retry, which does not move the
@@ -108,7 +111,8 @@ interface FailureLedger {
      * [ParkedAggregate.failedAt], as the caller holds it): the ledger replaces the entry only while the entry it holds
      * is that parking, in the same write, so a parking another writer made since (a rejection read on another node
      * while the retry ran, #8834) is never written over. Null replaces whichever parking is there. A worker's retry
-     * always names the parking it ran from; a re-home names none.
+     * always names the parking it ran from, and so does a rejection that parks the aggregate anew; a re-home names
+     * none.
      *
      * @return true when an entry was replaced; false when the aggregate is not parked in [from] (it was resolved, or
      * re-homed, meanwhile), or is parked at another time than [parking].

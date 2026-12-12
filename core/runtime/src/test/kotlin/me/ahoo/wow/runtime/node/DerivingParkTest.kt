@@ -244,14 +244,17 @@ class DerivingParkTest {
             anew.failedAt.assert().isEqualTo(parked.failedAt + 1)
             anew.fromVersion.assert().isEqualTo(1)
             anew.retries.assert().isEqualTo(0)
-            anew.request.assert().isEqualTo(LedgerRequest.RETRY)
+            // The operator's request was made for the parking it replaces.
+            anew.request.assert().isNull()
 
-            // A later version's rejection finds it parked from an earlier one: parked anew from there.
+            // A later version's rejection finds it parked from an earlier one: parked anew from there, at a later time.
             val later = rejected(version = 2, commandId = "c-2")
             parker.park(later, UnhandledReceiptRejectionException(SALES, later), LogPosition(0, 3)).assert().isTrue()
             ledger.parked(subId, ref)!!.let {
                 it.fromVersion.assert().isEqualTo(1)
                 it.failedAt.assert().isEqualTo(parked.failedAt + 2)
+                // Still parked for version 1's rejection: its reason stays.
+                it.reason.assert().isEqualTo(anew.reason)
             }
 
             // A copy, read again where it was answered, changes nothing; nor does any rejection of a skip-only entry.

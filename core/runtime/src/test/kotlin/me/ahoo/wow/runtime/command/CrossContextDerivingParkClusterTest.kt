@@ -212,7 +212,7 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             val (order, outcome) = retryWhileRejected(receiptsElsewhere = true)
             outcome.assert().isEqualTo(ParkedOps.Outcome.PARKED)
             parked(order)!!.fromVersion.assert().isEqualTo(1)
-            parked(order)!!.reason.assert().contains("stock.insufficient")
+            parked(order)!!.request.assert().isNull()
         }
 
     /** The mirror through the repark: the retry fails again at version 2, after version 1's rejection was read. */

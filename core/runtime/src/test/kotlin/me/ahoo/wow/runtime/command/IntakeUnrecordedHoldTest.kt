@@ -33,7 +33,6 @@ import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -307,19 +306,8 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         items.onDecide = { cmd ->
             if (cmd.id == "c-r") {
                 val seen = ledger.parked(intakeId, ref)!!
-                ledger.amend(
-                    intakeId,
-                    ref,
-                    ParkedAmendment.Restate(
-                        seen.revision,
-                        "parked anew",
-                        seen.failedAt + 1,
-                        seen.retries,
-                        seen.lastRetryAt,
-                        seen.retrySpec,
-                        seen.recoverable,
-                    ),
-                ).assert().isNotNull()
+                val anew = seen.copyWith(reason = "parked anew", failedAt = seen.failedAt + 1)
+                ledger.repark(anew, parking = seen.failedAt).assert().isTrue()
             }
         }
 

@@ -26,7 +26,6 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.notifyQuietly
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
-import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
@@ -43,14 +42,14 @@ import java.time.Clock
  * retry resolves its ledger entry once sending to the target's topic succeeds, another rejection of the same execution
  * re-parks it with its accumulated retry count so exponential backoff and [ParkedRetrySpec.maxRetries] still hold.
  *
- * A rejection that finds the aggregate already parked, at its execution's version or an earlier one, parks it anew:
- * the entry is re-stated at a failure time later than the one it holds ([ParkedAmendment.Restate]), its retry state
- * kept. A retry of the aggregate running on another node, whose resolve or repark names the parking it ran from by its
- * failure time, then leaves it parked (#8834); on this node the park waits for that retry to end first. A copy of a
- * rejection it answered, read again at the same position of the receipts topic, changes nothing; the positions it
- * answered are remembered here, the last [REMEMBERED] of them, so a copy read after a restart, or after its position
- * was forgotten, re-states the entry as a new rejection would. An entry that can only be skipped is left as it is: no
- * retry of it runs.
+ * A rejection that finds the aggregate already parked, at its execution's version or an earlier one, parks it anew in
+ * that entry's place, at a failure time later than the one it holds ([FailureLedger.repark] naming that parking): its
+ * retry state kept, an operator's request made for the earlier parking cleared. A retry of the aggregate running on
+ * another node, whose resolve or repark names the parking it ran from by its failure time, then leaves it parked
+ * (#8834); on this node the park waits for that retry to end first. A copy of a rejection it answered, read again at
+ * the same position of the receipts topic, changes nothing; the positions it answered are remembered here, the last
+ * [REMEMBERED] of them, so a copy read after a restart, or after its position was forgotten, parks the aggregate anew
+ * as a new rejection would. An entry that can only be skipped is left as it is: no retry of it runs.
  *
  * Returns false when the deriving subscription cannot be parked here (its handler is gone, its filter no longer covers
  * the source aggregate, or its source is not one of [context]'s logs), leaving the receipt to park under
@@ -158,10 +157,12 @@ internal class DerivingPark(
     /**
      * Parks [entry]'s aggregate in [ledger]: true when the ledger took [entry] (the aggregate was not parked, or is now
      * parked from [entry]'s earlier version). When the ledger kept the entry that parks it from [entry]'s version or an
-     * earlier one, a receipt that is no [copy] re-states that entry at a failure time later than its own, at the
-     * revision read, with [entry]'s reason and its own retry state, so a retry's resolve or repark naming the parking it
-     * ran from leaves it standing (#8834); it is read again when another writer changed it first. An entry that can
-     * only be skipped is left as it is.
+     * earlier one, a receipt that is no [copy] parks it anew in its place: the same version and position, at a failure
+     * time later than its own, written while the entry is still that parking ([FailureLedger.repark] naming it), so a
+     * retry's resolve or repark naming the parking it ran from leaves it standing (#8834). Its reason is [entry]'s at
+     * [entry]'s version, its own at an earlier one; its retry state stays, and an operator's request made for the
+     * parking it replaces is cleared, as for any parking of another failure time. It is read again when another
+     * writer changed it first. An entry that can only be skipped is left as it is.
      */
     private suspend fun placed(ledger: FailureLedger, entry: ParkedAggregate, copy: Boolean): Boolean {
         while (true) {
@@ -176,16 +177,11 @@ internal class DerivingPark(
                 // Reparked later since the park: the park now writes the earlier version.
                 continue
             }
-            val anew = ParkedAmendment.Restate(
-                revision = stored.revision,
-                reason = entry.reason,
+            val anew = stored.copyWith(
+                reason = if (stored.fromVersion == entry.fromVersion) entry.reason else stored.reason,
                 failedAt = maxOf(entry.failedAt, stored.failedAt + 1),
-                retries = stored.retries,
-                lastRetryAt = stored.lastRetryAt,
-                retrySpec = stored.retrySpec,
-                recoverable = stored.recoverable,
             )
-            if (ledger.amend(entry.subscription, entry.ref, anew) != null) {
+            if (ledger.repark(anew, stored.partition, stored.failedAt)) {
                 return false
             }
         }

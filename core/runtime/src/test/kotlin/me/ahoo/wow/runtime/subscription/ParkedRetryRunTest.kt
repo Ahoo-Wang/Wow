@@ -109,6 +109,28 @@ class ParkedRetryRunTest {
         }
 
     @Test
+    fun `a retry answers the parking made in its place while it waited, which it handles again (#8834)`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val queued = checkNotNull(inner.parked(ID, cart("x")))
+            // Before the run's own read in the lane (the third), the aggregate is parked anew in its place, as a
+            // rejection read on another node parks it: what this run handles again answers that parking.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    val anew = queued.copyWith(reason = "parked anew", failedAt = queued.failedAt + 1)
+                    inner.repark(anew, parking = queued.failedAt).assert().isTrue()
+                }
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            inner.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
     fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)

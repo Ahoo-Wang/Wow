@@ -44,8 +44,9 @@ internal class ParkedRetryRun(
     internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: AttemptSlot) {
         var parked = item.parked
         try {
-            // A lower entry may have failed and been parked while this retry waited in the lane.
-            ledger.parked(subscription.id, ref)?.takeIf { source.ordinalOf(it) < source.ordinalOf(parked) }?.let {
+            // A lower entry may have failed and been parked while this retry waited in the lane, or the aggregate been
+            // parked anew in its place (#8834): this run answers that parking, which it reads now.
+            ledger.parked(subscription.id, ref)?.takeIf { parkedSince(it, parked) }?.let {
                 parked = it
             }
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
@@ -164,6 +165,17 @@ internal class ParkedRetryRun(
                 "replayed, since it cannot be read again (${gone.message}): the entries it held back are not handled."
         }
         item.result.complete(false)
+    }
+
+    /**
+     * Whether [stored], read as the run starts, is a parking made since [parked] was read: from a lower entry, or in its
+     * place at another failure time. Its rejections read before now are of what this run handles again.
+     */
+    private fun parkedSince(stored: ParkedAggregate, parked: ParkedAggregate): Boolean {
+        val ordinal = source.ordinalOf(stored)
+        val read = source.ordinalOf(parked)
+        return ordinal < read ||
+            ordinal == read && stored.partition == parked.partition && stored.failedAt != parked.failedAt
     }
 
     /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */
