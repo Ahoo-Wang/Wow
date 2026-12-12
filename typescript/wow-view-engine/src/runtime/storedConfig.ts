@@ -20,7 +20,10 @@
 
 import { analysisScope } from '../analysis/index.js';
 import { validateShape as analysisShape } from '../analysis/validateShape.js';
-import { withCanonicalNames } from '../capabilities/index.js';
+import {
+  withCanonicalNames,
+  withCanonicalState,
+} from '../capabilities/index.js';
 import { validateShape as dashboardShape } from '../dashboard/validateShape.js';
 import { validateShape as recordShape } from '../record/validateShape.js';
 import { readFilter, type FieldKindRegistry } from '../filter/index.js';
@@ -120,6 +123,23 @@ function readAnalysisFilters(
     metrics: metrics as AnalysisViewConfig['metrics'],
     ...(config.elements ? { elements: readElements } : {}),
   };
+}
+
+/**
+ * What a view holds — its draft, applied config and saved baseline — under
+ * the paths a new narrowing renames aliases to (`withCanonicalState`), each
+ * that has its kind's skeleton; one that is no config of its kind, as a draft
+ * adopted from the store may be, is left as it is (#9068).
+ */
+export function readState<C extends DataViewConfig>(
+  state: { draft: C; applied: C; saved: ViewInstance | null },
+  renamed: Readonly<Record<string, string>>,
+): { draft: C; applied: C; saved?: ViewInstance } | null {
+  return withCanonicalState(
+    state,
+    renamed,
+    config => storedShapeIssues(config).length === 0,
+  );
 }
 
 /** A saved instance whose data config is read as `readConfig` reads it. */

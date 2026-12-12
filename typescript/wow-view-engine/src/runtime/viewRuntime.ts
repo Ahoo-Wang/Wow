@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { readSaved, shapedOr } from './storedConfig.js';
+import { readSaved, readState, shapedOr } from './storedConfig.js';
 import { askLabels } from './labelIds.js';
 import type { ReferenceLabels } from './referenceLabels.js';
 import { dequal } from 'dequal';
@@ -65,10 +65,7 @@ import {
 } from './valueCandidates.js';
 import type { WriteState } from './write.js';
 import { toIssue } from './failure/issues.js';
-import {
-  checksDescriptorAgain,
-  withCanonicalState,
-} from '../capabilities/index.js';
+import { checksDescriptorAgain } from '../capabilities/index.js';
 import {
   unavailableIssues,
   withoutUnavailable,
@@ -543,7 +540,7 @@ export class DataViewRuntime<
    * it was saved as, so a view asks by the names the source answers by.
    */
   private renameFields(renamed: Readonly<Record<string, string>>): void {
-    const patch = withCanonicalState(this.state, renamed);
+    const patch = readState(this.state, renamed);
     if (patch) this.store.setState(patch);
   }
 

@@ -222,18 +222,23 @@ function renamedNode(
 /**
  * A view's draft, applied config and saved baseline under the paths a
  * narrowing renames aliases to, as a patch; `null` when nothing names an
- * alias. The baseline moves with them, so the view is not left dirty.
+ * alias. The baseline moves with them, so the view is not left dirty. A
+ * config `renames` declines (`readState`: one that is no config of its kind)
+ * is left as it is.
  */
 export function withCanonicalState<C extends DataViewConfig>(
   state: { draft: C; applied: C; saved: ViewInstance | null },
   renamed: Readonly<Record<string, string>>,
+  renames: (config: DataViewConfig) => boolean,
 ): { draft: C; applied: C; saved?: ViewInstance } | null {
   const { draft, applied, saved } = state;
-  const nextDraft = withCanonicalNames(draft, renamed);
-  const nextApplied = withCanonicalNames(applied, renamed);
+  const named = <T extends DataViewConfig>(config: T): T =>
+    renames(config) ? withCanonicalNames(config, renamed) : config;
+  const nextDraft = named(draft);
+  const nextApplied = named(applied);
   const savedConfig =
     saved && saved.config.kind !== 'dashboard'
-      ? withCanonicalNames(saved.config, renamed)
+      ? named(saved.config)
       : saved?.config;
   if (
     nextDraft === draft &&

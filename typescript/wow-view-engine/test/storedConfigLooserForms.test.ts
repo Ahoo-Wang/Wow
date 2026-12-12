@@ -133,4 +133,50 @@ describe('a looser form main reads on purpose (#9068)', () => {
       expect(runtime.getSnapshot().draft).toEqual(config);
     },
   );
+
+  it.each(['oops', 7])(
+    'opens a count metric whose expression is %j over a definition that declares a field deprecated',
+    async expression => {
+      const config = withMember(
+        ANALYSIS_BASE,
+        ['metrics', 0, 'expression'],
+        expression,
+      ) as ViewConfig;
+      const definition = ordersDefinition();
+      const stored: ViewInstance = {
+        id: 'stored',
+        definitionId: 'orders',
+        title: 'Stored',
+        scope: 'shared',
+        revision: '1',
+        config,
+      };
+      const engine = new ViewEngine({
+        resources: resourcesOf(
+          [
+            {
+              ...definition,
+              fields: definition.fields.map(field =>
+                field.name === 'status'
+                  ? { ...field, deprecated: { message: 'Read state.' } }
+                  : field,
+              ),
+            },
+            overviewDefinition(),
+          ],
+          () => testSource(),
+        ),
+        store: new MemoryViewStore({ instances: [stored] }),
+        environment: testEnvironment().environment,
+      });
+      const runtime = await engine.open('stored');
+
+      expect(
+        runtime
+          .getSnapshot()
+          .issues.filter(found => found.severity !== 'warning'),
+      ).toEqual([]);
+      expect(runtime.getSnapshot().draft).toEqual(config);
+    },
+  );
 });
