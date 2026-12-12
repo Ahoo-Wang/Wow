@@ -47,6 +47,7 @@ import me.ahoo.wow.compiler.model.source.ModelSource
 import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
 import me.ahoo.wow.compiler.model.source.SubscriptionSource
 import me.ahoo.wow.compiler.model.subscription.ModuleEvent
+import me.ahoo.wow.compiler.model.subscription.ModuleEvents
 import me.ahoo.wow.compiler.model.subscription.ProcessorBases
 import me.ahoo.wow.compiler.model.subscription.ProcessorHandler
 import me.ahoo.wow.compiler.model.subscription.ScheduleJobResolver
@@ -444,7 +445,8 @@ internal class ModelSymbolProcessor(
         if (deferAll) {
             return invalid to processors
         }
-        // The events of the module's aggregates, which a handler of each event of a type takes.
+        // The events of the module's aggregates, which a handler of each event of a type takes, and those refused for
+        // their type parameters, which a handler takes without a second refusal.
         val events = bindings.flatMap { aggregate ->
             aggregate.sourcing.mapNotNull { sourcing ->
                 resolver.getClassDeclarationByName(resolver.getKSNameFromString(sourcing.qualifiedName))?.let {
@@ -452,11 +454,12 @@ internal class ModelSymbolProcessor(
                 }
             }
         }
+        val moduleEvents = ModuleEvents(events, bindings.flatMap { it.genericEvents }.toSet())
         processors.filter { it.isValid() }.forEach { processor ->
             unbound.bindProcessor(processor)
             sources += declarationFiles(processor)
             packages += processor.packageName.asString()
-            val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, events)
+            val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, moduleEvents)
             val publishers = resolved.handlers.filter { it.reactor }.map { it.function } +
                 (resolved.rejections + resolved.commits).filter { it.reactor }.map { it.function }
             val binding = resolved.copy(problems = resolved.problems + reactorProblems(publishers))

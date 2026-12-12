@@ -206,11 +206,11 @@ internal object SubscriptionSource {
         val awaited = if (member.reactor) "me.ahoo.wow.reactor.awaitResult($call)" else call
         val contextParameter = if (member.context) "context" else "_"
         appendLine(
-            "            $SAGA_MEMBER_BINDING.of<$state, ${event.source}>(\"${escape(processor)}\", " +
+            "            $SAGA_MEMBER_BINDING.of<$state, ${event.type}>(\"${escape(processor)}\", " +
                 "\"${escape(member.function)}\", ${event.source}::class.java, ${member.blocking}" +
                 "${sendsArguments(member.sends)}) {",
         )
-        appendLine("                    typed: $STATE_TYPED_EVENT<$state, ${event.source}>, $contextParameter ->")
+        appendLine("                    typed: $STATE_TYPED_EVENT<$state, ${event.type}>, $contextParameter ->")
         appendLine("                $KERNEL.requestsOf($awaited)")
         appendLine("            },")
     }

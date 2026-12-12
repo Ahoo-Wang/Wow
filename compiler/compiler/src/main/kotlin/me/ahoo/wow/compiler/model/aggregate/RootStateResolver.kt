@@ -17,6 +17,7 @@ import com.google.devtools.ksp.getConstructors
 import com.google.devtools.ksp.isPrivate
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_COMMAND
@@ -25,7 +26,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ON_SOURCING_ANNOTATION
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 
-/** Which class is an aggregate root's state, and the handlers declared on the wrong one of the two. */
+/** Which class is an aggregate root's state, the handlers declared on the wrong one of the two, and their type parameters. */
 internal object RootStateResolver {
     /**
      * The root's state, decided explicitly, not from the order or the defaults of its constructors: a
@@ -33,7 +34,7 @@ internal object RootStateResolver {
      * functions (`@OnSourcing`, or named `onSourcing`), and that class is the state; the root may have other
      * constructors, such as a Java no-argument one, and the parameter may have a default value. Else the root is its
      * own state. Two such constructors of different states are a problem, and so is a constructor
-     * whose first parameter is a state but that takes more.
+     * whose first parameter is a state but that takes more, and so is a state or a root with type parameters.
      */
     fun stateOf(root: KSClassDeclaration, problems: MutableList<String> = mutableListOf()): KSClassDeclaration {
         val constructors = root.getConstructors().toList()
@@ -51,8 +52,19 @@ internal object RootStateResolver {
                 problems += "the root's constructor must take only its state"
             }
         }
-        return state ?: root
+        return (state ?: root).also { problems += typeParameterProblems(root, it) }
     }
+
+    /**
+     * The problems of a [state], and of a [root] built from it, that have type parameters: the kernel reads a state back
+     * by its class alone, and the generated model constructs the root by its class ([GenericPayloads]).
+     */
+    private fun typeParameterProblems(root: KSClassDeclaration, state: KSClassDeclaration): List<String> =
+        listOfNotNull(
+            GenericPayloads.stateProblem(state.simpleName.asString()).takeIf { GenericPayloads.isGeneric(state) },
+            GenericPayloads.rootProblem(root.simpleName.asString())
+                .takeIf { root != state && GenericPayloads.isGeneric(root) },
+        )
 
     /** Whether this class, or a superclass, has a sourcing function: what makes it an aggregate's state. */
     fun KSClassDeclaration.hasSourcingFunctions(): Boolean = getAllFunctions().any {
@@ -64,9 +76,13 @@ internal object RootStateResolver {
      * and after hooks are the root's, sourcing functions the state's, and the generated model would not see them. A
      * handler is one annotated, or a non-private function named by the convention, as the compiler finds them on the
      * right class; a private one so named is a helper. A function the right class has too, as a root that extends its
-     * state inherits the state's sourcing functions, is that class's, and is bound there.
+     * state inherits the state's sourcing functions, is that class's, and is bound there. A root that is its own state
+     * has none.
      */
     fun misplacedProblems(root: KSClassDeclaration, state: KSClassDeclaration): List<String> {
+        if (root == state) {
+            return emptyList()
+        }
         /** The handlers of [annotation] or [name] of [type] that [owner] does not have, each with whether annotated. */
         fun misplaced(type: KSClassDeclaration, owner: KSClassDeclaration, name: String, annotation: String) =
             owner.getAllFunctions().toSet().let { owned ->

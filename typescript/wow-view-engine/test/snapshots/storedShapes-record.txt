@@ -1,0 +1,1904 @@
+as it should be @ open: query success; issues none
+as it should be @ open, aliased: query success; issues none
+as it should be @ adoptSaved: query success; issues none
+as it should be @ adoptSaved, aliased: query success; issues none
+as it should be @ panel: board none; panel none; query success; issues none
+as it should be @ panel, aliased: board none; panel none; query success; issues none
+as it should be @ panel, time grouping: board none; panel none; query success; issues none
+as it should be @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+as it should be @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+as it should be @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+as it should be @ addToDashboard: saved with 1 panel
+as it should be @ changeAudience: saved shared
+as it should be @ copyPanelView: saved record
+as it should be @ saveOwnedView: saved record
+filter a string @ open: query idle; issues config.filter.invalid
+filter a string @ open, aliased: query idle; issues config.filter.invalid
+filter a string @ adoptSaved: query success; issues config.filter.invalid
+filter a string @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter a string @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter a string @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter a string @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a string @ addToDashboard: saved with 1 panel
+filter a string @ changeAudience: saved shared
+filter a string @ copyPanelView: refused dashboard.panel.not-referenced
+filter a string @ saveOwnedView: refused view.config.invalid
+filter a number @ open: query idle; issues config.filter.invalid
+filter a number @ open, aliased: query idle; issues config.filter.invalid
+filter a number @ adoptSaved: query success; issues config.filter.invalid
+filter a number @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter a number @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter a number @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter a number @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a number @ addToDashboard: saved with 1 panel
+filter a number @ changeAudience: saved shared
+filter a number @ copyPanelView: refused dashboard.panel.not-referenced
+filter a number @ saveOwnedView: refused view.config.invalid
+filter a null @ open: query idle; issues config.filter.invalid
+filter a null @ open, aliased: query idle; issues config.filter.invalid
+filter a null @ adoptSaved: query success; issues config.filter.invalid
+filter a null @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter a null @ panel: board none; panel config.filter.invalid; no child
+filter a null @ panel, aliased: board none; panel config.filter.invalid; no child
+filter a null @ panel, time grouping: board none; panel config.filter.invalid; no child
+filter a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a null @ addToDashboard: saved with 1 panel
+filter a null @ changeAudience: saved shared
+filter a null @ copyPanelView: refused dashboard.panel.not-referenced
+filter a null @ saveOwnedView: refused view.config.invalid
+filter a array @ open: query idle; issues config.filter.invalid
+filter a array @ open, aliased: query idle; issues config.filter.invalid
+filter a array @ adoptSaved: query success; issues config.filter.invalid
+filter a array @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter a array @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter a array @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter a array @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a array @ addToDashboard: saved with 1 panel
+filter a array @ changeAudience: saved shared
+filter a array @ copyPanelView: refused dashboard.panel.not-referenced
+filter a array @ saveOwnedView: refused view.config.invalid
+filter a object @ open: query idle; issues config.filter.invalid
+filter a object @ open, aliased: query idle; issues config.filter.invalid
+filter a object @ adoptSaved: query success; issues config.filter.invalid
+filter a object @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter a object @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter a object @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter a object @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter a object @ addToDashboard: saved with 1 panel
+filter a object @ changeAudience: saved shared
+filter a object @ copyPanelView: refused dashboard.panel.not-referenced
+filter a object @ saveOwnedView: refused view.config.invalid
+filter.op a string @ open: query idle; issues filter.group.unknown-operator
+filter.op a string @ open, aliased: query idle; issues filter.group.unknown-operator
+filter.op a string @ adoptSaved: query success; issues filter.group.unknown-operator
+filter.op a string @ adoptSaved, aliased: query success; issues filter.group.unknown-operator
+filter.op a string @ panel: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a string @ panel, aliased: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a string @ panel, time grouping: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a string @ addToDashboard: saved with 1 panel
+filter.op a string @ changeAudience: saved shared
+filter.op a string @ copyPanelView: refused dashboard.panel.not-referenced
+filter.op a string @ saveOwnedView: refused view.config.invalid
+filter.op a number @ open: query idle; issues filter.group.unknown-operator
+filter.op a number @ open, aliased: query idle; issues filter.group.unknown-operator
+filter.op a number @ adoptSaved: query success; issues filter.group.unknown-operator
+filter.op a number @ adoptSaved, aliased: query success; issues filter.group.unknown-operator
+filter.op a number @ panel: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a number @ panel, aliased: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a number @ panel, time grouping: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a number @ addToDashboard: saved with 1 panel
+filter.op a number @ changeAudience: saved shared
+filter.op a number @ copyPanelView: refused dashboard.panel.not-referenced
+filter.op a number @ saveOwnedView: refused view.config.invalid
+filter.op a null @ open: query idle; issues filter.group.unknown-operator
+filter.op a null @ open, aliased: query idle; issues filter.group.unknown-operator
+filter.op a null @ adoptSaved: query success; issues filter.group.unknown-operator
+filter.op a null @ adoptSaved, aliased: query success; issues filter.group.unknown-operator
+filter.op a null @ panel: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a null @ panel, aliased: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a null @ panel, time grouping: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a null @ addToDashboard: saved with 1 panel
+filter.op a null @ changeAudience: saved shared
+filter.op a null @ copyPanelView: refused dashboard.panel.not-referenced
+filter.op a null @ saveOwnedView: refused view.config.invalid
+filter.op a array @ open: query idle; issues filter.group.unknown-operator
+filter.op a array @ open, aliased: query idle; issues filter.group.unknown-operator
+filter.op a array @ adoptSaved: query success; issues filter.group.unknown-operator
+filter.op a array @ adoptSaved, aliased: query success; issues filter.group.unknown-operator
+filter.op a array @ panel: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a array @ panel, aliased: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a array @ panel, time grouping: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a array @ addToDashboard: saved with 1 panel
+filter.op a array @ changeAudience: saved shared
+filter.op a array @ copyPanelView: refused dashboard.panel.not-referenced
+filter.op a array @ saveOwnedView: refused view.config.invalid
+filter.op a object @ open: query idle; issues filter.group.unknown-operator
+filter.op a object @ open, aliased: query idle; issues filter.group.unknown-operator
+filter.op a object @ adoptSaved: query success; issues filter.group.unknown-operator
+filter.op a object @ adoptSaved, aliased: query success; issues filter.group.unknown-operator
+filter.op a object @ panel: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a object @ panel, aliased: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a object @ panel, time grouping: board filter.group.unknown-operator; panel filter.group.unknown-operator; no child
+filter.op a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.op a object @ addToDashboard: saved with 1 panel
+filter.op a object @ changeAudience: saved shared
+filter.op a object @ copyPanelView: refused dashboard.panel.not-referenced
+filter.op a object @ saveOwnedView: refused view.config.invalid
+filter.children a string @ open: query idle; issues config.filter.invalid
+filter.children a string @ open, aliased: query idle; issues config.filter.invalid
+filter.children a string @ adoptSaved: query success; issues config.filter.invalid
+filter.children a string @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter.children a string @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a string @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a string @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a string @ addToDashboard: saved with 1 panel
+filter.children a string @ changeAudience: saved shared
+filter.children a string @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children a string @ saveOwnedView: refused view.config.invalid
+filter.children a number @ open: query idle; issues config.filter.invalid
+filter.children a number @ open, aliased: query idle; issues config.filter.invalid
+filter.children a number @ adoptSaved: query success; issues config.filter.invalid
+filter.children a number @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter.children a number @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a number @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a number @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a number @ addToDashboard: saved with 1 panel
+filter.children a number @ changeAudience: saved shared
+filter.children a number @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children a number @ saveOwnedView: refused view.config.invalid
+filter.children a null @ open: query idle; issues config.filter.invalid
+filter.children a null @ open, aliased: query idle; issues config.filter.invalid
+filter.children a null @ adoptSaved: query success; issues config.filter.invalid
+filter.children a null @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter.children a null @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a null @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a null @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a null @ addToDashboard: saved with 1 panel
+filter.children a null @ changeAudience: saved shared
+filter.children a null @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children a null @ saveOwnedView: refused view.config.invalid
+filter.children a array @ open: query success; issues none
+filter.children a array @ open, aliased: query success; issues none
+filter.children a array @ adoptSaved: query success; issues none
+filter.children a array @ adoptSaved, aliased: query success; issues none
+filter.children a array @ panel: board none; panel none; query success; issues none
+filter.children a array @ panel, aliased: board none; panel none; query success; issues none
+filter.children a array @ panel, time grouping: board none; panel none; query success; issues none
+filter.children a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a array @ addToDashboard: saved with 1 panel
+filter.children a array @ changeAudience: saved shared
+filter.children a array @ copyPanelView: saved record
+filter.children a array @ saveOwnedView: saved record
+filter.children a object @ open: query idle; issues config.filter.invalid
+filter.children a object @ open, aliased: query idle; issues config.filter.invalid
+filter.children a object @ adoptSaved: query success; issues config.filter.invalid
+filter.children a object @ adoptSaved, aliased: query success; issues config.filter.invalid
+filter.children a object @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a object @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a object @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children a object @ addToDashboard: saved with 1 panel
+filter.children a object @ changeAudience: saved shared
+filter.children a object @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children a object @ saveOwnedView: refused view.config.invalid
+filter.children.0 a string @ open: query idle; issues filter.node.invalid
+filter.children.0 a string @ open, aliased: query idle; issues filter.node.invalid
+filter.children.0 a string @ adoptSaved: query success; issues filter.node.invalid
+filter.children.0 a string @ adoptSaved, aliased: query success; issues filter.node.invalid
+filter.children.0 a string @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a string @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a string @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a string @ addToDashboard: saved with 1 panel
+filter.children.0 a string @ changeAudience: saved shared
+filter.children.0 a string @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children.0 a string @ saveOwnedView: refused view.config.invalid
+filter.children.0 a number @ open: query idle; issues filter.node.invalid
+filter.children.0 a number @ open, aliased: query idle; issues filter.node.invalid
+filter.children.0 a number @ adoptSaved: query success; issues filter.node.invalid
+filter.children.0 a number @ adoptSaved, aliased: query success; issues filter.node.invalid
+filter.children.0 a number @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a number @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a number @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a number @ addToDashboard: saved with 1 panel
+filter.children.0 a number @ changeAudience: saved shared
+filter.children.0 a number @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children.0 a number @ saveOwnedView: refused view.config.invalid
+filter.children.0 a null @ open: query idle; issues filter.node.invalid
+filter.children.0 a null @ open, aliased: query idle; issues filter.node.invalid
+filter.children.0 a null @ adoptSaved: query success; issues filter.node.invalid
+filter.children.0 a null @ adoptSaved, aliased: query success; issues filter.node.invalid
+filter.children.0 a null @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a null @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a null @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a null @ addToDashboard: saved with 1 panel
+filter.children.0 a null @ changeAudience: saved shared
+filter.children.0 a null @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children.0 a null @ saveOwnedView: refused view.config.invalid
+filter.children.0 a array @ open: query idle; issues filter.node.invalid
+filter.children.0 a array @ open, aliased: query idle; issues filter.node.invalid
+filter.children.0 a array @ adoptSaved: query success; issues filter.node.invalid
+filter.children.0 a array @ adoptSaved, aliased: query success; issues filter.node.invalid
+filter.children.0 a array @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a array @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a array @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a array @ addToDashboard: saved with 1 panel
+filter.children.0 a array @ changeAudience: saved shared
+filter.children.0 a array @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children.0 a array @ saveOwnedView: refused view.config.invalid
+filter.children.0 a object @ open: query idle; issues filter.node.invalid
+filter.children.0 a object @ open, aliased: query idle; issues filter.node.invalid
+filter.children.0 a object @ adoptSaved: query success; issues filter.node.invalid
+filter.children.0 a object @ adoptSaved, aliased: query success; issues filter.node.invalid
+filter.children.0 a object @ panel: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a object @ panel, aliased: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a object @ panel, time grouping: board filter.node.invalid; panel filter.node.invalid; no child
+filter.children.0 a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filter.children.0 a object @ addToDashboard: saved with 1 panel
+filter.children.0 a object @ changeAudience: saved shared
+filter.children.0 a object @ copyPanelView: refused dashboard.panel.not-referenced
+filter.children.0 a object @ saveOwnedView: refused view.config.invalid
+filterMode a string @ open: query idle; issues config.filterMode.unknown
+filterMode a string @ open, aliased: query idle; issues config.filterMode.unknown
+filterMode a string @ adoptSaved: query success; issues config.filterMode.unknown
+filterMode a string @ adoptSaved, aliased: query success; issues config.filterMode.unknown
+filterMode a string @ panel: board none; panel config.filterMode.unknown; no child
+filterMode a string @ panel, aliased: board none; panel config.filterMode.unknown; no child
+filterMode a string @ panel, time grouping: board none; panel config.filterMode.unknown; no child
+filterMode a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a string @ addToDashboard: saved with 1 panel
+filterMode a string @ changeAudience: saved shared
+filterMode a string @ copyPanelView: refused dashboard.panel.not-referenced
+filterMode a string @ saveOwnedView: refused view.config.invalid
+filterMode a number @ open: query idle; issues config.filterMode.unknown
+filterMode a number @ open, aliased: query idle; issues config.filterMode.unknown
+filterMode a number @ adoptSaved: query success; issues config.filterMode.unknown
+filterMode a number @ adoptSaved, aliased: query success; issues config.filterMode.unknown
+filterMode a number @ panel: board none; panel config.filterMode.unknown; no child
+filterMode a number @ panel, aliased: board none; panel config.filterMode.unknown; no child
+filterMode a number @ panel, time grouping: board none; panel config.filterMode.unknown; no child
+filterMode a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a number @ addToDashboard: saved with 1 panel
+filterMode a number @ changeAudience: saved shared
+filterMode a number @ copyPanelView: refused dashboard.panel.not-referenced
+filterMode a number @ saveOwnedView: refused view.config.invalid
+filterMode a null @ open: query idle; issues config.filterMode.unknown
+filterMode a null @ open, aliased: query idle; issues config.filterMode.unknown
+filterMode a null @ adoptSaved: query success; issues config.filterMode.unknown
+filterMode a null @ adoptSaved, aliased: query success; issues config.filterMode.unknown
+filterMode a null @ panel: board none; panel config.filterMode.unknown; no child
+filterMode a null @ panel, aliased: board none; panel config.filterMode.unknown; no child
+filterMode a null @ panel, time grouping: board none; panel config.filterMode.unknown; no child
+filterMode a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a null @ addToDashboard: saved with 1 panel
+filterMode a null @ changeAudience: saved shared
+filterMode a null @ copyPanelView: refused dashboard.panel.not-referenced
+filterMode a null @ saveOwnedView: refused view.config.invalid
+filterMode a array @ open: query idle; issues config.filterMode.unknown
+filterMode a array @ open, aliased: query idle; issues config.filterMode.unknown
+filterMode a array @ adoptSaved: query success; issues config.filterMode.unknown
+filterMode a array @ adoptSaved, aliased: query success; issues config.filterMode.unknown
+filterMode a array @ panel: board none; panel config.filterMode.unknown; no child
+filterMode a array @ panel, aliased: board none; panel config.filterMode.unknown; no child
+filterMode a array @ panel, time grouping: board none; panel config.filterMode.unknown; no child
+filterMode a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a array @ addToDashboard: saved with 1 panel
+filterMode a array @ changeAudience: saved shared
+filterMode a array @ copyPanelView: refused dashboard.panel.not-referenced
+filterMode a array @ saveOwnedView: refused view.config.invalid
+filterMode a object @ open: query idle; issues config.filterMode.unknown
+filterMode a object @ open, aliased: query idle; issues config.filterMode.unknown
+filterMode a object @ adoptSaved: query success; issues config.filterMode.unknown
+filterMode a object @ adoptSaved, aliased: query success; issues config.filterMode.unknown
+filterMode a object @ panel: board none; panel config.filterMode.unknown; no child
+filterMode a object @ panel, aliased: board none; panel config.filterMode.unknown; no child
+filterMode a object @ panel, time grouping: board none; panel config.filterMode.unknown; no child
+filterMode a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+filterMode a object @ addToDashboard: saved with 1 panel
+filterMode a object @ changeAudience: saved shared
+filterMode a object @ copyPanelView: refused dashboard.panel.not-referenced
+filterMode a object @ saveOwnedView: refused view.config.invalid
+refresh a string @ open: query idle; issues config.refresh.missing
+refresh a string @ open, aliased: query idle; issues config.refresh.missing
+refresh a string @ adoptSaved: query success; issues config.refresh.missing
+refresh a string @ adoptSaved, aliased: query success; issues config.refresh.missing
+refresh a string @ panel: board none; panel config.refresh.missing; no child
+refresh a string @ panel, aliased: board none; panel config.refresh.missing; no child
+refresh a string @ panel, time grouping: board none; panel config.refresh.missing; no child
+refresh a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a string @ addToDashboard: saved with 1 panel
+refresh a string @ changeAudience: saved shared
+refresh a string @ copyPanelView: refused dashboard.panel.not-referenced
+refresh a string @ saveOwnedView: refused view.config.invalid
+refresh a number @ open: query idle; issues config.refresh.missing
+refresh a number @ open, aliased: query idle; issues config.refresh.missing
+refresh a number @ adoptSaved: query success; issues config.refresh.missing
+refresh a number @ adoptSaved, aliased: query success; issues config.refresh.missing
+refresh a number @ panel: board none; panel config.refresh.missing; no child
+refresh a number @ panel, aliased: board none; panel config.refresh.missing; no child
+refresh a number @ panel, time grouping: board none; panel config.refresh.missing; no child
+refresh a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a number @ addToDashboard: saved with 1 panel
+refresh a number @ changeAudience: saved shared
+refresh a number @ copyPanelView: refused dashboard.panel.not-referenced
+refresh a number @ saveOwnedView: refused view.config.invalid
+refresh a null @ open: query idle; issues config.refresh.missing
+refresh a null @ open, aliased: query idle; issues config.refresh.missing
+refresh a null @ adoptSaved: query success; issues config.refresh.missing
+refresh a null @ adoptSaved, aliased: query success; issues config.refresh.missing
+refresh a null @ panel: board none; panel config.refresh.missing; no child
+refresh a null @ panel, aliased: board none; panel config.refresh.missing; no child
+refresh a null @ panel, time grouping: board none; panel config.refresh.missing; no child
+refresh a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a null @ addToDashboard: saved with 1 panel
+refresh a null @ changeAudience: saved shared
+refresh a null @ copyPanelView: refused dashboard.panel.not-referenced
+refresh a null @ saveOwnedView: refused view.config.invalid
+refresh a array @ open: query idle; issues config.refresh.missing
+refresh a array @ open, aliased: query idle; issues config.refresh.missing
+refresh a array @ adoptSaved: query success; issues config.refresh.missing
+refresh a array @ adoptSaved, aliased: query success; issues config.refresh.missing
+refresh a array @ panel: board none; panel config.refresh.missing; no child
+refresh a array @ panel, aliased: board none; panel config.refresh.missing; no child
+refresh a array @ panel, time grouping: board none; panel config.refresh.missing; no child
+refresh a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a array @ addToDashboard: saved with 1 panel
+refresh a array @ changeAudience: saved shared
+refresh a array @ copyPanelView: refused dashboard.panel.not-referenced
+refresh a array @ saveOwnedView: refused view.config.invalid
+refresh a object @ open: query idle; issues config.refresh.not-an-integer
+refresh a object @ open, aliased: query idle; issues config.refresh.not-an-integer
+refresh a object @ adoptSaved: query success; issues config.refresh.not-an-integer
+refresh a object @ adoptSaved, aliased: query success; issues config.refresh.not-an-integer
+refresh a object @ panel: board none; panel config.refresh.not-an-integer; no child
+refresh a object @ panel, aliased: board none; panel config.refresh.not-an-integer; no child
+refresh a object @ panel, time grouping: board none; panel config.refresh.not-an-integer; no child
+refresh a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh a object @ addToDashboard: saved with 1 panel
+refresh a object @ changeAudience: saved shared
+refresh a object @ copyPanelView: refused dashboard.panel.not-referenced
+refresh a object @ saveOwnedView: refused view.config.invalid
+refresh.interval a string @ open: query idle; issues config.refresh.not-an-integer
+refresh.interval a string @ open, aliased: query idle; issues config.refresh.not-an-integer
+refresh.interval a string @ adoptSaved: query success; issues config.refresh.not-an-integer
+refresh.interval a string @ adoptSaved, aliased: query success; issues config.refresh.not-an-integer
+refresh.interval a string @ panel: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a string @ panel, aliased: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a string @ panel, time grouping: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a string @ addToDashboard: saved with 1 panel
+refresh.interval a string @ changeAudience: saved shared
+refresh.interval a string @ copyPanelView: refused dashboard.panel.not-referenced
+refresh.interval a string @ saveOwnedView: refused view.config.invalid
+refresh.interval a number @ open: query success; issues none
+refresh.interval a number @ open, aliased: query success; issues none
+refresh.interval a number @ adoptSaved: query success; issues none
+refresh.interval a number @ adoptSaved, aliased: query success; issues none
+refresh.interval a number @ panel: board none; panel none; query success; issues none
+refresh.interval a number @ panel, aliased: board none; panel none; query success; issues none
+refresh.interval a number @ panel, time grouping: board none; panel none; query success; issues none
+refresh.interval a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a number @ addToDashboard: saved with 1 panel
+refresh.interval a number @ changeAudience: saved shared
+refresh.interval a number @ copyPanelView: saved record
+refresh.interval a number @ saveOwnedView: saved record
+refresh.interval a null @ open: query success; issues none
+refresh.interval a null @ open, aliased: query success; issues none
+refresh.interval a null @ adoptSaved: query success; issues none
+refresh.interval a null @ adoptSaved, aliased: query success; issues none
+refresh.interval a null @ panel: board none; panel none; query success; issues none
+refresh.interval a null @ panel, aliased: board none; panel none; query success; issues none
+refresh.interval a null @ panel, time grouping: board none; panel none; query success; issues none
+refresh.interval a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a null @ addToDashboard: saved with 1 panel
+refresh.interval a null @ changeAudience: saved shared
+refresh.interval a null @ copyPanelView: saved record
+refresh.interval a null @ saveOwnedView: saved record
+refresh.interval a array @ open: query idle; issues config.refresh.not-an-integer
+refresh.interval a array @ open, aliased: query idle; issues config.refresh.not-an-integer
+refresh.interval a array @ adoptSaved: query success; issues config.refresh.not-an-integer
+refresh.interval a array @ adoptSaved, aliased: query success; issues config.refresh.not-an-integer
+refresh.interval a array @ panel: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a array @ panel, aliased: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a array @ panel, time grouping: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a array @ addToDashboard: saved with 1 panel
+refresh.interval a array @ changeAudience: saved shared
+refresh.interval a array @ copyPanelView: refused dashboard.panel.not-referenced
+refresh.interval a array @ saveOwnedView: refused view.config.invalid
+refresh.interval a object @ open: query idle; issues config.refresh.not-an-integer
+refresh.interval a object @ open, aliased: query idle; issues config.refresh.not-an-integer
+refresh.interval a object @ adoptSaved: query success; issues config.refresh.not-an-integer
+refresh.interval a object @ adoptSaved, aliased: query success; issues config.refresh.not-an-integer
+refresh.interval a object @ panel: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a object @ panel, aliased: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a object @ panel, time grouping: board none; panel config.refresh.not-an-integer; no child
+refresh.interval a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+refresh.interval a object @ addToDashboard: saved with 1 panel
+refresh.interval a object @ changeAudience: saved shared
+refresh.interval a object @ copyPanelView: refused dashboard.panel.not-referenced
+refresh.interval a object @ saveOwnedView: refused view.config.invalid
+sort a string @ open: query idle; issues record.sort.invalid
+sort a string @ open, aliased: query idle; issues record.sort.invalid
+sort a string @ adoptSaved: query success; issues record.sort.invalid
+sort a string @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort a string @ panel: board none; panel record.sort.invalid; no child
+sort a string @ panel, aliased: board none; panel record.sort.invalid; no child
+sort a string @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a string @ addToDashboard: saved with 1 panel
+sort a string @ changeAudience: saved shared
+sort a string @ copyPanelView: refused dashboard.panel.not-referenced
+sort a string @ saveOwnedView: refused view.config.invalid
+sort a number @ open: query idle; issues record.sort.invalid
+sort a number @ open, aliased: query idle; issues record.sort.invalid
+sort a number @ adoptSaved: query success; issues record.sort.invalid
+sort a number @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort a number @ panel: board none; panel record.sort.invalid; no child
+sort a number @ panel, aliased: board none; panel record.sort.invalid; no child
+sort a number @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a number @ addToDashboard: saved with 1 panel
+sort a number @ changeAudience: saved shared
+sort a number @ copyPanelView: refused dashboard.panel.not-referenced
+sort a number @ saveOwnedView: refused view.config.invalid
+sort a null @ open: query idle; issues record.sort.invalid
+sort a null @ open, aliased: query idle; issues record.sort.invalid
+sort a null @ adoptSaved: query success; issues record.sort.invalid
+sort a null @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort a null @ panel: board none; panel record.sort.invalid; no child
+sort a null @ panel, aliased: board none; panel record.sort.invalid; no child
+sort a null @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a null @ addToDashboard: saved with 1 panel
+sort a null @ changeAudience: saved shared
+sort a null @ copyPanelView: refused dashboard.panel.not-referenced
+sort a null @ saveOwnedView: refused view.config.invalid
+sort a array @ open: query success; issues none
+sort a array @ open, aliased: query success; issues none
+sort a array @ adoptSaved: query success; issues none
+sort a array @ adoptSaved, aliased: query success; issues none
+sort a array @ panel: board none; panel none; query success; issues none
+sort a array @ panel, aliased: board none; panel none; query success; issues none
+sort a array @ panel, time grouping: board none; panel none; query success; issues none
+sort a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a array @ addToDashboard: saved with 1 panel
+sort a array @ changeAudience: saved shared
+sort a array @ copyPanelView: saved record
+sort a array @ saveOwnedView: saved record
+sort a object @ open: query idle; issues record.sort.invalid
+sort a object @ open, aliased: query idle; issues record.sort.invalid
+sort a object @ adoptSaved: query success; issues record.sort.invalid
+sort a object @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort a object @ panel: board none; panel record.sort.invalid; no child
+sort a object @ panel, aliased: board none; panel record.sort.invalid; no child
+sort a object @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort a object @ addToDashboard: saved with 1 panel
+sort a object @ changeAudience: saved shared
+sort a object @ copyPanelView: refused dashboard.panel.not-referenced
+sort a object @ saveOwnedView: refused view.config.invalid
+sort.0 a string @ open: query idle; issues record.sort.invalid
+sort.0 a string @ open, aliased: query idle; issues record.sort.invalid
+sort.0 a string @ adoptSaved: query success; issues record.sort.invalid
+sort.0 a string @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0 a string @ panel: board none; panel record.sort.invalid; no child
+sort.0 a string @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0 a string @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0 a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a string @ addToDashboard: saved with 1 panel
+sort.0 a string @ changeAudience: saved shared
+sort.0 a string @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0 a string @ saveOwnedView: refused view.config.invalid
+sort.0 a number @ open: query idle; issues record.sort.invalid
+sort.0 a number @ open, aliased: query idle; issues record.sort.invalid
+sort.0 a number @ adoptSaved: query success; issues record.sort.invalid
+sort.0 a number @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0 a number @ panel: board none; panel record.sort.invalid; no child
+sort.0 a number @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0 a number @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0 a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a number @ addToDashboard: saved with 1 panel
+sort.0 a number @ changeAudience: saved shared
+sort.0 a number @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0 a number @ saveOwnedView: refused view.config.invalid
+sort.0 a null @ open: query idle; issues record.sort.invalid
+sort.0 a null @ open, aliased: query idle; issues record.sort.invalid
+sort.0 a null @ adoptSaved: query success; issues record.sort.invalid
+sort.0 a null @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0 a null @ panel: board none; panel record.sort.invalid; no child
+sort.0 a null @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0 a null @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0 a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a null @ addToDashboard: saved with 1 panel
+sort.0 a null @ changeAudience: saved shared
+sort.0 a null @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0 a null @ saveOwnedView: refused view.config.invalid
+sort.0 a array @ open: query idle; issues record.sort.invalid
+sort.0 a array @ open, aliased: query idle; issues record.sort.invalid
+sort.0 a array @ adoptSaved: query success; issues record.sort.invalid
+sort.0 a array @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0 a array @ panel: board none; panel record.sort.invalid; no child
+sort.0 a array @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0 a array @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0 a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a array @ addToDashboard: saved with 1 panel
+sort.0 a array @ changeAudience: saved shared
+sort.0 a array @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0 a array @ saveOwnedView: refused view.config.invalid
+sort.0 a object @ open: query idle; issues record.sort.invalid
+sort.0 a object @ open, aliased: query idle; issues record.sort.invalid
+sort.0 a object @ adoptSaved: query success; issues record.sort.invalid
+sort.0 a object @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0 a object @ panel: board none; panel record.sort.invalid; no child
+sort.0 a object @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0 a object @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0 a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0 a object @ addToDashboard: saved with 1 panel
+sort.0 a object @ changeAudience: saved shared
+sort.0 a object @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0 a object @ saveOwnedView: refused view.config.invalid
+sort.0.field a string @ open: query idle; issues record.field.unknown
+sort.0.field a string @ open, aliased: query idle; issues record.field.unknown
+sort.0.field a string @ adoptSaved: query success; issues record.field.unknown
+sort.0.field a string @ adoptSaved, aliased: query success; issues record.field.unknown
+sort.0.field a string @ panel: board none; panel record.field.unknown; no child
+sort.0.field a string @ panel, aliased: board none; panel record.field.unknown; no child
+sort.0.field a string @ panel, time grouping: board none; panel record.field.unknown; no child
+sort.0.field a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a string @ addToDashboard: saved with 1 panel
+sort.0.field a string @ changeAudience: saved shared
+sort.0.field a string @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.field a string @ saveOwnedView: refused view.config.invalid
+sort.0.field a number @ open: query idle; issues record.sort.invalid
+sort.0.field a number @ open, aliased: query idle; issues record.sort.invalid
+sort.0.field a number @ adoptSaved: query success; issues record.sort.invalid
+sort.0.field a number @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0.field a number @ panel: board none; panel record.sort.invalid; no child
+sort.0.field a number @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0.field a number @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0.field a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a number @ addToDashboard: saved with 1 panel
+sort.0.field a number @ changeAudience: saved shared
+sort.0.field a number @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.field a number @ saveOwnedView: refused view.config.invalid
+sort.0.field a null @ open: query idle; issues record.sort.invalid
+sort.0.field a null @ open, aliased: query idle; issues record.sort.invalid
+sort.0.field a null @ adoptSaved: query success; issues record.sort.invalid
+sort.0.field a null @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0.field a null @ panel: board none; panel record.sort.invalid; no child
+sort.0.field a null @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0.field a null @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0.field a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a null @ addToDashboard: saved with 1 panel
+sort.0.field a null @ changeAudience: saved shared
+sort.0.field a null @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.field a null @ saveOwnedView: refused view.config.invalid
+sort.0.field a array @ open: query idle; issues record.sort.invalid
+sort.0.field a array @ open, aliased: query idle; issues record.sort.invalid
+sort.0.field a array @ adoptSaved: query success; issues record.sort.invalid
+sort.0.field a array @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0.field a array @ panel: board none; panel record.sort.invalid; no child
+sort.0.field a array @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0.field a array @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0.field a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a array @ addToDashboard: saved with 1 panel
+sort.0.field a array @ changeAudience: saved shared
+sort.0.field a array @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.field a array @ saveOwnedView: refused view.config.invalid
+sort.0.field a object @ open: query idle; issues record.sort.invalid
+sort.0.field a object @ open, aliased: query idle; issues record.sort.invalid
+sort.0.field a object @ adoptSaved: query success; issues record.sort.invalid
+sort.0.field a object @ adoptSaved, aliased: query success; issues record.sort.invalid
+sort.0.field a object @ panel: board none; panel record.sort.invalid; no child
+sort.0.field a object @ panel, aliased: board none; panel record.sort.invalid; no child
+sort.0.field a object @ panel, time grouping: board none; panel record.sort.invalid; no child
+sort.0.field a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.field a object @ addToDashboard: saved with 1 panel
+sort.0.field a object @ changeAudience: saved shared
+sort.0.field a object @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.field a object @ saveOwnedView: refused view.config.invalid
+sort.0.direction a string @ open: query idle; issues record.sort.direction-invalid
+sort.0.direction a string @ open, aliased: query idle; issues record.sort.direction-invalid
+sort.0.direction a string @ adoptSaved: query success; issues record.sort.direction-invalid
+sort.0.direction a string @ adoptSaved, aliased: query success; issues record.sort.direction-invalid
+sort.0.direction a string @ panel: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a string @ panel, aliased: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a string @ panel, time grouping: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a string @ addToDashboard: saved with 1 panel
+sort.0.direction a string @ changeAudience: saved shared
+sort.0.direction a string @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a string @ saveOwnedView: refused view.config.invalid
+sort.0.direction a number @ open: query idle; issues record.sort.direction-invalid
+sort.0.direction a number @ open, aliased: query idle; issues record.sort.direction-invalid
+sort.0.direction a number @ adoptSaved: query success; issues record.sort.direction-invalid
+sort.0.direction a number @ adoptSaved, aliased: query success; issues record.sort.direction-invalid
+sort.0.direction a number @ panel: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a number @ panel, aliased: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a number @ panel, time grouping: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a number @ addToDashboard: saved with 1 panel
+sort.0.direction a number @ changeAudience: saved shared
+sort.0.direction a number @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a number @ saveOwnedView: refused view.config.invalid
+sort.0.direction a null @ open: query idle; issues record.sort.direction-invalid
+sort.0.direction a null @ open, aliased: query idle; issues record.sort.direction-invalid
+sort.0.direction a null @ adoptSaved: query success; issues record.sort.direction-invalid
+sort.0.direction a null @ adoptSaved, aliased: query success; issues record.sort.direction-invalid
+sort.0.direction a null @ panel: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a null @ panel, aliased: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a null @ panel, time grouping: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a null @ addToDashboard: saved with 1 panel
+sort.0.direction a null @ changeAudience: saved shared
+sort.0.direction a null @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a null @ saveOwnedView: refused view.config.invalid
+sort.0.direction a array @ open: query idle; issues record.sort.direction-invalid
+sort.0.direction a array @ open, aliased: query idle; issues record.sort.direction-invalid
+sort.0.direction a array @ adoptSaved: query success; issues record.sort.direction-invalid
+sort.0.direction a array @ adoptSaved, aliased: query success; issues record.sort.direction-invalid
+sort.0.direction a array @ panel: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a array @ panel, aliased: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a array @ panel, time grouping: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a array @ addToDashboard: saved with 1 panel
+sort.0.direction a array @ changeAudience: saved shared
+sort.0.direction a array @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a array @ saveOwnedView: refused view.config.invalid
+sort.0.direction a object @ open: query idle; issues record.sort.direction-invalid
+sort.0.direction a object @ open, aliased: query idle; issues record.sort.direction-invalid
+sort.0.direction a object @ adoptSaved: query success; issues record.sort.direction-invalid
+sort.0.direction a object @ adoptSaved, aliased: query success; issues record.sort.direction-invalid
+sort.0.direction a object @ panel: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a object @ panel, aliased: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a object @ panel, time grouping: board none; panel record.sort.direction-invalid; no child
+sort.0.direction a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+sort.0.direction a object @ addToDashboard: saved with 1 panel
+sort.0.direction a object @ changeAudience: saved shared
+sort.0.direction a object @ copyPanelView: refused dashboard.panel.not-referenced
+sort.0.direction a object @ saveOwnedView: refused view.config.invalid
+pageSize a string @ open: query idle; issues record.pageSize.not-positive
+pageSize a string @ open, aliased: query idle; issues record.pageSize.not-positive
+pageSize a string @ adoptSaved: query success; issues record.pageSize.not-positive
+pageSize a string @ adoptSaved, aliased: query success; issues record.pageSize.not-positive
+pageSize a string @ panel: board none; panel record.pageSize.not-positive; no child
+pageSize a string @ panel, aliased: board none; panel record.pageSize.not-positive; no child
+pageSize a string @ panel, time grouping: board none; panel record.pageSize.not-positive; no child
+pageSize a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a string @ addToDashboard: saved with 1 panel
+pageSize a string @ changeAudience: saved shared
+pageSize a string @ copyPanelView: refused dashboard.panel.not-referenced
+pageSize a string @ saveOwnedView: refused view.config.invalid
+pageSize a number @ open: query success; issues none
+pageSize a number @ open, aliased: query success; issues none
+pageSize a number @ adoptSaved: query success; issues none
+pageSize a number @ adoptSaved, aliased: query success; issues none
+pageSize a number @ panel: board none; panel none; query success; issues none
+pageSize a number @ panel, aliased: board none; panel none; query success; issues none
+pageSize a number @ panel, time grouping: board none; panel none; query success; issues none
+pageSize a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a number @ addToDashboard: saved with 1 panel
+pageSize a number @ changeAudience: saved shared
+pageSize a number @ copyPanelView: saved record
+pageSize a number @ saveOwnedView: saved record
+pageSize a null @ open: query idle; issues record.pageSize.not-positive
+pageSize a null @ open, aliased: query idle; issues record.pageSize.not-positive
+pageSize a null @ adoptSaved: query success; issues record.pageSize.not-positive
+pageSize a null @ adoptSaved, aliased: query success; issues record.pageSize.not-positive
+pageSize a null @ panel: board none; panel record.pageSize.not-positive; no child
+pageSize a null @ panel, aliased: board none; panel record.pageSize.not-positive; no child
+pageSize a null @ panel, time grouping: board none; panel record.pageSize.not-positive; no child
+pageSize a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a null @ addToDashboard: saved with 1 panel
+pageSize a null @ changeAudience: saved shared
+pageSize a null @ copyPanelView: refused dashboard.panel.not-referenced
+pageSize a null @ saveOwnedView: refused view.config.invalid
+pageSize a array @ open: query idle; issues record.pageSize.not-positive
+pageSize a array @ open, aliased: query idle; issues record.pageSize.not-positive
+pageSize a array @ adoptSaved: query success; issues record.pageSize.not-positive
+pageSize a array @ adoptSaved, aliased: query success; issues record.pageSize.not-positive
+pageSize a array @ panel: board none; panel record.pageSize.not-positive; no child
+pageSize a array @ panel, aliased: board none; panel record.pageSize.not-positive; no child
+pageSize a array @ panel, time grouping: board none; panel record.pageSize.not-positive; no child
+pageSize a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a array @ addToDashboard: saved with 1 panel
+pageSize a array @ changeAudience: saved shared
+pageSize a array @ copyPanelView: refused dashboard.panel.not-referenced
+pageSize a array @ saveOwnedView: refused view.config.invalid
+pageSize a object @ open: query idle; issues record.pageSize.not-positive
+pageSize a object @ open, aliased: query idle; issues record.pageSize.not-positive
+pageSize a object @ adoptSaved: query success; issues record.pageSize.not-positive
+pageSize a object @ adoptSaved, aliased: query success; issues record.pageSize.not-positive
+pageSize a object @ panel: board none; panel record.pageSize.not-positive; no child
+pageSize a object @ panel, aliased: board none; panel record.pageSize.not-positive; no child
+pageSize a object @ panel, time grouping: board none; panel record.pageSize.not-positive; no child
+pageSize a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+pageSize a object @ addToDashboard: saved with 1 panel
+pageSize a object @ changeAudience: saved shared
+pageSize a object @ copyPanelView: refused dashboard.panel.not-referenced
+pageSize a object @ saveOwnedView: refused view.config.invalid
+layout a string @ open: query idle; issues record.layout.unsupported
+layout a string @ open, aliased: query idle; issues record.layout.unsupported
+layout a string @ adoptSaved: query success; issues record.layout.unsupported
+layout a string @ adoptSaved, aliased: query success; issues record.layout.unsupported
+layout a string @ panel: board none; panel record.layout.unsupported; no child
+layout a string @ panel, aliased: board none; panel record.layout.unsupported; no child
+layout a string @ panel, time grouping: board none; panel record.layout.unsupported; no child
+layout a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a string @ addToDashboard: saved with 1 panel
+layout a string @ changeAudience: saved shared
+layout a string @ copyPanelView: refused dashboard.panel.not-referenced
+layout a string @ saveOwnedView: refused view.config.invalid
+layout a number @ open: query idle; issues record.layout.unsupported
+layout a number @ open, aliased: query idle; issues record.layout.unsupported
+layout a number @ adoptSaved: query success; issues record.layout.unsupported
+layout a number @ adoptSaved, aliased: query success; issues record.layout.unsupported
+layout a number @ panel: board none; panel record.layout.unsupported; no child
+layout a number @ panel, aliased: board none; panel record.layout.unsupported; no child
+layout a number @ panel, time grouping: board none; panel record.layout.unsupported; no child
+layout a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a number @ addToDashboard: saved with 1 panel
+layout a number @ changeAudience: saved shared
+layout a number @ copyPanelView: refused dashboard.panel.not-referenced
+layout a number @ saveOwnedView: refused view.config.invalid
+layout a null @ open: query idle; issues record.layout.unsupported
+layout a null @ open, aliased: query idle; issues record.layout.unsupported
+layout a null @ adoptSaved: query success; issues record.layout.unsupported
+layout a null @ adoptSaved, aliased: query success; issues record.layout.unsupported
+layout a null @ panel: board none; panel record.layout.unsupported; no child
+layout a null @ panel, aliased: board none; panel record.layout.unsupported; no child
+layout a null @ panel, time grouping: board none; panel record.layout.unsupported; no child
+layout a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a null @ addToDashboard: saved with 1 panel
+layout a null @ changeAudience: saved shared
+layout a null @ copyPanelView: refused dashboard.panel.not-referenced
+layout a null @ saveOwnedView: refused view.config.invalid
+layout a array @ open: query idle; issues record.layout.unsupported
+layout a array @ open, aliased: query idle; issues record.layout.unsupported
+layout a array @ adoptSaved: query success; issues record.layout.unsupported
+layout a array @ adoptSaved, aliased: query success; issues record.layout.unsupported
+layout a array @ panel: board none; panel record.layout.unsupported; no child
+layout a array @ panel, aliased: board none; panel record.layout.unsupported; no child
+layout a array @ panel, time grouping: board none; panel record.layout.unsupported; no child
+layout a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a array @ addToDashboard: saved with 1 panel
+layout a array @ changeAudience: saved shared
+layout a array @ copyPanelView: refused dashboard.panel.not-referenced
+layout a array @ saveOwnedView: refused view.config.invalid
+layout a object @ open: query idle; issues record.layout.unsupported
+layout a object @ open, aliased: query idle; issues record.layout.unsupported
+layout a object @ adoptSaved: query success; issues record.layout.unsupported
+layout a object @ adoptSaved, aliased: query success; issues record.layout.unsupported
+layout a object @ panel: board none; panel record.layout.unsupported; no child
+layout a object @ panel, aliased: board none; panel record.layout.unsupported; no child
+layout a object @ panel, time grouping: board none; panel record.layout.unsupported; no child
+layout a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+layout a object @ addToDashboard: saved with 1 panel
+layout a object @ changeAudience: saved shared
+layout a object @ copyPanelView: refused dashboard.panel.not-referenced
+layout a object @ saveOwnedView: refused view.config.invalid
+table a string @ open: query idle; issues record.table.invalid
+table a string @ open, aliased: query idle; issues record.table.invalid
+table a string @ adoptSaved: query success; issues record.table.invalid
+table a string @ adoptSaved, aliased: query success; issues record.table.invalid
+table a string @ panel: board none; panel record.table.invalid; no child
+table a string @ panel, aliased: board none; panel record.table.invalid; no child
+table a string @ panel, time grouping: board none; panel record.table.invalid; no child
+table a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a string @ addToDashboard: saved with 1 panel
+table a string @ changeAudience: saved shared
+table a string @ copyPanelView: refused dashboard.panel.not-referenced
+table a string @ saveOwnedView: refused view.config.invalid
+table a number @ open: query idle; issues record.table.invalid
+table a number @ open, aliased: query idle; issues record.table.invalid
+table a number @ adoptSaved: query success; issues record.table.invalid
+table a number @ adoptSaved, aliased: query success; issues record.table.invalid
+table a number @ panel: board none; panel record.table.invalid; no child
+table a number @ panel, aliased: board none; panel record.table.invalid; no child
+table a number @ panel, time grouping: board none; panel record.table.invalid; no child
+table a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a number @ addToDashboard: saved with 1 panel
+table a number @ changeAudience: saved shared
+table a number @ copyPanelView: refused dashboard.panel.not-referenced
+table a number @ saveOwnedView: refused view.config.invalid
+table a null @ open: query idle; issues record.table.invalid
+table a null @ open, aliased: query idle; issues record.table.invalid
+table a null @ adoptSaved: query success; issues record.table.invalid
+table a null @ adoptSaved, aliased: query success; issues record.table.invalid
+table a null @ panel: board none; panel record.table.invalid; no child
+table a null @ panel, aliased: board none; panel record.table.invalid; no child
+table a null @ panel, time grouping: board none; panel record.table.invalid; no child
+table a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a null @ addToDashboard: saved with 1 panel
+table a null @ changeAudience: saved shared
+table a null @ copyPanelView: refused dashboard.panel.not-referenced
+table a null @ saveOwnedView: refused view.config.invalid
+table a array @ open: query idle; issues record.table.invalid
+table a array @ open, aliased: query idle; issues record.table.invalid
+table a array @ adoptSaved: query success; issues record.table.invalid
+table a array @ adoptSaved, aliased: query success; issues record.table.invalid
+table a array @ panel: board none; panel record.table.invalid; no child
+table a array @ panel, aliased: board none; panel record.table.invalid; no child
+table a array @ panel, time grouping: board none; panel record.table.invalid; no child
+table a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a array @ addToDashboard: saved with 1 panel
+table a array @ changeAudience: saved shared
+table a array @ copyPanelView: refused dashboard.panel.not-referenced
+table a array @ saveOwnedView: refused view.config.invalid
+table a object @ open: query idle; issues record.table.invalid
+table a object @ open, aliased: query idle; issues record.table.invalid
+table a object @ adoptSaved: query success; issues record.table.invalid
+table a object @ adoptSaved, aliased: query success; issues record.table.invalid
+table a object @ panel: board none; panel record.table.invalid; no child
+table a object @ panel, aliased: board none; panel record.table.invalid; no child
+table a object @ panel, time grouping: board none; panel record.table.invalid; no child
+table a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table a object @ addToDashboard: saved with 1 panel
+table a object @ changeAudience: saved shared
+table a object @ copyPanelView: refused dashboard.panel.not-referenced
+table a object @ saveOwnedView: refused view.config.invalid
+table.columns a string @ open: query idle; issues record.table.invalid
+table.columns a string @ open, aliased: query idle; issues record.table.invalid
+table.columns a string @ adoptSaved: query success; issues record.table.invalid
+table.columns a string @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns a string @ panel: board none; panel record.table.invalid; no child
+table.columns a string @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns a string @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a string @ addToDashboard: saved with 1 panel
+table.columns a string @ changeAudience: saved shared
+table.columns a string @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns a string @ saveOwnedView: refused view.config.invalid
+table.columns a number @ open: query idle; issues record.table.invalid
+table.columns a number @ open, aliased: query idle; issues record.table.invalid
+table.columns a number @ adoptSaved: query success; issues record.table.invalid
+table.columns a number @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns a number @ panel: board none; panel record.table.invalid; no child
+table.columns a number @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns a number @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a number @ addToDashboard: saved with 1 panel
+table.columns a number @ changeAudience: saved shared
+table.columns a number @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns a number @ saveOwnedView: refused view.config.invalid
+table.columns a null @ open: query idle; issues record.table.invalid
+table.columns a null @ open, aliased: query idle; issues record.table.invalid
+table.columns a null @ adoptSaved: query success; issues record.table.invalid
+table.columns a null @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns a null @ panel: board none; panel record.table.invalid; no child
+table.columns a null @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns a null @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a null @ addToDashboard: saved with 1 panel
+table.columns a null @ changeAudience: saved shared
+table.columns a null @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns a null @ saveOwnedView: refused view.config.invalid
+table.columns a array @ open: query success; issues none
+table.columns a array @ open, aliased: query success; issues none
+table.columns a array @ adoptSaved: query success; issues none
+table.columns a array @ adoptSaved, aliased: query success; issues none
+table.columns a array @ panel: board none; panel none; query success; issues none
+table.columns a array @ panel, aliased: board none; panel none; query success; issues none
+table.columns a array @ panel, time grouping: board none; panel none; query success; issues none
+table.columns a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a array @ addToDashboard: saved with 1 panel
+table.columns a array @ changeAudience: saved shared
+table.columns a array @ copyPanelView: saved record
+table.columns a array @ saveOwnedView: saved record
+table.columns a object @ open: query idle; issues record.table.invalid
+table.columns a object @ open, aliased: query idle; issues record.table.invalid
+table.columns a object @ adoptSaved: query success; issues record.table.invalid
+table.columns a object @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns a object @ panel: board none; panel record.table.invalid; no child
+table.columns a object @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns a object @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns a object @ addToDashboard: saved with 1 panel
+table.columns a object @ changeAudience: saved shared
+table.columns a object @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns a object @ saveOwnedView: refused view.config.invalid
+table.columns.0 a string @ open: query idle; issues record.table.invalid
+table.columns.0 a string @ open, aliased: query idle; issues record.table.invalid
+table.columns.0 a string @ adoptSaved: query success; issues record.table.invalid
+table.columns.0 a string @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0 a string @ panel: board none; panel record.table.invalid; no child
+table.columns.0 a string @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0 a string @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0 a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a string @ addToDashboard: saved with 1 panel
+table.columns.0 a string @ changeAudience: saved shared
+table.columns.0 a string @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0 a string @ saveOwnedView: refused view.config.invalid
+table.columns.0 a number @ open: query idle; issues record.table.invalid
+table.columns.0 a number @ open, aliased: query idle; issues record.table.invalid
+table.columns.0 a number @ adoptSaved: query success; issues record.table.invalid
+table.columns.0 a number @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0 a number @ panel: board none; panel record.table.invalid; no child
+table.columns.0 a number @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0 a number @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0 a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a number @ addToDashboard: saved with 1 panel
+table.columns.0 a number @ changeAudience: saved shared
+table.columns.0 a number @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0 a number @ saveOwnedView: refused view.config.invalid
+table.columns.0 a null @ open: query idle; issues record.table.invalid
+table.columns.0 a null @ open, aliased: query idle; issues record.table.invalid
+table.columns.0 a null @ adoptSaved: query success; issues record.table.invalid
+table.columns.0 a null @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0 a null @ panel: board none; panel record.table.invalid; no child
+table.columns.0 a null @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0 a null @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0 a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a null @ addToDashboard: saved with 1 panel
+table.columns.0 a null @ changeAudience: saved shared
+table.columns.0 a null @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0 a null @ saveOwnedView: refused view.config.invalid
+table.columns.0 a array @ open: query idle; issues record.table.invalid
+table.columns.0 a array @ open, aliased: query idle; issues record.table.invalid
+table.columns.0 a array @ adoptSaved: query success; issues record.table.invalid
+table.columns.0 a array @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0 a array @ panel: board none; panel record.table.invalid; no child
+table.columns.0 a array @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0 a array @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0 a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a array @ addToDashboard: saved with 1 panel
+table.columns.0 a array @ changeAudience: saved shared
+table.columns.0 a array @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0 a array @ saveOwnedView: refused view.config.invalid
+table.columns.0 a object @ open: query idle; issues record.table.invalid
+table.columns.0 a object @ open, aliased: query idle; issues record.table.invalid
+table.columns.0 a object @ adoptSaved: query success; issues record.table.invalid
+table.columns.0 a object @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0 a object @ panel: board none; panel record.table.invalid; no child
+table.columns.0 a object @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0 a object @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0 a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0 a object @ addToDashboard: saved with 1 panel
+table.columns.0 a object @ changeAudience: saved shared
+table.columns.0 a object @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0 a object @ saveOwnedView: refused view.config.invalid
+table.columns.0.field a string @ open: query idle; issues record.field.unknown
+table.columns.0.field a string @ open, aliased: query idle; issues record.field.unknown
+table.columns.0.field a string @ adoptSaved: query success; issues record.field.unknown
+table.columns.0.field a string @ adoptSaved, aliased: query success; issues record.field.unknown
+table.columns.0.field a string @ panel: board none; panel record.field.unknown; no child
+table.columns.0.field a string @ panel, aliased: board none; panel record.field.unknown; no child
+table.columns.0.field a string @ panel, time grouping: board none; panel record.field.unknown; no child
+table.columns.0.field a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a string @ addToDashboard: saved with 1 panel
+table.columns.0.field a string @ changeAudience: saved shared
+table.columns.0.field a string @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0.field a string @ saveOwnedView: refused view.config.invalid
+table.columns.0.field a number @ open: query idle; issues record.table.invalid
+table.columns.0.field a number @ open, aliased: query idle; issues record.table.invalid
+table.columns.0.field a number @ adoptSaved: query success; issues record.table.invalid
+table.columns.0.field a number @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0.field a number @ panel: board none; panel record.table.invalid; no child
+table.columns.0.field a number @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0.field a number @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0.field a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a number @ addToDashboard: saved with 1 panel
+table.columns.0.field a number @ changeAudience: saved shared
+table.columns.0.field a number @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0.field a number @ saveOwnedView: refused view.config.invalid
+table.columns.0.field a null @ open: query idle; issues record.table.invalid
+table.columns.0.field a null @ open, aliased: query idle; issues record.table.invalid
+table.columns.0.field a null @ adoptSaved: query success; issues record.table.invalid
+table.columns.0.field a null @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0.field a null @ panel: board none; panel record.table.invalid; no child
+table.columns.0.field a null @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0.field a null @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0.field a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a null @ addToDashboard: saved with 1 panel
+table.columns.0.field a null @ changeAudience: saved shared
+table.columns.0.field a null @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0.field a null @ saveOwnedView: refused view.config.invalid
+table.columns.0.field a array @ open: query idle; issues record.table.invalid
+table.columns.0.field a array @ open, aliased: query idle; issues record.table.invalid
+table.columns.0.field a array @ adoptSaved: query success; issues record.table.invalid
+table.columns.0.field a array @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0.field a array @ panel: board none; panel record.table.invalid; no child
+table.columns.0.field a array @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0.field a array @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0.field a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a array @ addToDashboard: saved with 1 panel
+table.columns.0.field a array @ changeAudience: saved shared
+table.columns.0.field a array @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0.field a array @ saveOwnedView: refused view.config.invalid
+table.columns.0.field a object @ open: query idle; issues record.table.invalid
+table.columns.0.field a object @ open, aliased: query idle; issues record.table.invalid
+table.columns.0.field a object @ adoptSaved: query success; issues record.table.invalid
+table.columns.0.field a object @ adoptSaved, aliased: query success; issues record.table.invalid
+table.columns.0.field a object @ panel: board none; panel record.table.invalid; no child
+table.columns.0.field a object @ panel, aliased: board none; panel record.table.invalid; no child
+table.columns.0.field a object @ panel, time grouping: board none; panel record.table.invalid; no child
+table.columns.0.field a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+table.columns.0.field a object @ addToDashboard: saved with 1 panel
+table.columns.0.field a object @ changeAudience: saved shared
+table.columns.0.field a object @ copyPanelView: refused dashboard.panel.not-referenced
+table.columns.0.field a object @ saveOwnedView: refused view.config.invalid
+card a string @ open: query idle; issues record.card.invalid
+card a string @ open, aliased: query idle; issues record.card.invalid
+card a string @ adoptSaved: query success; issues record.card.invalid
+card a string @ adoptSaved, aliased: query success; issues record.card.invalid
+card a string @ panel: board none; panel record.card.invalid; no child
+card a string @ panel, aliased: board none; panel record.card.invalid; no child
+card a string @ panel, time grouping: board none; panel record.card.invalid; no child
+card a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a string @ addToDashboard: saved with 1 panel
+card a string @ changeAudience: saved shared
+card a string @ copyPanelView: refused dashboard.panel.not-referenced
+card a string @ saveOwnedView: refused view.config.invalid
+card a number @ open: query idle; issues record.card.invalid
+card a number @ open, aliased: query idle; issues record.card.invalid
+card a number @ adoptSaved: query success; issues record.card.invalid
+card a number @ adoptSaved, aliased: query success; issues record.card.invalid
+card a number @ panel: board none; panel record.card.invalid; no child
+card a number @ panel, aliased: board none; panel record.card.invalid; no child
+card a number @ panel, time grouping: board none; panel record.card.invalid; no child
+card a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a number @ addToDashboard: saved with 1 panel
+card a number @ changeAudience: saved shared
+card a number @ copyPanelView: refused dashboard.panel.not-referenced
+card a number @ saveOwnedView: refused view.config.invalid
+card a null @ open: query idle; issues record.card.invalid
+card a null @ open, aliased: query idle; issues record.card.invalid
+card a null @ adoptSaved: query success; issues record.card.invalid
+card a null @ adoptSaved, aliased: query success; issues record.card.invalid
+card a null @ panel: board none; panel record.card.invalid; no child
+card a null @ panel, aliased: board none; panel record.card.invalid; no child
+card a null @ panel, time grouping: board none; panel record.card.invalid; no child
+card a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a null @ addToDashboard: saved with 1 panel
+card a null @ changeAudience: saved shared
+card a null @ copyPanelView: refused dashboard.panel.not-referenced
+card a null @ saveOwnedView: refused view.config.invalid
+card a array @ open: query idle; issues record.card.invalid
+card a array @ open, aliased: query idle; issues record.card.invalid
+card a array @ adoptSaved: query success; issues record.card.invalid
+card a array @ adoptSaved, aliased: query success; issues record.card.invalid
+card a array @ panel: board none; panel record.card.invalid; no child
+card a array @ panel, aliased: board none; panel record.card.invalid; no child
+card a array @ panel, time grouping: board none; panel record.card.invalid; no child
+card a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a array @ addToDashboard: saved with 1 panel
+card a array @ changeAudience: saved shared
+card a array @ copyPanelView: refused dashboard.panel.not-referenced
+card a array @ saveOwnedView: refused view.config.invalid
+card a object @ open: query idle; issues record.card.invalid
+card a object @ open, aliased: query idle; issues record.card.invalid
+card a object @ adoptSaved: query success; issues record.card.invalid
+card a object @ adoptSaved, aliased: query success; issues record.card.invalid
+card a object @ panel: board none; panel record.card.invalid; no child
+card a object @ panel, aliased: board none; panel record.card.invalid; no child
+card a object @ panel, time grouping: board none; panel record.card.invalid; no child
+card a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card a object @ addToDashboard: saved with 1 panel
+card a object @ changeAudience: saved shared
+card a object @ copyPanelView: refused dashboard.panel.not-referenced
+card a object @ saveOwnedView: refused view.config.invalid
+card.title a string @ open: query idle; issues record.field.unknown
+card.title a string @ open, aliased: query idle; issues record.field.unknown
+card.title a string @ adoptSaved: query success; issues record.field.unknown
+card.title a string @ adoptSaved, aliased: query success; issues record.field.unknown
+card.title a string @ panel: board none; panel record.field.unknown; no child
+card.title a string @ panel, aliased: board none; panel record.field.unknown; no child
+card.title a string @ panel, time grouping: board none; panel record.field.unknown; no child
+card.title a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a string @ addToDashboard: saved with 1 panel
+card.title a string @ changeAudience: saved shared
+card.title a string @ copyPanelView: refused dashboard.panel.not-referenced
+card.title a string @ saveOwnedView: refused view.config.invalid
+card.title a number @ open: query idle; issues record.card.invalid
+card.title a number @ open, aliased: query idle; issues record.card.invalid
+card.title a number @ adoptSaved: query success; issues record.card.invalid
+card.title a number @ adoptSaved, aliased: query success; issues record.card.invalid
+card.title a number @ panel: board none; panel record.card.invalid; no child
+card.title a number @ panel, aliased: board none; panel record.card.invalid; no child
+card.title a number @ panel, time grouping: board none; panel record.card.invalid; no child
+card.title a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a number @ addToDashboard: saved with 1 panel
+card.title a number @ changeAudience: saved shared
+card.title a number @ copyPanelView: refused dashboard.panel.not-referenced
+card.title a number @ saveOwnedView: refused view.config.invalid
+card.title a null @ open: query idle; issues record.card.invalid
+card.title a null @ open, aliased: query idle; issues record.card.invalid
+card.title a null @ adoptSaved: query success; issues record.card.invalid
+card.title a null @ adoptSaved, aliased: query success; issues record.card.invalid
+card.title a null @ panel: board none; panel record.card.invalid; no child
+card.title a null @ panel, aliased: board none; panel record.card.invalid; no child
+card.title a null @ panel, time grouping: board none; panel record.card.invalid; no child
+card.title a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a null @ addToDashboard: saved with 1 panel
+card.title a null @ changeAudience: saved shared
+card.title a null @ copyPanelView: refused dashboard.panel.not-referenced
+card.title a null @ saveOwnedView: refused view.config.invalid
+card.title a array @ open: query idle; issues record.card.invalid
+card.title a array @ open, aliased: query idle; issues record.card.invalid
+card.title a array @ adoptSaved: query success; issues record.card.invalid
+card.title a array @ adoptSaved, aliased: query success; issues record.card.invalid
+card.title a array @ panel: board none; panel record.card.invalid; no child
+card.title a array @ panel, aliased: board none; panel record.card.invalid; no child
+card.title a array @ panel, time grouping: board none; panel record.card.invalid; no child
+card.title a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a array @ addToDashboard: saved with 1 panel
+card.title a array @ changeAudience: saved shared
+card.title a array @ copyPanelView: refused dashboard.panel.not-referenced
+card.title a array @ saveOwnedView: refused view.config.invalid
+card.title a object @ open: query idle; issues record.card.invalid
+card.title a object @ open, aliased: query idle; issues record.card.invalid
+card.title a object @ adoptSaved: query success; issues record.card.invalid
+card.title a object @ adoptSaved, aliased: query success; issues record.card.invalid
+card.title a object @ panel: board none; panel record.card.invalid; no child
+card.title a object @ panel, aliased: board none; panel record.card.invalid; no child
+card.title a object @ panel, time grouping: board none; panel record.card.invalid; no child
+card.title a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.title a object @ addToDashboard: saved with 1 panel
+card.title a object @ changeAudience: saved shared
+card.title a object @ copyPanelView: refused dashboard.panel.not-referenced
+card.title a object @ saveOwnedView: refused view.config.invalid
+card.fields a string @ open: query idle; issues record.card.invalid
+card.fields a string @ open, aliased: query idle; issues record.card.invalid
+card.fields a string @ adoptSaved: query success; issues record.card.invalid
+card.fields a string @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields a string @ panel: board none; panel record.card.invalid; no child
+card.fields a string @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields a string @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a string @ addToDashboard: saved with 1 panel
+card.fields a string @ changeAudience: saved shared
+card.fields a string @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields a string @ saveOwnedView: refused view.config.invalid
+card.fields a number @ open: query idle; issues record.card.invalid
+card.fields a number @ open, aliased: query idle; issues record.card.invalid
+card.fields a number @ adoptSaved: query success; issues record.card.invalid
+card.fields a number @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields a number @ panel: board none; panel record.card.invalid; no child
+card.fields a number @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields a number @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a number @ addToDashboard: saved with 1 panel
+card.fields a number @ changeAudience: saved shared
+card.fields a number @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields a number @ saveOwnedView: refused view.config.invalid
+card.fields a null @ open: query idle; issues record.card.invalid
+card.fields a null @ open, aliased: query idle; issues record.card.invalid
+card.fields a null @ adoptSaved: query success; issues record.card.invalid
+card.fields a null @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields a null @ panel: board none; panel record.card.invalid; no child
+card.fields a null @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields a null @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a null @ addToDashboard: saved with 1 panel
+card.fields a null @ changeAudience: saved shared
+card.fields a null @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields a null @ saveOwnedView: refused view.config.invalid
+card.fields a array @ open: query success; issues none
+card.fields a array @ open, aliased: query success; issues none
+card.fields a array @ adoptSaved: query success; issues none
+card.fields a array @ adoptSaved, aliased: query success; issues none
+card.fields a array @ panel: board none; panel none; query success; issues none
+card.fields a array @ panel, aliased: board none; panel none; query success; issues none
+card.fields a array @ panel, time grouping: board none; panel none; query success; issues none
+card.fields a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a array @ addToDashboard: saved with 1 panel
+card.fields a array @ changeAudience: saved shared
+card.fields a array @ copyPanelView: saved record
+card.fields a array @ saveOwnedView: saved record
+card.fields a object @ open: query idle; issues record.card.invalid
+card.fields a object @ open, aliased: query idle; issues record.card.invalid
+card.fields a object @ adoptSaved: query success; issues record.card.invalid
+card.fields a object @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields a object @ panel: board none; panel record.card.invalid; no child
+card.fields a object @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields a object @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields a object @ addToDashboard: saved with 1 panel
+card.fields a object @ changeAudience: saved shared
+card.fields a object @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields a object @ saveOwnedView: refused view.config.invalid
+card.fields.0 a string @ open: query idle; issues record.field.unknown
+card.fields.0 a string @ open, aliased: query idle; issues record.field.unknown
+card.fields.0 a string @ adoptSaved: query success; issues record.field.unknown
+card.fields.0 a string @ adoptSaved, aliased: query success; issues record.field.unknown
+card.fields.0 a string @ panel: board none; panel record.field.unknown; no child
+card.fields.0 a string @ panel, aliased: board none; panel record.field.unknown; no child
+card.fields.0 a string @ panel, time grouping: board none; panel record.field.unknown; no child
+card.fields.0 a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a string @ addToDashboard: saved with 1 panel
+card.fields.0 a string @ changeAudience: saved shared
+card.fields.0 a string @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields.0 a string @ saveOwnedView: refused view.config.invalid
+card.fields.0 a number @ open: query idle; issues record.card.invalid
+card.fields.0 a number @ open, aliased: query idle; issues record.card.invalid
+card.fields.0 a number @ adoptSaved: query success; issues record.card.invalid
+card.fields.0 a number @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields.0 a number @ panel: board none; panel record.card.invalid; no child
+card.fields.0 a number @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields.0 a number @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields.0 a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a number @ addToDashboard: saved with 1 panel
+card.fields.0 a number @ changeAudience: saved shared
+card.fields.0 a number @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields.0 a number @ saveOwnedView: refused view.config.invalid
+card.fields.0 a null @ open: query idle; issues record.card.invalid
+card.fields.0 a null @ open, aliased: query idle; issues record.card.invalid
+card.fields.0 a null @ adoptSaved: query success; issues record.card.invalid
+card.fields.0 a null @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields.0 a null @ panel: board none; panel record.card.invalid; no child
+card.fields.0 a null @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields.0 a null @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields.0 a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a null @ addToDashboard: saved with 1 panel
+card.fields.0 a null @ changeAudience: saved shared
+card.fields.0 a null @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields.0 a null @ saveOwnedView: refused view.config.invalid
+card.fields.0 a array @ open: query idle; issues record.card.invalid
+card.fields.0 a array @ open, aliased: query idle; issues record.card.invalid
+card.fields.0 a array @ adoptSaved: query success; issues record.card.invalid
+card.fields.0 a array @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields.0 a array @ panel: board none; panel record.card.invalid; no child
+card.fields.0 a array @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields.0 a array @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields.0 a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a array @ addToDashboard: saved with 1 panel
+card.fields.0 a array @ changeAudience: saved shared
+card.fields.0 a array @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields.0 a array @ saveOwnedView: refused view.config.invalid
+card.fields.0 a object @ open: query idle; issues record.card.invalid
+card.fields.0 a object @ open, aliased: query idle; issues record.card.invalid
+card.fields.0 a object @ adoptSaved: query success; issues record.card.invalid
+card.fields.0 a object @ adoptSaved, aliased: query success; issues record.card.invalid
+card.fields.0 a object @ panel: board none; panel record.card.invalid; no child
+card.fields.0 a object @ panel, aliased: board none; panel record.card.invalid; no child
+card.fields.0 a object @ panel, time grouping: board none; panel record.card.invalid; no child
+card.fields.0 a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.fields.0 a object @ addToDashboard: saved with 1 panel
+card.fields.0 a object @ changeAudience: saved shared
+card.fields.0 a object @ copyPanelView: refused dashboard.panel.not-referenced
+card.fields.0 a object @ saveOwnedView: refused view.config.invalid
+card.image a string @ open: query idle; issues record.field.unknown
+card.image a string @ open, aliased: query idle; issues record.field.unknown
+card.image a string @ adoptSaved: query success; issues record.field.unknown
+card.image a string @ adoptSaved, aliased: query success; issues record.field.unknown
+card.image a string @ panel: board none; panel record.field.unknown; no child
+card.image a string @ panel, aliased: board none; panel record.field.unknown; no child
+card.image a string @ panel, time grouping: board none; panel record.field.unknown; no child
+card.image a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a string @ addToDashboard: saved with 1 panel
+card.image a string @ changeAudience: saved shared
+card.image a string @ copyPanelView: refused dashboard.panel.not-referenced
+card.image a string @ saveOwnedView: refused view.config.invalid
+card.image a number @ open: query idle; issues record.field.unknown
+card.image a number @ open, aliased: query idle; issues record.field.unknown
+card.image a number @ adoptSaved: query success; issues record.field.unknown
+card.image a number @ adoptSaved, aliased: query success; issues record.field.unknown
+card.image a number @ panel: board none; panel record.field.unknown; no child
+card.image a number @ panel, aliased: board none; panel record.field.unknown; no child
+card.image a number @ panel, time grouping: board none; panel record.field.unknown; no child
+card.image a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a number @ addToDashboard: saved with 1 panel
+card.image a number @ changeAudience: saved shared
+card.image a number @ copyPanelView: refused dashboard.panel.not-referenced
+card.image a number @ saveOwnedView: refused view.config.invalid
+card.image a null @ open: query idle; issues record.field.unknown
+card.image a null @ open, aliased: query idle; issues record.field.unknown
+card.image a null @ adoptSaved: query success; issues record.field.unknown
+card.image a null @ adoptSaved, aliased: query success; issues record.field.unknown
+card.image a null @ panel: board none; panel record.field.unknown; no child
+card.image a null @ panel, aliased: board none; panel record.field.unknown; no child
+card.image a null @ panel, time grouping: board none; panel record.field.unknown; no child
+card.image a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a null @ addToDashboard: saved with 1 panel
+card.image a null @ changeAudience: saved shared
+card.image a null @ copyPanelView: refused dashboard.panel.not-referenced
+card.image a null @ saveOwnedView: refused view.config.invalid
+card.image a array @ open: query idle; issues record.field.unknown
+card.image a array @ open, aliased: query idle; issues record.field.unknown
+card.image a array @ adoptSaved: query success; issues record.field.unknown
+card.image a array @ adoptSaved, aliased: query success; issues record.field.unknown
+card.image a array @ panel: board none; panel record.field.unknown; no child
+card.image a array @ panel, aliased: board none; panel record.field.unknown; no child
+card.image a array @ panel, time grouping: board none; panel record.field.unknown; no child
+card.image a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a array @ addToDashboard: saved with 1 panel
+card.image a array @ changeAudience: saved shared
+card.image a array @ copyPanelView: refused dashboard.panel.not-referenced
+card.image a array @ saveOwnedView: refused view.config.invalid
+card.image a object @ open: query idle; issues record.field.unknown
+card.image a object @ open, aliased: query idle; issues record.field.unknown
+card.image a object @ adoptSaved: query success; issues record.field.unknown
+card.image a object @ adoptSaved, aliased: query success; issues record.field.unknown
+card.image a object @ panel: board none; panel record.field.unknown; no child
+card.image a object @ panel, aliased: board none; panel record.field.unknown; no child
+card.image a object @ panel, time grouping: board none; panel record.field.unknown; no child
+card.image a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+card.image a object @ addToDashboard: saved with 1 panel
+card.image a object @ changeAudience: saved shared
+card.image a object @ copyPanelView: refused dashboard.panel.not-referenced
+card.image a object @ saveOwnedView: refused view.config.invalid
+summaries a string @ open: query idle; issues record.summaries.invalid
+summaries a string @ open, aliased: query idle; issues record.summaries.invalid
+summaries a string @ adoptSaved: query success; issues record.summaries.invalid
+summaries a string @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries a string @ panel: board none; panel record.summaries.invalid; no child
+summaries a string @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries a string @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a string @ addToDashboard: saved with 1 panel
+summaries a string @ changeAudience: saved shared
+summaries a string @ copyPanelView: refused dashboard.panel.not-referenced
+summaries a string @ saveOwnedView: refused view.config.invalid
+summaries a number @ open: query idle; issues record.summaries.invalid
+summaries a number @ open, aliased: query idle; issues record.summaries.invalid
+summaries a number @ adoptSaved: query success; issues record.summaries.invalid
+summaries a number @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries a number @ panel: board none; panel record.summaries.invalid; no child
+summaries a number @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries a number @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a number @ addToDashboard: saved with 1 panel
+summaries a number @ changeAudience: saved shared
+summaries a number @ copyPanelView: refused dashboard.panel.not-referenced
+summaries a number @ saveOwnedView: refused view.config.invalid
+summaries a null @ open: query idle; issues record.summaries.invalid
+summaries a null @ open, aliased: query idle; issues record.summaries.invalid
+summaries a null @ adoptSaved: query success; issues record.summaries.invalid
+summaries a null @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries a null @ panel: board none; panel record.summaries.invalid; no child
+summaries a null @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries a null @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a null @ addToDashboard: saved with 1 panel
+summaries a null @ changeAudience: saved shared
+summaries a null @ copyPanelView: refused dashboard.panel.not-referenced
+summaries a null @ saveOwnedView: refused view.config.invalid
+summaries a array @ open: query success; issues none
+summaries a array @ open, aliased: query success; issues none
+summaries a array @ adoptSaved: query success; issues none
+summaries a array @ adoptSaved, aliased: query success; issues none
+summaries a array @ panel: board none; panel none; query success; issues none
+summaries a array @ panel, aliased: board none; panel none; query success; issues none
+summaries a array @ panel, time grouping: board none; panel none; query success; issues none
+summaries a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a array @ addToDashboard: saved with 1 panel
+summaries a array @ changeAudience: saved shared
+summaries a array @ copyPanelView: saved record
+summaries a array @ saveOwnedView: saved record
+summaries a object @ open: query idle; issues record.summaries.invalid
+summaries a object @ open, aliased: query idle; issues record.summaries.invalid
+summaries a object @ adoptSaved: query success; issues record.summaries.invalid
+summaries a object @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries a object @ panel: board none; panel record.summaries.invalid; no child
+summaries a object @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries a object @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries a object @ addToDashboard: saved with 1 panel
+summaries a object @ changeAudience: saved shared
+summaries a object @ copyPanelView: refused dashboard.panel.not-referenced
+summaries a object @ saveOwnedView: refused view.config.invalid
+summaries.0 a string @ open: query idle; issues record.summaries.invalid
+summaries.0 a string @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0 a string @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0 a string @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0 a string @ panel: board none; panel record.summaries.invalid; no child
+summaries.0 a string @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0 a string @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0 a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a string @ addToDashboard: saved with 1 panel
+summaries.0 a string @ changeAudience: saved shared
+summaries.0 a string @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0 a string @ saveOwnedView: refused view.config.invalid
+summaries.0 a number @ open: query idle; issues record.summaries.invalid
+summaries.0 a number @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0 a number @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0 a number @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0 a number @ panel: board none; panel record.summaries.invalid; no child
+summaries.0 a number @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0 a number @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0 a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a number @ addToDashboard: saved with 1 panel
+summaries.0 a number @ changeAudience: saved shared
+summaries.0 a number @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0 a number @ saveOwnedView: refused view.config.invalid
+summaries.0 a null @ open: query idle; issues record.summaries.invalid
+summaries.0 a null @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0 a null @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0 a null @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0 a null @ panel: board none; panel record.summaries.invalid; no child
+summaries.0 a null @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0 a null @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0 a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a null @ addToDashboard: saved with 1 panel
+summaries.0 a null @ changeAudience: saved shared
+summaries.0 a null @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0 a null @ saveOwnedView: refused view.config.invalid
+summaries.0 a array @ open: query idle; issues record.summaries.invalid
+summaries.0 a array @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0 a array @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0 a array @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0 a array @ panel: board none; panel record.summaries.invalid; no child
+summaries.0 a array @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0 a array @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0 a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a array @ addToDashboard: saved with 1 panel
+summaries.0 a array @ changeAudience: saved shared
+summaries.0 a array @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0 a array @ saveOwnedView: refused view.config.invalid
+summaries.0 a object @ open: query idle; issues record.summaries.invalid
+summaries.0 a object @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0 a object @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0 a object @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0 a object @ panel: board none; panel record.summaries.invalid; no child
+summaries.0 a object @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0 a object @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0 a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0 a object @ addToDashboard: saved with 1 panel
+summaries.0 a object @ changeAudience: saved shared
+summaries.0 a object @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0 a object @ saveOwnedView: refused view.config.invalid
+summaries.0.field a string @ open: query idle; issues record.field.unknown
+summaries.0.field a string @ open, aliased: query idle; issues record.field.unknown
+summaries.0.field a string @ adoptSaved: query success; issues record.field.unknown
+summaries.0.field a string @ adoptSaved, aliased: query success; issues record.field.unknown
+summaries.0.field a string @ panel: board none; panel record.field.unknown; no child
+summaries.0.field a string @ panel, aliased: board none; panel record.field.unknown; no child
+summaries.0.field a string @ panel, time grouping: board none; panel record.field.unknown; no child
+summaries.0.field a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a string @ addToDashboard: saved with 1 panel
+summaries.0.field a string @ changeAudience: saved shared
+summaries.0.field a string @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.field a string @ saveOwnedView: refused view.config.invalid
+summaries.0.field a number @ open: query idle; issues record.summaries.invalid
+summaries.0.field a number @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.field a number @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.field a number @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.field a number @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.field a number @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.field a number @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.field a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a number @ addToDashboard: saved with 1 panel
+summaries.0.field a number @ changeAudience: saved shared
+summaries.0.field a number @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.field a number @ saveOwnedView: refused view.config.invalid
+summaries.0.field a null @ open: query idle; issues record.summaries.invalid
+summaries.0.field a null @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.field a null @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.field a null @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.field a null @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.field a null @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.field a null @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.field a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a null @ addToDashboard: saved with 1 panel
+summaries.0.field a null @ changeAudience: saved shared
+summaries.0.field a null @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.field a null @ saveOwnedView: refused view.config.invalid
+summaries.0.field a array @ open: query idle; issues record.summaries.invalid
+summaries.0.field a array @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.field a array @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.field a array @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.field a array @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.field a array @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.field a array @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.field a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a array @ addToDashboard: saved with 1 panel
+summaries.0.field a array @ changeAudience: saved shared
+summaries.0.field a array @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.field a array @ saveOwnedView: refused view.config.invalid
+summaries.0.field a object @ open: query idle; issues record.summaries.invalid
+summaries.0.field a object @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.field a object @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.field a object @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.field a object @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.field a object @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.field a object @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.field a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.field a object @ addToDashboard: saved with 1 panel
+summaries.0.field a object @ changeAudience: saved shared
+summaries.0.field a object @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.field a object @ saveOwnedView: refused view.config.invalid
+summaries.0.function a string @ open: query idle; issues record.summary.unsupported
+summaries.0.function a string @ open, aliased: query idle; issues record.summary.unsupported
+summaries.0.function a string @ adoptSaved: query success; issues record.summary.unsupported
+summaries.0.function a string @ adoptSaved, aliased: query success; issues record.summary.unsupported
+summaries.0.function a string @ panel: board none; panel record.summary.unsupported; no child
+summaries.0.function a string @ panel, aliased: board none; panel record.summary.unsupported; no child
+summaries.0.function a string @ panel, time grouping: board none; panel record.summary.unsupported; no child
+summaries.0.function a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a string @ addToDashboard: saved with 1 panel
+summaries.0.function a string @ changeAudience: saved shared
+summaries.0.function a string @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.function a string @ saveOwnedView: refused view.config.invalid
+summaries.0.function a number @ open: query idle; issues record.summaries.invalid
+summaries.0.function a number @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.function a number @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.function a number @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.function a number @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.function a number @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.function a number @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.function a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a number @ addToDashboard: saved with 1 panel
+summaries.0.function a number @ changeAudience: saved shared
+summaries.0.function a number @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.function a number @ saveOwnedView: refused view.config.invalid
+summaries.0.function a null @ open: query idle; issues record.summaries.invalid
+summaries.0.function a null @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.function a null @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.function a null @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.function a null @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.function a null @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.function a null @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.function a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a null @ addToDashboard: saved with 1 panel
+summaries.0.function a null @ changeAudience: saved shared
+summaries.0.function a null @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.function a null @ saveOwnedView: refused view.config.invalid
+summaries.0.function a array @ open: query idle; issues record.summaries.invalid
+summaries.0.function a array @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.function a array @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.function a array @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.function a array @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.function a array @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.function a array @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.function a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a array @ addToDashboard: saved with 1 panel
+summaries.0.function a array @ changeAudience: saved shared
+summaries.0.function a array @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.function a array @ saveOwnedView: refused view.config.invalid
+summaries.0.function a object @ open: query idle; issues record.summaries.invalid
+summaries.0.function a object @ open, aliased: query idle; issues record.summaries.invalid
+summaries.0.function a object @ adoptSaved: query success; issues record.summaries.invalid
+summaries.0.function a object @ adoptSaved, aliased: query success; issues record.summaries.invalid
+summaries.0.function a object @ panel: board none; panel record.summaries.invalid; no child
+summaries.0.function a object @ panel, aliased: board none; panel record.summaries.invalid; no child
+summaries.0.function a object @ panel, time grouping: board none; panel record.summaries.invalid; no child
+summaries.0.function a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+summaries.0.function a object @ addToDashboard: saved with 1 panel
+summaries.0.function a object @ changeAudience: saved shared
+summaries.0.function a object @ copyPanelView: refused dashboard.panel.not-referenced
+summaries.0.function a object @ saveOwnedView: refused view.config.invalid
+kanban a string @ open: query idle; issues record.kanban.invalid
+kanban a string @ open, aliased: query idle; issues record.kanban.invalid
+kanban a string @ adoptSaved: query success; issues record.kanban.invalid
+kanban a string @ adoptSaved, aliased: query success; issues record.kanban.invalid
+kanban a string @ panel: board none; panel record.kanban.invalid; no child
+kanban a string @ panel, aliased: board none; panel record.kanban.invalid; no child
+kanban a string @ panel, time grouping: board none; panel record.kanban.invalid; no child
+kanban a string @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a string @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a string @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a string @ addToDashboard: saved with 1 panel
+kanban a string @ changeAudience: saved shared
+kanban a string @ copyPanelView: refused dashboard.panel.not-referenced
+kanban a string @ saveOwnedView: refused view.config.invalid
+kanban a number @ open: query idle; issues record.kanban.invalid
+kanban a number @ open, aliased: query idle; issues record.kanban.invalid
+kanban a number @ adoptSaved: query success; issues record.kanban.invalid
+kanban a number @ adoptSaved, aliased: query success; issues record.kanban.invalid
+kanban a number @ panel: board none; panel record.kanban.invalid; no child
+kanban a number @ panel, aliased: board none; panel record.kanban.invalid; no child
+kanban a number @ panel, time grouping: board none; panel record.kanban.invalid; no child
+kanban a number @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a number @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a number @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a number @ addToDashboard: saved with 1 panel
+kanban a number @ changeAudience: saved shared
+kanban a number @ copyPanelView: refused dashboard.panel.not-referenced
+kanban a number @ saveOwnedView: refused view.config.invalid
+kanban a null @ open: query idle; issues record.kanban.invalid
+kanban a null @ open, aliased: query idle; issues record.kanban.invalid
+kanban a null @ adoptSaved: query success; issues record.kanban.invalid
+kanban a null @ adoptSaved, aliased: query success; issues record.kanban.invalid
+kanban a null @ panel: board none; panel record.kanban.invalid; no child
+kanban a null @ panel, aliased: board none; panel record.kanban.invalid; no child
+kanban a null @ panel, time grouping: board none; panel record.kanban.invalid; no child
+kanban a null @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a null @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a null @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a null @ addToDashboard: saved with 1 panel
+kanban a null @ changeAudience: saved shared
+kanban a null @ copyPanelView: refused dashboard.panel.not-referenced
+kanban a null @ saveOwnedView: refused view.config.invalid
+kanban a array @ open: query idle; issues record.kanban.invalid
+kanban a array @ open, aliased: query idle; issues record.kanban.invalid
+kanban a array @ adoptSaved: query success; issues record.kanban.invalid
+kanban a array @ adoptSaved, aliased: query success; issues record.kanban.invalid
+kanban a array @ panel: board none; panel record.kanban.invalid; no child
+kanban a array @ panel, aliased: board none; panel record.kanban.invalid; no child
+kanban a array @ panel, time grouping: board none; panel record.kanban.invalid; no child
+kanban a array @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a array @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a array @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a array @ addToDashboard: saved with 1 panel
+kanban a array @ changeAudience: saved shared
+kanban a array @ copyPanelView: refused dashboard.panel.not-referenced
+kanban a array @ saveOwnedView: refused view.config.invalid
+kanban a object @ open: query idle; issues record.kanban.invalid
+kanban a object @ open, aliased: query idle; issues record.kanban.invalid
+kanban a object @ adoptSaved: query success; issues record.kanban.invalid
+kanban a object @ adoptSaved, aliased: query success; issues record.kanban.invalid
+kanban a object @ panel: board none; panel record.kanban.invalid; no child
+kanban a object @ panel, aliased: board none; panel record.kanban.invalid; no child
+kanban a object @ panel, time grouping: board none; panel record.kanban.invalid; no child
+kanban a object @ owned: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a object @ owned, aliased: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a object @ owned, time grouping: board dashboard.panel.owned-invalid; panel dashboard.panel.owned-invalid; no child
+kanban a object @ addToDashboard: saved with 1 panel
+kanban a object @ changeAudience: saved shared
+kanban a object @ copyPanelView: refused dashboard.panel.not-referenced
+kanban a object @ saveOwnedView: refused view.config.invalid

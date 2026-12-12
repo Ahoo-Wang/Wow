@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.MountedCommand
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.Descriptions
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
@@ -32,8 +33,8 @@ import me.ahoo.wow.compiler.model.symbol.sourceName
 /**
  * Reads `@MountedCommand` classes and checks them against the aggregate they are mounted under: one a
  * command function of that aggregate takes, or whose name a command of it has, is a problem, and so are a blank
- * aggregate and a `transformsTo` entry that names no command class. Its `@Alias` former names are a command's
- * ([AliasCheck]), which the model mounts it under too (#7315).
+ * aggregate, a `transformsTo` entry that names no command class and a class with type parameters ([GenericPayloads]).
+ * Its `@Alias` former names are a command's ([AliasCheck]), which the model mounts it under too (#7315).
  */
 internal object MountedCommandResolver {
     val MOUNTED_COMMAND: String = MountedCommand::class.java.name
@@ -62,6 +63,9 @@ internal object MountedCommandResolver {
                 emptyList()
             }
         }.map { it.binaryName() }.distinct()
+        if (GenericPayloads.isGeneric(declaration)) {
+            problems += GenericPayloads.mountedProblem(name)
+        }
         if (mounted != null && aggregate.isBlank()) {
             problems += "mounted command $name names no aggregate: @MountedCommand(aggregate) is its aggregate's name"
         }

@@ -26,7 +26,7 @@ import {
   type FieldDefinition,
   type Issue,
 } from '../model/index.js';
-import { filterFields, issue } from '../filter/index.js';
+import { filterFields, isPlainObject, issue } from '../filter/index.js';
 
 export function deprecatedUses(
   fields: readonly FieldDefinition[],
@@ -80,7 +80,9 @@ function namedFields(config: DataViewConfig): string[] {
       names.push(metric.field, ...(metric.orderBy ? [metric.orderBy] : []));
     else if (
       'expression' in metric &&
-      metric.expression &&
+      // A stored metric may carry anything here (#9068): only an object is
+      // asked for its field.
+      isPlainObject(metric.expression) &&
       'field' in metric.expression &&
       typeof metric.expression.field === 'string'
     )
