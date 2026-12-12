@@ -6,12 +6,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { reportComplete } from './codecov-report.mjs';
+import { reportComplete, reportState } from './codecov-report.mjs';
 import {
   compareTotals,
   FLAG_DROP,
+  annotations,
   OVERALL_DROP,
+  readTotals,
   table,
+  trend,
   waitForReport,
   WEEK_MS,
   weekOld,
@@ -107,21 +110,20 @@ test('the report is waited for, at most 20 minutes', async () => {
     },
   };
   const answers = [false, false, true];
-  assert.equal(
+  assert.deepEqual(
     await waitForReport({ complete: async () => answers.shift(), ...clock }),
-    true,
+    { complete: true, unanswered: [], error: null },
   );
   assert.equal(at, 60_000);
   at = 0;
-  assert.equal(
-    await waitForReport({
-      complete: async () => {
-        throw new Error('502');
-      },
-      ...clock,
-    }),
-    false,
-  );
+  const waited = await waitForReport({
+    complete: async () => {
+      throw new Error('uploads: 502');
+    },
+    ...clock,
+  });
+  assert.equal(waited.complete, false);
+  assert.equal(waited.error.message, 'uploads: 502');
   assert.ok(at <= 20 * 60_000);
 });
 
@@ -186,7 +188,7 @@ test('waitForReport waits until every flag has merged uploads and /totals/ sessi
       at += ms;
     },
   });
-  assert.equal(done, true);
+  assert.equal(done.complete, true);
   assert.equal(at, 60_000);
   // Poll 1 short-circuited on uploads; Polls 2 and 3 queried 2 flags each.
   assert.equal(totalsCalls, 4);
@@ -210,6 +212,290 @@ test('waitForReport waits until every flag has merged uploads and /totals/ sessi
     }),
     false,
   );
+});
+
+const status = code =>
+  Object.assign(new Error(`totals: ${code}`), { status: code });
+
+test('a total Codecov does not answer is left out and named; the others are read', async () => {
+  const asked = [];
+  const totals = await readTotals({
+    sha: 'b'.repeat(40),
+    flags: ['integration', 'typescript-wow-view-store'],
+    totalsOf: async (sha, flag) => {
+      asked.push(flag ?? 'overall');
+      if (flag === 'typescript-wow-view-store') throw status(503);
+      if (flag === 'integration')
+        throw Object.assign(new Error('fetch failed'), { unanswered: true });
+      return 90;
+    },
+  });
+  assert.deepEqual(asked.sort(), [
+    'integration',
+    'overall',
+    'typescript-wow-view-store',
+  ]);
+  assert.deepEqual(totals, {
+    overall: 90,
+    flags: { integration: null, 'typescript-wow-view-store': null },
+    unavailable: ['integration', 'typescript-wow-view-store'],
+  });
+});
+
+test('a total refused with another 4xx fails the read', async () => {
+  await assert.rejects(
+    readTotals({
+      sha: 'b'.repeat(40),
+      flags: ['integration'],
+      totalsOf: async (sha, flag) => {
+        if (flag) throw status(404);
+        return 90;
+      },
+    }),
+    { status: 404 },
+  );
+});
+
+test('an unanswered total is named, and a drop on a flag that was read still fails', () => {
+  const result = compareTotals({
+    now: {
+      overall: 90,
+      flags: { ...THEN.flags, integration: 81, 'typescript-wow-client': null },
+      unavailable: ['typescript-wow-client'],
+    },
+    then: { ...THEN, unavailable: [] },
+  });
+  assert.equal(result.state, 'failed');
+  assert.deepEqual(result.unavailable, ['typescript-wow-client (now)']);
+  assert.match(result.message, /integration 82\.37% → 81\.00%/);
+  assert.match(
+    result.message,
+    /Codecov did not answer for: typescript-wow-client \(now\)$/,
+  );
+  assert.match(
+    table(result, 'b'.repeat(40), 'a'.repeat(40)),
+    /\| typescript-wow-client \| 99\.64% \| – \| – \|/,
+  );
+});
+
+test('an unanswered total beside flags within the limits passes, named', () => {
+  const result = compareTotals({
+    now: { ...THEN, unavailable: [] },
+    then: {
+      ...THEN,
+      flags: { ...THEN.flags, integration: null },
+      unavailable: ['integration'],
+    },
+  });
+  assert.equal(result.state, 'passed');
+  assert.equal(
+    result.message,
+    'no drop over the week beyond the limits; Codecov did not answer for: integration (a week ago)',
+  );
+});
+
+test('when Codecov answered no total either side could be compared with, nothing passes', () => {
+  const none = { overall: null, flags: { integration: null } };
+  const result = compareTotals({
+    now: { overall: 90, flags: { integration: 82 }, unavailable: [] },
+    then: { ...none, unavailable: ['overall', 'integration'] },
+  });
+  assert.equal(result.state, 'failed');
+  assert.equal(
+    result.message,
+    'nothing was compared over the week; Codecov did not answer for: overall (a week ago), integration (a week ago)',
+  );
+  // Totals the older report lacks, with every read answered, compare nothing
+  // and pass as before: there is nothing to compare, not a failed read.
+  assert.equal(
+    compareTotals({
+      now: { overall: 90, flags: { integration: 82 } },
+      then: none,
+    }).state,
+    'passed',
+  );
+});
+
+test('a flag whose totals Codecov does not answer is waited for to the deadline, then left out of the comparison', async () => {
+  let at = 0;
+  const clock = {
+    now: () => at,
+    sleep: async ms => {
+      at += ms;
+    },
+  };
+  const unanswered = {
+    complete: true,
+    unanswered: ['typescript-wow-view-store'],
+  };
+  assert.deepEqual(
+    await waitForReport({ complete: async () => unanswered, ...clock }),
+    { complete: true, unanswered: ['typescript-wow-view-store'], error: null },
+  );
+  assert.ok(at > 19 * 60_000 && at <= 20 * 60_000);
+
+  at = 0;
+  const polls = [unanswered, { complete: true, unanswered: [] }];
+  assert.deepEqual(
+    await waitForReport({ complete: async () => polls.shift(), ...clock }),
+    { complete: true, unanswered: [], error: null },
+  );
+  assert.equal(at, 30_000);
+
+  // An incomplete report at the deadline fails as before, even after a poll
+  // that found only unanswered totals.
+  at = 0;
+  let poll = 0;
+  const waited = await waitForReport({
+    complete: async () => (poll++ ? false : unanswered),
+    ...clock,
+  });
+  assert.equal(waited.complete, false);
+});
+
+test('a flag the wait could not confirm is not read again and is named unavailable now', async () => {
+  const asked = [];
+  const totals = await readTotals({
+    sha: 'b'.repeat(40),
+    flags: ['integration', 'typescript-wow-view-store'],
+    unanswered: ['typescript-wow-view-store'],
+    totalsOf: async (sha, flag) => {
+      asked.push(flag ?? 'overall');
+      return 90;
+    },
+  });
+  assert.deepEqual(asked.sort(), ['integration', 'overall']);
+  assert.deepEqual(totals, {
+    overall: 90,
+    flags: { integration: 90, 'typescript-wow-view-store': null },
+    unavailable: ['typescript-wow-view-store'],
+  });
+});
+
+test('a 200 that holds no total is a total the report lacks, not an unanswered one', async () => {
+  const totals = await readTotals({
+    sha: 'b'.repeat(40),
+    flags: ['integration'],
+    totalsOf: async () => null,
+  });
+  assert.deepEqual(totals.unavailable, []);
+});
+
+test('the trend reads each total again on a 5xx before naming it, and annotates what it found', async () => {
+  const slept = [];
+  const failures = {
+    [`${'b'.repeat(40)}:integration`]: 1,
+    [`${'a'.repeat(40)}:overall`]: 3,
+  };
+  const result = await trend({
+    head: 'b'.repeat(40),
+    base: 'a'.repeat(40),
+    flags: ['integration'],
+    totalsOf: async (sha, flag) => {
+      const key = `${sha}:${flag ?? 'overall'}`;
+      if (failures[key]) {
+        failures[key]--;
+        throw status(503);
+      }
+      return flag ? 82 : 90;
+    },
+    sleep: async ms => slept.push(ms),
+  });
+  assert.deepEqual(slept.sort(), [2_000, 2_000, 4_000]);
+  assert.equal(result.state, 'passed');
+  assert.deepEqual(result.unavailable, ['overall (a week ago)']);
+  assert.deepEqual(annotations(result), [
+    '::warning::Codecov did not answer for: overall (a week ago)',
+  ]);
+  assert.deepEqual(
+    annotations(
+      compareTotals({
+        now: { overall: 90, flags: { integration: 82 }, unavailable: [] },
+        then: {
+          overall: null,
+          flags: { integration: null },
+          unavailable: ['overall', 'integration'],
+        },
+      }),
+    ),
+    [
+      '::warning::Codecov did not answer for: overall (a week ago), integration (a week ago)',
+      '::error::nothing was compared over the week; Codecov did not answer for: overall (a week ago), integration (a week ago)',
+    ],
+  );
+  assert.deepEqual(annotations(compareTotals({ now: THEN, then: THEN })), []);
+});
+
+test("a flag the wait left unanswered is not read for the night, nor is the night's overall, which holds it", async () => {
+  // Poll 1: the view-store flag's /totals/ lags its uploads; from poll 2 on it
+  // answers 503 until the deadline.
+  const builds = { integration: 1, 'typescript-wow-view-store': 1 };
+  const head = 'b'.repeat(40);
+  const uploads = [
+    {
+      flags: ['integration'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'integration',
+    },
+    {
+      flags: ['typescript-wow-view-store'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'typescript-wow-view-store',
+    },
+  ];
+  let poll = 0;
+  let at = 0;
+  const waited = await waitForReport({
+    complete: () => {
+      poll++;
+      return reportState({
+        sha: head,
+        builds,
+        uploadsOf: async () => uploads,
+        totalsWithSessionsOf: async (_sha, flag) => {
+          if (flag !== 'typescript-wow-view-store')
+            return { coverage: 82, sessions: 1 };
+          if (poll === 1) return { coverage: 70, sessions: 0 };
+          throw status(503);
+        },
+      });
+    },
+    now: () => at,
+    sleep: async ms => {
+      at += ms;
+    },
+  });
+  assert.deepEqual(waited, {
+    complete: true,
+    unanswered: ['typescript-wow-view-store'],
+    error: null,
+  });
+
+  const asked = [];
+  const result = await trend({
+    head,
+    base: 'a'.repeat(40),
+    flags: Object.keys(builds),
+    unanswered: waited.unanswered,
+    totalsOf: async (sha, flag) => {
+      asked.push(`${sha.slice(0, 1)}:${flag ?? 'overall'}`);
+      return flag === 'integration' ? 82 : 90;
+    },
+    sleep: async () => {},
+  });
+  assert.deepEqual(asked.sort(), [
+    'a:integration',
+    'a:overall',
+    'a:typescript-wow-view-store',
+    'b:integration',
+  ]);
+  assert.deepEqual(result.unavailable, [
+    'overall (now)',
+    'typescript-wow-view-store (now)',
+  ]);
+  assert.equal(result.state, 'passed');
 });
 
 test("ci.yml runs the trend on the nightly's full run on main only", () => {

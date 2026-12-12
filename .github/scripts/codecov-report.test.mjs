@@ -8,8 +8,12 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   AFTER_N_BUILDS,
+  codecovClients,
   flagSessions,
   flagsComplete,
+  reportState,
+  RETRY_DELAYS_MS,
+  retrying,
 } from './codecov-report.mjs';
 import {
   codecovBuilds,
@@ -300,4 +304,171 @@ test('uploads not yet merged into Codecov totals do not count toward completion'
       `carriedforward state=${state}`,
     );
   }
+});
+
+// A fake fetch answering each request with the next of `answers`: a status
+// (with Codecov's totals body when 200) or an Error it throws, as fetch does
+// for a network failure or its timeout.
+function fakeFetch(answers) {
+  const urls = [];
+  const fetch = async url => {
+    urls.push(url);
+    const answer = answers.shift();
+    if (answer instanceof Error) throw answer;
+    const garbled = answer === 'garbled';
+    const status = garbled ? 200 : answer;
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => {
+        if (garbled) throw new SyntaxError('Unexpected token < in JSON');
+        return { totals: { coverage: 81.65, sessions: 10 } };
+      },
+      text: async () => '',
+    };
+  };
+  return { fetch, urls };
+}
+
+function retryingTotals(answers) {
+  const { fetch, urls } = fakeFetch(answers);
+  const slept = [];
+  const { totalsOf } = codecovClients({ repository: 'Ahoo-Wang/Wow', fetch });
+  const read = retrying(totalsOf, {
+    sleep: async ms => {
+      slept.push(ms);
+    },
+  });
+  return { read, urls, slept };
+}
+
+test('a Codecov read that answers 5xx or 429 is tried again, at most three times, 2 s then 4 s apart', async () => {
+  assert.deepEqual(RETRY_DELAYS_MS, [2_000, 4_000]);
+  const once = retryingTotals([503, 200]);
+  assert.equal(await once.read('a'.repeat(40), 'integration'), 81.65);
+  assert.deepEqual(once.slept, [2_000]);
+  assert.equal(once.urls.length, 2);
+  assert.match(once.urls[0], /\/totals\/\?sha=a{40}&flag=integration$/);
+
+  const busy = retryingTotals([429, new TypeError('fetch failed'), 200]);
+  assert.equal(await busy.read('a'.repeat(40), 'integration'), 81.65);
+  assert.deepEqual(busy.slept, [2_000, 4_000]);
+});
+
+test('a Codecov read still failing after the third try throws its last error, with its status', async () => {
+  const down = retryingTotals([503, 502, 503]);
+  await assert.rejects(down.read('a'.repeat(40), 'integration'), error => {
+    assert.equal(error.status, 503);
+    assert.match(error.message, /flag=integration: 503$/);
+    return true;
+  });
+  assert.deepEqual(down.slept, [2_000, 4_000]);
+  assert.equal(down.urls.length, 3);
+
+  const timeout = Object.assign(new Error('timed out'), {
+    name: 'TimeoutError',
+  });
+  const unreachable = retryingTotals([timeout, timeout, timeout]);
+  await assert.rejects(unreachable.read('a'.repeat(40)), error => {
+    assert.equal(error.unanswered, true);
+    assert.equal(error.cause.name, 'TimeoutError');
+    return true;
+  });
+  assert.equal(unreachable.urls.length, 3);
+});
+
+test('a Codecov read answered with another 4xx fails at once', async () => {
+  for (const status of [400, 401, 403, 404]) {
+    const refused = retryingTotals([status, 200]);
+    await assert.rejects(refused.read('a'.repeat(40), 'integration'), {
+      status,
+    });
+    assert.deepEqual(refused.slept, []);
+    assert.equal(refused.urls.length, 1);
+  }
+});
+
+test('every 5xx is tried again; a 408, like any other 4xx but 429, is not', async () => {
+  for (const status of [500, 501, 599]) {
+    const flaky = retryingTotals([status, 200]);
+    assert.equal(await flaky.read('a'.repeat(40), 'integration'), 81.65);
+    assert.deepEqual(flaky.slept, [2_000], String(status));
+  }
+  const timedOut = retryingTotals([408, 200]);
+  await assert.rejects(timedOut.read('a'.repeat(40), 'integration'), {
+    status: 408,
+  });
+  assert.equal(timedOut.urls.length, 1);
+});
+
+test('a 2xx whose body is not JSON is tried again; an error of our own reading is not', async () => {
+  const garbled = retryingTotals(['garbled', 200]);
+  assert.equal(await garbled.read('a'.repeat(40), 'integration'), 81.65);
+  assert.deepEqual(garbled.slept, [2_000]);
+
+  const slept = [];
+  let calls = 0;
+  const ours = retrying(
+    async () => {
+      calls++;
+      throw new TypeError("Cannot read properties of null (reading 'totals')");
+    },
+    { sleep: async ms => slept.push(ms) },
+  );
+  await assert.rejects(ours(), TypeError);
+  assert.equal(calls, 1);
+  assert.deepEqual(slept, []);
+});
+
+const answeredStatus = code =>
+  Object.assign(new Error(`totals: ${code}`), { status: code });
+
+test('a flag whose totals Codecov does not answer is left unanswered, not incomplete, once its uploads are in', async () => {
+  const builds = { integration: 1, 'typescript-wow-view-store': 1 };
+  const uploadsOf = async () => [
+    uploaded('integration', 'integration'),
+    uploaded('typescript-wow-view-store', 'typescript-wow-view-store'),
+  ];
+  const totals = failing => async (sha, flag) => {
+    if (flag === 'typescript-wow-view-store' && failing) throw failing;
+    return { coverage: 90, sessions: 1 };
+  };
+  assert.deepEqual(
+    await reportState({
+      sha: 'a'.repeat(40),
+      uploadsOf,
+      totalsWithSessionsOf: totals(answeredStatus(503)),
+      builds,
+    }),
+    { complete: true, unanswered: ['typescript-wow-view-store'] },
+  );
+  assert.deepEqual(
+    await reportState({
+      sha: 'a'.repeat(40),
+      uploadsOf,
+      totalsWithSessionsOf: totals(null),
+      builds,
+    }),
+    { complete: true, unanswered: [] },
+  );
+  await assert.rejects(
+    reportState({
+      sha: 'a'.repeat(40),
+      uploadsOf,
+      totalsWithSessionsOf: totals(answeredStatus(404)),
+      builds,
+    }),
+    { status: 404 },
+  );
+  // A flag still short of its sessions keeps the report incomplete, whatever
+  // another flag's totals answer.
+  assert.deepEqual(
+    await reportState({
+      sha: 'a'.repeat(40),
+      uploadsOf: async () => [uploaded('integration', 'integration')],
+      totalsWithSessionsOf: totals(answeredStatus(503)),
+      builds,
+    }),
+    { complete: false, unanswered: [] },
+  );
 });

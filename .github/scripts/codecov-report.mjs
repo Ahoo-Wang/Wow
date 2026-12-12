@@ -17,6 +17,10 @@
 // 2 of `integration`'s 4), and an upload still `pending`, `processing`, or
 // `complete` is not yet merged into `/totals/` (#8261), so a report is read
 // only once it is complete.
+//
+// Codecov's API answers a 5xx now and then (a 503 on one flag's totals failed
+// the 2026-12-12 nightly, #8776), and the same URL answers a moment later:
+// `retrying` tries such a read again, at most three times in all.
 
 /**
  * The flags whose statuses wait for a number of sessions: codecov.yml's
@@ -83,12 +87,15 @@ export function flagsComplete(uploads, builds = AFTER_N_BUILDS) {
 }
 
 /**
- * Whether Codecov holds a commit's complete, merged report: every counted flag
- * has its `after_n_builds` merged/complete uploads, and when totals are read
- * (`totalsWithSessionsOf`, or numeric `totalsOf`), each counted flag reports a
- * non-null coverage total with at least `after_n_builds` merged sessions.
+ * How far Codecov holds a commit's complete, merged report: `complete` when
+ * every counted flag has its `after_n_builds` merged/complete uploads and,
+ * when totals are read (`totalsWithSessionsOf`, or numeric `totalsOf`), each
+ * flag whose totals Codecov answered reports a non-null coverage total with
+ * at least `after_n_builds` merged sessions. `unanswered` names the flags of
+ * a report otherwise complete whose totals read failed retryably (`retryable`),
+ * so their totals could not be checked; any other failure is thrown.
  */
-export async function reportComplete({
+export async function reportState({
   sha,
   uploadsOf,
   totalsWithSessionsOf,
@@ -96,28 +103,96 @@ export async function reportComplete({
   builds = AFTER_N_BUILDS,
 }) {
   const uploads = await uploadsOf(sha);
-  if (!flagsComplete(uploads, builds)) return false;
+  if (!flagsComplete(uploads, builds))
+    return { complete: false, unanswered: [] };
   const readTotals = totalsWithSessionsOf ?? totalsOf;
-  if (!readTotals) return true;
+  if (!readTotals) return { complete: true, unanswered: [] };
+  const failed = new Set();
   const results = await Promise.all(
-    Object.entries(builds).map(async ([flag, expected]) => ({
-      expected,
-      total: await readTotals(sha, flag),
-    })),
+    Object.entries(builds).map(async ([flag, expected]) => {
+      try {
+        return { expected, total: await readTotals(sha, flag) };
+      } catch (error) {
+        if (!retryable(error)) throw error;
+        failed.add(flag);
+        return null;
+      }
+    }),
   );
-  return results.every(({ expected, total }) => {
+  const complete = results.every(result => {
+    if (result == null) return true;
+    const { expected, total } = result;
     if (total == null) return false;
     if (typeof total === 'number') return true;
     return total.coverage != null && (total.sessions ?? 0) >= expected;
   });
+  return {
+    complete,
+    unanswered: complete
+      ? Object.keys(builds).filter(flag => failed.has(flag))
+      : [],
+  };
+}
+
+/**
+ * Whether Codecov holds a commit's complete, merged report, every flag's
+ * totals answered and checked (`reportState`).
+ */
+export async function reportComplete(options) {
+  const { complete, unanswered } = await reportState(options);
+  return complete && unanswered.length === 0;
+}
+
+/** The waits between the three tries of a Codecov read (`retrying`). */
+export const RETRY_DELAYS_MS = [2_000, 4_000];
+
+/**
+ * Whether a failed Codecov read may answer if tried again: a 5xx, a 429, or no
+ * usable answer at all (`unanswered`: a network error, the read's timeout, a
+ * 2xx body that is not JSON). Any other 4xx will answer the same, and an error
+ * of the script's own is no answer of Codecov's, so neither is tried again.
+ */
+export function retryable(error) {
+  if (error?.unanswered === true) return true;
+  const status = error?.status;
+  return status === 429 || status >= 500;
+}
+
+/**
+ * `read` tried again after each `delays` wait while it fails retryably, so at
+ * most `delays.length + 1` times; then its last error is thrown. `sleep(ms)`
+ * waits (injected, so tests do not sleep).
+ */
+export function retrying(
+  read,
+  { delays = RETRY_DELAYS_MS, sleep, log = () => {} },
+) {
+  return async (...args) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await read(...args);
+      } catch (error) {
+        if (attempt >= delays.length || !retryable(error)) throw error;
+        log(`${error.message}; trying again in ${delays[attempt] / 1000} s`);
+        await sleep(delays[attempt]);
+      }
+    }
+  };
 }
 
 /**
  * The GitHub and Codecov readers: `api(url)` reads GitHub's REST API,
  * `uploadsOf(sha)` a commit's uploads and `totalsOf(sha, flag)` its coverage
- * (overall without a flag), both from Codecov's public API.
+ * (overall without a flag), both from Codecov's public API. A Codecov read
+ * answered with another status than a 2xx throws an error carrying the
+ * `status`; one not answered, or answered with a body that is not JSON, an
+ * error marked `unanswered`.
  */
-export function codecovClients({ repository, token }) {
+export function codecovClients({
+  repository,
+  token,
+  fetch = globalThis.fetch,
+}) {
   const api = async url => {
     const response = await fetch(url, {
       headers: {
@@ -132,10 +207,26 @@ export function codecovClients({ repository, token }) {
   };
   const [owner, repo] = repository.split('/');
   const codecov = `https://api.codecov.io/api/v2/github/${owner}/repos/${repo}`;
+  const unanswered = (url, cause) =>
+    Object.assign(new Error(`${url}: ${cause.message}`, { cause }), {
+      unanswered: true,
+    });
   const read = async url => {
-    const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-    if (!response.ok) throw new Error(`${url}: ${response.status}`);
-    return response.json();
+    let response;
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    } catch (error) {
+      throw unanswered(url, error);
+    }
+    if (!response.ok)
+      throw Object.assign(new Error(`${url}: ${response.status}`), {
+        status: response.status,
+      });
+    try {
+      return await response.json();
+    } catch (error) {
+      throw unanswered(url, error);
+    }
   };
   const uploadsOf = async sha => {
     const uploads = [];
