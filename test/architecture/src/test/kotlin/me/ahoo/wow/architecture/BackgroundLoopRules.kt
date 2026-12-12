@@ -47,6 +47,7 @@ object BackgroundLoopRules {
         ("wait/WaitRegistry.kt" to "register") to "a compare-and-set retried until the wait is registered",
         ("wait/WaitCoordinator.kt" to "join") to "a stop's wait until no execution is left",
         ("admission/CommandGateway.kt" to "close") to "a close's drain, under its timeout",
+        ("node/DerivingPark.kt" to "placed") to "a compare-and-set retried until the ledger takes the park or keeps it",
         ("schedule/ScheduleJobRuntime.kt" to "send") to "one command sent again until it settles",
         ("access/AccessWalking.kt" to "stampPaced") to "one stamp tried again while the store's bulkhead refuses it",
         ("timer/TimerRunner.kt" to "dispatch") to "the timers due in one round of the timer loop, until none is",

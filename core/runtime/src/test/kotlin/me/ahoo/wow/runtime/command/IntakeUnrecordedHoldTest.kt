@@ -215,16 +215,21 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         val failResolve = AtomicBoolean(false)
         val reparks = CopyOnWriteArrayList<ParkedAggregate>()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
                 reparks += entry
-                return innerLedger.repark(entry, from)
+                return innerLedger.repark(entry, from, parking)
             }
 
-            override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? {
+            override suspend fun resolve(
+                subscription: SubscriptionId,
+                ref: AggregateRef,
+                partition: Int,
+                parking: Long?,
+            ): ParkedAggregate? {
                 if (failResolve.get()) {
                     error("crashed before resolve")
                 }
-                return innerLedger.resolve(subscription, ref, partition)
+                return innerLedger.resolve(subscription, ref, partition, parking)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
@@ -277,14 +282,54 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
     }
 
     @Test
+    fun `a retry's advance past an unrecorded command leaves a parking another writer made meanwhile (#8834)`():
+        Unit = runBlocking {
+        val ledger = stockBackends.backends(STOCK).ledger
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours))
+        }
+        val node = stockNode("stock-retry", options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { ledger.parked(intakeId, ref) != null }
+        restock("c-s")
+        eventually { handled(node) == 3L }
+        val parked = ledger.parked(intakeId, ref)!!
+
+        // While the retry decides c-r again (rejected, unrecorded), another writer parks the aggregate anew.
+        items.failCommand = null
+        items.onDecide = { cmd ->
+            if (cmd.id == "c-r") {
+                val seen = ledger.parked(intakeId, ref)!!
+                val anew = seen.copyWith(reason = "parked anew", failedAt = seen.failedAt + 1)
+                ledger.repark(anew, parking = seen.failedAt).assert().isTrue()
+            }
+        }
+
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.PARKED)
+
+        // Neither the advance past c-r nor the resolve wrote over it: parked from c-r's offset, as that writer left it.
+        ledger.parked(intakeId, ref)!!.let {
+            it.fromPosition.assert().isEqualTo(parked.fromPosition)
+            it.failedAt.assert().isEqualTo(parked.failedAt + 1)
+            it.reason.assert().isEqualTo("parked anew")
+        }
+    }
+
+    @Test
     fun `a replay of a parking resolved elsewhere advances no ledger entry after an unrecorded command (#7816)`():
         Unit = runBlocking {
         val innerLedger = stockBackends.backends(STOCK).ledger
         val reparks = AtomicInteger()
         val ledger = object : FailureLedger by innerLedger {
-            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+            override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean {
                 reparks.incrementAndGet()
-                return innerLedger.repark(entry, from)
+                return innerLedger.repark(entry, from, parking)
             }
         }
         val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }

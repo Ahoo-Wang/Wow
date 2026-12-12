@@ -1,0 +1,273 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.subscribe.StateEvent
+import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.runtime.binding.SubscriptionBindings
+import me.ahoo.wow.runtime.cluster.Hrw
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ParkedOps
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.ParkedAmendment
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.SubscriptionId
+import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * #7456's rule in a cluster of two nodes (#8834): an unhandled cross-context rejection parks its source aggregate under
+ * the deriving saga subscription on whichever node reads the receipt, and no retry's resolve or repark, on that node or
+ * another, erases that park. The receipts topic has a lease group of its own, so the node that reads a receipt need not
+ * be the one that retries the source aggregate: `sales-1` holds the order's log partition and retries it; the
+ * receipts partition is `sales-1`'s too (the control) or `sales-2`'s.
+ *
+ * Each row holds the retry's walk open on version 2 while the reservation version 1 derived again is rejected, and
+ * lets it go on only once that rejection is in the ledger, then waits for the retry's own resolve to return.
+ */
+class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
+    private val inner get() = salesBackends.backends(SALES).ledger
+    private val names = listOf("sales-1", "sales-2")
+
+    /** Completed by the next resolve of the order's saga entry once it returns, when armed. */
+    @Volatile
+    private var resolved: CompletableDeferred<ParkedAggregate?>? = null
+
+    /** The sales ledger, telling the test when a resolve of the saga's entries has returned. */
+    private val ledger: FailureLedger = object : FailureLedger by inner {
+        override suspend fun resolve(
+            subscription: SubscriptionId,
+            ref: AggregateRef,
+            partition: Int,
+            parking: Long?,
+        ): ParkedAggregate? = inner.resolve(subscription, ref, partition, parking).also { removed ->
+            if (subscription == SAGA_SUBSCRIPTION) resolved?.complete(removed)
+        }
+    }
+    private val backends = BackendFactory { context -> salesBackends.backends(context).copyWith(ledger = ledger) }
+
+    /** Version 2 of the order is held in the saga while armed ([hold]), and fails once let go while [failV2]. */
+    private val holdV2 = AtomicBoolean(false)
+    private val failV2 = AtomicBoolean(false)
+    private val v2Entered = CompletableDeferred<Unit>()
+    private val releaseV2 = CompletableDeferred<Unit>()
+
+    /** The order saga, with no `@OnRejected` handler: every rejection of its reservation goes unhandled. */
+    private val saga: ProcessorBinding<*> = ProcessorBinding.saga(
+        "OrderSaga",
+        "onOrderPlaced",
+        OrderState::class.java,
+        derives = listOf(Reserve::class.java),
+    ) { event, _ ->
+        if (event.version == 2 && holdV2.compareAndSet(true, false)) {
+            v2Entered.complete(Unit)
+            releaseV2.await()
+        }
+        check(!(event.version == 2 && failV2.get())) { "version 2 fails" }
+        reserve(event)
+    }
+
+    private fun reserve(event: StateEvent<OrderState>): List<CommandRequest<*>> =
+        event.events.filterIsInstance<OrderPlaced>().map {
+            CommandRequest.to(ITEM.ref(event.ref.tenantId, event.ref.id), Reserve(it.quantity))
+        }
+
+    /** A sales node of the cluster: the order saga, parked entries scanned every 10 ms, retried as [spec] says. */
+    private fun salesNode(name: String, spec: ParkedRetrySpec): ServiceNode = ServiceNode(
+        SALES_SERVICE,
+        name,
+        "$name.internal:9090",
+        listOf(orderModel(cancelled)),
+        salesManifest(),
+        backends,
+        channel,
+        options = fastNodeOptions().copyWith(
+            subscription = testOptions().copyWith(parked = ParkedRetryOptions(spec, scanInterval = 10.milliseconds)),
+        ),
+        subscriptions = SubscriptionBindings(mapOf(SALES to listOf(saga))),
+        contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
+        topics = SourceTopics(topics, PREFIX, topics),
+    ).also {
+        nodes += it
+        channel.bind(it.address, it.forwardHandler)
+    }
+
+    /** Waits until both nodes hold their share of the sales log and of the receipts topic, as their routes say. */
+    private suspend fun awaitStable() {
+        val receiptsPartitions = topics.partitions(RECEIPTS).size
+        eventually {
+            nodes.filter { it.service == SALES_SERVICE }.all { node ->
+                val ownership = node.context(SALES).ownership
+                ownership.owned == Hrw.partitionsOf(node.node, names, PARTITIONS) &&
+                    ownership.routes.owners.mapValues { it.value.node } == Hrw.assignment(names, PARTITIONS) &&
+                    node.topicSubscriptions[RECEIPTS]?.ownership?.owned ==
+                    Hrw.partitionsOf(node.node, names, receiptsPartitions)
+            }
+        }
+    }
+
+    /** An order whose log partition `sales-1` holds, and whose receipts partition the other node holds, or `sales-1`. */
+    private suspend fun orderOf(receiptsElsewhere: Boolean): AggregateRef =
+        generateSequence(0) { it + 1 }.map { ORDER.ref(TENANT, "o-$it") }.first { ref ->
+            Hrw.owner(Partitioner.partitionOf(ref, PARTITIONS), names) == "sales-1" &&
+                (Hrw.owner(topics.partitionOf(RECEIPTS, ref.toString()), names) != "sales-1") == receiptsElsewhere
+        }
+
+    private suspend fun parked(order: AggregateRef): ParkedAggregate? = inner.parked(SAGA_SUBSCRIPTION, order)
+
+    /**
+     * Starts stock and two sales nodes, places an order stock rejects so it parks at version 1, waits until the holder
+     * holds it back (its scan scheduled the entry), and commits version 2. Returns the order and the holder.
+     */
+    private suspend fun parkedOrder(
+        receiptsElsewhere: Boolean,
+        spec: ParkedRetrySpec,
+    ): Pair<AggregateRef, ServiceNode> {
+        topics.create(RECEIPTS, PARTITIONS)
+        stockNode().start()
+        names.forEach { salesNode(it, spec).start() }
+        awaitStable()
+        val order = orderOf(receiptsElsewhere)
+        val holder = nodes.first { it.node == "sales-1" }
+        holder.place(order.id, AVAILABLE + 1)
+        eventually { parked(order)?.nextAttemptAt != null }
+        parked(order)!!.fromVersion.assert().isEqualTo(1)
+        holder.context(SALES).coordinator.execute(
+            holder.context(SALES).models.first(),
+            Command("confirm-${order.id}", "confirm-${order.id}", order, ConfirmOrder(), wait = WaitPlan.COMMITTED),
+        )
+        return order to holder
+    }
+
+    /**
+     * Retries [order] on [holder] as an operator asks, version 2 held until the rejection of version 1's reservation,
+     * derived again, is read: by the other node, which parks the order anew while the walk runs ([receiptsElsewhere]),
+     * or by the holder, whose park waits for the retry. Returns the retry's outcome.
+     */
+    private suspend fun retryWhileRejected(
+        receiptsElsewhere: Boolean,
+        spec: ParkedRetrySpec = OPERATOR_ONLY,
+    ): Pair<AggregateRef, ParkedOps.Outcome> = coroutineScope {
+        val (order, holder) = parkedOrder(receiptsElsewhere, spec)
+        val first = parked(order)!!
+        holdV2.set(true)
+        val retry = async { holder.parked.retry(SAGA_SUBSCRIPTION, order) }
+        v2Entered.await()
+        if (receiptsElsewhere) {
+            // The other node read the rejection and parked the order anew, at a later failure time.
+            eventually { parked(order)?.failedAt?.let { it > first.failedAt } == true }
+        } else {
+            eventually { topics.messages(RECEIPTS).size >= 2 }
+        }
+        releaseV2.complete(Unit)
+        order to retry.await()
+    }
+
+    /** Control: the holder reads the rejection, so its park waits for the retry and parks the order again (#8824). */
+    @Test
+    fun `a rejection read by the node that retries parks the order again once the retry resolves`(): Unit =
+        runBlocking {
+            val (order, outcome) = retryWhileRejected(receiptsElsewhere = false)
+            outcome.assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
+            eventually { parked(order) != null }
+            parked(order)!!.fromVersion.assert().isEqualTo(1)
+            parked(order)!!.retries.assert().isEqualTo(1)
+        }
+
+    /** #8834: the other node reads the rejection while the retry walks; the retry's resolve leaves its park. */
+    @Test
+    fun `a rejection read by a node that is not retrying keeps the order parked once the retry ends`(): Unit =
+        runBlocking {
+            val (order, outcome) = retryWhileRejected(receiptsElsewhere = true)
+            outcome.assert().isEqualTo(ParkedOps.Outcome.PARKED)
+            parked(order)!!.fromVersion.assert().isEqualTo(1)
+            parked(order)!!.request.assert().isNull()
+        }
+
+    /** The mirror through the repark: the retry fails again at version 2, after version 1's rejection was read. */
+    @Test
+    fun `a retry that fails again later keeps the order parked from the version the other node parked it at`(): Unit =
+        runBlocking {
+            failV2.set(true)
+            val (order, outcome) = retryWhileRejected(receiptsElsewhere = true)
+            outcome.assert().isEqualTo(ParkedOps.Outcome.PARKED)
+            parked(order)!!.fromVersion.assert().isEqualTo(1)
+            parked(order)!!.reason.assert().contains("stock.insufficient")
+        }
+
+    /** An automatic retry, claimed by the holder's scan once an operator gave the entry a retry spec. */
+    @Test
+    fun `an automatic retry keeps the order parked by a rejection the other node read while it ran`(): Unit =
+        runBlocking {
+            coroutineScope {
+                val (order, _) = parkedOrder(receiptsElsewhere = true, OPERATOR_ONLY)
+                val first = parked(order)!!
+                holdV2.set(true)
+                resolved = CompletableDeferred()
+                val retried = ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.milliseconds, claimTtl = Duration.ZERO)
+                inner.amend(SAGA_SUBSCRIPTION, order, ParkedAmendment.ApplyRetrySpec(retried, first.failedAt))
+                v2Entered.await()
+                eventually { parked(order)?.failedAt?.let { it > first.failedAt } == true }
+                releaseV2.complete(Unit)
+
+                resolved!!.await().assert().isNull()
+                parked(order)!!.fromVersion.assert().isEqualTo(1)
+                parked(order)!!.retries.assert().isEqualTo(1)
+            }
+        }
+
+    /** A replay of a parking resolved behind the holder: the other node parks the order anew while it walks. */
+    @Test
+    fun `a replay keeps the order parked by a rejection the other node read while it ran`(): Unit = runBlocking {
+        val (order, _) = parkedOrder(receiptsElsewhere = true, OPERATOR_ONLY)
+        val first = parked(order)!!
+        holdV2.set(true)
+        resolved = CompletableDeferred()
+        // Resolved by hand: the holder still holds version 2 back, and replays the parking from version 1.
+        inner.resolveAnywhere(SAGA_SUBSCRIPTION, order)!!.failedAt.assert().isEqualTo(first.failedAt)
+        v2Entered.await()
+        eventually { parked(order) != null }
+        releaseV2.complete(Unit)
+
+        resolved!!.await().assert().isNull()
+        parked(order)!!.fromVersion.assert().isEqualTo(1)
+    }
+
+    private companion object {
+        val SAGA_SUBSCRIPTION = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+
+        /** No automatic retry: an operator's alone. */
+        val OPERATOR_ONLY = ParkedRetrySpec(maxRetries = 0, initialBackoff = 20.milliseconds, claimTtl = Duration.ZERO)
+    }
+}

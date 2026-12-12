@@ -109,6 +109,66 @@ class ParkedRetryRunTest {
         }
 
     @Test
+    fun `a retry answers the parking made in its place while it waited, which it handles again (#8834)`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val queued = checkNotNull(inner.parked(ID, cart("x")))
+            // Before the run's own read in the lane (the third), the aggregate is parked anew in its place, as a
+            // rejection read on another node parks it: what this run handles again answers that parking.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    val anew = queued.copyWith(reason = "parked anew", failedAt = queued.failedAt + 1)
+                    inner.repark(anew, parking = queued.failedAt).assert().isTrue()
+                }
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            inner.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
+    fun `a retry leaves a parking made anew in another partition while it waited to that partition's worker`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val queued = checkNotNull(inner.parked(ID, cart("x")))
+            val elsewhere = queued.copyWith(partition = 1 - queued.partition, failedAt = queued.failedAt + 1)
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) {
+                    inner.repark(elsewhere, from = queued.partition, parking = queued.failedAt).assert().isTrue()
+                }
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+
+            inner.parked(ID, cart("x"))!!.partition.assert().isEqualTo(elsewhere.partition)
+            inner.parked(ID, cart("x"))!!.failedAt.assert().isEqualTo(elsewhere.failedAt)
+        }
+
+    @Test
+    fun `a retry runs from the version it was queued for when the parking moved later meanwhile`(): Unit =
+        runBlocking {
+            val runtime = runtime()
+            parkedFromTwo(runtime)
+            val queued = checkNotNull(inner.parked(ID, cart("x")))
+            // Before the run's own read, the parking it was queued for moves to a later version, at the same time.
+            reads.set(0)
+            onRead = { read ->
+                if (read == 3) inner.repark(queued.copyWith(fromVersion = 3)).assert().isTrue()
+            }
+
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+
+            inner.parked(ID, cart("x")).assert().isNull()
+            handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        }
+
+    @Test
     fun `a retry a stop cancels answers cancelled and leaves the aggregate parked`(): Unit = runBlocking {
         val runtime = runtime()
         parkedFromTwo(runtime)
