@@ -328,7 +328,8 @@ object ScheduleJobs {
 
     /**
      * The operational action an immediate manual run of an `@OnSchedule` job is authorized as: no command of the
-     * job aggregate is committed; the node runs the job's handler once and returns the derived commands' outcomes.
+     * job aggregate is committed; the node runs each handler bound to the job once and returns the derived commands'
+     * outcomes.
      */
     @ExperimentalWowApi
     const val RUN_JOB: String = "wow.schedule.RunJob"

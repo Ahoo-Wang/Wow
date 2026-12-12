@@ -13,14 +13,19 @@
 
 package me.ahoo.wow.runtime.node
 
+import me.ahoo.wow.kernel.ProcessorBinding
 import java.time.Instant
 
-/** What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why. */
+/**
+ * What one job instance's manual run came to ([ScheduleOps.runJob]): a status, its commands, why, and whether the run
+ * was [refused] (a full run of the due slot of a job of several handlers), nothing run.
+ */
 internal class InstanceOutcome(
     val status: TriggerStatus,
     val commands: List<TriggeredCommand> = emptyList(),
     val filteredOut: Int = 0,
     val reason: String? = null,
+    val refused: Boolean = false,
 ) {
     /**
      * This outcome of a run that found its claim lost at its end: failed for [reason], its commands executed, and the
@@ -33,6 +38,59 @@ internal class InstanceOutcome(
         this.reason?.takeIf { status == TriggerStatus.FAILED && it != reason }?.let { "$reason The run had failed: $it" }
             ?: reason,
     )
+}
+
+/**
+ * The outcomes of the handlers of one job instance's manual run, in the order they ran ([add]), out of [handlers]
+ * bound to the job.
+ */
+internal class HandlerRuns(private val handlers: Int) {
+    private val runs = ArrayList<Pair<ProcessorBinding<*>, InstanceOutcome>>(handlers)
+
+    fun add(binding: ProcessorBinding<*>, outcome: InstanceOutcome) {
+        runs += binding to outcome
+    }
+
+    /** The commands of the handlers that ran, in the order they ran. */
+    fun commands(): List<TriggeredCommand> = runs.flatMap { it.second.commands }
+
+    fun filteredOut(): Int = runs.sumOf { it.second.filteredOut }
+
+    /**
+     * The instance's outcome: failed when a handler failed, naming each that did when the job has several, executed
+     * when a handler executed a command, no work otherwise.
+     */
+    fun outcome(): InstanceOutcome {
+        val failed = runs.filter { it.second.status == TriggerStatus.FAILED }
+        val status = when {
+            failed.isNotEmpty() -> TriggerStatus.FAILED
+            runs.any { it.second.status == TriggerStatus.EXECUTED } -> TriggerStatus.EXECUTED
+            else -> TriggerStatus.NO_WORK
+        }
+        val reason = when {
+            failed.isEmpty() -> null
+            handlers == 1 -> failed.single().second.reason
+            else -> failed.joinToString(" ") { (binding, outcome) ->
+                "Handler '${binding.name}' failed: ${outcome.reason ?: "no reason given."}"
+            }
+        }
+        return InstanceOutcome(status, commands(), filteredOut(), reason)
+    }
+}
+
+/**
+ * How many of a run's several instances were refused and how many ran, before the first failure's reason: none of
+ * the run's instances is named by that reason but the first that failed.
+ */
+private fun refusedCount(job: String, outcomes: List<InstanceOutcome>): String {
+    val refused = outcomes.count { it.refused }
+    if (refused == 0 || outcomes.size == 1) {
+        return ""
+    }
+    val ran = outcomes.count {
+        !it.refused && it.status != TriggerStatus.DISABLED && it.status != TriggerStatus.IN_PROGRESS
+    }
+    return "$refused of ${outcomes.size} instances of job '$job' were refused and $ran ran. "
 }
 
 /**
@@ -70,6 +128,7 @@ internal fun jobTriggerResultOf(
     }
     val failedCommand = commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
     val failureReason = outcomes.firstOrNull { it.status == TriggerStatus.FAILED }?.reason
+        ?.let { refusedCount(job, outcomes) + it }
     if (failureReason != null || failedCommand != null) {
         return result(
             TriggerStatus.FAILED,

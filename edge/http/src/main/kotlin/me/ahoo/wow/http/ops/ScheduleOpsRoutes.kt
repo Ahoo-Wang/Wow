@@ -64,9 +64,11 @@ import java.time.format.DateTimeParseException
 /**
  * The operator's routes for immediately triggering scheduled work, under [OpsPaths.SCHEDULES]:
  *
- * - `POST /wow/ops/schedules/run-job`: runs an `@OnSchedule` job once immediately through its own handler, supporting
- *   optional `tenantId`, `aggregateIds`, `partition` (for `SHARDED` jobs), and single-call `now` (ISO-8601 instant),
- *   returning the effective `now` and every derived command's synchronous settlement outcome.
+ * - `POST /wow/ops/schedules/run-job`: runs an `@OnSchedule` job once immediately through every handler bound to it,
+ *   supporting optional `tenantId`, `aggregateIds`, `partition` (for `SHARDED` jobs), and single-call `now` (ISO-8601
+ *   instant), returning the effective `now` and every derived command's synchronous settlement outcome. A full run of
+ *   the due slot of a job of several handlers is refused (`failed`, nothing run): the job instance's tick timer is
+ *   fired instead.
  * - `POST /wow/ops/schedules/fire-timer`: immediately claims, fires, and settles an aggregate's pending timer by
  *   `context`, `aggregate`, `id`, `key`, optional `tenantId` (defaulting to the caller's tenant), and optional
  *   single-call `now` (ISO-8601 instant).

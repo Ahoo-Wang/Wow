@@ -60,6 +60,12 @@ import java.time.Instant
  * that a subscription of the job is still running on another. A run whose claim is found held by another (its node
  * paused, or clocks apart, for longer than two thirds of the claim) stops where it stands and answers
  * [TriggerStatus.FAILED]: the regular tick may run the slot.
+ *
+ * A run runs every handler bound to the job once, in the order they were registered, on one tick; a handler that fails
+ * does not stop the others. A full run of a slot that is due (no `now`, no filter) advances the slot when it succeeded,
+ * so it is the slot's run for a job of one handler only: for a job of several it is refused
+ * ([TriggerStatus.FAILED], nothing run), and the slot's own tick, sent by [fireTimer] on the job instance's tick
+ * timer, runs each handler through its own subscription. Any other run leaves the slot where it is.
  */
 @InternalWowApi
 class ScheduleOps internal constructor(
@@ -70,7 +76,7 @@ class ScheduleOps internal constructor(
     private val classification: FailureClassification = RuntimeFailures.DEFAULT,
 ) {
     /**
-     * Runs the `@OnSchedule` job named by [request] once through its own handler, optionally scoped to
+     * Runs the `@OnSchedule` job named by [request] once through every handler bound to it, optionally scoped to
      * [RunJobRequest.tenantId], [RunJobRequest.aggregateIds], and [RunJobRequest.partition], with an optional
      * single-call decision time [RunJobRequest.now].
      *
@@ -80,9 +86,13 @@ class ScheduleOps internal constructor(
     suspend fun runJob(request: RunJobRequest): JobTriggerResult {
         val context = contexts()[request.context]
             ?: throw UnknownScheduleTargetException("Context '${request.context}' is not hosted by this node.")
-        val binding = handlers(context.context).firstOrNull { it.job?.name == request.job }
-            ?: throw UnknownScheduleTargetException("Context '${context.context}' has no @OnSchedule job '${request.job}'.")
-        val job = checkNotNull(binding.job)
+        val bindings = handlers(context.context).filter { it.job?.name == request.job }
+        if (bindings.isEmpty()) {
+            throw UnknownScheduleTargetException(
+                "Context '${context.context}' has no @OnSchedule job '${request.job}'.",
+            )
+        }
+        val job = checkNotNull(bindings.first().job)
         val partitions = context.backends.log.partitions
         validatePartition(job, request.partition, partitions)
         val effectiveTenant = request.tenantId ?: Caller.DEFAULT_TENANT
@@ -90,20 +100,17 @@ class ScheduleOps internal constructor(
         val realNow = clock.millis()
         val effectiveNow = request.now?.toEpochMilli() ?: realNow
         val effectiveInstant = Instant.ofEpochMilli(effectiveNow)
+        val scope = RunScope(effectiveTenant, tenantFilter, request.aggregateIds, request.now, effectiveNow)
         val targets = jobInstancesOf(context.context, job, effectiveTenant, request.partition, partitions)
         val outcomes = targets.map { (instanceRef, shardPartition) ->
             runInstance(
                 context = context,
-                binding = binding,
+                bindings = bindings,
                 job = job,
                 instanceRef = instanceRef,
                 partition = shardPartition,
-                effectiveTenant = effectiveTenant,
-                tenantFilter = tenantFilter,
-                aggregateIds = request.aggregateIds,
-                requestedNow = request.now,
+                scope = scope,
                 realNow = realNow,
-                effectiveNow = effectiveNow,
             )
         }
         return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, outcomes)
@@ -139,16 +146,12 @@ class ScheduleOps internal constructor(
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
     private suspend fun runInstance(
         context: ContextNode,
-        binding: ProcessorBinding<*>,
+        bindings: List<ProcessorBinding<*>>,
         job: ScheduleJob,
         instanceRef: AggregateRef,
         partition: Int?,
-        effectiveTenant: String,
-        tenantFilter: String?,
-        aggregateIds: Set<String>?,
-        requestedNow: Instant?,
+        scope: RunScope,
         realNow: Long,
-        effectiveNow: Long,
     ): InstanceOutcome {
         val state = latestJobState(context, instanceRef)
         if (!isEnabled(job, state)) {
@@ -161,45 +164,103 @@ class ScheduleOps internal constructor(
                 return@tryWithLock alreadyRunning(job, instanceRef)
             }
             val claim = claimed as? ManualTimerClaim.Held
+            val dueSlotRun = shouldAdvanceTimer(claim, scope, job, realNow)
+            // Run in-process, the due slot of a job of several handlers would be lost to a handler that fails, or run
+            // again by the regular tick for the others: it is left to the slot's own tick, nothing run.
+            val refused = dueSlotRun && bindings.size > 1
+            val runs = HandlerRuns(bindings.size)
             var advanceTimer = false
             var held = true
             val outcome = try {
-                val slot = claim?.loaded?.slot ?: state?.slot?.plus(1)?.coerceAtLeast(1L) ?: 1L
-                val result = runner.underClaim(claim) {
-                    executeSyntheticTick(
-                        context = context,
-                        binding = binding,
-                        job = job,
-                        state = state,
-                        instanceRef = instanceRef,
-                        partition = partition,
-                        slot = slot,
-                        effectiveTenant = effectiveTenant,
-                        tenantFilter = tenantFilter,
-                        aggregateIds = aggregateIds,
-                        requestedNow = requestedNow,
-                        effectiveNow = effectiveNow,
+                if (refused) {
+                    InstanceOutcome(
+                        TriggerStatus.FAILED,
+                        reason = refusedReason(context, job, bindings, instanceRef),
+                        refused = true,
                     )
+                } else {
+                    val slot = slotOf(claim, state)
+                    val tick = syntheticTickEvent(context, job, state, instanceRef, partition, slot, scope)
+                    runner.underClaim(claim) { runHandlers(context, bindings, tick, runs, scope) }
+                    val result = runs.outcome()
+                    advanceTimer = result.status != TriggerStatus.FAILED && dueSlotRun
+                    result
                 }
-                advanceTimer = result.status != TriggerStatus.FAILED &&
-                    shouldAdvanceTimer(claim, requestedNow, aggregateIds, tenantFilter, job, realNow)
-                result
             } catch (lost: ManualClaimLostException) {
                 logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
-                InstanceOutcome(TriggerStatus.FAILED, reason = lostReason(job, instanceRef))
+                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), lostReason(job, instanceRef))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
-                InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
+                val reason = classification.reasonOf(failure)
+                InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
             } finally {
                 if (claim != null && runner != null) {
                     held = runner.manualJobs.release(claim, advanceTimer, clock.millis())
                 }
             }
-            if (held) outcome else outcome.lost(lostReason(job, instanceRef))
+            if (held || refused) outcome else outcome.lost(lostReason(job, instanceRef))
         } ?: alreadyRunning(job, instanceRef)
     }
+
+    /** Runs each of [bindings] on [tick] in turn, into [runs]. */
+    private suspend fun runHandlers(
+        context: ContextNode,
+        bindings: List<ProcessorBinding<*>>,
+        tick: StateEvent<JobState>,
+        runs: HandlerRuns,
+        scope: RunScope,
+    ) {
+        bindings.forEach { binding -> runs.add(binding, runHandler(context, binding, tick, scope)) }
+    }
+
+    /**
+     * One handler's run of [tick]: a failure of its own is its outcome, and does not stop the job's other handlers. A
+     * claim found lost cancels it ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), and the whole run with it.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runHandler(
+        context: ContextNode,
+        binding: ProcessorBinding<*>,
+        tick: StateEvent<JobState>,
+        scope: RunScope,
+    ): InstanceOutcome = try {
+        executeSyntheticTick(context, binding, tick, scope)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        logger.warn(failure) { "Manual run of handler '${binding.name}' on ${tick.ref} failed." }
+        InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
+    }
+
+    private fun refusedReason(
+        context: ContextNode,
+        job: ScheduleJob,
+        bindings: List<ProcessorBinding<*>>,
+        instanceRef: AggregateRef,
+    ): String =
+        "Job '${job.name}' has ${bindings.size} handlers (${bindings.joinToString { it.name }}): a run of the due " +
+            "slot of instance '${instanceRef.id}' with ${fullRunOf(job)} is refused, as it would lose the slot for " +
+            "a handler that fails or have the regular tick run it again for the others. Nothing was run for this " +
+            "instance. Fire the slot's own tick instead: fire-timer on the instance's tick timer (context " +
+            "'${context.context}', " +
+            "aggregate '${ScheduleJobs.AGGREGATE}', tenantId '${instanceRef.tenantId}', id '${instanceRef.id}', " +
+            "key '${ScheduleJobs.TICK_KEY}') runs every handler through its own subscription."
+
+    /** What a full run of a slot of [job] leaves out: what makes a run of its due slot that slot's run. */
+    private fun fullRunOf(job: ScheduleJob): String = if (job.scope == JobScope.TENANT) {
+        "no 'now' and no 'aggregateIds' (the 'tenantId' of a TENANT job selects its instance, it filters nothing)"
+    } else {
+        "no 'now', no 'tenantId' and no 'aggregateIds'"
+    }
+
+    /**
+     * The slot a run runs: the claimed one, or with no claim the one after the job instance's last, the first when it
+     * has none.
+     */
+    private fun slotOf(claim: ManualTimerClaim.Held?, state: JobState?): Long =
+        claim?.loaded?.slot ?: state?.slot?.plus(1)?.coerceAtLeast(1L) ?: 1L
 
     private fun alreadyRunning(job: ScheduleJob, instanceRef: AggregateRef) = InstanceOutcome(
         TriggerStatus.IN_PROGRESS,
@@ -215,31 +276,13 @@ class ScheduleOps internal constructor(
             "tick may run the same slot. The commands listed were executed; a run stopped before its end may have " +
             "sent commands that are not listed."
 
-    @Suppress("LongParameterList")
     private suspend fun executeSyntheticTick(
         context: ContextNode,
         binding: ProcessorBinding<*>,
-        job: ScheduleJob,
-        state: JobState?,
-        instanceRef: AggregateRef,
-        partition: Int?,
-        slot: Long,
-        effectiveTenant: String,
-        tenantFilter: String?,
-        aggregateIds: Set<String>?,
-        requestedNow: Instant?,
-        effectiveNow: Long,
+        stateEvent: StateEvent<JobState>,
+        scope: RunScope,
     ): InstanceOutcome {
-        val stateEvent = syntheticTickEvent(
-            context,
-            job,
-            state,
-            instanceRef,
-            partition,
-            slot,
-            effectiveTenant,
-            effectiveNow,
-        )
+        val effectiveTenant = scope.effectiveTenant
         val calls = SagaCalls(context.caller, context.served, context.commandTypes, null, effectiveTenant)
         val execution = contextOf(
             kind = binding.kind,
@@ -258,7 +301,7 @@ class ScheduleOps internal constructor(
             context.coordinator,
             context.sender,
             context.admission,
-            decidedAt = requestedNow?.toEpochMilli(),
+            decidedAt = scope.requestedNow?.toEpochMilli(),
         )
         val receipts = receiptsOf(context, binding, derived)
         val rawCommands = try {
@@ -270,7 +313,7 @@ class ScheduleOps internal constructor(
                 reason = rejected.result.error?.message ?: rejected.message ?: "Synchronous call was rejected.",
             )
         }
-        val (kept, filtered) = filterCommands(rawCommands, context, effectiveTenant, tenantFilter, aggregateIds)
+        val (kept, filtered) = filterCommands(rawCommands, context, effectiveTenant, scope)
         if (kept.isEmpty()) {
             return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
         }
@@ -313,9 +356,10 @@ class ScheduleOps internal constructor(
         instanceRef: AggregateRef,
         partition: Int?,
         slot: Long,
-        effectiveTenant: String,
-        effectiveNow: Long,
+        scope: RunScope,
     ): StateEvent<JobState> {
+        val effectiveTenant = scope.effectiveTenant
+        val effectiveNow = scope.effectiveNow
         val executionRef = ScheduleJobs.typeOf(context.context)
             .ref(effectiveTenant, "${instanceRef.id}@manual-${context.ids.global.next()}")
         val operator = Operator.system(ScheduleJobs.COMPONENT, effectiveTenant)
@@ -381,16 +425,14 @@ class ScheduleOps internal constructor(
 
     private fun shouldAdvanceTimer(
         claim: ManualTimerClaim.Held?,
-        requestedNow: Instant?,
-        aggregateIds: Set<String>?,
-        tenantFilter: String?,
+        scope: RunScope,
         job: ScheduleJob,
         realNow: Long,
     ): Boolean {
-        if (claim == null || requestedNow != null || aggregateIds != null) {
+        if (claim == null || scope.requestedNow != null || scope.aggregateIds != null) {
             return false
         }
-        if (job.scope != JobScope.TENANT && tenantFilter != null) {
+        if (job.scope != JobScope.TENANT && scope.tenantFilter != null) {
             return false
         }
         return claim.loaded.slotDueAt <= realNow
@@ -400,9 +442,10 @@ class ScheduleOps internal constructor(
         commands: List<Command<*>>,
         context: ContextNode,
         effectiveTenant: String,
-        tenantFilter: String?,
-        aggregateIds: Set<String>?,
+        scope: RunScope,
     ): Pair<List<Command<*>>, Int> {
+        val tenantFilter = scope.tenantFilter
+        val aggregateIds = scope.aggregateIds
         if (tenantFilter == null && aggregateIds == null) {
             return commands to 0
         }
@@ -472,6 +515,18 @@ class ScheduleOps internal constructor(
         val MAX_INSTANT: Instant = Instant.ofEpochMilli(Long.MAX_VALUE)
     }
 }
+
+/**
+ * What a manual run of a job applies to each handler it runs ([ScheduleOps.runJob]): the tenant it runs in, the tenant
+ * and aggregate filters of its derived commands, the decision time asked for, and the one in effect.
+ */
+private class RunScope(
+    val effectiveTenant: String,
+    val tenantFilter: String?,
+    val aggregateIds: Set<String>?,
+    val requestedNow: Instant?,
+    val effectiveNow: Long,
+)
 
 /** Input for [ScheduleOps.runJob]. */
 @InternalWowApi
