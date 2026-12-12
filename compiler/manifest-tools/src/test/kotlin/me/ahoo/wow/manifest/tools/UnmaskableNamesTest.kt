@@ -27,7 +27,7 @@ data class WrittenOnly(
     val sku: String,
     @JsonProperty("pin code", access = JsonProperty.Access.WRITE_ONLY)
     @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
-    val pinCode: String,
+    val pinCode: String = "",
 )
 
 /** A sensitive property whose JSON name holds a dot: no query path names it as one segment (#7624). */

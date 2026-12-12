@@ -198,7 +198,7 @@ describe("the detail's title", () => {
   });
 
   it("renders the reading and the entry's history", async () => {
-    const history = vi.fn(async () => []);
+    const history = vi.fn(async () => ({ streams: [], cut: false }));
     render(
       <I18nProvider initial="en">
         <ServicesProvider services={{ history } as unknown as OpsServices}>

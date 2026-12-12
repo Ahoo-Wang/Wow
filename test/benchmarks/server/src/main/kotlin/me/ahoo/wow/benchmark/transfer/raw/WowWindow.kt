@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * its pool (the `bench-pipeline` line's sections, [pipeline]), and its save statements ([saves], cumulative from the
  * window's start). [stop] gives each half of the window's commands an append, append calls a second and snapshots a
  * save, so a cold first half (slower calls, larger appends) shows, and over the whole window the mean groups waiting
- * and threads waiting for a connection.
+ * and threads waiting for a connection. It samples inside the window because it is a figure of the window itself, and
+ * reads the store not at all: the line is the node's counters in this JVM, the saves its statement counts.
  */
 class WowWindow(private val pipeline: () -> String?, private val saves: () -> Long) {
     private class Sample(val millis: Long, val calls: Double, val streams: Double, val saves: Long, val line: JsonNode)

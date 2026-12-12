@@ -19,33 +19,67 @@ import {
   type ParkedEvent,
   type ParkedRecorded,
 } from "@/generated/index.ts";
+import { readPages } from "@/services/readPages.ts";
 
-/** The most event streams an entry's history reads: the service's list limit. */
+/** The most event streams one request of an entry's history reads: the service's list limit. */
 export const HISTORY_LIMIT = 1000;
 
-/** An entry's event streams, oldest first. */
+/**
+ * The most requests an entry's history is read in: its newest 10,000 event
+ * streams. Past it the timeline says its earlier steps are not shown.
+ */
+export const HISTORY_MAX_READS = 10;
+
+/** An entry's event streams, newest first, and whether the read stopped at its bound before the oldest. */
+export interface HistoryRead {
+  streams: EventStream[];
+  /** The streams are the newest ones, not the entry's whole history. */
+  cut: boolean;
+}
+
+/** An entry's history, as its event streams. */
 export type HistorySource = (
   id: string,
   signal?: AbortSignal,
-) => Promise<EventStream[]>;
+) => Promise<HistoryRead>;
 
 /**
  * The event streams of parked entry `id`, from the ops service's `events`
  * query model (`POST /ops/parked/events/query`): one aggregate's streams,
- * in version order.
+ * newest first, each request past the oldest version the one before read,
+ * until an answer says no more matched (#9106).
  */
 export function historySource(fetcher: Fetcher): HistorySource {
   const events = new ParkedEventQueryClient({ fetcher });
-  return async (id, signal) =>
-    (
-      await events.list(
-        {
-          filter: filter.eq("aggregateId", id),
-          limit: HISTORY_LIMIT,
-        },
-        signal ? { signal } : undefined,
-      )
-    ).list as EventStream[];
+  return async (id, signal) => {
+    const read = await readPages(
+      async (before: number | undefined, signal?: AbortSignal) => {
+        const answer = await events.list(
+          {
+            filter:
+              before === undefined
+                ? filter.eq("aggregateId", id)
+                : filter.and([
+                    filter.eq("aggregateId", id),
+                    filter.lt("version", before),
+                  ]),
+            sort: [{ field: "version", direction: "desc" }],
+            limit: HISTORY_LIMIT,
+          },
+          signal ? { signal } : undefined,
+        );
+        const streams = answer.list as EventStream[];
+        // An answer that names more and holds none starts nowhere: `readPages` reads it as cut.
+        const next = answer.limited
+          ? (streams.at(-1)?.version ?? before ?? 0)
+          : undefined;
+        return { rows: streams, next };
+      },
+      HISTORY_MAX_READS,
+      signal,
+    );
+    return { streams: read.rows, cut: read.cut };
+  };
 }
 
 /** What happened to an entry, as its timeline says it. */
@@ -60,6 +94,7 @@ export type HistoryKind =
   | "applyRetrySpecRequested"
   | "actionRefused"
   | "resolved"
+  | "recorded"
   | "unknown";
 
 /** One step of an entry's history. */
@@ -94,6 +129,7 @@ export interface HistoryFacts {
 function recorded(
   body: ParkedRecorded,
   last: ParkedRecorded["entry"] | undefined,
+  cut: boolean,
 ): Pick<HistoryItem, "kind" | "facts"> {
   const entry = body.entry;
   const facts: Partial<HistoryFacts> = {
@@ -102,7 +138,10 @@ function recorded(
     maxRetries: entry.retrySpec.maxRetries,
   };
   if (!last)
-    return { kind: "parked", facts: { ...facts, reason: entry.reason } };
+    return {
+      kind: cut ? "recorded" : "parked",
+      facts: { ...facts, reason: entry.reason },
+    };
   if (entry.failedAt !== last.failedAt)
     return { kind: "parkedAgain", facts: { ...facts, reason: entry.reason } };
   if ((entry.retries ?? 0) > (last.retries ?? 0))
@@ -121,11 +160,12 @@ function recorded(
 function step(
   view: CommittedEvent,
   last: ParkedRecorded["entry"] | undefined,
+  cut: boolean,
 ): Pick<HistoryItem, "kind" | "facts"> {
   const event = view as ParkedEvent;
   switch (event.name) {
     case "ops.parked.ParkedRecorded":
-      return recorded(event.body, last);
+      return recorded(event.body, last, cut);
     case "ops.parked.RetryRequested":
       return {
         kind: "retryRequested",
@@ -169,16 +209,19 @@ function step(
 /**
  * An entry's history out of its event streams, newest first: when it was
  * parked and parked again, each retry its service recorded, each request
- * of an operator (with who asked), and how it was resolved.
+ * of an operator (with who asked), and how it was resolved. Of a `cut`
+ * history, whose earlier streams were not read, the oldest record read is
+ * `recorded`, not compared with one that was not read (#9106).
  */
 export function historyOf(
   streams: readonly EventStream[],
+  cut = false,
 ): HistoryItem[] {
   const items: HistoryItem[] = [];
   let last: ParkedRecorded["entry"] | undefined;
   for (const stream of [...streams].sort((a, b) => a.version - b.version))
     stream.events.forEach((event, index) => {
-      const { kind, facts } = step(event, last);
+      const { kind, facts } = step(event, last, cut);
       if (event.name === "ops.parked.ParkedRecorded")
         last = (event.body as ParkedRecorded).entry;
       items.push({

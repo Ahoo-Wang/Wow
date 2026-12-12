@@ -70,7 +70,7 @@ class QueryKeywordsInheritanceTest {
             .isEqualTo(mapOf("unit" to "seconds"))
     }
 
-    class JavaReadModelState(private val secret: String, private val created: Long) : JavaReadModel {
+    class JavaReadModelState(private val secret: String = "", private val created: Long = 0) : JavaReadModel {
         override fun getAccessKeySecret(): String = secret
 
         override fun getCreatedAt(): Long = created

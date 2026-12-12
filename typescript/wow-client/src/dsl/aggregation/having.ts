@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { isJsonNumber } from '../../exactJson.js';
+import { isJsonNumber } from '../../jsonNumber.js';
 import { constantName } from '../constantName.js';
 import { ComparisonOperator } from './types.js';
 

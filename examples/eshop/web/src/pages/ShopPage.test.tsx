@@ -148,9 +148,9 @@ describe("the shop", () => {
       snapshot("mug", { available: 3, onHand: 3, reservations: {} }),
     ]);
     renderShop("/", ALICE, transport);
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Add Wow mug to the basket" }),
-    );
+    // The add is offered once the stock is read.
+    await screen.findByText("3 in stock");
+    await userEvent.click(screen.getByRole("button", { name: "Add Wow mug to the basket" }));
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Added Wow mug to your basket.",
     );
@@ -193,5 +193,140 @@ describe("the shop", () => {
       op: "contains",
       value: "mug",
     });
+  });
+});
+
+/** The shop of one product whose stock query answers `stock` (a gateway's 502 when it is `"down"`) until `stock` changes. */
+function stockOf() {
+  const answer = { stock: "down" as "down" | object[] };
+  const services = fakeServices([
+    [
+      "POST",
+      /^\/eshop-catalog\/category\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
+    [
+      "POST",
+      /^\/eshop-catalog\/product\/snapshot\/query$/,
+      () => ({ json: { total: 1, exact: true, list: [MUG] } }),
+    ],
+    [
+      "POST",
+      /^\/eshop-inventory\/stock\/snapshot\/query$/,
+      () =>
+        answer.stock === "down"
+          ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+          : { json: { list: answer.stock, limited: false } },
+    ],
+    ["POST", /add-basket-item$/, () => ({ json: result() })],
+  ]);
+  return { answer, ...services };
+}
+
+describe("the shop when a read of another service does not answer (#9107)", () => {
+  it("names the inventory when the stock read does not answer, and offers no add of a stock it could not read", async () => {
+    const { answer, transport, received } = stockOf();
+    renderShop("/", ALICE, transport);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The inventory service did not answer (502 Bad Gateway).",
+    );
+    expect(screen.getByText("Stock unknown")).toBeInTheDocument();
+    const add = screen.getByRole("button", { name: "Add Wow mug to the basket" });
+    expect(add).toBeDisabled();
+    await userEvent.click(add);
+    expect(received.some((r) => r.path.endsWith("add-basket-item"))).toBe(false);
+    answer.stock = [snapshot("mug", { available: 3, onHand: 3, reservations: {} })];
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("3 in stock")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add Wow mug to the basket" })).toBeEnabled();
+  });
+
+  it("offers the add once the stock is read, not while it is read", async () => {
+    let answerStock: () => void = () => {};
+    const { answer, transport } = stockOf();
+    answer.stock = [snapshot("mug", { available: 3, onHand: 3, reservations: {} })];
+    const slow: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/eshop-inventory/stock/snapshot/query"))
+        await new Promise<void>((resolve) => (answerStock = resolve));
+      return transport(input, init);
+    };
+    renderShop("/", ALICE, slow);
+    const add = await screen.findByRole("button", { name: "Add Wow mug to the basket" });
+    expect(add).toBeDisabled();
+    expect(screen.getByText("Checking stock…")).toBeInTheDocument();
+    answerStock();
+    expect(await screen.findByText("3 in stock")).toBeInTheDocument();
+    expect(add).toBeEnabled();
+  });
+
+  it("names the catalog when the categories read does not answer, and its retry fills the category list", async () => {
+    let categoriesDown = true;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () =>
+          categoriesDown
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } },
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () => ({ json: { total: 1, exact: true, list: [MUG] } }),
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
+    ]);
+    renderShop("/", ALICE, transport);
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The catalog service did not answer (502 Bad Gateway).",
+    );
+    categoriesDown = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the catalog once when its products and categories reads both fail, and its retry reads both", async () => {
+    let down = true;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } },
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { total: 1, exact: true, list: [MUG] } },
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
+    ]);
+    renderShop("/", ALICE, transport);
+    // The products read has failed: its alert is the one shown, and the categories' is not another.
+    expect(await screen.findByRole("alert")).toHaveTextContent("The catalog service did not answer");
+    expect(screen.queryByText("No products")).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

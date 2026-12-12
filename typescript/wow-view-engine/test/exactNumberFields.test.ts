@@ -11,7 +11,12 @@
  * limitations under the License.
  */
 
-import { QueryValueTypes } from '@ahoo-wang/wow-client/dsl';
+import {
+  FilterOperator,
+  QueryValueKind,
+  QueryValueTypes,
+  type DynamicFieldDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
   MemoryViewStore,
@@ -19,6 +24,8 @@ import {
   type DataViewDefinition,
   type FieldDefinition,
 } from '../src/index.js';
+import { numberFieldKind } from '../src/filter/kinds/number.js';
+import { FilterOperators } from '../src/model/index.js';
 import { ExactNumberFields } from '../src/runtime/exactNumbers.js';
 import { recordSource } from '../src/runtime/source.js';
 import {
@@ -66,7 +73,11 @@ const DESCRIPTOR = ordersDescriptor({
     describedField('amount', { types: [QueryValueTypes.DECIMAL] }),
     describedField('quantity', { types: [QueryValueTypes.INTEGER] }),
     describedField('weight', { types: [QueryValueTypes.DECIMAL] }),
-    describedField('lines.price', { types: [QueryValueTypes.INTEGER] }),
+    // An element's field is listed under its array's scope, as Wow lists it.
+    describedField('lines.price', {
+      types: [QueryValueTypes.INTEGER],
+      scope: 'lines',
+    }),
   ],
 });
 
@@ -235,5 +246,214 @@ describe('the number fields a source reads exactly', () => {
     expect(opened.fields.find(field => field.name === 'amount')).toMatchObject({
       exactNumbers: 'integer',
     });
+  });
+});
+
+/**
+ * A map's values, declared once for every key through a dynamic pattern
+ * (#9129). A definition names a key as a field of the record
+ * (`attributes.weight`), and the descriptor is read for it as the server
+ * declares it: by the pattern it falls under, unless the pattern excludes
+ * the key.
+ */
+describe('the number fields under a map key a source reads exactly', () => {
+  const KEY = 'attributes.weight';
+
+  function pattern(
+    types: string[],
+    overrides: Partial<DynamicFieldDescriptor> = {},
+  ): DynamicFieldDescriptor {
+    return {
+      pattern: 'attributes.{key}',
+      types,
+      kind: QueryValueKind.SCALAR as never,
+      nullable: true,
+      filter: { operators: [FilterOperator.EQ, FilterOperator.IN] },
+      sort: { paged: true, cursor: true },
+      excludedKeys: [],
+      ...overrides,
+    } as DynamicFieldDescriptor;
+  }
+
+  function flagOf(
+    dynamic: DynamicFieldDescriptor[],
+    field: Partial<FieldDefinition> = {},
+  ) {
+    const flagged = new ExactNumberFields().of(
+      definition([{ name: KEY, label: 'Weight', kind: 'number', ...field }]),
+      recordSource(testSource({ readsNumberExactly: path => path === KEY })),
+      ordersDescriptor({ fields: [describedField('id')], dynamic }),
+    );
+    return flagged.fields[0]!.exactNumbers;
+  }
+
+  it('are integer where the pattern they fall under holds integers alone', () => {
+    expect(flagOf([pattern([QueryValueTypes.INTEGER])])).toBe('integer');
+  });
+
+  it('are decimal where the pattern holds anything else', () => {
+    expect(
+      flagOf([pattern([QueryValueTypes.INTEGER, QueryValueTypes.DECIMAL])], {
+        exactNumbers: 'integer',
+      }),
+    ).toBe('decimal');
+    // Two patterns over one key: the key holds what either says it may.
+    expect(
+      flagOf(
+        [
+          pattern([QueryValueTypes.INTEGER]),
+          pattern([QueryValueTypes.DECIMAL], { pattern: '{key}.weight' }),
+        ],
+        { exactNumbers: 'integer' },
+      ),
+    ).toBe('decimal');
+    // In either order: neither pattern's types stand for the key alone.
+    expect(
+      flagOf(
+        [
+          pattern([QueryValueTypes.DECIMAL], { pattern: '{key}.weight' }),
+          pattern([QueryValueTypes.INTEGER]),
+        ],
+        { exactNumbers: 'integer' },
+      ),
+    ).toBe('decimal');
+  });
+
+  it('are undescribed where the pattern excludes their key', () => {
+    const excluding = pattern([QueryValueTypes.DECIMAL], {
+      excludedKeys: ['weight'],
+    });
+    expect(flagOf([excluding], { exactNumbers: 'integer' })).toBe('integer');
+    expect(flagOf([excluding])).toBe('decimal');
+  });
+
+  it('are undescribed under a pattern that names no types', () => {
+    const untyped: Partial<DynamicFieldDescriptor> = pattern([]);
+    delete untyped.types;
+    expect(
+      flagOf([untyped as DynamicFieldDescriptor], { exactNumbers: 'integer' }),
+    ).toBe('integer');
+  });
+
+  it('are flagged on the definition a view opens with', async () => {
+    const source = testSource({
+      readsNumberExactly: path => path === KEY,
+      describe: () =>
+        Promise.resolve(
+          read(
+            ordersDescriptor({
+              fields: ['id', 'warehouse', 'status', 'amount'].map(path =>
+                describedField(path),
+              ),
+              dynamic: [pattern([QueryValueTypes.INTEGER])],
+            }),
+          ),
+        ),
+    });
+    const orders = ordersDefinition();
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          {
+            ...orders,
+            fields: [
+              ...orders.fields,
+              { name: KEY, label: 'Weight', kind: 'number' },
+            ],
+          },
+          overviewDefinition(),
+        ],
+        () => source,
+      ),
+      store: new MemoryViewStore({ instances: [] }),
+      environment: testEnvironment().environment,
+    });
+
+    const runtime = await engine.open('system:orders:all');
+
+    const weight = (runtime.definition as DataViewDefinition).fields.find(
+      field => field.name === KEY,
+    );
+    expect(weight).toMatchObject({ exactNumbers: 'integer' });
+    // Its conditions keep the digits typed into them (the digits box).
+    expect(numberFieldKind.editor(FilterOperators.EQ, weight!)).toMatchObject({
+      exactNumbers: 'integer',
+    });
+  });
+});
+
+/**
+ * An element's field is the descriptor's field of that path in its array's
+ * scope, as capability narrowing reads it: an entry of the same path at the
+ * record level, or in another scope, does not describe it.
+ */
+describe('the number fields of an element a source reads exactly', () => {
+  it("are read by the descriptor in their array's scope alone", () => {
+    const read = (scope: string | undefined) =>
+      new ExactNumberFields().of(
+        definition([FIELDS[4]!]),
+        recordSource(testSource({ readsNumberExactly })),
+        ordersDescriptor({
+          fields: [
+            describedField('lines.price', {
+              types: [QueryValueTypes.INTEGER],
+              ...(scope === undefined ? {} : { scope }),
+            }),
+          ],
+        }),
+      ).fields[0]!.elements![0]!.exactNumbers;
+    expect(read('lines')).toBe('integer');
+    expect(read(undefined)).toBe('decimal');
+    expect(read('orders')).toBe('decimal');
+  });
+
+  it("are read by an alias in their array's scope alone", () => {
+    const read = (scope: string) =>
+      new ExactNumberFields().of(
+        definition([
+          {
+            name: 'lines',
+            label: 'Lines',
+            kind: 'elementMatch',
+            elements: [{ name: 'cost', label: 'Cost', kind: 'number' }],
+          },
+        ]),
+        recordSource(
+          testSource({ readsNumberExactly: path => path === 'lines.cost' }),
+        ),
+        ordersDescriptor({
+          fields: [
+            describedField('lines.price', {
+              types: [QueryValueTypes.INTEGER],
+              aliases: ['lines.cost'],
+              scope,
+            }),
+          ],
+        }),
+      ).fields[0]!.elements![0]!.exactNumbers;
+    expect(read('lines')).toBe('integer');
+    expect(read('orders')).toBe('decimal');
+  });
+
+  it('are not described by a dynamic pattern, which describes record-level keys alone', () => {
+    const flagged = new ExactNumberFields().of(
+      definition([FIELDS[4]!]),
+      recordSource(testSource({ readsNumberExactly })),
+      ordersDescriptor({
+        fields: [],
+        dynamic: [
+          {
+            pattern: 'lines.{key}',
+            types: [QueryValueTypes.INTEGER],
+            kind: QueryValueKind.SCALAR as never,
+            nullable: true,
+            filter: { operators: [FilterOperator.EQ] },
+            sort: { paged: true, cursor: true },
+            excludedKeys: [],
+          } as DynamicFieldDescriptor,
+        ],
+      }),
+    );
+    expect(flagged.fields[0]!.elements![0]!.exactNumbers).toBe('decimal');
   });
 });

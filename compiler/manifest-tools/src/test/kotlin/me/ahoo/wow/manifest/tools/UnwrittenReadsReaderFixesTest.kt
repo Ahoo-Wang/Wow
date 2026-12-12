@@ -40,7 +40,7 @@ class UnwrittenReadsReaderFixesTest {
     fun `overlapping step-4 rows take their WrittenModel answers`() {
         val models = WrittenModels()
         try {
-            for (writer in Writer.entries) {
+            for (writer in CORPUS_WRITERS) {
                 UnwrittenReads.problems("x", UcHoldsKnockConverted::class.java, writer, models)
                     .assert().isEmpty()
                 UnwrittenReads.problems("x", UcHoldsKnockStringed::class.java, writer, models)
@@ -69,7 +69,7 @@ class UnwrittenReadsReaderFixesTest {
         private const val SOE = "THROWS StackOverflowError"
         private const val SUB = "a constructor parameter of UcSub"
 
-        private val SAME: List<Row> = Writer.entries.flatMap {
+        private val SAME: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UpHoldsFaceBean::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 Row(UpHoldsFaceValued::class.java, it, listOf("held.knock.pin, $KNOCK")),
@@ -90,7 +90,7 @@ class UnwrittenReadsReaderFixesTest {
             )
         }
 
-        private val CHANGED: List<Row> = Writer.entries.flatMap {
+        private val CHANGED: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UpGrowRaw::class.java, it, listOf(SOE), emptyList()),
                 Row(UpHoldsGrowRaw::class.java, it, listOf(SOE), listOf("held.value.pin, $KNOCK")),
@@ -99,7 +99,7 @@ class UnwrittenReadsReaderFixesTest {
             )
         }
 
-        private val STEP_4: List<Row> = Writer.entries.flatMap {
+        private val STEP_4: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UpHoldsFaceBean::class.java, it, emptyList(), emptyList()),
                 Row(UpHoldsFaceValued::class.java, it, emptyList(), emptyList()),

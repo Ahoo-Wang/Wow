@@ -109,7 +109,7 @@ data class AliasedWrapperObject(val delivery: ObjectDelivery)
 
 /** A second place the reader never reads: a property Jackson reads and never writes. */
 data class AliasedWriteOnly(
-    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val previous: AliasedAddress?,
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val previous: AliasedAddress? = null,
     val shipping: AliasedAddress,
 )
 

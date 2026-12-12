@@ -168,6 +168,12 @@ const RULES = [
   [/^typescript\/wow-view-engine\/.+\.md$/, [PACKAGE_DOCS, VIEW_ENGINE_DOCS]],
   // The migration plan, AGENTS.md and the other packages' READMEs and plans.
   [/^typescript\/.+\.md$/, [PACKAGE_DOCS]],
+  // The table of which number texts a double holds: wow-client's doubleHolds
+  // and view-engine's answer it alike (exactNumberValues.test.ts reads it).
+  [
+    /^typescript\/wow-client\/test\/fixtures\/double-holds\.json$/,
+    [TYPESCRIPT, SDK, VIEW_ENGINE],
+  ],
   // A library's own tests, goldens and build scripts can't change what another
   // package sees: they rerun that package, not everything built on it.
   [

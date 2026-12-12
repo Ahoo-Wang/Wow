@@ -26,15 +26,20 @@ function keyOf(ids: readonly string[]): string {
   return [...new Set(ids)].sort().join(",");
 }
 
-/**
- * The catalog's names of the products `ids` names, by id, in one query; a
- * product the catalog does not have, or one not loaded yet, has none, and is
- * shown by its id.
- */
-export function useProductNames(ids: readonly string[]): ReadonlyMap<string, string> {
+/** The catalog's names of some products: the names read, the read itself, and its retry. */
+export interface ProductNames {
+  /** By id; a product the catalog does not have, or one whose name is not read, has none, and is shown by its id. */
+  readonly names: ReadonlyMap<string, string>;
+  /** The read, so that a page names the catalog when it did not answer. */
+  readonly read: Loaded<ReadonlyMap<string, string>>;
+  readonly retry: () => void;
+}
+
+/** The catalog's names of the products `ids` names, by id, in one query. */
+export function useProductNames(ids: readonly string[]): ProductNames {
   const { clients } = useSession();
   const unique = [...new Set(ids)];
-  const [names] = useLoad(
+  const [names, retry] = useLoad(
     async (signal) =>
       unique.length === 0
         ? new Map<string, string>()
@@ -48,21 +53,25 @@ export function useProductNames(ids: readonly string[]): ReadonlyMap<string, str
           ),
     `names:${keyOf(unique)}`,
   );
-  return names.status === "loaded" ? names.value : new Map();
+  return {
+    names: names.status === "loaded" ? names.value : new Map(),
+    read: names,
+    retry,
+  };
 }
 
 /**
  * The inventory's stock of the products `ids` names, by id, in one query
  * rather than a state read per product: a product never stocked is not in
- * it. A new `revision` reads it again.
+ * it. A new `revision`, or the retry, reads it again.
  */
 export function useStocks(
   ids: readonly string[],
   revision = 0,
-): Loaded<ReadonlyMap<string, Stock>> {
+): [Loaded<ReadonlyMap<string, Stock>>, () => void] {
   const { clients } = useSession();
   const unique = [...new Set(ids)];
-  const [stocks] = useLoad(
+  const [stocks, retry] = useLoad(
     async (signal) =>
       unique.length === 0
         ? new Map<string, Stock>()
@@ -79,7 +88,7 @@ export function useStocks(
           ),
     `stocks:${keyOf(unique)}:${revision}`,
   );
-  return stocks;
+  return [stocks, retry];
 }
 
 /** A product's name, or its id when the catalog has none for it. */

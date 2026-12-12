@@ -47,7 +47,10 @@ class UnmaskableShapesTest {
     data class Pins(val pin: IntPin)
 
     /** A property never answered (`writeOnly`), so never masked: not looked into. */
-    data class WrittenPins(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: IntPin, val name: String)
+    data class WrittenPins(
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: IntPin = IntPin(0),
+        val name: String
+    )
 
     data class MapLists(val maps: List<Map<String, Code>>)
 

@@ -95,7 +95,7 @@ class AccessJvmNameSplitWriteOnlyGetter(val sku: String) {
 
 class AccessInternalWriteOnly(
     val sku: String,
-    @param:JsonProperty(access = WRITE_ONLY) internal val pin: String,
+    @param:JsonProperty(access = WRITE_ONLY) internal val pin: String = "",
 )
 
 class AccessComputedWriteOnlySetter(val sku: String) {
