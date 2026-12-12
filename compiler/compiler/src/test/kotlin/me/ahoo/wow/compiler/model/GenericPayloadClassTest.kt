@@ -184,7 +184,7 @@ class GenericPayloadClassTest {
         @JvmStatic
         fun rows(): List<Arguments> {
             val refused = issueRows() + surfaceEventRows() + aliasRows() + commandRows() + stateRows()
-            return (refused + validRows()).map { Arguments.of(it) }
+            return (refused + validRows() + handlerRows()).map { Arguments.of(it) }
         }
 
         /** The event of a generic class, in the issue's five shapes. */
@@ -378,6 +378,44 @@ class GenericPayloadClassTest {
                 error = "sample.shop.Cart: the aggregate root Cart has type parameters, which the generated model, " +
                     "constructing it by its class alone, cannot give: declare the root without type parameters (a " +
                     "generic base class with a concrete subclass as the root stays valid)",
+            ),
+        )
+
+        /** A handler of a generic supertype of the module's events, which reads the concrete events bound. */
+        private fun handlerRows(): List<Row> = listOf(
+            valid(
+                "a handler of an open generic base class of the module's events",
+                cart(
+                    handlers = "@OnSourcing fun onNamed(event: Named) = Unit",
+                    types = "open class Labelled<T>(open val label: T)\n" +
+                        "class Named(override val label: String) : Labelled<String>(label)",
+                ),
+                saga(
+                    "@OnEvent fun onLabelled(event: StateTypedEvent<CartState, Labelled<*>>) = Unit\n" +
+                        "@OnEvent fun onAny(event: Labelled<*>) = Unit",
+                ),
+            ),
+            valid(
+                "a shared subscription member of a generic sealed parent",
+                cart(
+                    handlers = "@OnSourcing fun onCart(event: CartEvent<*>) = Unit",
+                    types = "sealed interface CartEvent<T>\ndata class Labelled(val label: String) : CartEvent<String>",
+                ),
+                saga(
+                    "@OnEvent(subscription = \"carts\") " +
+                        "fun onPacked(event: StateTypedEvent<CartState, Packed>) = Unit\n" +
+                        "@OnEvent(subscription = \"carts\") " +
+                        "fun onCart(event: StateTypedEvent<CartState, CartEvent<*>>) = Unit",
+                ),
+            ),
+            valid(
+                "a handler of the module's sealed type with a generic subclass no sourcing function takes",
+                cart(
+                    handlers = "@OnSourcing fun onLabelled(event: Labelled) = Unit",
+                    types = "sealed interface CartEvent\ndata class Labelled(val label: String) : CartEvent\n" +
+                        "data class Boxed<T>(val value: T) : CartEvent",
+                ),
+                saga("@OnEvent fun onCart(event: StateTypedEvent<CartState, CartEvent>) = Unit"),
             ),
         )
 

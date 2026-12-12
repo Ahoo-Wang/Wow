@@ -43,6 +43,8 @@ internal data class ModuleEvents(val bound: List<ModuleEvent>, val generic: Set<
 internal data class EventParameter(
     val form: String,
     val source: String,
+    /** `E` as a type argument: [source], star-projected when its class has type parameters (`CartEvent<*>`). */
+    val type: String,
     val state: String?,
     val events: List<String> = emptyList(),
     val names: List<String> = emptyList(),
@@ -84,15 +86,8 @@ internal object TypedEventResolver {
             problems += "$where takes a StateTypedEvent of no event type: name the event, StateTypedEvent<S, E>"
             return null
         }
-        // The class an event is found by takes no type parameters: one of the module's is refused at its sourcing
-        // function, which fails the build; another context's here.
-        val generic = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
-            .filter(GenericPayloads::isGeneric)
-        if (generic.isNotEmpty()) {
-            generic.filterNot { it.binaryName() in events.generic }.forEach { refused ->
-                val through = refused.takeIf { refused != event.declaration }
-                problems += GenericPayloads.eventProblem(where, event.render(), through)
-            }
+        genericProblems(where, event, events)?.let {
+            problems += it
             return null
         }
         if (declaredState != null && declaredState.arguments.isNotEmpty()) {
@@ -117,6 +112,24 @@ internal object TypedEventResolver {
             }
         }
         return local(where, typed, event, eventName, state, events.bound, problems)
+    }
+
+    /**
+     * The problems of the handler at [where] of [event] whose class, or a concrete class of its sealed type, has type
+     * parameters, which the class an event is found by cannot have; null when it has none. One of the module's
+     * aggregates takes is refused at its sourcing function, which fails the build, and not again here; another
+     * context's is refused here. A handler of a supertype of the module's events (an open or sealed generic base)
+     * reads those bound, which have none.
+     */
+    private fun genericProblems(where: String, event: KSType, events: ModuleEvents): List<String>? {
+        val generic = (event.declaration as? KSClassDeclaration)?.let(::concreteClasses).orEmpty()
+            .filter(GenericPayloads::isGeneric)
+        if (generic.isEmpty() || events.bound.any { event.isAssignableFrom(it.type) }) {
+            return null
+        }
+        return generic.filterNot { it.binaryName() in events.generic }.map { refused ->
+            GenericPayloads.eventProblem(where, event.render(), refused.takeIf { refused != event.declaration })
+        }
     }
 
     /** The event parameter of a handler of the module's own events that are an `E`. */
@@ -148,6 +161,7 @@ internal object TypedEventResolver {
             else -> EventParameter(
                 form = if (typed) EventParameter.TYPED else EventParameter.BARE,
                 source = eventName,
+                type = typeArgumentOf(event, eventName),
                 state = states.single(),
                 events = matches.map { it.binary }.distinct().sorted(),
             )
@@ -176,10 +190,15 @@ internal object TypedEventResolver {
         return EventParameter(
             form = if (typed) EventParameter.TYPED else EventParameter.BARE,
             source = eventName,
+            type = typeArgumentOf(event, eventName),
             state = state,
             names = classes.map { nameOf(it, problems) }.distinct().sorted(),
         )
     }
+
+    /** [event], named [eventName], as the generated binding's type argument: its class, star-projected. */
+    private fun typeArgumentOf(event: KSType, eventName: String): String =
+        (event.declaration as? KSClassDeclaration)?.asStarProjectedType()?.render() ?: eventName
 
     /**
      * The name the model gives the event [declaration]: its `@Name`, else its simple name. A `@Name` without a value is
