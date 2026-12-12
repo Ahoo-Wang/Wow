@@ -147,7 +147,8 @@ internal data class Baseline(
         }
     }
 
-    fun write(file: File) {
+    /** The JSON tree [write] writes: the Manifest's, with [LINE] and [GENERATOR_REVISION] after its format. */
+    fun tree(): Map<String, Any?> {
         val tree = LinkedHashMap<String, Any?>()
         ManifestTree.write(manifest).forEach { (key, value) ->
             tree[key] = value
@@ -162,7 +163,11 @@ internal data class Baseline(
         if (storedCommands.isNotEmpty()) {
             tree[STORED_COMMANDS] = StoredCommands.write(storedCommands)
         }
+        return tree
+    }
+
+    fun write(file: File) {
         file.parentFile.mkdirs()
-        file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree) + "\n")
+        file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree()) + "\n")
     }
 }

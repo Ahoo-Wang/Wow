@@ -68,7 +68,12 @@ internal object BaselineGate {
             storedCommands = StoredCommands.next(recorded, builtManifest.manifest, peers),
         )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
-        report.writeText(result.render() + lineOf(recorded.line, version, allowed))
+        // What the record would rewrite, named whether or not a classified change explains it (#9029).
+        val differences = if (recorded == built) null else BaselineDifferences.of(recorded, built)
+        report.writeText(
+            result.render() + lineOf(recorded.line, version, allowed) +
+                differences?.let { BaselineDifferences.report(it, baseline.name, update) }.orEmpty(),
+        )
         val within = result.breaking.takeUnless { allowed }.orEmpty()
         // The unreadable changes last, so that what the update records them with is the failure's last word.
         check(result.unreadable.isEmpty() && within.isEmpty()) {
@@ -79,14 +84,28 @@ internal object BaselineGate {
                     "version, then run $update.\n"
             }.orEmpty() + unreadableText("The Manifest of $owner has", result.unreadable, update)
         }
-        check(recorded == built) {
-            "The Manifest baseline of $owner does not record the Manifest this build produces " +
-                "(${result.additive.size} additive change(s), ${result.breaking.size} breaking one(s) a new major or an " +
-                "open pre-release allows; recorded on the line ${recorded.line ?: "(none)"}, built on " +
-                "${built.line ?: "(none)"}; see ${report.name}): run $update, review the diff and commit it."
+        if (differences != null) {
+            error(
+                stale(owner, result, recorded.line, built.line, report.name, update) +
+                    BaselineDifferences.message(differences, baseline.name, report.name, update),
+            )
         }
         return result.additive.size
     }
+
+    /** The lead of the failure of a baseline that does not record what the build would: what the comparison found. */
+    private fun stale(
+        owner: String,
+        result: CompatibilityReport,
+        recorded: Int?,
+        built: Int?,
+        report: String,
+        update: String,
+    ): String =
+        "The Manifest baseline of $owner does not record the Manifest this build produces " +
+            "(${result.additive.size} additive change(s), ${result.breaking.size} breaking one(s) a new major or an " +
+            "open pre-release allows; recorded on the line ${recorded ?: "(none)"}, built on " +
+            "${built ?: "(none)"}; see $report): run $update, review the diff and commit it."
 
     fun record(
         manifest: File,
