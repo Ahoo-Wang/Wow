@@ -38,12 +38,15 @@ internal class FormerMemberEntries(
      * Parks every entry of [partitions] parked under a former member name of [subscription] under [subscription], then
      * resolves it under the member's name, and returns how many each member left, those with none left out. Run twice,
      * it converges on one entry: a crash between the two writes leaves both, and the next run parks again, which the
-     * ledger keeps from the earlier from version, then resolves. Reads one page of the ledger per member, over all of
-     * [partitions] at once, and one more for each further page; logs only when it took any.
+     * ledger keeps from the earlier from version, then resolves. A failed resolve leaves the member's entry, which a
+     * later run parks again: an aggregate retried and resolved meanwhile is parked once more, and its commits from the
+     * member's version are handled again, which their request ids deduplicate. Reads one page of the ledger per member,
+     * over all of [partitions] at once, and one more for each further page; logs only when it took any.
      *
      * Where a worker of [subscription] already runs an entry's partition ([workerOf]), an entry of an aggregate it
-     * retries now is left to a later scan, so that the retry's resolve cannot erase what a park merged, and without
-     * waiting, so that a retry whose handler does not return holds no scan; the worker is told of every entry taken, so
+     * retries now is left to a later scan, so that the retry's resolve does not erase what a park merged, and without
+     * waiting, so that a retry whose handler does not return holds no scan. The check is not atomic with the park, and
+     * a skip is not checked: either's resolve can still erase it (#8988). The worker is told of every entry taken, so
      * it holds the aggregate's later commits at once, as a rejection receipt's park does (#7456).
      */
     suspend fun adopt(
