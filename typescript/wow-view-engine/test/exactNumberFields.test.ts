@@ -327,6 +327,14 @@ describe('the number fields under a map key a source reads exactly', () => {
     expect(flagOf([excluding])).toBe('decimal');
   });
 
+  it('are undescribed under a pattern that names no types', () => {
+    const untyped: Partial<DynamicFieldDescriptor> = pattern([]);
+    delete untyped.types;
+    expect(
+      flagOf([untyped as DynamicFieldDescriptor], { exactNumbers: 'integer' }),
+    ).toBe('integer');
+  });
+
   it('are flagged on the definition a view opens with', async () => {
     const source = testSource({
       readsNumberExactly: path => path === KEY,
