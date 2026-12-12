@@ -249,7 +249,7 @@ export function ShopPage() {
         />
       )}
       {/* The products answered and the categories did not: the category list is empty, so say why. */}
-      {products.status !== "failed" && categories.status === "failed" && (
+      {products.status === "loaded" && categories.status === "failed" && (
         <ProblemAlert error={categories.error} service="catalog" onRetry={reloadCategories} />
       )}
       {products.status === "loaded" && stocks.status === "failed" && (

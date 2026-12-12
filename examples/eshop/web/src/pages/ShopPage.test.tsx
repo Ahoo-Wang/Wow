@@ -319,10 +319,10 @@ describe("the shop when a read of another service does not answer (#9107)", () =
       ],
     ]);
     renderShop("/", ALICE, transport);
-    await waitFor(() =>
-      expect(screen.getAllByRole("alert")).toHaveLength(1),
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent("The catalog service did not answer");
+    // The products read has failed: its alert is the one shown, and the categories' is not another.
+    expect(await screen.findByRole("alert")).toHaveTextContent("The catalog service did not answer");
+    expect(screen.queryByText("No products")).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
     down = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Wow mug")).toBeInTheDocument();
