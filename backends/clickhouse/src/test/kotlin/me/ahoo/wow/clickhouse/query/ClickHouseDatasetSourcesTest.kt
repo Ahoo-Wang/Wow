@@ -269,6 +269,42 @@ class ClickHouseDatasetSourcesTest {
     }
 
     @Test
+    fun `a name an aggregate has now should win over the name another's table had before`() {
+        // Built in code: `_b_` is no aggregate name a Manifest read from a file holds. Its former `a__b__state_flat`
+        // is the name `a`.`b`'s live table has now.
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "a",
+                    aggregates = listOf(
+                        "b",
+                        "_b_"
+                    ).map { AggregateManifest(it, state = StateManifest("#/\$defs/State")) },
+                ),
+            ),
+            defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
+        )
+        val sources = ClickHouseDatasetSources(manifest, DATABASE)
+        ClickHouseSinkSchema.formerNamesOf(AggregateType("a", "_b_")).keys.assert().contains("a__b__state_flat")
+        checkNotNull(sources.sourceOf(over("a__b__state_flat"))).aggregate.assert().isEqualTo(AggregateType("a", "b"))
+        checkNotNull(
+            sources.sourceOf(over("a___b___state_flat"))
+        ).aggregate.assert().isEqualTo(AggregateType("a", "_b_"))
+        // Two former names that meet, the context and the aggregate split otherwise, are unknown, as on `main`.
+        val split = Manifest(
+            contexts = listOf("a-b" to "c", "a" to "b-c").map { (context, aggregate) ->
+                ContextManifest(
+                    context,
+                    aggregates = listOf(AggregateManifest(aggregate, state = StateManifest("#/\$defs/State")))
+                )
+            },
+            defs = mapOf("State" to mapOf("type" to "object", "properties" to emptyMap<String, Any>())),
+        )
+        ClickHouseDatasetSources(split, DATABASE).sourceOf(over("a_b_c_state_flat")).assert().isNull()
+        ClickHouseDatasetSources(split, DATABASE).sourceOf(over("a_b__c__state_flat")).assert().isNotNull()
+    }
+
+    @Test
     fun `the backend's bindings should tell the sources of the node's Manifest, or none without one`() {
         val provider = ClickHouseDatasetProvider()
         val client = Client.Builder().addEndpoint("http://127.0.0.1:1").setUsername("default").build()

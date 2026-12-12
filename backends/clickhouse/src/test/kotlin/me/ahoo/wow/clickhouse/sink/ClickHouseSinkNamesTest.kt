@@ -96,6 +96,9 @@ class ClickHouseSinkNamesTest {
             sharing.map { it.context to NameRules.storagePart(it.name) }.distinct()
                 .assert().describedAs("$name of $sharing").hasSize(1)
         }
+        // A name now holds two runs of `__`, a former one at most one: no former name is any name now.
+        val formers = types.flatMap { ClickHouseSinkSchema.formerNamesOf(it).keys }
+        formers.filter { it in byName }.assert().isEmpty()
     }
 
     @Test
