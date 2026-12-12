@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.SchemaShapes.required
 import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
+import tools.jackson.module.kotlin.jacksonObjectMapper
 
 /**
  * The alternatives of a polymorphic value (`anyOf` or `oneOf`, as the generator writes a `@JsonTypeInfo` type) that the
@@ -37,17 +38,19 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
  * - `include = PROPERTY` or `EXISTING_PROPERTY`: a property with a `const`, read across the alternative's `allOf`
  *   (`kind="card"`, the property's name, then the value as JSON);
  * - `WRAPPER_ARRAY`: the `const` of the first of its `prefixItems` (`[0]="card"`);
- * - `WRAPPER_OBJECT`: the name of its one property, which it requires and which has no `const` (`"card"`).
+ * - `WRAPPER_OBJECT`: the name of its one property, which it requires (`"card"`).
  *
  * The value is written as JSON, so a type id is read back whole whatever it holds (`.`, `[`, `]`, `=` or `"`), and two
  * alternatives of one union, which hold their type id at the same place, never share a key. A `null` alternative (a
  * nullable value) holds no type id and no field. An alternative with no type id at that place is not entered, and
  * neither is a union whose place cannot be told: none, or several, held by every alternative that holds one with a value
- * of its own in each. What such an alternative lost is not kept.
+ * of its own in each (each subtype holding a one-value enum of its own, which the generator writes as a `const` too).
+ * What such an alternative lost is not kept.
  */
 internal object TombstoneAlternatives {
     private const val ARRAY = "array"
     private const val WRAPPER_ARRAY_PLACE = "[0]"
+    private val mapper = jacksonObjectMapper()
 
     /**
      * An alternative entered: [key], the segment that names it in a removed field's path (`anyOf[kind="card"]`); [at],
@@ -96,15 +99,17 @@ internal object TombstoneAlternatives {
                 mapOf(TYPE to ARRAY, PREFIX_ITEMS to listOf(first, emptyMap<String, Any?>())),
             )
         }
-        val wrapped = properties.keys.singleOrNull()?.takeIf { name ->
-            byProperty.isEmpty() && name in required(resolved)
-        }?.let { name ->
+        val wrapped = properties.keys.singleOrNull()?.takeIf { it in required(resolved) }?.let { name ->
             Tag("", json(name), mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())))
         }
         return byProperty + listOfNotNull(byPosition, wrapped)
     }
 
-    /** The `const` of [schema], or of the first of its `allOf` members that has one; null when none. */
+    /**
+     * The `const` of [schema], or of the first of its `allOf` members that has one; null when none. Not
+     * [SchemaShapes.discriminators], which reads only a property the alternative requires: a subtype that is its type's
+     * `defaultImpl` does not require its type id, and is named by it all the same.
+     */
     private fun constOf(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Any? {
         val ref = (schema as? Map<*, *>)?.get(REF) as? String
         if (ref != null && ref in seen) return null
@@ -114,6 +119,6 @@ internal object TombstoneAlternatives {
         }
     }
 
-    /** [value] as JSON, on one line: a string quoted, with its quotes and backslashes escaped. */
-    private fun json(value: Any?): String = ManifestJson.pretty(value)
+    /** [value] as JSON on one line: a string quoted, its quotes and backslashes escaped. */
+    private fun json(value: Any?): String = mapper.writeValueAsString(value)
 }

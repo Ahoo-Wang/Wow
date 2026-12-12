@@ -149,6 +149,38 @@ class AlternativeTombstonesTest {
     }
 
     @Test
+    fun `a wrapped alternative removed whole keeps the fields of the value it wraps`(@TempDir directory: File) {
+        val build = Member.EVENT.releases(
+            directory,
+            listOf(
+                Release(
+                    "10.1.0",
+                    mapOf(
+                        "properties" to mapOf(
+                            "array" to anyOf(wrapperArray("card", "number" to STRING), wrapperArray("bank"), OPEN_ARRAY),
+                            "object" to anyOf(wrapperObject("card", "number" to STRING), wrapperObject("bank"), OPEN),
+                        ),
+                    ),
+                ),
+                Release(
+                    "11.0.0",
+                    mapOf(
+                        "properties" to mapOf(
+                            "array" to anyOf(wrapperArray("bank"), OPEN_ARRAY),
+                            "object" to anyOf(wrapperObject("bank"), OPEN),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        build.record()
+        build.fields(Member.EVENT).assert().containsExactlyInAnyOrder(
+            "payment.array.anyOf[[0]=\"card\"][1].number",
+            "payment.object.anyOf[\"card\"].card.number",
+        )
+    }
+
+    @Test
     fun `a property that refers to itself through allOf ends the search for a type id and enters nothing`() {
         val loop = mapOf("\$ref" to "#/\$defs/shop.Loop")
         val union = anyOf(mapOf("type" to "object", "properties" to mapOf("kind" to loop)), BANK)
@@ -192,6 +224,9 @@ class AlternativeTombstonesTest {
 
         /** An alternative with no type id, which reads any object: one a hand-written schema may hold. */
         private val OPEN = mapOf("type" to "object")
+
+        /** The same, which reads any array. */
+        private val OPEN_ARRAY = mapOf("type" to "array")
 
         private fun anyOf(vararg alternatives: Any?) = mapOf("anyOf" to alternatives.toList())
 
@@ -247,6 +282,18 @@ class AlternativeTombstonesTest {
                     Release(version, anyOf(existing("card", *properties), existing("bank")))
                 },
                 Refusal("payment.anyOf[0].number", CARD_NUMBER),
+            ),
+            row(
+                "a nullable polymorphic value by \$ref, as the generator writes one",
+                Member.COMMAND,
+                listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { number, version ->
+                    Release(
+                        version,
+                        anyOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/shop.Payment")),
+                        mapOf("shop.Payment" to anyOf(number?.let { card("number" to it) } ?: card(), BANK)),
+                    )
+                },
+                Refusal("payment.anyOf[1].number", CARD_NUMBER),
             ),
             row(
                 "a nullable polymorphic value",
@@ -326,6 +373,17 @@ class AlternativeTombstonesTest {
                     )
                 },
                 Refusal("payment.anyOf[0].number", CARD_NUMBER),
+            ),
+            row(
+                "a recursive polymorphic value",
+                Member.EVENT,
+                listOf(STRING, null, NULLABLE_OBJECT).zip(listOf("10.1.0", "11.0.0", "11.1.0")) { value, version ->
+                    val tree = mapOf("\$ref" to "#/\$defs/shop.Tree")
+                    val leaf = alternative("leaf", *listOfNotNull(value?.let { "value" to it }).toTypedArray())
+                    val node = alternative("node", "children" to mapOf("type" to "array", "items" to tree))
+                    Release(version, tree, mapOf("shop.Tree" to anyOf(leaf, node)))
+                },
+                Refusal("payment.anyOf[0].value", "payment.anyOf[kind=\"leaf\"].value"),
             ),
             row(
                 "an alternative removed whole, which another reads, then back",

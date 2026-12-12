@@ -31,8 +31,8 @@ import java.io.File
  * The fields an event of the baseline once had at its current [revision] and later removed (#8486): each entry of
  * [fields] maps a removed property's path relative to the event body (`count`, `line.price`, `tags[].code`, and in an
  * alternative of a polymorphic value, named by its type id, `payment.anyOf[kind="card"].number`:
- * [TombstoneAlternatives]) to the JSON Schema it last had, with any `$defs` those schemas refer to snapshotted in [defs] so they stay self-contained
- * across releases even if the current Manifest drops or changes those definitions.
+ * [TombstoneAlternatives]) to the JSON Schema it last had, with any `$defs` those schemas refer to snapshotted in
+ * [defs] so they stay self-contained across releases even if the current Manifest drops or changes those definitions.
  *
  * Raising the event's `@Revision` clears its tombstones, since its `@Upgrade` reads every record stored at earlier
  * revisions.
