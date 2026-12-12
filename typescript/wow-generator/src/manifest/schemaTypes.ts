@@ -366,10 +366,14 @@ export class SchemaTypes {
     if (schema === true || schema === undefined) return 'unknown';
     if (schema === false) return 'never';
     if (!isObject(schema)) return 'unknown';
-    const removed =
+    // Undefined when nothing is removed, so a schema of no write-only
+    // property is typed at `read` as at `output`, byte for byte.
+    const marked =
       position === 'read'
         ? new Set([...(within ?? []), ...this.writeOnlyNames(schema)])
         : undefined;
+    const removed =
+      marked !== undefined && marked.size > 0 ? marked : undefined;
     const key =
       typeof schema.$ref === 'string' ? schemaKey(schema.$ref) : undefined;
     const reference =
@@ -418,9 +422,8 @@ export class SchemaTypes {
     if (parts.length > 0) return join(parts, ' & ');
     // An object whose every part no read answers is read empty; as a part of
     // another object, it says nothing.
-    return removed !== undefined && removed.size > 0 && within === undefined
-      ? 'Record<string, never>'
-      : 'unknown';
+    if (removed === undefined || within !== undefined) return 'unknown';
+    return `Record<string, ${this.additional(schema, where, position) ?? 'never'}>`;
   }
 
   /**
@@ -435,9 +438,11 @@ export class SchemaTypes {
     removed: ReadonlySet<string> | undefined,
   ): string {
     const type = this.refType(key, where, position);
-    if (removed === undefined || removed.size === 0) return type;
+    if (removed === undefined) return type;
     const target = this.schemaOf(key);
-    if (target === undefined || this.inlined(key)) return type;
+    if (target === undefined) return type;
+    // A parameterized part, written in place, is a part like any other.
+    if (this.inlined(key)) return this.type(target, where, position, removed);
     const own = writeOnlyNames(target, this.definitionOf, new Set([key]));
     const declared = declaredNames(target, this.definitionOf, new Set([key]));
     const omitted = [...removed]

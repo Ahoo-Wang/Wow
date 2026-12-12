@@ -259,8 +259,14 @@ function typeModel(
     // A typed index signature would have to admit every property's type.
     const extra = types.additional(schema, key, position);
     const properties = types.properties(schema, key, position);
-    // A type whose every property no read answers is read empty.
-    if (properties.length === 0 && extra === undefined && position === 'read') {
+    // A type whose every property no read answers is read empty; one that
+    // declares none is the interface it has always been.
+    if (
+      position === 'read' &&
+      properties.length === 0 &&
+      extra === undefined &&
+      Object.keys(schema.properties ?? {}).length > 0
+    ) {
       return { ...base, type: types.type(schema, key, position) };
     }
     return {

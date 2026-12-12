@@ -17,12 +17,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { JsonSchema } from '../../src/manifest/document';
+import { analyzeManifest } from '../../src/manifest/analyze';
+import type { JsonSchema, ManifestDocument } from '../../src/manifest/document';
+import { SchemaTypes } from '../../src/manifest/schemaTypes';
 import {
   declaredNames,
   isWriteOnly,
   writeOnlyNames,
 } from '../../src/manifest/writeOnly';
+import { manifest, schema } from '../support/manifestProbes';
 
 const defs: Record<string, JsonSchema> = {
   'a.Pin': { type: 'string', writeOnly: true },
@@ -107,5 +110,103 @@ describe('writeOnlyNames and declaredNames', () => {
   it('give nothing of a value that is no object', () => {
     expect(writeOnlyNames('x', definitionOf).size).toBe(0);
     expect(declaredNames(null, definitionOf).size).toBe(0);
+  });
+});
+
+describe('the read type', () => {
+  const types = (more: Record<string, JsonSchema> = {}) => {
+    const all = {
+      ...defs,
+      ...more,
+      'a.B': { type: 'object', properties: { b: {} } },
+    };
+    const schemaTypes = new SchemaTypes(all);
+    schemaTypes.name(
+      Object.keys(all).filter(key => !key.includes('(')),
+      new Set(),
+    );
+    return schemaTypes;
+  };
+  const b = { $ref: '#/$defs/a.B' };
+
+  // A schema of no write-only property is typed at `read` as at `output`.
+  it.each([
+    ['an empty object', { type: 'object', properties: {} }],
+    ['an object part beside a reference', { allOf: [b, { type: 'object' }] }],
+    ['a part of words alone', { allOf: [b, { description: 'd' }] }],
+    [
+      'properties beside parts',
+      {
+        type: 'object',
+        properties: { n: { type: 'integer' } },
+        allOf: [{ properties: { m: { type: 'string' } } }, { type: 'object' }],
+      },
+    ],
+    ['a map', { type: 'object', additionalProperties: { type: 'string' } }],
+    ['a union', { anyOf: [b, { type: 'null' }] }],
+  ])('of %s is the output type', (_, schema) => {
+    const schemaTypes = types();
+    expect(schemaTypes.type(schema, 'w', 'read')).toBe(
+      schemaTypes.type(schema, 'w', 'output'),
+    );
+  });
+
+  it('leaves a name a sibling part marks out of a parameterized part written in place', () => {
+    const schemaTypes = types({
+      'a.P(java.lang.String)': {
+        type: 'object',
+        required: ['x', 'y'],
+        properties: { x: { type: 'string' }, y: { type: 'string' } },
+      },
+    });
+    expect(
+      schemaTypes.type(
+        {
+          allOf: [
+            { $ref: '#/$defs/a.P(java.lang.String)' },
+            { type: 'object', properties: { x: secret } },
+          ],
+        },
+        'w',
+        'read',
+      ),
+    ).toBe('{ y: string }');
+  });
+
+  it("reads an object of write-only parts alone as its additional properties' map", () => {
+    const schemaTypes = types();
+    const parts = [{ type: 'object', properties: { s: secret } }];
+    expect(
+      schemaTypes.type(
+        { allOf: parts, additionalProperties: { type: 'string' } },
+        'w',
+        'read',
+      ),
+    ).toBe('Record<string, string>');
+    expect(schemaTypes.type({ allOf: parts }, 'w', 'read')).toBe(
+      'Record<string, never>',
+    );
+  });
+
+  it('declares an event body of no property as the interface it has always been', () => {
+    const document = manifest(
+      {
+        events: [
+          { name: 'Opened', schema: schema('a.Opened') },
+          { name: 'Closed', schema: schema('a.Closed') },
+        ],
+      },
+      {
+        'a.Opened': { type: 'object', properties: {} },
+        'a.Closed': { properties: {} },
+      },
+    );
+    const declared = analyzeManifest(document as unknown as ManifestDocument)
+      .model.types;
+    for (const name of ['Opened', 'Closed']) {
+      const type = declared.find(it => it.name === name)!;
+      expect(type.properties).toEqual([]);
+      expect(type.type).toBeUndefined();
+    }
   });
 });
