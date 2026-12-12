@@ -37,6 +37,7 @@ import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REF
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases
+import me.ahoo.wow.query.tck.SnapshotValueComparisonCases.Companion.OTHER_KIND_MISSING
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
@@ -61,6 +62,8 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
         SnapshotMatrixCases.MANY_LONG_LIST_REFUSED,
         // Its text holds no NUL, so a group keyed by one cannot be answered.
         SnapshotMatrixCases.NUL_TEXT_REFUSED,
+        // A value of another kind than the field's type is missing to every operator, ANY, FIRST and LAST included.
+        OTHER_KIND_MISSING,
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =

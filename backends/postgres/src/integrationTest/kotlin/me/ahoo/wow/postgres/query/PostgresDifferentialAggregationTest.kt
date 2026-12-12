@@ -135,7 +135,9 @@ internal class PostgresDifferentialAggregationTest : PostgresDifferentialFixture
                     ),
                     AggregationMetric.Any(NAME, "anyName"),
                     AggregationMetric.First(NAME, "firstName", orderBy = CREATED),
-                    AggregationMetric.Last(AMOUNT, "lastAmount", orderBy = QueryField("version")),
+                    // Of a field no record holds a value of another kind in: PostgreSQL reads one as missing, the
+                    // reference as itself (the TCK's OTHER_KIND_MISSING row holds both answers).
+                    AggregationMetric.Last(QUANTITY, "lastQuantity", orderBy = QueryField("version")),
                 ),
             ),
             "metric filters" to AggregationQuery(

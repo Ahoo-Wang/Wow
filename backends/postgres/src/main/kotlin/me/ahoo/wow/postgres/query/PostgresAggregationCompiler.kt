@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.resolve.ResolvedField
 import java.math.BigDecimal
 import java.time.DateTimeException
 import java.time.ZoneId
@@ -42,6 +43,11 @@ import java.time.ZoneOffset
  *    `count(DISTINCT)`, `percentile_disc`, ANY, FIRST and LAST, each metric under its own `FILTER (WHERE ...)`;
  * 2. the derived metrics, computed from the columns of the groups;
  * 3. HAVING, the order of the groups (`NULLS FIRST` ascending, as the core orders them) and the window's limit.
+ *
+ * ANY, FIRST and LAST read a field as a list does: a value of another kind than the field's type is missing, so each is
+ * the value of the field's type on the first, earliest or latest record that holds one. Their groups order by the
+ * list's typed key over the metric's `jsonb` (text `COLLATE "C"`, by code point), not by `jsonb`'s own order, which
+ * follows the database's collation for text and ranks kinds: a list, the store's top N and the core's agree (#9024).
  *
  * Without groups the statement returns one summary row, `count` 0 and the other metrics `NULL` when no record
  * matched. Dense fill and the windows are the core's (`StorageSupport` RESIDUAL): they never arrive here. The columns
@@ -104,14 +110,35 @@ internal class PostgresAggregationCompiler(
 
         val outer = StringBuilder("SELECT * FROM (").append(sql).append(") AS h")
         query.having?.let { outer.append(" WHERE ").append(having(parameters, columns, it)) }
-        val order = query.effectiveSort().map {
-            PostgresSnapshotSqlCompiler.direction("h." + columns.getValue(it.field.path), it.direction)
-        }
+        val order = order(compiler, admitted, columns)
         if (order.isNotEmpty()) outer.append(" ORDER BY ").append(order.joinToString(", "))
         if (window is GroupWindow.First) {
             outer.append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(window.limit.toLong())))
         }
         return parameters.statement(outer.toString())
+    }
+
+    /**
+     * The order of the groups, each sort key a column of [columns]: a metric that is a field's own value (ANY, FIRST,
+     * LAST) by the list's typed value of its `jsonb`, so its groups order as a list orders the field (#9024); any other
+     * column as it is.
+     */
+    private fun order(
+        compiler: PostgresFilterCompiler,
+        admitted: AdmittedQuery<AggregationQuery>,
+        columns: Map<String, String>,
+    ): List<String> {
+        val metrics = admitted.query.metrics.associateBy { it.alias }
+        return admitted.query.effectiveSort().map { sort ->
+            val column = "h." + columns.getValue(sort.field.path)
+            val field = when (val metric = metrics[sort.field.path]) {
+                is AggregationMetric.Any -> metric.field
+                is AggregationMetric.Edge -> metric.field
+                else -> null
+            }
+            val value = field?.let { layout.expressions.value(column, emptyList(), compiler.type(admitted.field(it))) }
+            PostgresSnapshotSqlCompiler.direction(value ?: column, sort.direction)
+        }
     }
 
     private fun group(
@@ -205,7 +232,7 @@ internal class PostgresAggregationCompiler(
         is AggregationMetric.Any -> {
             val node = compiler.node(admitted.field(metric.field))
             "(array_agg($node ORDER BY ${ties("")}) FILTER (WHERE " +
-                present(node) + and(compiler, metric.filter) + "))[1]"
+                held(compiler, admitted.field(metric.field), node) + and(compiler, metric.filter) + "))[1]"
         }
         is AggregationMetric.Edge -> {
             val node = compiler.node(admitted.field(metric.field))
@@ -214,7 +241,8 @@ internal class PostgresAggregationCompiler(
             ).first
             val direction = if (metric is AggregationMetric.First) "ASC" else "DESC"
             "(array_agg($node ORDER BY $orderBy $direction, ${ties(" $direction")}) " +
-                "FILTER (WHERE $orderBy IS NOT NULL AND ${present(node)}" + and(compiler, metric.filter) + "))[1]"
+                "FILTER (WHERE $orderBy IS NOT NULL AND ${held(compiler, admitted.field(metric.field), node)}" +
+                and(compiler, metric.filter) + "))[1]"
         }
         is AggregationMetric.Derived -> throw QueryExecutionException("A derived metric is not a column of the groups.")
     }
@@ -234,8 +262,19 @@ internal class PostgresAggregationCompiler(
         return "trim_scale(sum($value)$sumFilter / NULLIF(count($value)$countFilter * $DECIMAL128_UNIT, 0))"
     }
 
-    /** Whether the `jsonb` [node] holds a value: neither missing nor a JSON `null`. */
-    private fun present(node: String): String = "coalesce(jsonb_typeof($node), 'null') <> 'null'"
+    /**
+     * Whether [field], whose `jsonb` node is [node], holds a value as a list reads it: one of its type, a value of
+     * another kind being missing (its typed value, read once, is `NULL`); for a `jsonb` field, any value but a JSON
+     * `null`.
+     */
+    private fun held(compiler: PostgresFilterCompiler, field: ResolvedField, node: String): String {
+        val (value, type) = compiler.typed(field)
+        return if (type == PostgresQueryType.JSONB) {
+            "coalesce(jsonb_typeof($node), 'null') <> 'null'"
+        } else {
+            "$value IS NOT NULL"
+        }
+    }
 
     /** The layout's edge tie-breakers on the table's rows, each in [direction] (`""` for ascending). */
     private fun ties(direction: String): String =
