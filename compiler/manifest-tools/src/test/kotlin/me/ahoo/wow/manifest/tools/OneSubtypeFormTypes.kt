@@ -156,3 +156,21 @@ sealed interface GrowLoneEnumTwo {
 data class GrowLoneEnumTwoHolder(val payment: GrowLoneEnumTwo)
 
 data class GrowNullablePlainLessHolder(val payment: GrowPlainHolderCard?)
+
+/** A one-value enum of another value under the same name as [GrowScheme]'s field, which the generator writes as a `const`. */
+enum class GrowBankScheme { SWIFT }
+
+/**
+ * [GrowSchemeOne] grown by a subtype holding `scheme` too, of another value: two places hold a value of their own in
+ * each subtype, `kind` and `scheme`, so the walk cannot tell which is the type id and does not enter the union.
+ */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowSchemeBothTwo {
+    @JsonTypeName("card")
+    data class Card(val holder: String, val number: GrowNote?, val scheme: GrowScheme) : GrowSchemeBothTwo
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String, val scheme: GrowBankScheme) : GrowSchemeBothTwo
+}
+
+data class GrowSchemeBothTwoHolder(val payment: GrowSchemeBothTwo)

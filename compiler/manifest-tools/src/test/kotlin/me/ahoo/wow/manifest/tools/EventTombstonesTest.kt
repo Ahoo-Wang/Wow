@@ -522,4 +522,21 @@ class EventTombstonesTest {
         )
         EventTombstones.next(withTombstone, lowered).assert().isEmpty()
     }
+
+    @Test
+    fun `a field whose schema accepts nothing on either side is not walked into`() {
+        val value = schema("x" to STRING)
+        val before = schema("a" to value, "b" to false)
+        val after = schema("a" to false, "b" to value)
+        val ref = Manifest.schemaRef("shop.E")
+        EventTombstones.nextRemoved(
+            ref,
+            ref,
+            mapOf("shop.E" to before),
+            mapOf("shop.E" to after),
+            emptyMap(),
+            emptyMap()
+        )
+            .first.assert().isEmpty()
+    }
 }

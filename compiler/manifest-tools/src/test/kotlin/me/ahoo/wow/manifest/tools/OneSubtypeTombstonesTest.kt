@@ -187,8 +187,19 @@ class OneSubtypeTombstonesTest {
             ),
         )
 
-        /** Rows 2 and 3 where the one subtype holds a one-value enum beside its type id, a `const` too. */
+        /**
+         * Rows 2 and 3 where the one subtype holds a one-value enum beside its type id, a `const` too; and row 2 grown
+         * into a union whose type id cannot be told, each subtype holding such an enum under the same name.
+         */
         private val ENUM = listOf(
+            // Fails open, worse than `main`, which refused the growth: the walk does not enter a union whose type id it
+            // cannot tell. Reading the type id from the part the generator writes for it closes it (see #8960).
+            row(
+                "2 enum, the type id not told",
+                listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBothTwoHolder::class.java),
+                NUMBER,
+                null
+            ),
             row("2 enum", listOf(ENUM_ONE, ENUM_LESS, GrowSchemeTwoHolder::class.java), NUMBER, CARD_AT),
             row("3 enum", listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBankTwoHolder::class.java), NUMBER, BANK_AT),
         )
