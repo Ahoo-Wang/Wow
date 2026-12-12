@@ -33,6 +33,7 @@ const KIND_WORDS: Record<HistoryKind, Message> = {
   applyRetrySpecRequested: "historyApplyRetrySpecRequested",
   actionRefused: "historyActionRefused",
   resolved: "historyResolved",
+  recorded: "historyRecorded",
   unknown: "historyUnknown",
 };
 
@@ -52,7 +53,13 @@ const KIND_TONE: Partial<Record<HistoryKind, string>> = {
 type Loaded =
   | { state: "loading" }
   | { state: "failed"; for: string; message: string }
-  | { state: "loaded"; for: string; items: HistoryItem[] };
+  | {
+      state: "loaded";
+      for: string;
+      items: HistoryItem[];
+      /** How many records were read when the read stopped before the oldest; null when it read them all. */
+      cutAt: number | null;
+    };
 
 function Step({ item }: { item: HistoryItem }) {
   const { locale, t } = useI18n();
@@ -148,9 +155,14 @@ export function ParkedHistory({
   useEffect(() => {
     const controller = new AbortController();
     source(id, controller.signal).then(
-      (streams) => {
+      ({ streams, cut }) => {
         if (!controller.signal.aborted)
-          setRead({ state: "loaded", for: id, items: historyOf(streams) });
+          setRead({
+            state: "loaded",
+            for: id,
+            items: historyOf(streams, cut),
+            cutAt: cut ? streams.length : null,
+          });
       },
       (error: unknown) => {
         if (!controller.signal.aborted)
@@ -178,11 +190,21 @@ export function ParkedHistory({
       ) : loaded.items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("historyEmpty")}</p>
       ) : (
-        <ol className="border-l border-border pl-0 [&>li]:-ml-[5px]">
-          {loaded.items.map((item) => (
-            <Step key={item.key} item={item} />
-          ))}
-        </ol>
+        <>
+          <ol className="border-l border-border pl-0 [&>li]:-ml-[5px]">
+            {loaded.items.map((item) => (
+              <Step key={item.key} item={item} />
+            ))}
+          </ol>
+          {loaded.cutAt !== null ? (
+            <p
+              className="text-xs text-muted-foreground"
+              data-testid="parked-history-cut"
+            >
+              {t("historyCut", { count: loaded.cutAt })}
+            </p>
+          ) : null}
+        </>
       )}
     </section>
   );

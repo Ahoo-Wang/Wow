@@ -101,9 +101,9 @@ function renderApp(locale: Locale = "en") {
       source: memorySource([]),
       store: new MemoryViewStore(),
     }),
-    history: vi.fn(async () => []),
+    history: vi.fn(async () => ({ streams: [], cut: false })),
     topology: {
-      list: vi.fn(async () => []),
+      list: vi.fn(async () => ({ records: [], cut: false })),
       remove: vi.fn(async () => ({})),
     },
   };

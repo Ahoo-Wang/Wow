@@ -24,6 +24,7 @@ import { ROUTES } from "@/router.tsx";
 import { CallerStore, type OpsCaller } from "@/services/caller.ts";
 import type { OpsServices } from "@/services/ops.ts";
 import type { TopologyRecord } from "@/topology/topologyGraph.ts";
+import type { TopologyRead } from "@/topology/topologyService.ts";
 import { createOpsEngine } from "@/views/engine.ts";
 
 const RECORDS: TopologyRecord[] = [
@@ -126,7 +127,12 @@ function renderTopology(
   {
     caller = { user: "alice", tenant: "(platform)", roles: ["ops.operator"] } as OpsCaller,
     locale = "en" as Locale,
-    listMock = vi.fn(async () => records),
+    listMock = vi.fn(
+      async (): Promise<TopologyRead> => ({
+        records,
+        cut: false,
+      }),
+    ),
     removeMock = vi.fn(async () => ({})),
   } = {},
 ) {
@@ -145,7 +151,7 @@ function renderTopology(
       source: memorySource([]),
       store: new MemoryViewStore(),
     }),
-    history: vi.fn(async () => []),
+    history: vi.fn(async () => ({ streams: [], cut: false })),
     topology: { list: listMock, remove: removeMock },
   };
   const router = createMemoryRouter(ROUTES, { initialEntries: ["/topology"] });
@@ -209,7 +215,7 @@ describe("TopologyPage", () => {
   });
 
   it("renders dedicated error titles for load and remove failures", async () => {
-    const listMock = vi.fn(async () => {
+    const listMock = vi.fn(async (): Promise<TopologyRead> => {
       throw new Error("topology unavailable");
     });
     renderTopology([], { listMock });
@@ -385,17 +391,17 @@ describe("TopologyPage", () => {
   });
 
   it("supports toolbar navigation, search selection across all hit kinds, zoom, refresh race guard, filters, exit preview, and mobile inspector", async () => {
-    let resolveFirst!: (recs: TopologyRecord[]) => void;
+    let resolveFirst!: (read: TopologyRead) => void;
     let callCount = 0;
-    const listMock = vi.fn(async () => {
+    const listMock = vi.fn(async (): Promise<TopologyRead> => {
       callCount += 1;
-      if (callCount === 1) return RECORDS;
+      if (callCount === 1) return { records: RECORDS, cut: false };
       if (callCount === 2) {
-        return await new Promise<TopologyRecord[]>((resolve) => {
+        return await new Promise<TopologyRead>((resolve) => {
           resolveFirst = resolve;
         });
       }
-      return RECORDS;
+      return { records: RECORDS, cut: false };
     });
 
     renderTopology(RECORDS, { listMock });
@@ -484,7 +490,7 @@ describe("TopologyPage", () => {
 
     // Manual Refresh starts pending request; resolve it and verify list called.
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    resolveFirst(RECORDS);
+    resolveFirst({ records: RECORDS, cut: false });
     expect(await screen.findByTestId("topology-l1-canvas")).toBeVisible();
     expect(listMock).toHaveBeenCalledTimes(2);
 

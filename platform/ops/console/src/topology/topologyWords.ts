@@ -81,6 +81,10 @@ export interface TopologyWords {
   emptyTitle: string;
   emptyHint: string;
   loadFailed: string;
+  /** The read stopped at its bound: `{count}` contexts, the first by id. */
+  cutNotice: string;
+  /** What the inspector's counts and search hold when the read was cut. */
+  ofFirst: string;
   removeFailed: string;
   importFailed: string;
   importNoContexts: string;
@@ -213,6 +217,9 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     emptyHint:
       "Configure wow.ops.topology.url (or automatic peer discovery such as wow.peer.discovery=dns / ops-service) on your services so they sync their Manifest on startup, or import local manifest.json files to preview.",
     loadFailed: "Could not load static topology",
+    cutNotice:
+      "The map shows the first {count} active contexts by id (service:context): the estate holds more than one read takes, and the rest are not shown.",
+    ofFirst: "Of the first {count} contexts by id",
     removeFailed: "Could not remove context from topology",
     importFailed: "Could not import manifest",
     importNoContexts: "No bounded contexts found in the selected JSON file(s).",
@@ -344,6 +351,9 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     emptyHint:
       "在业务服务中配置 wow.ops.topology.url（或启用自动对端发现，如 wow.peer.discovery=dns / ops-service）即可在启动时自动同步 Manifest，也可点击「导入 Manifest」本地预览。",
     loadFailed: "无法加载静态拓扑",
+    cutNotice:
+      "地图只显示按 ID（服务:上下文）排序的前 {count} 个活跃上下文：上下文多于一次读取所能读到的数量，其余的未显示。",
+    ofFirst: "仅含按 ID 排序的前 {count} 个上下文",
     removeFailed: "无法从拓扑中移除上下文",
     importFailed: "无法导入 Manifest",
     importNoContexts: "所选 JSON 文件中未找到限界上下文。",
