@@ -67,6 +67,7 @@ import kotlin.time.TimeSource
  * once it ended clean, run again after a back-off when it did not and a run again may end otherwise, given up when a
  * document does not fit the mapping. The cluster is a mock that answers the task as each row sets it.
  */
+@Timeout(ElasticsearchRewritesTest.TIMEOUT_SECONDS)
 class ElasticsearchRewritesTest {
     private val time = TestTimeSource()
     private val refreshes = AtomicInteger()
@@ -381,7 +382,6 @@ class ElasticsearchRewritesTest {
     }
 
     @Test
-    @Timeout(QUERY_TIMEOUT_SECONDS)
     fun `a query answers while its look at the task still waits on the cluster`(): Unit = runBlocking {
         answers += { CompletableFuture() }
         rewrites.owe(INDEX, listOf("state.name"), mapped)
@@ -513,13 +513,13 @@ class ElasticsearchRewritesTest {
 
     private fun Int.minutes() = (this * 60).seconds
 
-    private companion object {
+    internal companion object {
+        /** A query held by its look would wait for a read that never answers: a row fails at this bound. */
+        const val TIMEOUT_SECONDS = 30L
+
         const val INDEX = "wow_snapshot__ctx__thing"
         const val WARM_UP = 10_000
         const val LIMIT = 100
-
-        /** A query held by its look would wait for a read that never answers: the row fails at this bound. */
-        const val QUERY_TIMEOUT_SECONDS = 30L
         const val CALLS = 100_000
     }
 }
