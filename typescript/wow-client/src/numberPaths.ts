@@ -12,7 +12,6 @@
  */
 
 import {
-  child,
   chosenBy,
   kind,
   pastSafe,
@@ -20,27 +19,15 @@ import {
   type TextNumbers,
 } from './exactJson.js';
 
-// The marks of a dotted path (#9030): whether a filter's operand on it goes
-// as the number it spells, and how an aggregation's key or stored value of
-// it is read. The parser reads a value it holds; a path has none, so each
-// reading of its marks the value may take is read.
-
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
- * (internal): the path's members in turn, as the parser reads them (#9030).
- * A member the marks name is read by its own marks: a path names an
- * object's members, never an array's items. Any other is read by `'*'`,
- * which the marks do not say is a map's or an array's (a generated union of
- * an object and an array names members beside its items): as a map's value
- * under that key, and as the member of each item of an array, which a path
- * crosses without naming it. Either may hold, so both are read, but where
- * the marks mark a member `{}`, a property declared beside a map, which
- * makes them an object's, and where the items name the member, which is
- * then each item's, as on `main`. A lazy mark
- * is followed, the object side of a {@link textNumbersOr} is taken, and
- * every case of a {@link textNumbersBy}, an object's, is read: a path names
- * no case, so it is marked where any case marks it (#7615), as the server
- * reads an event body path in every event that declares it.
+ * (internal): the path's members in turn, through an array's items (`*`),
+ * a lazy mark followed, the object side of a {@link textNumbersOr}, and
+ * every case of a {@link textNumbersBy}: a path names no case, so it is
+ * marked where any case marks it (#7615), as the server reads an event body
+ * path in every event that declares it. A map of numbers, marks of `'*'`
+ * alone over a number, reads every key as one of its values, as the parser
+ * reads a row (#9030).
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -64,56 +51,46 @@ export function numberMarkAt(
 ): TextNumbers | undefined {
   let at: readonly TextNumbers[] = marks === undefined ? [] : [marks];
   for (const name of path.split('.')) {
-    at = [...new Set(at.flatMap(each => membersOf(each, name)))];
+    at = at.flatMap(each => membersOf(each, name));
     if (at.length === 0) return undefined;
   }
   return strongest(at.map(each => numberMark(each)));
 }
 
 /**
- * The marks of a number `marks` mark: of the number itself, or of an
- * array's items (an own `'*'`), where they are an array of numbers. A
- * recursive mark is read once (`seen`).
+ * The marks of a number `marks` mark: of a field of numbers, of an array of
+ * them by its items. A recursive mark is read once (`seen`).
  */
 function numberMark(
   marks: TextNumbers,
   seen: Set<TextNumbers> = new Set(),
 ): TextNumbers | undefined {
-  const mine = kind(marks, false);
-  const number =
-    mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
   const compound = kind(marks, true);
   if (
-    compound === undefined ||
-    compound === true ||
-    declares(compound) ||
-    readBefore(seen, marks, compound)
+    compound !== undefined &&
+    compound !== true &&
+    !readBefore(seen, marks, compound)
   ) {
-    return number;
+    const items = membersOf(marks, '*');
+    if (items.length > 0) {
+      return strongest(items.map(each => numberMark(each, seen)));
+    }
   }
-  return strongest([
-    number,
-    // An array's items, where the value may be an array.
-    ...(Object.prototype.hasOwnProperty.call(compound, '*')
-      ? [numberMark((compound as Record<string, TextNumbers>)['*']!, seen)]
-      : []),
-  ]);
+  return ownNumber(marks);
 }
 
-/**
- * Whether marks are an object's beside a map's values: they mark a member
- * `{}`, a property with no exact number, which the generator writes for a
- * property declared beside a map and a dataset for a key its pattern
- * excludes (#9030). Their `'*'` is the map's, never an array's items.
- */
-function declares(marks: object): boolean {
-  return Object.entries(marks).some(
-    ([name, member]) =>
-      name !== '*' &&
-      typeof member === 'object' &&
-      member !== null &&
-      Reflect.ownKeys(member).length === 0,
-  );
+/** The marks of a number `marks` read as itself: `true`, past-safe, or none. */
+function ownNumber(marks: TextNumbers): TextNumbers | undefined {
+  const mine = kind(marks, false);
+  return mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
+}
+
+/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
+function strongest(
+  marks: readonly (TextNumbers | undefined)[],
+): TextNumbers | undefined {
+  if (marks.includes(true)) return true;
+  return marks.find(pastSafe);
 }
 
 /**
@@ -131,30 +108,31 @@ function readBefore(
   return false;
 }
 
-/** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
-function strongest(
-  marks: readonly (TextNumbers | undefined)[],
-): TextNumbers | undefined {
-  if (marks.includes(true)) return true;
-  return marks.find(pastSafe);
+/**
+ * Whether marks of an object or array are a map of numbers: `'*'` alone,
+ * over a number read exactly (#9030). A generated `Record<string, int64>`
+ * is marked so, as is a dataset's `{key}` pattern declared an integer that
+ * excludes no key. The parser reads any key of such a value as a number;
+ * marks of `'*'` over anything else are written alike for an array and a
+ * map, and are read through the items only.
+ */
+function mapOfNumbers(members: Readonly<Record<string, TextNumbers>>): boolean {
+  return (
+    Object.keys(members).every(name => name === '*') &&
+    ownNumber(members['*']!) !== undefined
+  );
 }
 
 /**
- * The marks of the member `name` of a value marked `marks`, as the parser
- * reads it ({@link child}): the member the marks name; else `'*'`, a map's
- * value under the key `name`, and also, since `'*'` may be an array's items,
- * the member `name` of each item.
- * Each case of a {@link textNumbersBy}, an object's, is read, but for its
- * discriminant, a string wherever a case applies. A recursive mark is read
- * once (`seen`), so a path ends.
- *
- * @param object - The value is an object: a case of a `textNumbersBy`
+ * The marks of the member `name` of a value marked `marks`, through array
+ * items, a map of numbers' values, and of that member in each case of a
+ * {@link textNumbersBy}. A recursive mark is read once (`seen`), so a path
+ * ends.
  */
 function membersOf(
   marks: TextNumbers,
   name: string,
   seen: Set<TextNumbers> = new Set(),
-  object = false,
 ): TextNumbers[] {
   const at = kind(marks, true);
   if (at === undefined || at === true || readBefore(seen, marks, at)) {
@@ -162,39 +140,18 @@ function membersOf(
   }
   const by = chosenBy(at);
   if (by !== undefined) {
-    if (name === by.discriminant) return [];
-    return Object.values(by.cases).flatMap(each =>
-      membersOf(each, name, seen, true),
-    );
+    return Object.values(by.cases).flatMap(each => membersOf(each, name, seen));
   }
-  const member = child(at, name);
-  if (member === undefined) return [];
-  // A member the marks name is an object's, as are marks that declare one.
-  if (
-    object ||
-    Object.prototype.hasOwnProperty.call(at, name) ||
-    declares(at)
-  ) {
-    return [member];
+  const members = at as Readonly<Record<string, TextNumbers>>;
+  if (Object.prototype.hasOwnProperty.call(members, name)) {
+    return [members[name]!];
   }
-  // A member of each item where the items name it, as on `main`; else a
-  // map's value under that key too.
-  const items = membersOf(member, name, seen);
-  return names(member, name) ? items : [member, ...items];
-}
-
-/** Whether marks, or any case of them, name the member `name` (#9030). */
-function names(marks: TextNumbers, name: string): boolean {
-  const at = kind(marks, true);
-  if (at === undefined || at === true) return false;
-  const by = chosenBy(at);
-  return by === undefined
-    ? Object.prototype.hasOwnProperty.call(at, name)
-    : Object.values(by.cases).some(each => {
-        const case_ = kind(each, true);
-        return (
-          typeof case_ === 'object' &&
-          Object.prototype.hasOwnProperty.call(case_, name)
-        );
-      });
+  if (name === '*' || !Object.prototype.hasOwnProperty.call(members, '*')) {
+    return [];
+  }
+  const items = members['*']!;
+  return [
+    ...(mapOfNumbers(members) ? [items] : []),
+    ...membersOf(items, name, seen),
+  ];
 }

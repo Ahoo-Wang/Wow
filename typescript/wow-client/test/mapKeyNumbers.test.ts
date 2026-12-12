@@ -122,101 +122,11 @@ describe('a query on a map key read exactly (#9030)', () => {
   });
 });
 
-/**
- * A type whose `attributes` hold a declared `color` string and `count` int32
- * beside int64 values under any other key (an any-getter's map), as the
- * generator marks them: each property by its own marks, `{}` for none.
- */
-const TAGGED: AggregateType = {
-  context: 'shop',
-  name: 'tagged',
-  textNumbers: {
-    state: { attributes: { color: {}, count: {}, '*': true } },
-  },
-};
-
-describe("a property beside a map's exact values (#9030)", () => {
-  it('reads a list of such objects by each item’s marks, never as a map whose values are arrays', async () => {
-    const { requests } = stubFetch(() => json('{"list":[],"limited":false}'));
-    await new SnapshotQueryClient<unknown, string>(
-      {
-        context: 'shop',
-        name: 'tagged',
-        textNumbers: {
-          state: {
-            lines: { '*': { color: {}, count: {}, product: {}, '*': true } },
-          },
-        },
-      },
-      { fetcher: testFetcher() },
-    ).list({
-      filter: filter.and([
-        filter.eq('state.lines.color', '123'),
-        filter.eq('state.lines.count', '5'),
-        filter.eq('state.lines.weight', KEY),
-        // A member of a declared object beside the map, not a key of it.
-        filter.eq('state.lines.product.name', '123'),
-      ]),
-    });
-    const body = requests[0]!.text!;
-    expect(body).toContain('"field":"state.lines.product.name","value":"123"');
-    expect(body).toContain('"field":"state.lines.color","value":"123"');
-    expect(body).toContain('"field":"state.lines.count","value":"5"');
-    expect(body).toContain(`"field":"state.lines.weight","value":${KEY}`);
-  });
-
-  it('reads, filters and groups a declared property by its own marks, a key of the map by the map’s', async () => {
-    const { requests } = stubFetch(request =>
-      request.text?.includes('"groupBy"')
-        ? json(`{"rows":[{"count":5,"weight":${KEY}}]}`)
-        : json(
-            `{"list":[{"state":{"attributes":{"color":"123","count":5,"weight":${KEY}}}}],"limited":false}`,
-          ),
-    );
-    const client = new SnapshotQueryClient<unknown, string>(TAGGED, {
-      fetcher: testFetcher(),
-    });
-    const { list } = await client.list({
-      filter: filter.and([
-        filter.eq('state.attributes.color', '123'),
-        filter.eq('state.attributes.count', '5'),
-        filter.eq('state.attributes.weight', KEY),
-      ]),
-    });
-    expect(list).toEqual([
-      { state: { attributes: { color: '123', count: 5, weight: KEY } } },
-    ]);
-    const body = requests[0]!.text!;
-    expect(body).toContain('"field":"state.attributes.color","value":"123"');
-    expect(body).toContain('"field":"state.attributes.count","value":"5"');
-    expect(body).toContain(`"field":"state.attributes.weight","value":${KEY}`);
-    const { rows } = await client.aggregate(
-      aggregation.query({
-        groupBy: [
-          aggregation.terms('state.attributes.count', 'count'),
-          aggregation.terms('state.attributes.weight', 'weight'),
-        ],
-        metrics: [aggregation.count('n')],
-      }),
-    );
-    expect(rows).toEqual([{ count: 5, weight: KEY }]);
-  });
-});
-
-/** A dataset whose `attributes.{key}` are integers, but for `color`, its own field: a string. */
+/** A dataset whose `attributes.{key}` are integers, any key. */
 const MAPPED = {
   model: QueryModels.DATASET,
   version: 'sha256:1',
-  fields: [
-    {
-      path: 'attributes.color',
-      types: [QueryValueTypes.STRING],
-      kind: QueryValueKind.SCALAR,
-      nullable: true,
-      project: true,
-      aliases: [],
-    },
-  ],
+  fields: [],
   elements: [],
   dynamic: [
     {
@@ -224,7 +134,6 @@ const MAPPED = {
       types: [QueryValueTypes.INTEGER],
       kind: QueryValueKind.SCALAR,
       nullable: true,
-      excludedKeys: ['color'],
     },
   ],
 } as unknown as QueryModelDescriptor;
@@ -244,70 +153,47 @@ describe("a dataset's map key its pattern declares an integer (#9030)", () => {
     };
   }
 
-  it('writes a filter operand on a key as the number it spells, and one on an excluded key or a key no pattern covers as a string', async () => {
+  it('writes a filter operand on a key as the number it spells, and one on a key no pattern covers as a string', async () => {
     const { requests, orders } = rows('{"list":[],"limited":false}');
     await orders.list({
       filter: filter.and([
         filter.eq('attributes.weight', KEY),
-        filter.eq('attributes.color', KEY),
         // No pattern covers a key of another map.
         filter.eq('labels.weight', KEY),
       ]),
     });
     const body = requests.find(request => request.method === 'POST')!.text!;
     expect(body).toContain(`"field":"attributes.weight","value":${KEY}`);
-    expect(body).toContain(`"field":"attributes.color","value":"${KEY}"`);
     expect(body).toContain(`"field":"labels.weight","value":"${KEY}"`);
   });
 
-  it('reads a key of an element’s maps by its own declaration where its pattern excludes it', async () => {
-    const dynamic = (
-      pattern: string,
-      type: string,
-      excludedKeys?: string[],
-    ) => ({
-      pattern,
-      types: [type],
-      kind: QueryValueKind.SCALAR,
-      nullable: true,
-      ...(excludedKeys ? { excludedKeys } : {}),
-    });
+  it('reads a key the pattern excludes by its own declaration, and any other by the pattern', async () => {
+    // The excluded key is a field of its own (`{}`): the map's marks name it,
+    // so they are no map of numbers, but each value's marks (an integer, or
+    // an array of them) are, and read the other keys.
     const { requests, orders } = rows('{"list":[],"limited":false}', {
       ...MAPPED,
       fields: [
-        { ...MAPPED.fields[0], path: 'lines.name' },
         {
-          ...MAPPED.fields[0],
-          path: 'lines.qty',
-          types: [QueryValueTypes.INTEGER],
+          path: 'attributes.color',
+          types: [QueryValueTypes.STRING],
+          kind: QueryValueKind.SCALAR,
+          nullable: true,
+          project: true,
+          aliases: [],
         },
       ],
-      elements: [{ path: 'lines', filter: true, aggregate: true }],
-      // A line's map: `lines.name` is no key of `lines` read as a map, whose
-      // value marks a property `{}` and so is no array of numbers.
-      dynamic: [
-        dynamic('lines.{key}', QueryValueTypes.INTEGER, ['name', 'qty']),
-        dynamic('m.{key}.n.{key}', QueryValueTypes.INTEGER, ['x']),
-      ],
+      dynamic: [{ ...MAPPED.dynamic[0], excludedKeys: ['color'] }],
     });
     await orders.list({
       filter: filter.and([
-        filter.elementMatch(
-          'lines',
-          filter.and([
-            filter.eq('name', '123'),
-            filter.eq('qty', KEY),
-            filter.eq('weight', KEY),
-          ]),
-        ),
-        filter.eq('m.a.n.k', KEY),
+        filter.eq('attributes.weight', KEY),
+        filter.eq('attributes.color', KEY),
       ]),
     });
     const body = requests.find(request => request.method === 'POST')!.text!;
-    expect(body).toContain('"field":"name","value":"123"');
-    expect(body).toContain(`"field":"qty","value":${KEY}`);
-    expect(body).toContain(`"field":"weight","value":${KEY}`);
-    expect(body).toContain(`"field":"m.a.n.k","value":${KEY}`);
+    expect(body).toContain(`"field":"attributes.weight","value":${KEY}`);
+    expect(body).toContain(`"field":"attributes.color","value":"${KEY}"`);
   });
 
   it('reads a terms key past 2^53 as its digits, and a safe one as a number', async () => {

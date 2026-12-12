@@ -192,8 +192,8 @@ function own(
     : undefined;
 }
 
-/** The marks of a member or item, by name, of a value whose own marks are `marks` (internal). */
-export function child(
+/** The marks of a member or item, by name, of a value whose own marks are `marks`. */
+function child(
   marks: TextNumbers | undefined,
   name: string,
 ): TextNumbers | undefined {

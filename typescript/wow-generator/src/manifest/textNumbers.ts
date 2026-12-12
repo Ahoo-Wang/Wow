@@ -13,12 +13,6 @@
 
 import { GeneratorError } from '../api/errors';
 import { isObject, type JsonSchema, schemaKey, typesOf } from './document';
-import {
-  all,
-  declaredOfEither,
-  ownRecord,
-  type Shape,
-} from './textNumberShapes';
 
 /** The number formats a client reads and writes as their exact text: a `string` in the generated types. */
 export const TEXT_NUMBER_FORMATS: ReadonlySet<string> = new Set([
@@ -60,6 +54,30 @@ export interface TextNumbersDeclaration extends TextNumbersConstant {
   /** It is the type with what an `allOf` says beside it, not the type alone. */
   readonly beside?: true;
   readonly marks: TextNumbersModel;
+}
+
+/** A number a schema admits: its format, and whether it is read exactly. */
+interface NumberShape {
+  readonly exact: boolean;
+  readonly format: string;
+}
+
+/**
+ * What a schema says of its numbers, plain ones included so that two
+ * alternatives can be found to disagree: its own number, its members' (`'*'`
+ * for items and map values), the cases a member chooses, or a reference to a
+ * type whose shape is still being read (recursion).
+ */
+interface Shape {
+  readonly number?: NumberShape;
+  readonly members?: Readonly<Record<string, Shape>>;
+  readonly by?: {
+    readonly name: string;
+    readonly cases: Record<string, Shape>;
+  };
+  readonly ref?: string;
+  /** What else is said of a {@link ref}'s value, beside its type (`allOf`). */
+  readonly beside?: Shape;
 }
 
 /** Two alternatives that read what is at `path` differently, as `detail` says. */
@@ -170,13 +188,10 @@ export class TextNumbers {
     if (typeof schema.$ref === 'string') {
       const key = schemaKey(schema.$ref);
       // What is written beside a reference holds of its value too.
-      return this.declaring(
-        all([
-          key === undefined ? undefined : this.shapeOf(key),
-          this.shape({ ...schema, $ref: undefined }, where),
-        ]),
-        schema,
-      );
+      return all([
+        key === undefined ? undefined : this.shapeOf(key),
+        this.shape({ ...schema, $ref: undefined }, where),
+      ]);
     }
     const parts: (Shape | undefined)[] = [];
     const types = typesOf(schema);
@@ -212,36 +227,7 @@ export class TextNumbers {
     if (Array.isArray(schema.allOf)) {
       parts.push(...schema.allOf.map(part => this.shape(part, where)));
     }
-    return this.declaring(all(parts), schema);
-  }
-
-  /**
-   * `shape` with the properties `schema` declares beside a map's values
-   * (`'*'`): no key of the map, wherever the object declares them (its
-   * class, an `allOf` part, beside a reference), so their own marks hold,
-   * those of a string or a plain number too (#9030).
-   */
-  private declaring(
-    shape: Shape | undefined,
-    schema: Readonly<Record<string, unknown>>,
-  ): Shape | undefined {
-    if (shape?.by !== undefined) {
-      // Said beside the cases, the properties and the map are in each.
-      const cases = ownRecord<Shape>();
-      for (const [value, case_] of Object.entries(shape.by.cases)) {
-        cases[value] = this.declaring(case_, schema)!;
-      }
-      return { ...shape, by: { ...shape.by, cases } };
-    }
-    if (shape?.members === undefined || !Object.hasOwn(shape.members, '*')) {
-      return shape;
-    }
-    const declared = new Set([
-      ...(shape.declared ?? []),
-      ...Object.keys(this.properties(schema, new Set())),
-    ]);
-    declared.delete('*');
-    return declared.size === 0 ? shape : { ...shape, declared: [...declared] };
+    return all(parts);
   }
 
   /**
@@ -436,11 +422,9 @@ export class TextNumbers {
         path === '' ? name : `${path}.${name}`,
       )!;
     }
-    const declared = declaredOfEither(left, right);
     return {
       ...(number === undefined ? {} : { number }),
       ...(Object.keys(members).length === 0 ? {} : { members }),
-      ...(declared === undefined ? {} : { declared }),
     };
   }
 
@@ -488,13 +472,6 @@ export class TextNumbers {
       inner = cases === undefined ? undefined : { by: shape.by.name, cases };
     } else if (shape.members !== undefined) {
       const members = marksOf(shape.members, member => this.toMarks(member));
-      // Beside a marked map, a property with no exact number is marked as
-      // one, `{}`: the client reads an own mark before the map's (#9030).
-      if (members !== undefined && Object.hasOwn(members, '*')) {
-        for (const name of shape.declared ?? []) {
-          if (!Object.hasOwn(members, name)) members[name] = { members: {} };
-        }
-      }
       inner = members === undefined ? undefined : { members };
     }
     if (!shape.number?.exact) return inner;
@@ -522,6 +499,48 @@ export class TextNumbers {
   }
 }
 
+/** The shape of a value every one of `parts` describes at once (`allOf`, or a schema and its alternatives). */
+function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
+  return parts.reduce<Shape | undefined>((left, right) => {
+    if (left === undefined) return right;
+    if (right === undefined) return left;
+    // A reference keeps what else is said of its value beside it.
+    if (left.ref !== undefined || right.ref !== undefined) {
+      const [ref, other] =
+        left.ref !== undefined ? [left, right] : [right, left];
+      return { ref: ref.ref, beside: all([ref.beside, other])! };
+    }
+    const number =
+      left.number?.exact || right.number === undefined
+        ? (left.number ?? right.number)
+        : right.number;
+    const members = ownRecord<Shape>(left.members);
+    for (const [name, shape] of Object.entries(right.members ?? {})) {
+      members[name] = all([members[name], shape])!;
+    }
+    const by = left.by ?? right.by;
+    return {
+      ...(number === undefined ? {} : { number }),
+      ...(by === undefined
+        ? Object.keys(members).length === 0
+          ? {}
+          : { members }
+        : {
+            // Members said beside the cases hold in every case.
+            by: {
+              name: by.name,
+              cases: Object.fromEntries(
+                Object.entries(by.cases).map(([value, case_]) => [
+                  value,
+                  all([case_, { members }])!,
+                ]),
+              ),
+            },
+          }),
+    };
+  }, undefined);
+}
+
 /** The marks of each entry that marks something, or undefined when none does. */
 function marksOf(
   entries: Readonly<Record<string, Shape>>,
@@ -543,4 +562,15 @@ function constantOf(schema: unknown): string | undefined {
     typeof schema.enum[0] === 'string'
     ? schema.enum[0]
     : undefined;
+}
+
+/**
+ * A record with no prototype, holding `from`'s members: a member named
+ * `__proto__`, which a plain object's assignment would take as its
+ * prototype, is one of its own.
+ */
+function ownRecord<T>(
+  from: Readonly<Record<string, T>> = {},
+): Record<string, T> {
+  return Object.assign(Object.create(null) as Record<string, T>, from);
 }
