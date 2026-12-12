@@ -111,6 +111,9 @@ import java.lang.reflect.Type
  *   keys, fails the generation, naming the class, the any-getter and the sensitive type or property, as does one whose
  *   values' class the generator cannot describe ([AnyGetterValues]): Wow's JSON writes the entries under keys the
  *   schema does not declare, which no read masks.
+ * - A class a state, an event, a command or a service route reaches with a Kotlin property named with a dash whose
+ *   getter no `@get:JsonProperty` names fails the generation, naming each ([DashNamedProperties]): Jackson names the
+ *   getter by its name cut at the dash, so Wow's JSON writes the property under another name than the class reads.
  * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
  *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
  *   writes the inner member's properties without the outer prefix and reads them with it.
@@ -342,6 +345,9 @@ internal class SchemaIntrospector(
         val all = types.values + states
         val payloads = states + events + commands + responses
         WrittenModelRefusals.requireEarly(all = all, declared = declaredOverrides, models = models)
+        // A dash-named Kotlin property is written under its getter's name cut at the dash: its own cause, ahead of
+        // the reads it leaves unwritten (#9077).
+        DashNamedProperties.refuse(all)
         val held = all.distinct().flatMap(StoredQueryTypes::of)
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
         val rewritten = NestedUnwrapping.problems(payloads)

@@ -1,0 +1,258 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonProperty
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.spi.json.StateJson
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+
+/**
+ * A Kotlin property named with a dash (#9077): jackson-module-kotlin names its getter `getCard-id` by the name cut at
+ * the dash, so Wow's JSON writes it as `card`, which the class does not read back. The generation refuses such a
+ * property, wherever a command, an event, a state or a service route reaches its class, unless `@get:JsonProperty`
+ * names the getter; each refused row's JSON does not round-trip, and each accepted row's does.
+ */
+@Suppress("ConstructorParameterNaming", "VariableNaming")
+class DashNamedPropertiesTest {
+    @JvmInline
+    value class Code(val value: String)
+
+    data class Plain(val id: String)
+
+    data class CtorVal(val `card-id`: String)
+
+    data class ValueTyped(val `card-id`: Code)
+
+    data class SeveralDashes(val `a-b-c`: String)
+
+    data class Defaulted(val `card-id`: String = "none")
+
+    data class BodyVar(val id: String) {
+        var `card-id`: String = "none"
+    }
+
+    data class Computed(val id: String) {
+        val `card-id`: String get() = "c-$id"
+    }
+
+    data class OnParam(@JsonProperty("card-id") val `card-id`: String)
+
+    data class OnField(@field:JsonProperty("card-id") val `card-id`: String)
+
+    data class OnGetterUnnamed(@get:JsonProperty(required = true) val `card-id`: String)
+
+    data class OnGetter(@get:JsonProperty("card-id") val `card-id`: String)
+
+    data class OnGetterValue(@get:JsonProperty("card-id") val `card-id`: Code)
+
+    data class ComputedNamed(val id: String) {
+        @get:JsonProperty("card-id")
+        val `card-id`: String get() = "c-$id"
+    }
+
+    data class Renamed(@JsonProperty("card-id") val cardId: String)
+
+    /**
+     * Its parameter named as Jackson names its getter: one property, `card`, whose getter Jackson names by the
+     * parameter's annotation, merged into it. It round-trips, so it is not this check's; the schema check refuses it,
+     * as on main.
+     */
+    data class ParamNamedAsGetter(@JsonProperty("card") val `card-id`: String)
+
+    data class JvmFieldDash(@JvmField val `card-id`: String)
+
+    data class Mangled(val dept: Code)
+
+    /** A getter Jackson does not write, beside the same property named without a dash. */
+    data class IgnoredGetter(val id: String, @get:JsonIgnore val `card-id`: String = "none")
+
+    data class IgnoredGetterPlain(val id: String, @get:JsonIgnore val cardId: String = "none")
+
+    /** A state that holds a dash-named class: the refusal names the held class. */
+    data class Holder(val id: String, val card: CtorVal)
+
+    private fun fragment(
+        state: Class<*> = Plain::class.java,
+        command: Class<*>? = null,
+        event: Class<*>? = null,
+        response: Class<*>? = null,
+    ) = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest(
+                        "card",
+                        state = StateManifest(schemaRef(state.name)),
+                        commands = listOfNotNull(command).map { CommandManifest("Issue", schema = schemaRef(it.name)) },
+                        events = listOfNotNull(event).map { EventManifest("Issued", schema = schemaRef(it.name)) },
+                    ),
+                ),
+                routes = listOfNotNull(response).map {
+                    ServiceRouteManifest(
+                        name = "show",
+                        route = RouteManifest("GET", "/show"),
+                        response = mapOf("\$ref" to schemaRef(it.name)),
+                    )
+                },
+            ),
+        ),
+    )
+
+    private fun complete(
+        state: Class<*> = Plain::class.java,
+        command: Class<*>? = null,
+        event: Class<*>? = null,
+        response: Class<*>? = null,
+    ): Manifest = SchemaIntrospector(javaClass.classLoader, emptyMap(), WrittenModels())
+        .complete(fragment(state, command, event, response))
+
+    private fun refusal(
+        state: Class<*> = Plain::class.java,
+        command: Class<*>? = null,
+        event: Class<*>? = null,
+        response: Class<*>? = null,
+    ): String = assertThrows<IllegalStateException> { complete(state, command, event, response) }.message.orEmpty()
+
+    /**
+     * Whether Wow's JSON writes [value] under [names] alone and reads that JSON back as an equal value, which writes the
+     * same JSON again.
+     */
+    private fun roundTrips(value: Any, names: Set<String>): Boolean {
+        val json = StateJson.mapper.writeValueAsString(value)
+        val keys = StateJson.mapper.readTree(json).propertyNames().toSet()
+        val back = runCatching { StateJson.mapper.readValue(json, value.javaClass) }.getOrNull() ?: return false
+        return keys == names && back == value && StateJson.mapper.writeValueAsString(back) == json
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("refused")
+    fun `a dash-named property whose getter no @get-JsonProperty names is refused, naming the cause`(
+        row: String,
+        value: Any,
+        names: Set<String>,
+        written: String,
+    ) {
+        val type = value.javaClass
+        val property = names.single { '-' in it }
+        roundTrips(value, names).assert().describedAs("$row: Wow's JSON does not round-trip").isFalse()
+        refusal(state = type).assert().startsWith("Kotlin properties named with a dash")
+            .contains("${type.name}#$property (written as '$written')", "@get:JsonProperty(\"$property\")")
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("accepted")
+    fun `a dash-named property whose getter is named, and a name without a dash, are accepted`(
+        row: String,
+        value: Any,
+        names: Set<String>,
+    ) {
+        roundTrips(value, names).assert().describedAs("$row: Wow's JSON round-trips").isTrue()
+        val completed = complete(state = value.javaClass)
+        val schema = SchemaIntrospectorFixtures.defOf(completed, value.javaClass)
+        (schema["properties"] as Map<*, *>).keys.assert().describedAs(row).isEqualTo(names)
+    }
+
+    @Test
+    fun `each payload kind and a class it holds is refused, with this refusal alone`() {
+        val property = "${CtorVal::class.java.name}#card-id (written as 'card')"
+        val refusals = mapOf(
+            "event" to refusal(event = CtorVal::class.java),
+            "command" to refusal(command = CtorVal::class.java),
+            "route response" to refusal(response = CtorVal::class.java),
+            "state" to refusal(state = CtorVal::class.java),
+            "held by a state" to refusal(state = Holder::class.java),
+        )
+        refusals.forEach { (kind, message) ->
+            message.assert().describedAs(kind).startsWith("Kotlin properties named with a dash").contains(property)
+        }
+        roundTrips(Holder("h", CtorVal("k")), setOf("id", "card")).assert()
+            .describedAs("its held value does not").isFalse()
+        roundTrips(CtorVal("k"), setOf("card-id")).assert().isFalse()
+    }
+
+    @Test
+    fun `a dash-named property whose parameter is named as its getter round-trips and is left to the schema check`() {
+        roundTrips(ParamNamedAsGetter("k"), setOf("card")).assert().describedAs("one property, card").isTrue()
+        refusal(state = ParamNamedAsGetter::class.java).assert()
+            .doesNotContain("Kotlin properties named with a dash")
+            .startsWith("Generated schemas disagree with what Wow's JSON writes")
+    }
+
+    @Test
+    fun `a getter Jackson does not write is not this check's, answered as the same property without a dash`() {
+        fun answer(type: Class<*>) = runCatching { complete(state = type) }.exceptionOrNull()?.message
+        answer(IgnoredGetter::class.java).orEmpty().assert().doesNotContain("Kotlin properties named with a dash")
+        val dashed = answer(IgnoredGetter::class.java)?.replace("IgnoredGetter", "X")?.replace("card-id", "p")
+        val plain = answer(IgnoredGetterPlain::class.java)?.replace("IgnoredGetterPlain", "X")?.replace("cardId", "p")
+        dashed.assert().isEqualTo(plain)
+    }
+
+    @Test
+    fun `the message says why the property is written under another name, and how to name it`() {
+        val message = refusal(state = SeveralDashes::class.java)
+        message.assert().isEqualTo(
+            "Kotlin properties named with a dash, which Jackson names after their getter cut at the dash: " +
+                "${SeveralDashes::class.java.name}#a-b-c (written as 'a'). jackson-module-kotlin takes a getter's " +
+                "implicit name up to its first dash (as it strips a value class accessor's suffix), so Wow's JSON " +
+                "writes 'a' where the class reads 'a-b-c', and a payload holding it does not read back. Name the " +
+                "getter: @get:JsonProperty(\"a-b-c\"), or give the property a name without a dash and " +
+                "@JsonProperty(\"a-b-c\").",
+        )
+    }
+
+    companion object {
+        @JvmStatic
+        fun refused(): List<Arguments> = listOf(
+            Arguments.of("a constructor val", CtorVal("k"), setOf("card-id"), "card"),
+            Arguments.of("a value-class-typed property", ValueTyped(Code("k")), setOf("card-id"), "card"),
+            Arguments.of("several dashes", SeveralDashes("k"), setOf("a-b-c"), "a"),
+            Arguments.of("a defaulted parameter", Defaulted("k"), setOf("card-id"), "card"),
+            Arguments.of("a body var", BodyVar("i").apply { `card-id` = "k" }, setOf("id", "card-id"), "card"),
+            Arguments.of("a computed property", Computed("i"), setOf("id", "card-id"), "card"),
+            Arguments.of("@JsonProperty on the parameter", OnParam("k"), setOf("card-id"), "card"),
+            Arguments.of("@field:JsonProperty", OnField("k"), setOf("card-id"), "card"),
+            Arguments.of("@get:JsonProperty naming nothing", OnGetterUnnamed("k"), setOf("card-id"), "card"),
+        )
+
+        @JvmStatic
+        fun accepted(): List<Arguments> = listOf(
+            Arguments.of("@get:JsonProperty", OnGetter("k"), setOf("card-id")),
+            Arguments.of(
+                "@get:JsonProperty on a value-class-typed property",
+                OnGetterValue(Code("k")),
+                setOf("card-id"),
+            ),
+            Arguments.of("@get:JsonProperty on a computed property", ComputedNamed("i"), setOf("id", "card-id")),
+            Arguments.of("a renamed property with @JsonProperty", Renamed("k"), setOf("card-id")),
+            Arguments.of("a @JvmField property", JvmFieldDash("k"), setOf("card-id")),
+            Arguments.of("a value class's mangled accessor, no dash", Mangled(Code("k")), setOf("dept")),
+        )
+    }
+}
