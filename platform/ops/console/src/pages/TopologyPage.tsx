@@ -124,7 +124,6 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
   const [ctxFilter, setCtxFilter] = useState("");
   const [ctxStripWidth, setCtxStripWidth] = useState(0);
 
-  const workbenchRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const ctxMenuRef = useRef<HTMLDivElement>(null);
@@ -272,40 +271,27 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     return () => scroller.removeEventListener("wheel", handleWheel);
   }, []);
 
-  // Keep fullscreen state in sync with browser Fullscreen API and Escape key.
+  // Exit fullscreen on Escape (after any open search/context dropdown has closed).
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement) {
-        setFullscreen(false);
-      }
-    };
+    if (!fullscreen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && fullscreen && !document.fullscreenElement) {
+      if (event.key === "Escape" && !searchOpen && !ctxMenuOpen) {
         setFullscreen(false);
       }
     };
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [fullscreen]);
+  }, [fullscreen, searchOpen, ctxMenuOpen]);
 
+  // Expand to fill the viewport (`fixed inset-0 z-40`) rather than calling the
+  // browser's native Fullscreen API: native top-layer fullscreen intercepts top-edge
+  // pointer events on macOS/Chrome, exits on OS file pickers (`Import Manifest`),
+  // and hides `document.body`-portaled menus behind the top layer.
   const toggleFullscreen = useCallback(() => {
-    if (fullscreen) {
-      setFullscreen(false);
-      if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
-        void document.exitFullscreen().catch(() => {});
-      }
-      return;
-    }
-    setFullscreen(true);
-    const el = workbenchRef.current;
-    if (el && typeof el.requestFullscreen === "function" && document.fullscreenEnabled !== false) {
-      void Promise.resolve(el.requestFullscreen()).catch(() => {});
-    }
-  }, [fullscreen]);
+    setFullscreen((v) => !v);
+  }, []);
 
   const fitCanvas = useCallback(() => {
     manualZoomRef.current = true;
@@ -788,15 +774,14 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
 
   return (
     <div
-      ref={workbenchRef}
       className={
         fullscreen
-          ? "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background"
+          ? "fixed inset-0 z-40 flex flex-col overflow-hidden bg-background"
           : "flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       }
     >
-      {/* Sub-toolbar */}
-      <div className="z-20 flex shrink-0 items-center gap-2 border-b border-border bg-card px-4 py-2">
+      {/* Sub-toolbar: z-40 keeps toolbar controls and Search/+N dropdowns above <aside> (z-30) and the sticky canvas banner (z-30). */}
+      <div className="relative z-40 flex shrink-0 items-center gap-2 border-b border-border bg-card px-4 py-2">
         <h1 className="sr-only">{words.title}</h1>
         <div className="inline-flex shrink-0 rounded-lg border border-border bg-background p-0.5 text-xs">
           <button
@@ -837,20 +822,22 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             ref={ctxStripRef}
             className="flex min-w-0 flex-1 items-center gap-1"
           >
-            {inlineContexts.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => drillIntoContext(c.name)}
-                className={`shrink-0 rounded-md border px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
-                  resolvedContext === c.name
-                    ? "border-primary bg-primary/15 text-foreground"
-                    : "border-border bg-background text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {c.name}
-              </button>
-            ))}
+            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+              {inlineContexts.map((c) => (
+                <button
+                  key={c.name}
+                  type="button"
+                  onClick={() => drillIntoContext(c.name)}
+                  className={`shrink-0 rounded-md border px-2.5 py-1 font-mono text-xs font-medium whitespace-nowrap transition-colors ${
+                    resolvedContext === c.name
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
             {overflowContexts.length > 0 ? (
               <div ref={ctxMenuRef} className="relative shrink-0">
                 <button
@@ -1063,7 +1050,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
 
       {/* Collapsible Filter Bar */}
       {filtersOpen ? (
-        <div className="z-20 flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-background px-4 py-2 text-xs">
+        <div className="relative z-30 flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border bg-background px-4 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-muted-foreground">
               {words.processorsLabel}

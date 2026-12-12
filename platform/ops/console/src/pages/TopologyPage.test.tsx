@@ -619,9 +619,37 @@ describe("TopologyPage", () => {
     );
     expect(await screen.findByText("100%")).toBeVisible();
 
-    // Fullscreen toggle (fallback mode when jsdom lacks native requestFullscreen) and Escape exit.
+    // Fullscreen toggle: Search, Layers, and Import Manifest stay interactive in fullscreen,
+    // Escape closes an open dropdown before exiting fullscreen, and Exit fullscreen restores layout.
     await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
     expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    const fsSearch = screen.getByLabelText(
+      "Search contexts, aggregates, commands, events, sagas...",
+    );
+    await userEvent.click(fsSearch);
+    await userEvent.type(fsSearch, "ctx-5");
+    expect(await screen.findByText(/context · /)).toBeVisible();
+    // First Escape closes the search dropdown while remaining in fullscreen.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    // Layers filter toggle works in fullscreen without exiting.
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    expect(screen.getByLabelText("SAGA")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Layers" }));
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+
+    // Import Manifest button triggers the hidden file input without exiting fullscreen.
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const clickSpy = vi.spyOn(fileInput!, "click").mockImplementation(() => {});
+    await userEvent.click(screen.getByRole("button", { name: "Import Manifest" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Exit fullscreen" })).toBeVisible();
+    clickSpy.mockRestore();
+
+    // Second Escape (with no dropdown open) exits fullscreen.
     await userEvent.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Fullscreen" })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }));
