@@ -184,9 +184,15 @@ class SoakStack(private val config: SoakConfig, private val log: (String) -> Uni
             // Thread.dump_to_file holds the virtual threads too, which the services run their blocking calls on.
             val file = File(directory, "threads-${node.id}-$tag.txt").absoluteFile
             runCatching {
-                ProcessBuilder(jcmd, process.pid().toString(), "Thread.dump_to_file", "-format=text", file.path)
-                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-                    .waitFor(DUMP_SECONDS, TimeUnit.SECONDS)
+                // Bounded as a whole: at DUMP_SECONDS jcmd is ended, not left behind (#9119).
+                execute(
+                    jcmd,
+                    process.pid().toString(),
+                    "Thread.dump_to_file",
+                    "-format=text",
+                    file.path,
+                    timeoutSeconds = DUMP_SECONDS,
+                )
                 file.takeIf { it.exists() }
             }.getOrNull()
         }

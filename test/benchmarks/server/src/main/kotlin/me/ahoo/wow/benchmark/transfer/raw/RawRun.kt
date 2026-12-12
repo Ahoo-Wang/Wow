@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.benchmark.transfer.raw
 
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -69,17 +68,13 @@ fun groupsOf(units: Int, perGroup: Int): List<Int> {
 
 /**
  * The store container's CPU, from its cgroup (`docker exec <container> cat /sys/fs/cgroup/cpu.stat`); null without
- * one.
+ * one, and when the read fails or does not answer within [DOCKER_SECONDS] ([execute]).
  */
 class ContainerCpu(private val container: String?) {
     fun micros(): Long? {
         container ?: return null
-        val process = ProcessBuilder("docker", "exec", container, "cat", "/sys/fs/cgroup/cpu.stat")
-            .redirectErrorStream(true)
-            .start()
-        val text = process.inputStream.bufferedReader().readText()
-        if (!process.waitFor(DOCKER_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) return null
-        return cgroupUsageMicros(text)
+        return execute("docker", "exec", container, "cat", "/sys/fs/cgroup/cpu.stat", timeoutSeconds = DOCKER_SECONDS)
+            ?.let(::cgroupUsageMicros)
     }
 }
 

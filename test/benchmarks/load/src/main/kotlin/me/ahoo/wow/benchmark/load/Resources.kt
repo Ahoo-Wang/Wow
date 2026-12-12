@@ -18,17 +18,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
-/** Runs [command] and gives back its standard output, or null when it fails or takes longer than [timeoutSeconds]. */
-fun execute(vararg command: String, timeoutSeconds: Long = 30): String? = try {
-    val process = ProcessBuilder(
-        *command
-    ).redirectErrorStream(false).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-    val output = process.inputStream.bufferedReader().readText()
-    if (process.waitFor(timeoutSeconds, TimeUnit.SECONDS) && process.exitValue() == 0) output else null
-} catch (_: java.io.IOException) {
-    null
-}
-
 /**
  * The cost of a run, captured beside it over its measured phase:
  *

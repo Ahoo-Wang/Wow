@@ -32,6 +32,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.benchmark.transfer.TransferContext.ACCOUNT_TYPE
+import me.ahoo.wow.benchmark.transfer.raw.ContainerCpu
 import org.bson.Document
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.builder.SpringApplicationBuilder
@@ -607,7 +608,8 @@ class Waits(private val store: WalkStore, private val pool: (() -> Map<String, I
 /**
  * The CPU this JVM (the node and the deposits' client) and the store's container used over the measured window, in
  * cores. The store's comes from its cgroup through `docker exec`, read only at the window's two ends, so the reading
- * costs the run nothing it measures; null where a reading fails (no Docker, no cgroup v2).
+ * costs the run nothing it measures ([ContainerCpu]); null where a reading fails (no Docker, no cgroup v2) or does not
+ * answer within its bound.
  */
 class CpuUse(private val container: String) {
     private class Reading(val nanos: Long, val jvm: Double?, val store: Double?, val gcMillis: Long, val gcs: Long)
@@ -646,15 +648,7 @@ class CpuUse(private val container: String) {
     private fun jvmSeconds(): Double? = (ManagementFactory.getOperatingSystemMXBean() as? OperatingSystemMXBean)
         ?.processCpuTime?.takeIf { it >= 0 }?.let { it / NANOS_PER_SECOND }
 
-    private fun storeSeconds(): Double? = runCatching {
-        val process = ProcessBuilder("docker", "exec", container, "cat", "/sys/fs/cgroup/cpu.stat")
-            .redirectErrorStream(true)
-            .start()
-        val output = process.inputStream.bufferedReader().readText()
-        process.waitFor()
-        output.lineSequence().first { it.startsWith("usage_usec") }.substringAfter(' ').trim().toLong() /
-            MICROS_PER_SECOND
-    }.getOrNull()
+    private fun storeSeconds(): Double? = ContainerCpu(container).micros()?.let { it / MICROS_PER_SECOND }
 }
 
 /**
