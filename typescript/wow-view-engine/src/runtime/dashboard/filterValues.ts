@@ -43,6 +43,7 @@ import type { RuntimeEnvironment } from '../environment.js';
 import { filterIds, leavesOf, wantAll } from '../labelIds.js';
 import type { ReferenceLabels } from '../referenceLabels.js';
 import { RefreshTimer } from '../refreshTimer.js';
+import { storedShapeIssues } from '../storedConfig.js';
 import type { ValueCandidateSource } from '../valueCandidates.js';
 import type { PanelView } from './children.js';
 import type { HeldFilters } from './contract.js';
@@ -384,6 +385,8 @@ export class FilterValues {
    */
   optionsOf(name: string): FieldOption[] | null {
     const applied = this.host.applied();
+    // A board whose skeleton does not hold is read as no board (#9145).
+    if (storedShapeIssues(applied).length > 0) return null;
     const filter = filtersOf(applied).find(field => field.name === name);
     if (!filter || filter.options) return null;
     return wiredOptions(
