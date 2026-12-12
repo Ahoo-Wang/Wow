@@ -263,8 +263,9 @@ internal object EventTombstones {
     ): List<ManifestChange> {
         if (removed.isEmpty()) return emptyList()
         val live = collectLiveProperties(mapOf(REF to currentSchema), comparator.currentDefs)
+        val places = live.keys.associateWith(TombstoneAlternatives::placed)
         return removed.entries.flatMap { (fieldPath, oldSchema) ->
-            (live[fieldPath]?.let(::listOf) ?: atStoredPlace(fieldPath, live)).flatMap { field ->
+            (live[fieldPath]?.let(::listOf) ?: atStoredPlace(fieldPath, live, places)).flatMap { field ->
                 comparator.Comparison(SchemaDirection.STORED, commandBody = false)
                     .also { it.compare("$schemaPath.${field.at}", oldSchema, field.schema, null) }
                     .reported
@@ -276,21 +277,21 @@ internal object EventTombstones {
 
     /**
      * The live fields a removed field no live field has the key of is checked against: those at its place in the
-     * stored JSON ([TombstoneAlternatives.stored]) when it or they name no alternative, so that a field keeps its name
-     * taken when its type becomes polymorphic, stops being so, or has its key recorded at the type's own path (#8960).
-     * A field of one alternative is never checked against another's: those stored values never held it.
+     * stored JSON that name, wherever both name one, the same alternatives ([TombstoneAlternatives.Placed.agrees]), so
+     * that a field keeps its name taken when a type on its path becomes polymorphic, stops being so, or had its key
+     * recorded at its own path, at any depth (#8960); [places] are the live keys read so.
      */
-    private fun atStoredPlace(key: String, live: Map<String, LiveProperty>): List<LiveProperty> {
-        val stored = TombstoneAlternatives.stored(key)
-        return live.filter { (liveKey, field) -> field.stored == stored && (liveKey == stored || key == stored) }
-            .values.toList()
+    private fun atStoredPlace(
+        key: String,
+        live: Map<String, LiveProperty>,
+        places: Map<String, TombstoneAlternatives.Placed>,
+    ): List<LiveProperty> {
+        val removed = TombstoneAlternatives.placed(key)
+        return live.filterKeys { removed.agrees(places.getValue(it)) }.values.toList()
     }
 
-    /**
-     * A live property's [schema], the path [at] which the comparison of two bodies reports it, and the path [stored]
-     * it has in the stored JSON, which names no alternative.
-     */
-    private class LiveProperty(val schema: Any?, val at: String, val stored: String)
+    /** A live property's [schema], and the path [at] which the comparison of two bodies reports it. */
+    private class LiveProperty(val schema: Any?, val at: String)
 
     /** [segment] after [prefix], a property's name or an alternative's segment joined by a dot; none for an empty one. */
     private fun join(prefix: String, segment: String): String = when {
@@ -302,40 +303,43 @@ internal object EventTombstones {
     /**
      * Collects every live (non-`readOnly`) property schema reachable from [root], keyed by its relative path ([prefix]),
      * which names an alternative by its type id ([TombstoneAlternatives]), with the path the comparison reports it at
-     * ([at]), which names one by its index, and the path it has in the stored JSON ([stored]), which names none. A type
-     * with one subtype gives its fields under its own path as well as its union's.
+     * ([at]), which names one by its index.
      */
     private fun collectLiveProperties(
         root: Any?,
         defs: Map<String, Any?>,
         prefix: String = "",
         at: String = "",
-        stored: String = "",
         seen: MutableSet<Any?> = mutableSetOf(),
         out: MutableMap<String, LiveProperty> = linkedMapOf(),
     ): Map<String, LiveProperty> {
         if (refers(root) && !seen.add(root)) return out
         val resolved = resolve(root, defs)
         if (resolved === SchemaShapes.FALSE) return out
-        objectProperties(resolved, defs).forEach { (name, prop) ->
+        // A type with one subtype gives its fields as its union's alone (#8960).
+        val own = when {
+            TombstoneAlternatives.sole(resolved, defs).isEmpty() -> objectProperties(resolved, defs)
+            else -> emptyMap()
+        }
+        own.forEach { (name, prop) ->
             if (!isReadOnly(prop, defs)) {
-                out[join(prefix, name)] = LiveProperty(prop, join(at, name), join(stored, name))
-                collectLiveProperties(prop, defs, join(prefix, name), join(at, name), join(stored, name), seen, out)
+                out[join(prefix, name)] = LiveProperty(prop, join(at, name))
+                collectLiveProperties(prop, defs, join(prefix, name), join(at, name), seen, out)
             }
         }
         if (ITEMS in resolved) {
-            collectLiveProperties(resolved[ITEMS], defs, "$prefix[]", "$at[]", "$stored[]", seen, out)
+            collectLiveProperties(resolved[ITEMS], defs, "$prefix[]", "$at[]", seen, out)
         }
         val additional = resolved[ADDITIONAL_PROPERTIES]
         if (additional is Map<*, *>) {
-            collectLiveProperties(additional, defs, "$prefix{}", "$at{}", "$stored{}", seen, out)
+            collectLiveProperties(additional, defs, "$prefix{}", "$at{}", seen, out)
         }
         requireList(resolved, PREFIX_ITEMS)?.forEachIndexed { index, item ->
-            collectLiveProperties(item, defs, "$prefix[$index]", "$at[$index]", "$stored[$index]", seen, out)
+            collectLiveProperties(item, defs, "$prefix[$index]", "$at[$index]", seen, out)
         }
         TombstoneAlternatives.of(resolved, defs).forEach { alternative ->
             val key = join(prefix, alternative.key)
-            collectLiveProperties(alternative.schema, defs, key, join(at, alternative.at), stored, seen, out)
+            collectLiveProperties(alternative.schema, defs, key, join(at, alternative.at), seen, out)
         }
         if (refers(root)) seen.remove(root)
         return out

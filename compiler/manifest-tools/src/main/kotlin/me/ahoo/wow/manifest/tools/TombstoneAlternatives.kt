@@ -100,13 +100,25 @@ internal object TombstoneAlternatives {
     }
 
     /**
-     * Where the field [key] names sits in the stored JSON: [key] with each alternative's segment taken out
-     * (`payment.anyOf[kind="card"].number` is `payment.number`, `payment.anyOf[[0]="card"][1].number` is
-     * `payment[1].number`), since a type id beside a value does not move its fields; [key] as it is when it names no
-     * alternative, or holds a segment this grammar does not write.
+     * A removed field's key read as its [stored] path, the path its field has in the stored JSON, which a type id beside
+     * a value does not move (`payment.anyOf[kind="card"].number` is `payment.number`), and the type id of each
+     * alternative it names, by the place in [stored] where its segment stood ([alternatives]: `7` to `kind="card"`).
      */
-    fun stored(key: String): String {
+    class Placed(val stored: String, val alternatives: Map<Int, String>) {
+        /**
+         * Whether [other] may name the same stored field: the same [stored] path, and wherever both name an
+         * alternative, the same one. A field of one alternative is never another's, at any depth; a key that names
+         * none where the other names one, because its type was not polymorphic then or is not now, or was recorded at
+         * a one-subtype type's own path, leaves the place open.
+         */
+        fun agrees(other: Placed): Boolean = stored == other.stored &&
+            alternatives.all { (at, id) -> other.alternatives[at]?.let { it == id } ?: true }
+    }
+
+    /** [key] read as its [Placed] path; as it is, naming no alternative, when it holds a segment this grammar never writes. */
+    fun placed(key: String): Placed {
         val out = StringBuilder()
+        val alternatives = linkedMapOf<Int, String>()
         var index = 0
         while (index < key.length) {
             val keyword = listOf(ANY_OF, ONE_OF).firstOrNull {
@@ -116,14 +128,16 @@ internal object TombstoneAlternatives {
                 out.append(key[index++])
                 continue
             }
-            index = endOfId(key, index + keyword.length + 1).takeIf { it > 0 } ?: return key
-            index++
+            val from = index + keyword.length + 1
+            index = endOfId(key, from).takeIf { it > 0 } ?: return Placed(key, emptyMap())
+            val id = key.substring(from, index++)
             when {
                 out.endsWith('.') -> out.setLength(out.length - 1)
                 index < key.length && key[index] == '.' -> index++
             }
+            alternatives[out.length] = id
         }
-        return out.toString()
+        return Placed(out.toString(), alternatives)
     }
 
     /** The index of the `]` that closes the type id begun at [from] ([Tag.key]); -1 when there is none. */
@@ -142,7 +156,8 @@ internal object TombstoneAlternatives {
     private fun tagsOf(alternative: Any?, defs: Map<String, Any?>): List<Tag> {
         val resolved = resolve(alternative, defs)
         val properties = objectProperties(resolved, defs)
-        val byProperty = properties.mapNotNull { (name, property) ->
+        val ids = typeIdParts(resolved, defs)
+        val byProperty = properties.filterKeys { ids.isEmpty() || it in ids }.mapNotNull { (name, property) ->
             constOf(property, defs)?.let { value ->
                 Tag(name, "$name=${json(value)}", mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to property)))
             }
@@ -159,6 +174,25 @@ internal object TombstoneAlternatives {
             Tag("", json(name), mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())))
         }
         return byProperty + listOfNotNull(byPosition, wrapped)
+    }
+
+    /**
+     * The names of the properties [resolved] holds its type id in as the generator writes it with `include = PROPERTY`
+     * or `EXISTING_PROPERTY`: an `allOf` part of its own, at any depth, that holds that one property, with a `const`,
+     * beside the class's schema. A `const` the class's own schema holds, a one-value enum's, is not one. Empty when no part is
+     * such, as in a hand-written alternative, whose every `const` property is then a candidate.
+     */
+    private fun typeIdParts(
+        resolved: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): Set<String> = requireList(resolved, ALL_OF).orEmpty().flatMapTo(mutableSetOf()) { part ->
+        val ref = (part as? Map<*, *>)?.get(REF) as? String
+        if (ref != null && ref in seen) return@flatMapTo emptySet()
+        val member = resolve(part, defs)
+        val own = SchemaShapes.properties(member).entries.singleOrNull()
+            ?.takeIf { (_, property) -> constOf(property, defs) != null }?.key
+        listOfNotNull(own) + typeIdParts(member, defs, seen + listOfNotNull(ref))
     }
 
     /**

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonTypeName
 
@@ -332,3 +333,109 @@ sealed interface GrowSchemeTwo {
 }
 
 data class GrowSchemeTwoHolder(val payment: GrowSchemeTwo)
+
+/** [GrowSchemeOne] back with `number` an object, still one subtype. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowSchemeBack {
+    @JsonTypeName("card")
+    data class Card(val holder: String, val number: GrowNote?, val scheme: GrowScheme) : GrowSchemeBack
+}
+
+data class GrowNullableSchemeBackHolder(val payment: GrowSchemeBack?)
+
+/** [GrowSchemeLess] grown by a subtype that holds `number` at another shape: `card` never held it again. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowSchemeBankTwo {
+    @JsonTypeName("card")
+    data class Card(val holder: String, val scheme: GrowScheme) : GrowSchemeBankTwo
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String, val number: GrowNote?) : GrowSchemeBankTwo
+}
+
+data class GrowSchemeBankTwoHolder(val payment: GrowSchemeBankTwo)
+
+/** [GrowFieldLess] grown by a subtype that holds `number` at another shape. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowFieldBankTwo {
+    @JsonTypeName("card")
+    data class Card(val holder: String) : GrowFieldBankTwo
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String, val number: GrowNote?) : GrowFieldBankTwo
+}
+
+data class GrowFieldBankTwoHolder(val payment: GrowFieldBankTwo)
+
+/*
+ * A one-subtype type inside an alternative of another (`inner`), and in a list there (`inners`), which loses `x`
+ * and then is no longer polymorphic with `x` back as an object.
+ */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowInnerOne {
+    @JsonTypeName("i")
+    data class I(val y: String, val x: String) : GrowInnerOne
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowInnerLess {
+    @JsonTypeName("i")
+    data class I(val y: String) : GrowInnerLess
+}
+
+data class GrowInnerPlain(val y: String, val x: GrowNote?)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowOuterOne {
+    @JsonTypeName("card")
+    data class Card(val inner: GrowInnerOne, val inners: List<GrowInnerOne>) : GrowOuterOne
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String) : GrowOuterOne
+}
+
+data class GrowOuterOneHolder(val payment: GrowOuterOne)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowOuterLess {
+    @JsonTypeName("card")
+    data class Card(val inner: GrowInnerLess, val inners: List<GrowInnerLess>) : GrowOuterLess
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String) : GrowOuterLess
+}
+
+data class GrowOuterLessHolder(val payment: GrowOuterLess)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface GrowOuterPlain {
+    @JsonTypeName("card")
+    data class Card(val inner: GrowInnerPlain, val inners: List<GrowInnerPlain>) : GrowOuterPlain
+
+    @JsonTypeName("bank")
+    data class Bank(val iban: String) : GrowOuterPlain
+}
+
+data class GrowOuterPlainHolder(val payment: GrowOuterPlain)
+
+/** A type that lists its subtypes (`@JsonSubTypes`) rather than sealing them: one, then two. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+@JsonSubTypes(JsonSubTypes.Type(GrowListedOneCard::class, name = "card"))
+interface GrowListedOne
+
+data class GrowListedOneCard(val number: String) : GrowListedOne
+
+data class GrowListedOneHolder(val payment: GrowListedOne)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+@JsonSubTypes(
+    JsonSubTypes.Type(GrowListedTwoCard::class, name = "card"),
+    JsonSubTypes.Type(GrowListedTwoBank::class, name = "bank"),
+)
+interface GrowListedTwo
+
+data class GrowListedTwoCard(val number: String) : GrowListedTwo
+
+data class GrowListedTwoBank(val iban: String) : GrowListedTwo
+
+data class GrowListedTwoHolder(val payment: GrowListedTwo)
