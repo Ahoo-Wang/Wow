@@ -15,6 +15,7 @@ import {
   QueryValueTypes,
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
+import { describedField } from '../capabilities/match.js';
 import type { DataViewDefinition, FieldDefinition } from '../model/index.js';
 import type { RecordSource } from './source.js';
 
@@ -46,7 +47,7 @@ export class ExactNumberFields {
     const reads = source?.readsNumberExactly?.bind(source);
     if (!reads) return definition;
     const flags = new Map<string, FieldDefinition['exactNumbers']>();
-    collect(definition.fields, '', reads, descriptor, flags);
+    collect(definition.fields, undefined, reads, descriptor, flags);
     const signature = [...flags].map(entry => entry.join('=')).join(',');
     const held = this.held.get(definition);
     if (held?.signature === signature) return held.definition;
@@ -61,39 +62,39 @@ export class ExactNumberFields {
 /** Each `number` field's flag by its path, an element's under its array's. */
 function collect(
   fields: readonly FieldDefinition[],
-  prefix: string,
+  scope: string | undefined,
   reads: (path: string) => boolean,
   descriptor: QueryModelDescriptor | undefined,
   flags: Map<string, FieldDefinition['exactNumbers']>,
 ): void {
   for (const field of fields) {
-    const path = `${prefix}${field.name}`;
+    const path = scope === undefined ? field.name : `${scope}.${field.name}`;
     if (field.kind === 'number')
       flags.set(
         path,
         reads(path)
-          ? (described(descriptor, path) ?? declared(field) ?? 'decimal')
+          ? (described(descriptor, path, scope) ?? declared(field) ?? 'decimal')
           : undefined,
       );
-    if (field.elements)
-      collect(field.elements, `${path}.`, reads, descriptor, flags);
+    if (field.elements) collect(field.elements, path, reads, descriptor, flags);
   }
 }
 
 /**
- * What the descriptor declares the field at `path` to hold: `'integer'`
- * for whole numbers alone, `'decimal'` for anything else, `undefined` when
- * it does not describe the field.
+ * What the descriptor declares the field at `path` to hold, read as
+ * narrowing reads it (`describedField`: by path or alias in its scope, a
+ * map's key by the pattern it falls under, #9129): `'integer'` for whole
+ * numbers alone, `'decimal'` for anything else, `undefined` when it does
+ * not describe the field.
  */
 function described(
   descriptor: QueryModelDescriptor | undefined,
   path: string,
+  scope: string | undefined,
 ): FieldDefinition['exactNumbers'] {
-  const field = descriptor?.fields.find(
-    entry => entry.path === path || (entry.aliases ?? []).includes(path),
-  );
-  if (field === undefined || field.types.length === 0) return undefined;
-  return field.types.every(type => type === QueryValueTypes.INTEGER)
+  const types = descriptor && describedField(descriptor, path, scope)?.types;
+  if (!types?.length) return undefined;
+  return types.every(type => type === QueryValueTypes.INTEGER)
     ? 'integer'
     : 'decimal';
 }
