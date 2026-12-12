@@ -34,8 +34,9 @@ import java.io.File
 /** A stale baseline's failure names what the record would rewrite, classified or not (#9029). */
 class BaselineDifferencesTest {
     private val owner = "project ':shop-server'"
-    private val framework = "Only members the framework writes differ (its error codes, its system commands): the " +
-        "framework's own text or shapes changed with its version; run updateWowManifestBaseline of $owner to record them."
+    private val framework = "Only members the framework writes differ (its error codes, its system commands): most " +
+        "likely the framework's own text or shapes changed with its version (a schema override of the service on a " +
+        "type a system command uses changes them too); run updateWowManifestBaseline of $owner to record them."
 
     private class Service(directory: File) {
         val baseline = File(directory, "manifest/baseline.json")
@@ -79,6 +80,56 @@ class BaselineDifferencesTest {
                 "  - errors[wow.command.refused].description: ",
             framework,
         )
+    }
+
+    @Test
+    fun `a system command's schema or the framework's error order should be told as the framework's`(
+        @TempDir directory: File,
+    ) {
+        val service = Service(directory)
+        val delete = "wow.lifecycle.DeleteAggregate"
+        service.record(withErrors("wow.a" to "A", "wow.b" to "B"))
+        service.build(
+            withErrors("wow.b" to "B", "wow.a" to "A").copyWith(
+                defs = BASELINE.defs + (delete to (BASELINE.defs.getValue(delete) as Map<*, *> + ("description" to "Deletes it."))),
+            ),
+        )
+
+        service.failure().assert().contains(
+            "  - errors: order changed: [\"wow.a\",\"wow.b\"] -> [\"wow.b\",\"wow.a\"]\n",
+            "  - \$defs[$delete].description: (absent) -> \"Deletes it.\"\n",
+            framework,
+        )
+    }
+
+    @Test
+    fun `a framework difference beside one of the service's own should not be told as the framework's`(
+        @TempDir directory: File,
+    ) {
+        val service = Service(directory)
+        service.record(withErrors("wow.command.refused" to "old"))
+        service.build(withErrors("wow.command.refused" to "new").context { it.copyWith(description = "The shop.") })
+
+        service.failure().assert().contains("errors[wow.command.refused].description", "$CONTEXT.description")
+            .doesNotContain("Only members the framework writes differ")
+    }
+
+    @Test
+    fun `two long values that part late should be shown from where they part`() {
+        val sentence = "The command was refused by the aggregate, which named its reason. "
+        val values = (1..20).map { "value$it" }
+        val differences = BaselineDifferences.of(
+            mapOf("description" to sentence, "enum" to values),
+            mapOf("description" to sentence + "Retry later.", "enum" to values + "value21"),
+        ).map { it.toString() }
+
+        differences.assert().containsExactly(
+            "description: …its reason. \" -> …its reason. Retry later.\"",
+            "enum: …9\",\"value20\"] -> …9\",\"value20\",\"value21\"]",
+        )
+        val long = "x".repeat(5000)
+        BaselineDifferences.of(mapOf("v" to long + "a"), mapOf("v" to long + "b")).single().text
+            .assert().endsWith("(differ past the first 4096 characters)")
     }
 
     @Test

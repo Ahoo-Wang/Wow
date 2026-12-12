@@ -30,8 +30,9 @@ internal data class BaselineDifference(val path: String, val text: String) {
  * (`contexts[shop].aggregates[cart]`, `errors[wow.command.refused]`, a route by `GET /path`, a parameter by
  * `query:limit`). A list whose entries cannot be told apart by one name is walked by position (`[0]`), and a list of
  * plain values is compared whole. An entry that moved and changed nothing else is named once at its list, as
- * `order changed`. The walk is total: whatever two trees it is given, it ends in a list, never in an exception, so that
- * it never stands in for the gate's own failure.
+ * `order changed`. The walk is total over the trees a JSON parser reads, whose nesting it bounds: it ends in a list,
+ * not in an exception, so that it never stands in for the gate's own failure. A value is cut at [VALUE_BOUND], around
+ * where the two sides part.
  */
 internal object BaselineDifferences {
     /** How many paths the gate's message names before it counts the rest, which its report names. */
@@ -39,6 +40,12 @@ internal object BaselineDifferences {
 
     /** The length at which a value is cut, with `…`. */
     const val VALUE_BOUND: Int = 60
+
+    /** How much of a value is rendered at most, to find where two long values part. */
+    private const val RENDER_LIMIT: Int = 4096
+
+    /** How much of what two values share is shown before where they part. */
+    private const val LEAD: Int = 12
 
     /** A side that has no value at a path. */
     const val ABSENT: String = "(absent)"
@@ -56,7 +63,13 @@ internal object BaselineDifferences {
     )
 
     /** The roots of what the framework writes into every service's Manifest: its error codes, its system commands. */
-    private val FRAMEWORK_ROOTS = listOf("errors[${FrameworkCodes.PREFIX}", "\$defs[${FrameworkCodes.PREFIX}")
+    private val FRAMEWORK_ROOTS = listOf(
+        "$FRAMEWORK_ERRORS[${FrameworkCodes.PREFIX}",
+        "\$defs[${FrameworkCodes.PREFIX}",
+    )
+
+    /** The top-level error codes, the framework's table: its order is the framework's too. */
+    private const val FRAMEWORK_ERRORS = "errors"
 
     private object Absent
 
@@ -69,12 +82,13 @@ internal object BaselineDifferences {
 
     /**
      * Whether every one of [differences] lies under a member the framework writes into every service's Manifest (the
-     * top-level `errors` of `wow.*` codes, the `$defs` of `wow.*` system commands): the framework's own text or shapes
-     * changed with its version, and nothing of the service's.
+     * top-level `errors` of `wow.*` codes and their order, the `$defs` of `wow.*` system commands): most likely the
+     * framework's own text or shapes changed with its version. A schema override or mix-in of the service on a type a
+     * system command uses changes such a `$defs` entry too, which the sentence says.
      */
     fun frameworkOnly(differences: List<BaselineDifference>): Boolean =
         differences.isNotEmpty() && differences.all { difference ->
-            FRAMEWORK_ROOTS.any { difference.path.startsWith(it) }
+            difference.path == FRAMEWORK_ERRORS || FRAMEWORK_ROOTS.any { difference.path.startsWith(it) }
         }
 
     /**
@@ -102,8 +116,9 @@ internal object BaselineDifferences {
 
     private fun framework(differences: List<BaselineDifference>, update: String): String =
         if (frameworkOnly(differences)) {
-            "Only members the framework writes differ (its error codes, its system commands): the framework's own " +
-                "text or shapes changed with its version; run $update to record them.\n"
+            "Only members the framework writes differ (its error codes, its system commands): most likely the " +
+                "framework's own text or shapes changed with its version (a schema override of the service on a type " +
+                "a system command uses changes them too); run $update to record them.\n"
         } else {
             ""
         }
@@ -146,7 +161,7 @@ internal object BaselineDifferences {
         val recordedOrder = recorded.keys.filter { it in built.keys }
         val builtOrder = built.keys.filter { it in recorded.keys }
         if (recordedOrder != builtOrder) {
-            out += BaselineDifference(path, "order changed: ${render(recordedOrder)} -> ${render(builtOrder)}")
+            out += BaselineDifference(path, "order changed: ${contrast(recordedOrder, builtOrder)}")
         }
     }
 
@@ -174,27 +189,47 @@ internal object BaselineDifferences {
         else -> "$path.$key"
     }
 
-    private fun changed(path: String, recorded: Any?, built: Any?): BaselineDifference {
+    private fun changed(path: String, recorded: Any?, built: Any?): BaselineDifference =
+        BaselineDifference(path, contrast(recorded, built))
+
+    /**
+     * `from -> to` of two values: each as JSON cut at [VALUE_BOUND], from a little before where they part when they
+     * share a longer start (a sentence added to a long description, a value added to the end of a long list), so that
+     * what differs shows. Two values whose JSON is the same are told apart by their types (a number read as another
+     * type), or, past [RENDER_LIMIT], by saying so.
+     */
+    private fun contrast(recorded: Any?, built: Any?): String {
         val from = render(recorded)
         val to = render(built)
-        // Equal as text and not as values: a number read as another type, say.
-        val types = if (from == to) " (${typeOf(recorded)} -> ${typeOf(built)})" else ""
-        return BaselineDifference(path, "$from -> $to$types")
+        if (from == to) {
+            val note = if (from.length > RENDER_LIMIT) {
+                "differ past the first $RENDER_LIMIT characters"
+            } else {
+                "${typeOf(recorded)} -> ${typeOf(built)}"
+            }
+            return "${cut(from)} -> ${cut(to)} ($note)"
+        }
+        val parting = from.commonPrefixWith(to).length
+        if (parting < VALUE_BOUND - LEAD) return "${cut(from)} -> ${cut(to)}"
+        val start = parting - LEAD
+        return "…${cut(from.substring(start))} -> …${cut(to.substring(start))}"
     }
+
+    private fun cut(text: String): String =
+        if (text.length > VALUE_BOUND) text.substring(0, VALUE_BOUND - 1) + "…" else text
 
     private fun typeOf(value: Any?): String = value?.let { it::class.simpleName } ?: "null"
 
-    /** [value] as JSON, cut at [VALUE_BOUND] with `…`; [ABSENT] for no value. */
+    /** [value] as JSON, up to a little past [RENDER_LIMIT]; [ABSENT] for no value. */
     private fun render(value: Any?): String {
         if (value === Absent) return ABSENT
-        val text = StringBuilder().also { append(it, value) }
-        return if (text.length > VALUE_BOUND) text.substring(0, VALUE_BOUND - 1) + "…" else text.toString()
+        return StringBuilder().also { append(it, value) }.toString()
     }
 
-    /** Appends [value] as JSON to [out], stopping once [out] is past [VALUE_BOUND]: a large subtree is cut anyway. */
+    /** Appends [value] as JSON to [out], stopping once [out] is past [RENDER_LIMIT]: a large subtree is cut anyway. */
     private fun append(out: StringBuilder, value: Any?) {
         when {
-            out.length > VALUE_BOUND -> return
+            out.length > RENDER_LIMIT -> return
             value is String -> appendString(out, value)
             value is Map<*, *> -> appendEntries(out, value.entries, '{', '}') { entry ->
                 appendString(out, entry.key.toString())
@@ -210,7 +245,7 @@ internal object BaselineDifferences {
     private fun <T> appendEntries(out: StringBuilder, entries: Collection<T>, open: Char, close: Char, each: (T) -> Unit) {
         out.append(open)
         entries.forEachIndexed { index, entry ->
-            if (out.length > VALUE_BOUND) return
+            if (out.length > RENDER_LIMIT) return
             if (index > 0) out.append(',')
             each(entry)
         }
@@ -220,7 +255,7 @@ internal object BaselineDifferences {
     private fun appendString(out: StringBuilder, value: String) {
         out.append('"')
         value.forEach { char ->
-            if (out.length > VALUE_BOUND) return
+            if (out.length > RENDER_LIMIT) return
             when {
                 char == '"' || char == '\\' -> out.append('\\').append(char)
                 char == '\n' -> out.append("\\n")
