@@ -160,7 +160,10 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  * - Descriptions, the state fingerprint (derived from the schema), query indexes, retry budgets and start
  *   positions are not contract and are not compared. An aggregate's or a subscription's `schedules` are not compared
  *   as wire contract either, but every command the baseline schedules has its body persisted by pending timers, so
- *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482).
+ *   removing it, dropping one of its aliases, or narrowing its stored body schema is [ChangeKind.UNREADABLE] (#8482),
+ *   and so is a field its body lost back at a shape the stored value does not read as (#8837). A command that leaves
+ *   `schedules` keeps an entry in the baseline ([StoredCommand]) for the timers stored while it was scheduled, and the
+ *   same holds of it from then on (#8943).
  */
 object ManifestCompatibility {
     /**

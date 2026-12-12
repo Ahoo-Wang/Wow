@@ -44,8 +44,9 @@ internal class ParkedRetryRun(
     internal suspend fun runRetry(ref: AggregateRef, item: LaneItem.Retry, lane: AttemptSlot) {
         var parked = item.parked
         try {
-            // A lower entry may have failed and been parked while this retry waited in the lane.
-            ledger.parked(subscription.id, ref)?.takeIf { source.ordinalOf(it) < source.ordinalOf(parked) }?.let {
+            // A lower entry may have failed and been parked while this retry waited in the lane, or the aggregate been
+            // parked anew in its place (#8834): this run answers that parking, which it reads now.
+            ledger.parked(subscription.id, ref)?.takeIf { parkedSince(it, parked) }?.let {
                 parked = it
             }
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
@@ -75,8 +76,7 @@ internal class ParkedRetryRun(
                     notReplayed(ref, item, gone)
                     return
                 }
-                writes.unrecoverable(parked, gone)
-                restoreParked(ref, item, parked)
+                restoreParked(ref, item, writes.unrecoverable(parked, gone))
                 item.result.complete(false)
                 return
             }
@@ -85,10 +85,12 @@ internal class ParkedRetryRun(
                 parked = finishStopped(ref, item, parked, stopped, last)
                 return
             }
-            // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here. An
+            // In the partition read, and the parking it ran from: an entry re-homed meanwhile stays parked, its entries
+            // there unhandled here, and so does one another writer parked the aggregate by while it ran (#8834). An
             // entry gone already, a replay's, is resolved.
-            if (!writes.resolve(ref, parked.partition)) {
-                restoreParked(ref, item, parked)
+            val standing = writes.resolve(parked)
+            if (standing != null) {
+                restoreParked(ref, item, standing.inPartitionOf(parked))
                 item.result.complete(false)
                 return
             }
@@ -127,14 +129,7 @@ internal class ParkedRetryRun(
                 parking.stopping(ref)
             }
         }
-        val (reparked, notify) = parkedAgain(
-            item,
-            stopped.entry,
-            stopped.failure,
-            parked.partition,
-            from,
-            stopped.position,
-        )
+        val (reparked, notify) = parkedAgain(item, stopped, parked, from)
         restoreParked(ref, item, reparked)
         item.result.complete(false)
         if (notify) {
@@ -144,23 +139,22 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * [entry] still fails: reparked from [from], or parked anew by a replay, which has no entry to repark.
-     * Returns the entry and whether a live-park notice should be emitted after the state is restored (#8119).
+     * [stopped]'s entry still fails: reparked from [from] in place of [parked], or parked anew by a replay, which has no
+     * entry to repark. Returns the entry that parks the aggregate now (another writer's, when it parked the aggregate
+     * anew while the retry ran) and whether a live-park notice should be emitted after the state is restored (#8119).
      */
     private suspend fun parkedAgain(
         item: LaneItem.Retry,
-        entry: SourcedEntry,
-        failure: Throwable,
-        partition: Int,
+        stopped: RetryStopped,
+        parked: ParkedAggregate,
         from: Int,
-        position: Long?,
     ): Pair<ParkedAggregate, Boolean> = if (item.replay) {
         // A parking an operator sees, retried and requested as any, told as a live park is: the console may show the
         // one before resolved. Preserve `position` (`stopped.position`) so a state-topic replay keeps the lowest
         // unhandled offset across buffered window entries (#8230).
-        writes.park(entry, failure, from, position)
+        writes.park(stopped.entry, stopped.failure, from, stopped.position)
     } else {
-        writes.repark(entry, failure, partition, from, position) to false
+        writes.repark(stopped.entry, stopped.failure, parked.partition, parked.failedAt, from, stopped.position) to false
     }
 
     /** A replay of [ref]'s parking, resolved elsewhere, that the source cannot read again: nothing to replay. */
@@ -172,6 +166,21 @@ internal class ParkedRetryRun(
         }
         item.result.complete(false)
     }
+
+    /**
+     * Whether [stored], read as the run starts, is a parking made since [parked] was read: from a lower entry, or in its
+     * place at another failure time. Its rejections read before now are of what this run handles again.
+     */
+    private fun parkedSince(stored: ParkedAggregate, parked: ParkedAggregate): Boolean {
+        val ordinal = source.ordinalOf(stored)
+        val read = source.ordinalOf(parked)
+        return ordinal < read ||
+            ordinal == read && stored.partition == parked.partition && stored.failedAt != parked.failedAt
+    }
+
+    /** This entry when it stands in [parked]'s partition (parked anew by another writer); [parked] when re-homed. */
+    private fun ParkedAggregate.inPartitionOf(parked: ParkedAggregate): ParkedAggregate =
+        if (partition == parked.partition) this else parked
 
     private fun restoreParked(ref: AggregateRef, item: LaneItem.Retry, parked: ParkedAggregate) = synchronized(lock) {
         parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked)

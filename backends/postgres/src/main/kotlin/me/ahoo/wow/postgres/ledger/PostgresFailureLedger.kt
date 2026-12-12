@@ -93,12 +93,13 @@ class PostgresFailureLedger(
         }
     }
 
-    override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean = jdbc { connection ->
+    override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = jdbc { connection ->
         connection.prepareStatement(tables.repark).use { repark ->
             repark.setPlace(1, entry)
             repark.setLong(PLACE_COLUMNS + 1, entry.failedAt)
             repark.setKey(entry.subscription, entry.ref, first = PLACE_COLUMNS + 2)
             repark.setInt(PLACE_COLUMNS + KEY_COLUMNS + 2, from)
+            repark.setNullableLong(PLACE_COLUMNS + KEY_COLUMNS + 3, parking)
             repark.executeUpdate() > 0
         }
     }
@@ -194,11 +195,17 @@ class PostgresFailureLedger(
             }
         }
 
-    override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? =
+    override suspend fun resolve(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        partition: Int,
+        parking: Long?,
+    ): ParkedAggregate? =
         jdbc { connection ->
             connection.prepareStatement(tables.resolveIn).use { delete ->
                 delete.setKey(subscription, ref)
                 delete.setInt(KEY_COLUMNS + 1, partition)
+                delete.setNullableLong(KEY_COLUMNS + 2, parking)
                 delete.executeQuery().use { rows -> if (rows.next()) entryOf(rows) else null }
             }
         }

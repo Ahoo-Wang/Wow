@@ -83,12 +83,13 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     /**
      * Replaces the parked entry's partition, from version, reason, time, position and whether it can only be skipped,
-     * only while it is parked in the partition given last, at the next revision and unscheduled, clearing an
-     * operator's request left for a parking of another failure time: the place, the failure time again, the key, the
-     * partition.
+     * only while it is parked in that partition and is the parking of the failure time given last (any, when null),
+     * at the next revision and unscheduled, clearing an operator's request left for a parking of another failure
+     * time: the place, the failure time again, the key, the partition, the parking's failure time.
      */
     val repark = "UPDATE $table SET ($PLACE) = (?, ?, ?, ?, ?, ?, ?), " +
-        "request = CASE WHEN failed_at = ? THEN request END, $UNSCHEDULED, $NEXT_REVISION WHERE $MATCH AND partition = ?"
+        "request = CASE WHEN failed_at = ? THEN request END, $UNSCHEDULED, $NEXT_REVISION " +
+        "WHERE $MATCH AND partition = ? AND $OF_PARKING"
 
     val parked = "SELECT * FROM $table WHERE $MATCH"
 
@@ -117,8 +118,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     val resolve = "DELETE FROM $table WHERE $MATCH RETURNING *"
 
-    /** Resolves an entry while it is parked in a partition: the key, then the partition. */
-    val resolveIn = "DELETE FROM $table WHERE $MATCH AND partition = ? RETURNING *"
+    /**
+     * Resolves an entry while it is parked in a partition and is the parking of a failure time (any, when null): the
+     * key, the partition, then the parking's failure time.
+     */
+    val resolveIn = "DELETE FROM $table WHERE $MATCH AND partition = ? AND $OF_PARKING RETURNING *"
 
     /** Claims a retry: the value is the start, then the key, then the revision read. */
     val claimRetry = "UPDATE $table SET retries = retries + 1, last_retry_at = ?, $UNSCHEDULED, $NEXT_REVISION " +

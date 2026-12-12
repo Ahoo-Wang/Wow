@@ -45,9 +45,9 @@ class InMemoryFailureLedger : FailureLedger {
         true
     }
 
-    override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean = lock.withLock {
+    override suspend fun repark(entry: ParkedAggregate, from: Int, parking: Long?): Boolean = lock.withLock {
         val parked = subscriptions[entry.subscription] ?: return false
-        val existing = parked[entry.ref]?.takeIf { it.partition == from } ?: return false
+        val existing = parked[entry.ref]?.takeIf { it.partition == from && it.isParking(parking) } ?: return false
         parked[entry.ref] = existing.placedAs(entry)
         true
     }
@@ -106,11 +106,19 @@ class InMemoryFailureLedger : FailureLedger {
     override suspend fun resolveAnywhere(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? =
         lock.withLock { subscriptions[subscription]?.remove(ref) }
 
-    override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? =
-        lock.withLock {
-            val parked = subscriptions[subscription] ?: return null
-            if (parked[ref]?.partition == partition) parked.remove(ref) else null
-        }
+    override suspend fun resolve(
+        subscription: SubscriptionId,
+        ref: AggregateRef,
+        partition: Int,
+        parking: Long?,
+    ): ParkedAggregate? = lock.withLock {
+        val parked = subscriptions[subscription] ?: return null
+        val existing = parked[ref]
+        if (existing?.partition == partition && existing.isParking(parking)) parked.remove(ref) else null
+    }
+
+    /** Whether this entry is the parking that failed at [parking]; any parking when null. */
+    private fun ParkedAggregate.isParking(parking: Long?): Boolean = parking == null || failedAt == parking
 
     private companion object {
         /** The ledger's aggregate order: context, aggregate name, tenant, id, each by code point (#7893). */
