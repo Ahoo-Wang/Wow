@@ -103,13 +103,16 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      * Moves the deadline of [claim] a claim's time ahead of the clock, from the row as the store last confirmed it;
      * false when the schedule was replaced or cancelled under the run and there is no claim to keep.
      *
-     * @throws ManualClaimLostException when the store holds the timer otherwise: claimed by another after a lapse, put
-     * back, or parked.
+     * @throws ManualClaimLostException when the store holds the timer otherwise: claimed by another after a lapse, or
+     * parked.
      */
     private suspend fun renew(claim: ManualTimerClaim.Held): Boolean {
         repeat(2) {
             val from = claim.claimed
-            val renewed = from.copyWith(dueAt = runner.clock.millis() + options.claimTtl.inWholeMilliseconds)
+            val renewed = from.copyWith(
+                status = TimerStatus.FIRING,
+                dueAt = runner.clock.millis() + options.claimTtl.inWholeMilliseconds,
+            )
             val written = withContext(NonCancellable) {
                 runner.quietly("renew the claim of the timer ${from.id}") {
                     store.settle(listOf(TimerChange(from, renewed))).single()
@@ -128,7 +131,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
                 }
 
                 false -> when (heldNow(claim)) {
-                    ManualClaimState.HELD -> Unit // One of ours whose answer was lost: renewed from it at once.
+                    ManualClaimState.HELD -> Unit // Ours, or put back and held by none: renewed from it at once.
                     ManualClaimState.UNKNOWN -> return true
                     ManualClaimState.GONE -> return false
                     ManualClaimState.LOST -> throw ManualClaimLostException(from.id)
@@ -140,7 +143,8 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
 
     /**
      * What the store holds of [claim]'s timer after a conditional write from [ManualTimerClaim.Held.claimed] did not
-     * take: [ManualClaimState.HELD] (a row this run wrote whose answer was lost, confirmed from now on),
+     * take: [ManualClaimState.HELD] (a row this run wrote whose answer was lost, or the claimed slot put back PENDING
+     * at its time, not due yet, which none holds: confirmed from now on, the next write from it),
      * [ManualClaimState.GONE] (no such timer any more: replaced, cancelled, deleted), [ManualClaimState.LOST] (the
      * same timer, held otherwise), or [ManualClaimState.UNKNOWN] (the read failed).
      */
@@ -153,7 +157,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
         val timer = current.value
         return when {
             timer == null || timer.id != claim.loaded.id || timer.status == TimerStatus.CANCELLED -> ManualClaimState.GONE
-            claim.isOurs(timer) -> {
+            claim.isOurs(timer) || claim.isPutBack(timer, runner.clock.millis()) -> {
                 claim.confirmed(timer)
                 ManualClaimState.HELD
             }
@@ -170,7 +174,11 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      *
      * @return false when the store holds the timer otherwise: the claim was lost, and the slot may run again.
      */
-    suspend fun release(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long): Boolean {
+    suspend fun release(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long): Boolean =
+        // Never cut by the run's cancellation (its caller gone): a claim left to lapse lets the slot run again.
+        withContext(NonCancellable) { released(claim, advance, realNow) }
+
+    private suspend fun released(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long): Boolean {
         try {
             val next = if (advance) {
                 runCatching { ScheduleSlots.afterFired(claim.claimed, realNow) }.getOrNull()
@@ -233,6 +241,18 @@ internal sealed interface ManualTimerClaim {
             timer.slotDueAt == claimed.slotDueAt &&
             timer.attempts == claimed.attempts &&
             timer.dueAt in unconfirmed
+
+        /**
+         * Whether [timer] is the claimed slot put back PENDING at its time by the owner of the partition, which found the
+         * claim lapsed while the slot was not due at [now] ([TimerRunner]): none holds it, and nothing of it was sent.
+         */
+        internal fun isPutBack(timer: Timer, now: Long): Boolean = timer.id == claimed.id &&
+            timer.status == TimerStatus.PENDING &&
+            timer.slot == claimed.slot &&
+            timer.slotDueAt == claimed.slotDueAt &&
+            timer.attempts == claimed.attempts &&
+            timer.dueAt == timer.slotDueAt &&
+            timer.slotDueAt > now
     }
 }
 

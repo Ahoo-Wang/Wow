@@ -365,6 +365,28 @@ class ManualRunJobTest {
         }
 
     @Test
+    fun `a failed run that finds its claim lost at its release names both`(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>().also { gates += it }
+        val entered = CompletableDeferred<Unit>()
+        val failing = ProcessorBinding.schedule("Jobs", "sending", SENDING) { _, _ ->
+            entered.complete(Unit)
+            gate.await()
+            error("The handler fails.")
+        }
+        val n = sendingNode(listOf(failing), 1.minutes)
+        coroutineScope {
+            val manual = async { n.schedules.runJob(RunJobRequest(SHOP, SENDING.name)) }
+            entered.await()
+            takeOver(n)
+            gate.complete(Unit)
+            val result = manual.await()
+            result.status.assert().isEqualTo(TriggerStatus.FAILED)
+            result.reason!!.assert().contains("lost the claim of its tick timer")
+            result.reason!!.assert().contains("The run had failed:")
+        }
+    }
+
+    @Test
     fun `fire-timer on a job's tick timer runs its due slot as the regular tick does, each handler once`(): Unit =
         runBlocking {
             // See #8970: the run of a due slot through the slot's own tick, every handler bound to the job on its own

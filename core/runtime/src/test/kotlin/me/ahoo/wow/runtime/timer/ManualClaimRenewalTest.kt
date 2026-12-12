@@ -16,7 +16,10 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.timer.Timer
@@ -45,6 +48,9 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
         val failing = AtomicBoolean()
         val losing = AtomicBoolean()
         val unreadable = AtomicBoolean()
+
+        /** Each write first yields: a write made from a cancelled coroutine that is not shielded fails there. */
+        val yielding = AtomicBoolean()
         val settles = AtomicInteger()
 
         override suspend fun find(owner: AggregateRef, key: String): Timer? {
@@ -53,6 +59,9 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
         }
 
         override suspend fun settle(changes: List<TimerChange>): List<Boolean> {
+            if (yielding.get()) {
+                yield()
+            }
             settles.incrementAndGet()
             check(!failing.getAndSet(false)) { "The store is down." }
             return store.settle(changes).also { check(!losing.getAndSet(false)) { "The answer is lost." } }
@@ -245,6 +254,54 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
             status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
         }
 
+    @Test
+    fun `a claim the owner put back while its slot was not due is taken again by the run, which goes on`() =
+        runTimerTest {
+            store.put(timer("tick", dueIn = 2.hours))
+            val slotDueAt = status("tick").slotDueAt
+            val manual = runner(loop = loop())
+            val held = claim(manual)
+            val gate = CompletableDeferred<Unit>()
+            val run = async { runCatching { manual.manualJobs.withClaim(held) { gate.await() } } }
+            val ownerLoop = loop()
+            runner(loop = ownerLoop).startPartition(0)
+            // The run's node paused past its claim, with no renewal: the owner puts the slot back, not due.
+            clock.advance(CLAIM + 1.milliseconds)
+            advanceRounds(4, ownerLoop)
+            status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
+            step()
+            run.isActive.assert().isTrue()
+            status("tick").status.assert().isEqualTo(TimerStatus.FIRING)
+            status("tick").dueAt.assert().isEqualTo(clock.millis() + CLAIM.inWholeMilliseconds)
+            gate.complete(Unit)
+            run.await().isSuccess.assert().isTrue()
+            manual.manualJobs.release(held, advance = false, realNow = clock.millis()).assert().isTrue()
+            status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
+            status("tick").dueAt.assert().isEqualTo(slotDueAt)
+            fired.assert().isEmpty()
+        }
+
+    @Test
+    fun `a run cancelled while it holds its claim still gives the claim back`() = runTimerTest {
+        store.put(timer("tick", dueIn = (-1).seconds))
+        val faulty = Faulty()
+        val manual = runner(timers = faulty, loop = loop())
+        val held = claim(manual)
+        val gate = CompletableDeferred<Unit>()
+        // As ScheduleOps runs it: the release in the run's finally.
+        val run = launch {
+            try {
+                manual.manualJobs.withClaim(held) { gate.await() }
+            } finally {
+                manual.manualJobs.release(held, advance = false, realNow = clock.millis())
+            }
+        }
+        testScheduler.runCurrent()
+        faulty.yielding.set(true)
+        run.cancelAndJoin()
+        status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
+    }
+
     /** The store's calls a runner makes, by kind. */
     private inner class Counting : TimerStore by store {
         val dues = AtomicInteger()
@@ -294,5 +351,22 @@ class ManualClaimRenewalTest : TimerRunnerFixtures() {
         fired.assert().isEmpty()
         status("tick").status.assert().isEqualTo(TimerStatus.PENDING)
         status("tick").attempts.assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a lapsed claim of a slot that comes due as the owner finds it is sent as a due slot`() = runTimerTest {
+        // The boundary of the put-back: a slot due at the very time it is found is not put back first.
+        store.put(timer("tick", dueIn = CLAIM + 1.milliseconds))
+        claim(runner(loop = loop()))
+        clock.advance(CLAIM + 1.milliseconds)
+        status("tick").slotDueAt.assert().isEqualTo(clock.millis())
+        val counting = Counting()
+        val ownerLoop = loop()
+        runner(timers = counting, loop = ownerLoop).startPartition(0)
+        awaitUntil { status("tick").status == TimerStatus.FIRED }
+        advanceRounds(3, ownerLoop)
+        fired.assert().containsExactly(timer("tick").id)
+        // A claim's write and an outcome's, with no put-back before them.
+        counting.settles.get().assert().isEqualTo(2)
     }
 }

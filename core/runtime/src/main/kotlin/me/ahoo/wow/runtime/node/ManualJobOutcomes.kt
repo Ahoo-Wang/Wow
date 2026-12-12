@@ -22,8 +22,16 @@ internal class InstanceOutcome(
     val filteredOut: Int = 0,
     val reason: String? = null,
 ) {
-    /** This outcome of a run that found its claim lost at its end: failed for [reason], its commands executed. */
-    fun lost(reason: String): InstanceOutcome = InstanceOutcome(TriggerStatus.FAILED, commands, filteredOut, reason)
+    /**
+     * This outcome of a run that found its claim lost at its end: failed for [reason], its commands executed, and the
+     * run's own failure, if it had one, named after it.
+     */
+    fun lost(reason: String): InstanceOutcome = InstanceOutcome(
+        TriggerStatus.FAILED,
+        commands,
+        filteredOut,
+        this.reason?.takeIf { status == TriggerStatus.FAILED }?.let { "$reason The run had failed: $it" } ?: reason,
+    )
 }
 
 /**

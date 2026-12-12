@@ -55,10 +55,11 @@ import java.time.Instant
  *
  * Manual runs coordinate with regular schedule ticks and [me.ahoo.wow.runtime.timer.TimerLoop] through both the node's
  * per-job-instance execution gate and atomic [me.ahoo.wow.spi.timer.TimerStore.settle] claims, renewed for as long as
- * the run lasts ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), so a manual trigger and a regular run never
- * process the same work concurrently or twice. A run whose claim is found held by another (its node paused, or clocks
- * apart, for longer than two thirds of the claim) stops where it stands and answers [TriggerStatus.FAILED]: the
- * regular tick may run the slot.
+ * the run lasts ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), so the regular tick does not send the slot a
+ * manual run is in. The claim does not keep a manual run on one node from overlapping the handling of an earlier tick
+ * that a subscription of the job is still running on another. A run whose claim is found held by another (its node
+ * paused, or clocks apart, for longer than two thirds of the claim) stops where it stands and answers
+ * [TriggerStatus.FAILED]: the regular tick may run the slot.
  */
 @InternalWowApi
 class ScheduleOps internal constructor(
