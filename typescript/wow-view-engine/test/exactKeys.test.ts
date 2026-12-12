@@ -29,6 +29,7 @@ import {
   type FilterNode,
   type RecordRow,
 } from '../src/index.js';
+import { FilterOperators } from '../src/model/index.js';
 import { dataViewRuntime } from '../src/runtime/recordRuntime.js';
 import type { RecordDataViewRuntime } from '../src/runtime/recordRuntime.js';
 import { RequestRunner } from '../src/runtime/requestRunner.js';
@@ -274,7 +275,7 @@ describe("a dataset's integers, a safe one a number and one past 2^53 its digits
     expect(
       numbers.validate({
         value: [small!.q],
-        operator: 'in',
+        operator: FilterOperators.IN,
         field: { name: 'quantity', label: 'Quantity', kind: 'number' },
         kinds: builtinFieldKindRegistry,
         path: [],

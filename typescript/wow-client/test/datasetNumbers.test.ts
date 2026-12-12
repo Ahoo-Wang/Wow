@@ -340,15 +340,16 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
       } as Field,
     ]);
     const { requests } = service(
-      () => json('{"rows":[{"m":9007199254740993}]}'),
+      () => json('{"rows":[{"m":9007199254740993,"n":1}]}'),
       () => json(JSON.stringify(aliased)),
     );
     const orders = new DatasetClient(client()).dataset('shop', 'orders');
     const result = await orders.aggregate({
       filter: filter.eq('memberId', '9007199254740993'),
       groupBy: [aggregation.terms('memberId', 'm')],
+      metrics: [aggregation.count('n')],
     });
-    expect(result.rows).toEqual([{ m: '9007199254740993' }]);
+    expect(result.rows).toEqual([{ m: '9007199254740993', n: 1 }]);
     expect(requests[1]!.text).toContain('"value":9007199254740993');
   });
 
