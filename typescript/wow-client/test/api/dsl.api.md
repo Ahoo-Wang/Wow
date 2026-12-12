@@ -815,16 +815,16 @@ export interface HavingDescriptor {
 // @public
 export interface HavingDsl {
     and(operands: readonly HavingExpression[]): HavingExpression;
-    between(metric: string, lower: number, upper: number): HavingExpression;
-    eq(metric: string, value: number): HavingExpression;
-    gt(metric: string, value: number): HavingExpression;
-    gte(metric: string, value: number): HavingExpression;
-    isIn(metric: string, values: readonly number[]): HavingExpression;
+    between(metric: string, lower: number | string, upper: number | string): HavingExpression;
+    eq(metric: string, value: number | string): HavingExpression;
+    gt(metric: string, value: number | string): HavingExpression;
+    gte(metric: string, value: number | string): HavingExpression;
+    isIn(metric: string, values: readonly (number | string)[]): HavingExpression;
     isNotNull(metric: string): HavingExpression;
     isNull(metric: string): HavingExpression;
-    lt(metric: string, value: number): HavingExpression;
-    lte(metric: string, value: number): HavingExpression;
-    ne(metric: string, value: number): HavingExpression;
+    lt(metric: string, value: number | string): HavingExpression;
+    lte(metric: string, value: number | string): HavingExpression;
+    ne(metric: string, value: number | string): HavingExpression;
     or(operands: readonly HavingExpression[]): HavingExpression;
 }
 
@@ -833,16 +833,16 @@ export type HavingExpression = {
     type: typeof HavingExpressionType.CONDITION;
     metric: string;
     operator: ComparisonOperator;
-    value: number;
+    value: number | string;
 } | {
     type: typeof HavingExpressionType.BETWEEN;
     metric: string;
-    lower: number;
-    upper: number;
+    lower: number | string;
+    upper: number | string;
 } | {
     type: typeof HavingExpressionType.IN;
     metric: string;
-    values: [number, ...number[]];
+    values: [number | string, ...(number | string)[]];
 } | {
     type: typeof HavingExpressionType.IS_NULL;
     metric: string;

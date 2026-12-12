@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import { isJsonNumber } from '../../exactJson.js';
 import { constantName } from '../constantName.js';
 import { ComparisonOperator } from './types.js';
 
@@ -47,7 +48,11 @@ export type HavingExpressionType =
 
 /**
  * Filters grouped results by metric aliases, before sorting/limit; never an
- * `ANY`, `FIRST` or `LAST` metric.
+ * `ANY`, `FIRST` or `LAST` metric. An operand (`value`, `lower`, `upper`,
+ * each of `values`) is a finite `number`, or a number's exact text in JSON's
+ * number grammar (`'9007199254740993'`), which goes on the wire as the number
+ * it spells: a metric the service computes exactly meets that number, so a
+ * `MAX` read as its digits past 2^53 can be filtered by them (#9037).
  *
  * @experimental
  */
@@ -56,18 +61,18 @@ export type HavingExpression =
       type: typeof HavingExpressionType.CONDITION;
       metric: string;
       operator: ComparisonOperator;
-      value: number;
+      value: number | string;
     }
   | {
       type: typeof HavingExpressionType.BETWEEN;
       metric: string;
-      lower: number;
-      upper: number;
+      lower: number | string;
+      upper: number | string;
     }
   | {
       type: typeof HavingExpressionType.IN;
       metric: string;
-      values: [number, ...number[]];
+      values: [number | string, ...(number | string)[]];
     }
   | {
       type: typeof HavingExpressionType.IS_NULL;
@@ -84,7 +89,8 @@ export type HavingExpression =
  * the metric columns of the grouped rows, and their `and`/`or`. Mirrors
  * Kotlin's `HavingDsl` (`wow-query`, `AggregationQueryDsl.kt`).
  *
- * Each builder checks its own numbers and throws a `TypeError` with the
+ * Each builder checks its own numbers, each a finite `number` or a number's
+ * exact text in JSON's number grammar, and throws a `TypeError` with the
  * message Wow answers; `aggregation.query()` checks what spans the query:
  * that `metric` names a declared, non-ANY metric, and that the query groups.
  *
@@ -95,15 +101,18 @@ export interface HavingDsl {
    * `metric = value`. `{ type: 'condition', metric, operator: 'eq', value }`.
    *
    * @param metric - The alias of a metric of the same query.
-   * @throws TypeError when `value` is not finite.
+   * @param value - A finite number, or a number's exact text
+   *   (`'9007199254740993'`), sent as the number it spells.
+   * @throws TypeError when `value` is a number that is not finite, or a
+   *   string that is not a number's exact text in JSON's number grammar.
    * @example
    * ```typescript
    * aggregation.having.eq('orders', 1);
    * ```
    */
-  eq(metric: string, value: number): HavingExpression;
+  eq(metric: string, value: number | string): HavingExpression;
   /** `metric ≠ value`. `{ type: 'condition', operator: 'ne', … }`. */
-  ne(metric: string, value: number): HavingExpression;
+  ne(metric: string, value: number | string): HavingExpression;
   /**
    * `metric > value`. `{ type: 'condition', operator: 'gt', … }`.
    *
@@ -112,34 +121,41 @@ export interface HavingDsl {
    * aggregation.having.gt('revenue', 100);
    * ```
    */
-  gt(metric: string, value: number): HavingExpression;
+  gt(metric: string, value: number | string): HavingExpression;
   /** `metric ≥ value`. `{ type: 'condition', operator: 'gte', … }`. */
-  gte(metric: string, value: number): HavingExpression;
+  gte(metric: string, value: number | string): HavingExpression;
   /** `metric < value`. `{ type: 'condition', operator: 'lt', … }`. */
-  lt(metric: string, value: number): HavingExpression;
+  lt(metric: string, value: number | string): HavingExpression;
   /** `metric ≤ value`. `{ type: 'condition', operator: 'lte', … }`. */
-  lte(metric: string, value: number): HavingExpression;
+  lte(metric: string, value: number | string): HavingExpression;
   /**
    * `lower ≤ metric ≤ upper`. `{ type: 'between', metric, lower, upper }`.
    *
-   * @throws TypeError when a bound is not finite, or `lower` exceeds `upper`.
+   * @throws TypeError when a bound is a number that is not finite or a
+   *   string that is not a number's exact text, or when `lower` exceeds
+   *   `upper` as doubles.
    * @example
    * ```typescript
    * aggregation.having.between('revenue', 10, 1000);
    * ```
    */
-  between(metric: string, lower: number, upper: number): HavingExpression;
+  between(
+    metric: string,
+    lower: number | string,
+    upper: number | string,
+  ): HavingExpression;
   /**
    * `metric` is one of `values`. `{ type: 'in', metric, values }` with a
    * copy of `values`.
    *
-   * @throws TypeError when `values` is empty or holds a non-finite number.
+   * @throws TypeError when `values` is empty, or holds a number that is not
+   *   finite or a string that is not a number's exact text.
    * @example
    * ```typescript
    * aggregation.having.isIn('orders', [2, 3]);
    * ```
    */
-  isIn(metric: string, values: readonly number[]): HavingExpression;
+  isIn(metric: string, values: readonly (number | string)[]): HavingExpression;
   /**
    * `metric` has no value in the row. `{ type: 'is-null', metric }`.
    *
@@ -174,14 +190,88 @@ export interface HavingDsl {
   or(operands: readonly HavingExpression[]): HavingExpression;
 }
 
+/**
+ * Whether `operand` is a finite number, or a number's exact text in JSON's
+ * number grammar (the one grammar a marked string goes on the wire unquoted
+ * in) within a double's range, which the service's admission keeps.
+ */
+function isOperand(operand: unknown): boolean {
+  return typeof operand === 'string'
+    ? isJsonNumber(operand) && Number.isFinite(Number(operand))
+    : Number.isFinite(operand);
+}
+
+/** Whether `operand` is a string that is no number's exact text. */
+function malformedText(operand: unknown): boolean {
+  return typeof operand === 'string' && !isJsonNumber(operand);
+}
+
+/**
+ * Checks a condition's operand, as its builder and `aggregation.query()` do
+ * (internal): a finite number or a number's exact text.
+ */
+export function requireConditionValue(metric: string, value: unknown): void {
+  if (!isOperand(value)) {
+    throw new TypeError(
+      malformedText(value)
+        ? `having condition [${metric}] value must be a number's exact text.`
+        : `having condition [${metric}] value must be finite.`,
+    );
+  }
+}
+
+/**
+ * Checks a range's bounds, as its builder and `aggregation.query()` do
+ * (internal): each a finite number or a number's exact text, `lower` not
+ * past `upper` as doubles.
+ */
+export function requireBetweenBounds(
+  metric: string,
+  lower: unknown,
+  upper: unknown,
+): void {
+  if (!isOperand(lower) || !isOperand(upper)) {
+    throw new TypeError(
+      malformedText(lower) || malformedText(upper)
+        ? `having between [${metric}] bounds must be numbers' exact texts.`
+        : `having between [${metric}] bounds must be finite.`,
+    );
+  }
+  // In doubles, as the service's admission orders them: an exact order
+  // would refuse a range it admits (2^53 + 1 to 2^53, one double).
+  if (Number(lower) > Number(upper)) {
+    throw new TypeError(
+      `having between [${metric}] lower bound must not exceed upper bound.`,
+    );
+  }
+}
+
+/**
+ * Checks a list's values, as its builder and `aggregation.query()` do
+ * (internal): at least one, each a finite number or a number's exact text.
+ */
+export function requireInValues(
+  metric: string,
+  values: readonly unknown[],
+): void {
+  if (values.length === 0) {
+    throw new TypeError(`having in [${metric}] values must not be empty.`);
+  }
+  if (!values.every(isOperand)) {
+    throw new TypeError(
+      values.some(malformedText)
+        ? `having in [${metric}] values must be numbers' exact texts.`
+        : `having in [${metric}] values must be finite.`,
+    );
+  }
+}
+
 function condition(
   operator: ComparisonOperator,
   metric: string,
-  value: number,
+  value: number | string,
 ): HavingExpression {
-  if (!Number.isFinite(value)) {
-    throw new TypeError(`having condition [${metric}] value must be finite.`);
-  }
+  requireConditionValue(metric, value);
   return { type: HavingExpressionType.CONDITION, metric, operator, value };
 }
 
@@ -206,24 +296,16 @@ export const havingDsl: HavingDsl = {
   lt: (metric, value) => condition(ComparisonOperator.LT, metric, value),
   lte: (metric, value) => condition(ComparisonOperator.LTE, metric, value),
   between(metric, lower, upper) {
-    if (!Number.isFinite(lower) || !Number.isFinite(upper)) {
-      throw new TypeError(`having between [${metric}] bounds must be finite.`);
-    }
-    if (lower > upper) {
-      throw new TypeError(
-        `having between [${metric}] lower bound must not exceed upper bound.`,
-      );
-    }
+    requireBetweenBounds(metric, lower, upper);
     return { type: HavingExpressionType.BETWEEN, metric, lower, upper };
   },
   isIn(metric, values) {
-    const [first, ...rest] = values;
-    if (first === undefined) {
-      throw new TypeError(`having in [${metric}] values must not be empty.`);
-    }
-    if (!values.every(Number.isFinite)) {
-      throw new TypeError(`having in [${metric}] values must be finite.`);
-    }
+    requireInValues(metric, values);
+    // requireInValues refuses an empty list.
+    const [first, ...rest] = values as readonly [
+      number | string,
+      ...(number | string)[],
+    ];
     return { type: HavingExpressionType.IN, metric, values: [first, ...rest] };
   },
   isNull: metric => ({ type: HavingExpressionType.IS_NULL, metric }),

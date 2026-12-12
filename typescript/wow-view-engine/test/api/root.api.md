@@ -278,7 +278,27 @@ export type AnalysisGroup = AnalysisNamed & ({
 });
 
 // @public
-export type AnalysisHavingExpression = LiteralEnums<HavingExpression>;
+export type AnalysisHavingExpression = LiteralEnums<(Omit<Extract<HavingExpression, {
+    type: 'condition';
+}>, 'value'> & {
+    value: number;
+}) | (Omit<Extract<HavingExpression, {
+    type: 'between';
+}>, 'lower' | 'upper'> & {
+    lower: number;
+    upper: number;
+}) | (Omit<Extract<HavingExpression, {
+    type: 'in';
+}>, 'values'> & {
+    values: [number, ...number[]];
+}) | Extract<HavingExpression, {
+    type: 'is-null';
+}> | {
+    type: Extract<HavingExpression, {
+        operands: unknown;
+    }>['type'];
+    operands: [AnalysisHavingExpression, ...AnalysisHavingExpression[]];
+}>;
 
 // @public
 export type AnalysisLayout = 'table' | 'chart';

@@ -1167,16 +1167,16 @@ type HavingExpression = {
     type: typeof HavingExpressionType.CONDITION;
     metric: string;
     operator: ComparisonOperator;
-    value: number;
+    value: number | string;
 } | {
     type: typeof HavingExpressionType.BETWEEN;
     metric: string;
-    lower: number;
-    upper: number;
+    lower: number | string;
+    upper: number | string;
 } | {
     type: typeof HavingExpressionType.IN;
     metric: string;
-    values: [number, ...number[]];
+    values: [number | string, ...(number | string)[]];
 } | {
     type: typeof HavingExpressionType.IS_NULL;
     metric: string;
