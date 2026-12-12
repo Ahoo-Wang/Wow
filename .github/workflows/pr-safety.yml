@@ -16,9 +16,10 @@ on:
   pull_request_target:
     types: [opened, edited, reopened, synchronize, ready_for_review, labeled, unlabeled]
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: every event's run finishes. With one group a pull request and cancel-in-progress, two label
+# events a moment apart (a pull request given two labels) left a cancelled run as this required check's latest, and
+# the pull request blocked with every check green (#9144, #9169). The job takes seconds, and each run reads the pull
+# request as it is when it runs.
 
 permissions:
   contents: read
