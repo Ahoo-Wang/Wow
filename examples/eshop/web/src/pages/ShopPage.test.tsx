@@ -254,6 +254,7 @@ describe("the shop when a read of another service does not answer (#9107)", () =
     renderShop("/", ALICE, slow);
     const add = await screen.findByRole("button", { name: "Add Wow mug to the basket" });
     expect(add).toBeDisabled();
+    expect(screen.getByText("Checking stock…")).toBeInTheDocument();
     answerStock();
     expect(await screen.findByText("3 in stock")).toBeInTheDocument();
     expect(add).toBeEnabled();
@@ -288,6 +289,43 @@ describe("the shop when a read of another service does not answer (#9107)", () =
     );
     categoriesDown = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the catalog once when its products and categories reads both fail, and its retry reads both", async () => {
+    let down = true;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-catalog\/category\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { list: [snapshot("mugs", { name: "Mugs" })], limited: false } },
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () =>
+          down
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { total: 1, exact: true, list: [MUG] } },
+      ],
+      [
+        "POST",
+        /^\/eshop-inventory\/stock\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
+    ]);
+    renderShop("/", ALICE, transport);
+    await waitFor(() =>
+      expect(screen.getAllByRole("alert")).toHaveLength(1),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("The catalog service did not answer");
+    down = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
     expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });

@@ -102,10 +102,10 @@ type Added = { readonly status: "adding" } | { readonly status: "added" } | {
   readonly error: unknown;
 };
 
-/** A product's stock as its card says it: nothing while it is read, unknown when the inventory did not answer. */
+/** A product's stock as its card says it, and why it cannot be added while the inventory is read or did not answer. */
 function StockNote({ stock, unread }: { stock: Stock | undefined; unread: boolean }) {
   if (unread) return <span className="text-sm text-muted-foreground">Stock unknown</span>;
-  if (!stock) return null;
+  if (!stock) return <span className="text-sm text-muted-foreground">Checking stock…</span>;
   return stock.available > 0 ? (
     <span className="text-sm text-muted-foreground">{stock.available} in stock</span>
   ) : (
@@ -238,7 +238,15 @@ export function ShopPage() {
       </form>
       {products.status === "loading" && <Skeleton className="h-40 w-full" />}
       {products.status === "failed" && (
-        <ProblemAlert error={products.error} service="catalog" onRetry={reloadProducts} />
+        <ProblemAlert
+          error={products.error}
+          service="catalog"
+          onRetry={() => {
+            reloadProducts();
+            // One alert names the catalog for both of its reads: its retry reads both again.
+            if (categories.status === "failed") reloadCategories();
+          }}
+        />
       )}
       {/* The products answered and the categories did not: the category list is empty, so say why. */}
       {products.status !== "failed" && categories.status === "failed" && (
