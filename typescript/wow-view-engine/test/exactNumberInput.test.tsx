@@ -32,12 +32,16 @@ const PAST_SAFE = '9007199254740993';
 
 afterEach(cleanup);
 
-function editor(descriptor: EditorDescriptor, initial: FilterValue = null) {
+function editor(
+  descriptor: EditorDescriptor,
+  initial: FilterValue = null,
+  locale?: string,
+) {
   const changes: FilterValue[] = [];
   function Host() {
     const [current, setCurrent] = useState<FilterValue>(initial);
     return (
-      <ViewSurface>
+      <ViewSurface {...(locale ? { locale } : {})}>
         <FilterValueEditor
           kind="number"
           editor={descriptor}
@@ -151,10 +155,11 @@ describe('an integer field read exactly', () => {
     const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);
     const box = screen.getByLabelText('amount') as HTMLInputElement;
 
+    // A sign alone is not a number yet: 42 stays in force.
     await user.tripleClick(box);
     await user.keyboard('-');
     expect(box.value).toBe('-');
-    expect(last(changes)).toBeNull();
+    expect(changes).toEqual([]);
 
     await user.clear(box);
     await user.type(box, '.5');
@@ -163,6 +168,52 @@ describe('an integer field read exactly', () => {
     await user.type(box, '12.');
     expect(box.value).toBe('12.');
     expect(last(changes)).toBe(12);
+  });
+
+  it('sends each number once as it is typed', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' });
+    await user.type(screen.getByLabelText('amount'), '12.0');
+    expect(changes).toEqual([1, 12]);
+  });
+
+  it('reads a German number typed key by key as German, and shows what was typed', async () => {
+    const user = userEvent.setup();
+    const changes = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'de-DE',
+    );
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '12,5');
+    expect(changes).toEqual([1, 12, 12.5]);
+    expect(box.value).toBe('12,5');
+    await user.clear(box);
+    await user.type(box, '9.007.199.254.740.993');
+    expect(last(changes)).toBe(PAST_SAFE);
+  });
+
+  it('shows a value from outside with the language decimal mark, and reads an edit of it so', async () => {
+    const user = userEvent.setup();
+    const long = '12345678901234567.5';
+    const changes = editor(
+      { input: 'number', exactNumbers: 'decimal' },
+      long,
+      'de-DE',
+    );
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    expect(box.value).toBe('12345678901234567,5');
+    await user.click(box);
+    await user.keyboard('{End}1');
+    expect(last(changes)).toBe('12345678901234567.51');
+  });
+
+  it('takes a minus sign and full-width digits pasted', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' });
+    await user.click(screen.getByLabelText('amount'));
+    await user.paste('\u22129007199254740993');
+    expect(last(changes)).toBe(`-${PAST_SAFE}`);
   });
 
   it('shows a value held as its text whole, and writes it back with the other end of a range', () => {
@@ -209,6 +260,41 @@ describe('a decimal field read exactly', () => {
 
     await user.keyboard('.25');
     expect(last(changes)).toBe(`${PAST_SAFE}.25`);
+  });
+
+  it('takes a number pasted past what a double holds, whole with what the field held', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'decimal' });
+    const field = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.click(field);
+    await user.paste('12345678901234.56789');
+    expect(changes).toEqual(['12345678901234.56789']);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    expect(box).not.toBe(field);
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe('12345678901234.56789');
+  });
+
+  it('reads the number field in its language: grouping, a comma decimal', async () => {
+    const user = userEvent.setup();
+    const english = editor({ input: 'number', exactNumbers: 'decimal' });
+    await user.type(screen.getByLabelText('amount'), '9,007,199,254,740,993');
+    expect(last(english)).toBe(PAST_SAFE);
+    cleanup();
+    const german = editor(
+      { input: 'number', exactNumbers: 'decimal' },
+      null,
+      'de-DE',
+    );
+    await user.type(screen.getByLabelText('amount'), '1234567890,123456789');
+    expect(last(german)).toBe('1234567890.123456789');
+  });
+
+  it('sends an integer a double holds past 2^53 as it is, unbounded', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'decimal' });
+    await user.type(screen.getByLabelText('amount'), '9007199254740994');
+    expect(last(changes)).toBe(9007199254740994);
   });
 
   it('keeps the number field for a text a double holds', () => {

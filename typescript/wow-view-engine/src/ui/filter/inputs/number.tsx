@@ -11,7 +11,14 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ClipboardEvent,
+  type RefObject,
+} from 'react';
 import { NumberField as NumberFieldPrimitive } from '@base-ui/react';
 import {
   isFiniteNumber,
@@ -60,6 +67,9 @@ export function NumberInput({
   id,
   required,
   inputRef,
+  min,
+  max,
+  onPasteCapture,
 }: ControlChromeProps & {
   /** The number in force, if there is one. */
   value: unknown;
@@ -82,6 +92,11 @@ export function NumberInput({
   required?: boolean;
   /** The input element, for a caller that reads the text being typed. */
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** The bounds the field clamps to; Base UI's ±(2^53 − 1) when unsaid. */
+  min?: number;
+  max?: number;
+  /** Told of a paste before the field reads it. */
+  onPasteCapture?: (event: ClipboardEvent<HTMLDivElement>) => void;
 }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
@@ -91,6 +106,9 @@ export function NumberInput({
       value={numberOrBlank(value)}
       onValueChange={next => onNumber(next)}
       locale={locale}
+      {...(min !== undefined ? { min } : {})}
+      {...(max !== undefined ? { max } : {})}
+      {...(onPasteCapture ? { onPasteCapture } : {})}
       disabled={disabled}
       // The primitive's root is a wrapper with nothing of its own to draw,
       // and the field's box is the input, so the width a caller asks for is
@@ -202,16 +220,32 @@ function FieldNumberInput({
 
 /**
  * A decimal's box: the number field, but the digits box while the value is
- * a text a double cannot hold — one that arrived so, or one typed past what
- * a double holds, the moment it is — and for as long as it is being edited
- * there: a value typed back into a double's range would otherwise swap the
- * box under the caret. The digits box takes the focus and the caret at the
- * end of the text, where the number field had them.
+ * a text a double cannot hold — one that arrived so, or one typed or pasted
+ * past what a double holds, the moment it is — and for as long as it is
+ * being edited there: a value typed back into a double's range would
+ * otherwise swap the box under the caret. What the number field holds is
+ * read as the digits box reads it (`readTyped`), in the surface's
+ * language, so its grouping and decimal mark are its own. A paste is read
+ * before the number field takes it, whole with what the box already holds.
+ * The digits box takes the focus, the caret at the end, only from a number
+ * field that had it. The number field is not bounded at ±(2^53 − 1), Base
+ * UI's default, which would have sent another number for an integer a
+ * double holds past it.
  */
 function ExactDecimalInput(props: NumberBoxProps) {
   const [editing, setEditing] = useState<'idle' | 'focused' | 'typed'>('idle');
-  const typing = useRef<HTMLInputElement | null>(null);
+  const field = useRef<HTMLInputElement | null>(null);
+  const { locale } = useSurfaceDisplay();
   const { value, onNumber } = props;
+  const exact = (text: string): `${number}` | undefined => {
+    const read = readTyped(text, separatorsOf(locale));
+    const next = read === undefined ? undefined : numberOfDigits(read);
+    return typeof next === 'string' ? next : undefined;
+  };
+  const toDigits = (text: `${number}`) => {
+    setEditing(field.current === document.activeElement ? 'typed' : 'idle');
+    onNumber(text);
+  };
   if (editing !== 'idle' || (isExactNumberText(value) && !doubleHolds(value)))
     return (
       <DigitsInput
@@ -224,21 +258,36 @@ function ExactDecimalInput(props: NumberBoxProps) {
   return (
     <NumberInput
       {...props}
-      inputRef={typing}
+      inputRef={field}
+      min={-Number.MAX_VALUE}
+      max={Number.MAX_VALUE}
+      onPasteCapture={event => {
+        const input = field.current;
+        if (!input) return;
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? start;
+        const whole =
+          input.value.slice(0, start) +
+          event.clipboardData.getData('text/plain') +
+          input.value.slice(end);
+        const text = exact(whole);
+        if (text === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        toDigits(text);
+      }}
       onNumber={next => {
         // The number field hands a double; the text it holds says whether
         // that double is what was typed.
-        const typed = numberOfDigits(typing.current?.value.trim() ?? '');
-        if (typeof typed === 'string') {
-          setEditing('typed');
-          onNumber(typed);
-          return;
-        }
-        onNumber(next);
+        const text = exact(field.current?.value ?? '');
+        if (text !== undefined) toDigits(text);
+        else onNumber(next);
       }}
     />
   );
 }
+
+const noChange = () => () => {};
 
 /** Whether this is an iPhone or iPad, whose decimal keypad has no minus. */
 function iOS(): boolean {
@@ -249,7 +298,7 @@ function iOS(): boolean {
   );
 }
 
-/** What may stand in the digits box while a number is typed: digits, a sign, one point. */
+/** What a number's text is while it is typed: digits, a sign, one point. */
 const TYPING = /^-?\d*(?:\.\d*)?$/;
 
 /** The marks a language groups digits and writes a fraction with. */
@@ -268,31 +317,41 @@ function separatorsOf(locale: string | undefined): Separators {
 }
 
 /**
- * Typed or pasted text as the digits box reads it, in the surface's
- * language as the number field reads it: full-width digits as digits (an
- * IME's), no plus sign, the language's group mark and the separators that
- * only group — white space, underscores, apostrophes — left out, and its
- * decimal mark as the point a number's exact text is written with. So
- * `1,234` is 1234 in English and `1.234,5` is 1234.5 in German.
+ * Typed or pasted text as a number's text, read in the surface's language
+ * as the number field reads it: full-width digits as digits (an IME's), a
+ * minus sign as a hyphen, no plus sign, white space and the language's
+ * group mark left out, and its decimal mark as the point a number's exact
+ * text is written with — `1,234.5` in English and `1.234,5` in German are
+ * both `1234.5`. `undefined` for text that cannot become a number. It is
+ * only read: the box shows what was typed.
  */
-function typedDigits(raw: string, { group, decimal }: Separators): string {
+function readTyped(
+  raw: string,
+  { group, decimal }: Separators,
+): string | undefined {
   const text = raw
-    .normalize('NFKC')
     .trim()
+    .replace(/[\uFF10-\uFF19]/g, digit =>
+      String.fromCharCode(digit.charCodeAt(0) - 0xff10 + 48),
+    )
+    .replace(/^[\u2212\uFF0D]/, '-')
     .replace(/^\+/, '')
-    .replace(/[\s_']/g, '')
-    .split(group.normalize('NFKC'))
+    .replace(/\s/g, '')
+    .split(group)
     .join('');
-  return decimal === '.' ? text : text.split(decimal).join('.');
+  const point = decimal === '.' ? text : text.split(decimal).join('.');
+  return TYPING.test(point) ? point : undefined;
 }
 
 /**
  * A box that keeps a number's digits as typed (#9015): a value a double
  * holds is given as the `number`, one it cannot hold as its exact text,
- * which the source writes as the number it spells. It takes only what can
- * become a number — digits, a leading minus, one decimal mark, after
- * grouping is left out in the surface's language (`typedDigits`); anything
- * else is refused, as the number field refuses a letter. It neither steps nor groups. The text being typed
+ * which the source writes as the number it spells. It reads what is typed
+ * in the surface's language (`readTyped`) and shows it as it was typed;
+ * a value from outside is shown in its digits with the language's decimal
+ * mark and no grouping. Text that cannot become a number is refused, as
+ * the number field refuses a letter, and half a number keeps the value in
+ * force until it is one. It neither steps nor groups. The text being typed
  * belongs to the value it was typed over, as `ValueChips` keeps its entry:
  * a value replaced from outside shows itself.
  */
@@ -319,6 +378,9 @@ function DigitsInput({
 }) {
   const messages = useViewMessages();
   const { locale } = useSurfaceDisplay();
+  const separators = separatorsOf(locale);
+  // On the server there is no device to ask, so the first paint says nothing.
+  const onIOS = useSyncExternalStore(noChange, iOS, () => false);
   const box = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState<{ text: string; over: unknown } | null>(
     null,
@@ -326,7 +388,7 @@ function DigitsInput({
   const text =
     draft !== null && Object.is(draft.over, value)
       ? draft.text
-      : digitsOf(value);
+      : digitsOf(value, separators.decimal);
   useEffect(() => {
     const input = box.current;
     if (!takeFocus || !input) return;
@@ -342,7 +404,7 @@ function DigitsInput({
       type="text"
       // The decimal keypad of an iPhone has no minus, so there a negative
       // number is typed on the text keyboard, as the number field does.
-      inputMode={iOS() ? 'text' : 'decimal'}
+      inputMode={onIOS ? 'text' : 'decimal'}
       autoComplete="off"
       aria-roledescription={messages.label('label.filter.number-field')}
       aria-label={label}
@@ -360,40 +422,52 @@ function DigitsInput({
         onBlur?.();
       }}
       onChange={event => {
-        const typed = typedDigits(
-          event.currentTarget.value,
-          separatorsOf(locale),
-        );
-        if (!TYPING.test(typed)) return;
+        const raw = event.currentTarget.value;
+        const read = readTyped(raw, separators);
+        if (read === undefined) return;
         // Half a number — a sign, a point at either end — stays typed, and
-        // is the number it would be finished as: `12.` is 12, `.5` is 0.5,
-        // a sign alone nothing yet, as the number field reads them.
-        const next = numberOfDigits(finished(typed));
-        if (next === undefined) return;
-        setDraft({ text: typed, over: next });
-        onNumber(next);
+        // is the number it would be finished as: `12.` is 12, `.5` is 0.5;
+        // a sign or a point alone keeps the value in force.
+        const next = numberOfDigits(finished(read));
+        if (next === undefined) {
+          setDraft({ text: raw, over: value });
+          return;
+        }
+        setDraft({ text: raw, over: next });
+        if (!Object.is(next, value)) onNumber(next);
       }}
     />
   );
 }
 
-/** Half a number as the number it would be finished as. */
-function finished(typed: string): string {
-  if (typed === '-' || typed === '.' || typed === '-.') return '';
-  return typed.replace(/^(-?)\./, '$10.').replace(/\.$/, '');
+/**
+ * Half a number as the number it would be finished as; `undefined` for a
+ * sign or a point alone, which is not one yet.
+ */
+function finished(read: string): string | undefined {
+  if (read === '-' || read === '.' || read === '-.') return undefined;
+  return read.replace(/^(-?)\./, '$10.').replace(/\.$/, '');
 }
 
-/** A number as the digits box shows it: its text, every digit. */
-function digitsOf(value: unknown): string {
-  if (isExactNumberText(value)) return value;
-  return isFiniteNumber(value) ? String(value) : '';
+/** A number as the digits box shows it: every digit, the language's decimal mark. */
+function digitsOf(value: unknown, decimal: string): string {
+  const text = isExactNumberText(value)
+    ? value
+    : isFiniteNumber(value)
+      ? String(value)
+      : '';
+  return decimal === '.' ? text : text.replace('.', decimal);
 }
 
 /**
- * What typed digits are: `null` for nothing, the `number` a double holds
- * exactly, else the exact text; `undefined` while they are half a number.
+ * What a number's text is: `null` for nothing, the `number` a double holds
+ * exactly, else the exact text; `undefined` while it is half a number or
+ * none at all.
  */
-function numberOfDigits(typed: string): NumberValue | null | undefined {
+function numberOfDigits(
+  typed: string | undefined,
+): NumberValue | null | undefined {
+  if (typed === undefined) return undefined;
   if (typed.length === 0) return null;
   // `007` is the number 7: a JSON number has no leading zeros.
   const text = typed.replace(/^(-?)0+(?=\d)/, '$1');
