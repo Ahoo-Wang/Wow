@@ -44,6 +44,9 @@ import me.ahoo.wow.viewstore.api.view.ShareView
  *   another owner would write preferences of the wrong id. The callers of [ReservedScopeCallers] act as `(shared)` with
  *   that owner as their own, so they are not affected; a CoSec administrator writes the shared preferences once the
  *   transformers see the target scope.
+ * - Preferences and a wording are written in the caller's own space alone, as [PreferencesTarget] and the wording's
+ *   targets derive their ids from it (#8976): a cross-scope caller's `Wow-Scope` naming another space would write
+ *   under an id the domain does not derive.
  */
 class ViewStoreAuthorizer : CommandAuthorizer {
     /** It decides Wow's operational commands: [ViewStoreRoles.SYSTEM_WRITER] sends them. */
@@ -77,6 +80,11 @@ class ViewStoreAuthorizer : CommandAuthorizer {
                 "found by their caller's own owner (${caller.scope.ownerId ?: "none"}), so they are written in its " +
                 "own scope alone."
 
+        action.ref.type.name in SPACED && action.scope.spaceId != caller.scope.spaceId ->
+            "${nameOf(caller)} may not ${action.type.name} in ${action.scope.spaceId ?: "no space"}: preferences " +
+                "and a wording are found by their caller's own space (${caller.scope.spaceId ?: "none"}), so they " +
+                "are written in it alone."
+
         action.ref.type.name != ViewStoreContract.DatasetWording.NAME && action.scope.ownerId == null ->
             "${nameOf(caller)} may not ${action.type.name}: a write to the view store acts as an owner, a user or " +
                 "${ViewStoreContext.SHARED_OWNER_ID} or ${ViewStoreContext.SYSTEM_OWNER_ID}, and this one names none."
@@ -85,4 +93,9 @@ class ViewStoreAuthorizer : CommandAuthorizer {
     }
 
     private fun nameOf(caller: Caller): String = caller.subject ?: "An anonymous caller"
+
+    private companion object {
+        /** The aggregates whose ids the view store derives from the caller's space ([PreferencesTarget]). */
+        val SPACED = setOf(ViewStoreContract.ViewPreferences.NAME, ViewStoreContract.DatasetWording.NAME)
+    }
 }

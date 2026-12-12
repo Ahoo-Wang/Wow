@@ -26,6 +26,7 @@ import me.ahoo.wow.viewstore.api.ViewStoreContract
 import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.view.RenameView
 import me.ahoo.wow.viewstore.api.view.ShareView
+import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
 import org.junit.jupiter.api.Test
 
 /** The view store's write rules (decision D92), with those of reviews R2.3-2 and R2.3-3. */
@@ -56,9 +57,19 @@ class ViewStoreAuthorizerTest {
         Creation.NONE,
     )
 
-    private fun caller(owner: String?, vararg roles: String) = Caller.of(
+    private fun wording(scope: Scope) = CommandAction.of(
+        CommandType.of(
+            ViewStoreContract.DatasetWording.Commands.SET_DATASET_WORDING,
+            SetDatasetWording::class.java,
+        ),
+        ViewStoreContract.DatasetWording.TYPE.ref("t1", "w-1"),
+        scope,
+        Creation.NONE,
+    )
+
+    private fun caller(owner: String?, vararg roles: String, space: String? = null) = Caller.of(
         tenantId = "t1",
-        scope = Scope(ownerId = owner),
+        scope = Scope(ownerId = owner, spaceId = space),
         subject = owner,
         crossScope = true,
         attributes = mapOf(Caller.ROLES to roles.toList()),
@@ -104,6 +115,22 @@ class ViewStoreAuthorizerTest {
             .contains("An anonymous caller may not")
             .contains("as alice")
             .contains("own owner (none)")
+    }
+
+    @Test
+    fun `preferences and a wording should be written in the caller's own space alone (#8976)`() {
+        val inA = caller("alice", ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        allowed(inA, preferences(Scope("alice", "space-a"))).assert().isTrue()
+        allowed(inA, wording(Scope(spaceId = "space-a"))).assert().isTrue()
+        refusal(inA, preferences(Scope("alice", "space-b"))).assert()
+            .contains("alice may not")
+            .contains("in space-b")
+            .contains("own space (space-a)")
+        refusal(inA, wording(Scope.NONE)).assert().contains("in no space").contains("own space (space-a)")
+        refusal(caller("alice", ViewStoreRoles.SHARED_WRITER), wording(Scope(spaceId = "space-a"))).assert()
+            .contains("own space (none)")
+        // A view's space is the default rule's, which this rule does not narrow.
+        allowed(inA, rename(Scope("alice", "space-b"))).assert().isTrue()
     }
 
     @Test
