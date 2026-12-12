@@ -159,8 +159,12 @@ class SubscriptionRuntime internal constructor(
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
+    /** Takes the entries parked under a shared subscription's former member names over, at a start and a scan. */
+    private val formerMembers = FormerMemberEntries(shown, ledger)
+
     /** Where each subscription starts in a partition, and the partition's cut-over. */
-    private val workerStarts = WorkerStarts(group, shown, source, checkpoints, ledger, options, cutover, earlierReaders)
+    private val workerStarts =
+        WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)
@@ -258,6 +262,8 @@ class SubscriptionRuntime internal constructor(
             // A paused partition's entries wait: their retries would fail the same way, and the ledger may be down. A
             // partition held back reads none yet ([startPartition]).
             val reading = run.partitions.filterValues { it.reading }.keys
+            // A node of the release before may still park under a member's name ([FormerMemberEntries]).
+            directory.values.forEach { formerMembers.adopt(it, reading) }
             retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
                 entries.zip(source.partitionsOf(entries)) { entry, partition ->
                     run.workers[entry.subscription.name to partition]?.takeIf { it.paused == null }

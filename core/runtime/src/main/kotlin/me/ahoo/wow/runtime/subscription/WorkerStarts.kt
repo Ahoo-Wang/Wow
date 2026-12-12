@@ -19,13 +19,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
-import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,8 +40,9 @@ internal class WorkerStarts(
     private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
-    private val ledger: FailureLedger,
     private val options: SubscriptionOptions,
+    /** Takes the entries parked under a shared subscription's former member names over at every start. */
+    private val formerMembers: FormerMemberEntries,
     /** The checkpoint group of the log's import cut-over; null for a topic. */
     private val cutover: CheckpointGroup?,
     /** Subscriptions with checkpoints in an earlier named incarnation of this topic (#8086); empty otherwise. */
@@ -182,40 +181,29 @@ internal class WorkerStarts(
     }
 
     /**
-     * When [subscription] is a shared ordered saga without its own checkpoint in [partition] and without an explicit
-     * operator `start` override, takes over any parked entries of its former members in [partition] into
-     * [subscription]'s ledger identity and returns the lowest of its former members' checkpoints in [partition] (or
-     * null when none of its former members has a checkpoint there yet).
+     * Takes the entries parked under the former names of [subscription]'s members in [partition] over
+     * ([FormerMemberEntries.adopt]) at every start, and returns where [subscription], a shared ordered saga, starts
+     * from them: the lowest of its former members' checkpoints in [partition] when it has none of its own there
+     * ([saved] is null) and no operator `start` override; else, or when none of them has one, null. A checkpoint only
+     * moves forward, so a member that moves in after [subscription] saved one does not take it back; an override says
+     * where [subscription] reads from, not what becomes of its members' parked aggregates.
      */
     private suspend fun takeOverIfNeeded(subscription: Subscription, saved: Long?, partition: Int): Long? {
-        if (saved != null || subscription.memberNames.isEmpty() || options.starts.containsKey(subscription.id)) {
+        if (subscription.memberNames.isEmpty()) {
+            return null
+        }
+        formerMembers.adopt(subscription, listOf(partition))
+        if (saved != null || options.starts.containsKey(subscription.id)) {
             return null
         }
         val former = subscription.memberNames.mapNotNull { member ->
             checkpoints.load(group, member, partition)?.let { member to it }
         }
-        var adoptedCount = 0
-        subscription.memberNames.forEach { member ->
-            val memberId = SubscriptionId(subscription.context, member)
-            var after: AggregateRef? = null
-            do {
-                val page = ledger.due(memberId, listOf(partition), ParkedAggregate.NEVER, after)
-                page.forEach { entry ->
-                    val adopted = entry.copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0)
-                    ledger.park(adopted)
-                    ledger.resolve(memberId, entry.ref, entry.partition)
-                    adoptedCount++
-                }
-                after = page.lastOrNull()?.ref
-            } while (page.size == FailureLedger.DEFAULT_PAGE)
-        }
-        val lowest = former.minOfOrNull { it.second }
-        if (lowest != null || adoptedCount > 0) {
-            logger.info {
-                val sources = former.joinToString { (member, pos) -> "$member@$pos" }.ifEmpty { "none" }
-                "Subscription ${subscription.name} of group ${shown().display} partition $partition takes over " +
-                    "former members ($sources) at ${lowest ?: "default start"} ($adoptedCount parked adopted)."
-            }
+        val lowest = former.minOfOrNull { it.second } ?: return null
+        logger.info {
+            val sources = former.joinToString { (member, pos) -> "$member@$pos" }
+            "Subscription ${subscription.name} of group ${shown().display} partition $partition takes over " +
+                "former members ($sources) at $lowest."
         }
         return lowest
     }
