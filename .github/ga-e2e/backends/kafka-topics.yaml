@@ -29,7 +29,7 @@ spec:
               for topic in wow.eshop-basket.commands wow.eshop-ordering.commands wow.eshop-inventory.commands \
                 wow.eshop-payment.commands wow.ops.commands \
                 wow.eshop-basket.basket.state wow.eshop-ordering.order.state wow.eshop-inventory.stock.state \
-                wow.eshop-payment.payment.state wow.ops.parked.state; do
+                wow.eshop-payment.payment.state wow.ops.parked.state wow.ops.topology.state; do
                 create "$topic" 8
               done
               for topic in wow.eshop-basket.receipts wow.eshop-ordering.receipts wow.eshop-payment.receipts \
