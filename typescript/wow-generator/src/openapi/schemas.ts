@@ -256,7 +256,7 @@ export function resolveOptionalFields(
 /**
  * Lists the write-only property names a command body requires: its model
  * declares them optional, since no response holds them, and the body takes
- * them back (`RequiredBy<Command, ...>`), as OpenAPI 3.0 applies `required`
+ * them back (`Command & Required<Pick<Command, ...>>`), as OpenAPI 3.0 applies `required`
  * to a write-only property in a request (#9007). The walk is
  * {@link resolveOptionalFields}'s; a read-only property is not one of them.
  *

@@ -85,7 +85,7 @@ search(@path('item-id') itemId: string, @query('q') q: string,
 | path 参数                                  | 始终必填；`ignorePathParameters` 会省略其中一部分                                   |
 | query 或 header 参数                       | 文档写 `required: true` 时必填；原始类型枚举生成为其字面量的联合                    |
 | cookie 参数                                | 省略并给出警告：cookie 由浏览器发送，fetch 无法设置                                 |
-| JSON 请求体（`application/json`、`+json`） | schema 的类型；schema 未要求的属性和只读属性通过 `PartialBy<Item, 'id'>` 保持可选，schema 要求的只写属性通过 `RequiredBy<Item, 'secret'>` 重新成为必填，均限于请求体顶层：在其下（嵌套对象、数组元素、类型为联合或交叉的请求体）schema 要求的只写属性仍是可选，缺少它的请求由服务端拒绝 |
+| JSON 请求体（`application/json`、`+json`） | schema 的类型；schema 未要求的属性和只读属性通过 `PartialBy<Item, 'id'>` 保持可选，schema 要求的只写属性通过 TypeScript 自身的类型（`Item & globalThis.Required<globalThis.Pick<Item, 'secret'>>`）重新成为必填，均限于请求体顶层：在其下（嵌套对象、数组元素、类型为联合或交叉的请求体）schema 要求的只写属性仍是可选，缺少它的请求由服务端拒绝 |
 | `multipart/form-data`                      | `FormData`                                                                          |
 | `application/x-www-form-urlencoded`        | `URLSearchParams`                                                                   |
 | `text/*`                                   | `string`                                                                            |

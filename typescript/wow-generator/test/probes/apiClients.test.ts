@@ -269,8 +269,14 @@ describe('typed parameters and request bodies', () => {
          return secret;
        });`,
     );
-    expect(read('vaultsApiClient.ts')).toContain(
-      "open(@body() body: RequiredBy<PartialBy<Vault, 'hint' | 'id'>, 'secret'>,",
+    const client = read('vaultsApiClient.ts');
+    expect(client).toContain(
+      "open(@body() body: PartialBy<Vault, 'hint' | 'id'> & globalThis.Required<globalThis.Pick<Vault, 'secret'>>,",
+    );
+    // TypeScript's own types: the fetcher import is the one a body has always taken.
+    expect(client).not.toContain('RequiredBy');
+    expect(client).toContain(
+      "import type { PartialBy } from '@ahoo-wang/fetcher';",
     );
     expect(read('types.ts')).toContain('secret?: string;');
   });

@@ -180,8 +180,8 @@ function apiMethod(
  * The type of a body. A JSON body leaves optional the properties its schema
  * does not require and the read-only ones, as a command body does
  * (`PartialBy<Item, 'id'>`), and requires the write-only ones its schema
- * requires, which its model declares optional (`RequiredBy<Item, 'secret'>`,
- * #9007), unless its type is a union, an intersection or `any`.
+ * requires, which its model declares optional
+ * (`Item & globalThis.Required<globalThis.Pick<Item, 'secret'>>`, #9007), unless its type is a union, an intersection or `any`.
  */
 function bodyType(body: BodyModel, types: ClientTypes): string {
   const { content } = body;
@@ -196,9 +196,10 @@ function bodyType(body: BodyModel, types: ClientTypes): string {
         addImport(types.module, FETCHER_MODULE_SPECIFIER, ['PartialBy']);
         body = `PartialBy<${body}, ${optional.map(quoteStringLiteral).join(' | ')}>`;
       }
+      // TypeScript's own types, not a fetcher helper: the import stays the
+      // same on every fetcher the peer range admits.
       if (required.length > 0) {
-        addImport(types.module, FETCHER_MODULE_SPECIFIER, ['RequiredBy']);
-        body = `RequiredBy<${body}, ${required.map(quoteStringLiteral).join(' | ')}>`;
+        body = `${body} & globalThis.Required<globalThis.Pick<${type}, ${required.map(quoteStringLiteral).join(' | ')}>>`;
       }
       return body;
     }
