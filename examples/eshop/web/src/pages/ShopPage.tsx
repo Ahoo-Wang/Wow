@@ -23,7 +23,6 @@ import {
 } from "@ahoo-wang/wow-client/dsl";
 import type { Snapshot } from "@ahoo-wang/wow-client";
 import type {
-  CategoryState,
   ProductState,
   ProductStateField,
 } from "@/generated/catalog/eshop-catalog";
@@ -48,6 +47,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { useStocks, type Stock } from "@/shop/catalog";
+import { readWholeList } from "@/shop/lists";
 import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle } from "@/shop/useLoad";
@@ -133,14 +133,10 @@ export function ShopPage() {
     setParams(query);
   }
 
-  const [categories, reloadCategories] = useLoad<Snapshot<CategoryState>[]>(
-    (signal) =>
-      clients.catalog.category.snapshots
-        .list(
-          { filter: filter.matchAll(), sort: [asc("state.name")], limit: 100 },
-          { signal },
-        )
-        .then((result) => [...result.list]),
+  // Every category, by name, page by page through the service's cursor;
+  // past the read's bound, the list says that it offers only some.
+  const [categories, reloadCategories] = useLoad(
+    (signal) => readWholeList(clients.catalog.category.snapshots, [asc("state.name")], signal),
     `categories:${user.id}`,
   );
   const [products, reloadProducts] = useLoad(
@@ -207,12 +203,23 @@ export function ShopPage() {
               onChange={(event) => show({ categoryId: event.target.value })}
             >
               <option value="">All categories</option>
+              {/* The address's category when the list does not offer it (past a cut list, or not read): by its id. */}
+              {view.categoryId &&
+                !(categories.status === "loaded" &&
+                  categories.value.rows.some((category) => category.aggregateId === view.categoryId)) && (
+                  <option value={view.categoryId}>{view.categoryId}</option>
+                )}
               {categories.status === "loaded" &&
-                categories.value.map((category) => (
+                categories.value.rows.map((category) => (
                   <option key={category.aggregateId} value={category.aggregateId}>
                     {category.state.name}
                   </option>
                 ))}
+              {categories.status === "loaded" && categories.value.cut && (
+                <option disabled value="…">
+                  More categories than these are not offered
+                </option>
+              )}
             </select>
           </Field>
           <Field className="w-48">

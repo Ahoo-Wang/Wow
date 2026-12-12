@@ -12,6 +12,14 @@
  */
 
 import "@testing-library/jest-dom/vitest";
+import { afterEach } from "vitest";
+import { takeFixtureErrors } from "@/test/fixtureErrors";
+
+// A mistake the fake services found in a test's fixtures fails that test.
+afterEach(() => {
+  const errors = takeFixtureErrors();
+  if (errors.length > 0) throw new Error(`The test's fixtures:\n${errors.join("\n")}`);
+});
 
 // Node's own `localStorage` shadows jsdom's and keeps nothing without a file:
 // a storage in memory, as a page has.

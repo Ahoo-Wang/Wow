@@ -11,13 +11,14 @@
  * limitations under the License.
  */
 
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import {
   ALICE,
   ERIN,
   fakeServices,
+  listAnswer,
   problemAnswer,
   renderShop,
   result,
@@ -328,5 +329,63 @@ describe("the shop when a read of another service does not answer (#9107)", () =
     expect(await screen.findByText("Wow mug")).toBeInTheDocument();
     expect(await screen.findByRole("option", { name: "Mugs" })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("the shop's categories past one answer (#9120)", () => {
+  function shopOf(categories: (body: unknown) => object) {
+    return fakeServices([
+      ["POST", /^\/eshop-catalog\/category\/snapshot\/query$/, ({ body }) => categories(body) as never],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () => ({ json: { total: 1, exact: true, list: [MUG] } }),
+      ],
+      ["POST", /^\/eshop-inventory\/stock\/snapshot\/query$/, ({ body }) => listAnswer([], body)],
+    ]);
+  }
+
+  it("offers every category, by name", async () => {
+    const all = Array.from({ length: 7 }, (_, index) =>
+      snapshot(`c-${String(index).padStart(4, "0")}`, { name: `Category ${String(6 - index).padStart(4, "0")}` }),
+    );
+    const { transport, received } = shopOf((body) => listAnswer(all, body, 3));
+    renderShop("/", ALICE, transport);
+    await waitFor(() =>
+      expect(within(screen.getByLabelText("Category")).getAllByRole("option")).toHaveLength(8),
+    );
+    expect(
+      within(screen.getByLabelText("Category"))
+        .getAllByRole("option")
+        .slice(1)
+        .map((option) => option.textContent),
+    ).toEqual(["Category 0000", "Category 0001", "Category 0002", "Category 0003", "Category 0004", "Category 0005", "Category 0006"]);
+    expect(
+      received
+        .filter((r) => r.path === "/eshop-catalog/category/snapshot/query")
+        .map((r) => (r.body as { cursor?: string }).cursor),
+    ).toEqual([undefined, "after-3", "after-6"]);
+  });
+
+  it("says the categories offered are not all when the catalog says it has more and answers none", async () => {
+    let reads = 0;
+    const { transport } = shopOf(() => ({
+      json: { list: reads++ === 0 ? [snapshot("mugs", { name: "Mugs" })] : [], nextCursor: "more" },
+    }));
+    renderShop("/", ALICE, transport);
+    expect(
+      await screen.findByRole("option", { name: "More categories than these are not offered" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("option", { name: "Mugs" })).toBeInTheDocument();
+  });
+
+  it("keeps the address's category in the list when the list does not offer it", async () => {
+    const { transport, received } = shopOf((body) => listAnswer([snapshot("mugs", { name: "Mugs" })], body));
+    renderShop("/?category=past-the-cut", ALICE, transport);
+    await screen.findByRole("option", { name: "Mugs" });
+    expect(screen.getByLabelText("Category")).toHaveValue("past-the-cut");
+    expect(productQueries(received).at(-1)?.body).toMatchObject({
+      filter: { op: "and", operands: [{ op: "eq", field: "state.status" }, { op: "eq", value: "past-the-cut" }] },
+    });
   });
 });
