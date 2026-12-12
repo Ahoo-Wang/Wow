@@ -15,11 +15,8 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import {
-  marksNumberAt,
-  pastSafeIntegers,
-  type TextNumbers,
-} from './exactJson.js';
+import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
 import {
   pathSegment,
