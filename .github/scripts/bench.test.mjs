@@ -47,6 +47,7 @@ import {
   publishedNote,
   checkpointPairs,
   storeLatencyPairs,
+  unpairedLines,
   measurementOf,
   suiteMeasurement,
   measurementRefusal,
@@ -968,6 +969,123 @@ test('a published stream asked for and never read is an anomaly, and the run tab
     renderReport([suite], {}),
     /\| r2-base \| steady \| \*\*published stream not sampled\*\* \| no read of the published stream answered \|/,
   );
+});
+
+test("a session's runs are paired by what they are, a rate run twice by its ordinal and a view by its view (#9083)", () => {
+  // A same-rate session runs each fixed rate twice an arm (`-e1`, `-e1-2`): each arm's first run of a scenario is paired
+  // with the other's first, its second with the other's second.
+  const session = (runs, name = 'axon-pg-same-rate') => ({
+    name,
+    dataset: '100k',
+    arms: [{ id: 'wow' }, { id: 'axon' }],
+    runs: runs.map(
+      ([
+        run,
+        arm,
+        syncMs,
+        {
+          status = 'ok',
+          view = 'same-rate',
+          rate = 1000,
+          checkpoints = 0,
+        } = {},
+      ]) => ({
+        name: run,
+        arm,
+        round: 0,
+        scenario: 'E1',
+        rate,
+        view,
+        status,
+        metrics: {
+          storeLatency: { syncMs },
+          storeMaintenance: { checkpoints },
+        },
+      }),
+    ),
+  });
+  const latency = suite => storeLatencyPairs(suite).map(a => a.run);
+  // Each true pair equal (the first runs at 1 ms of sync, the second at 2 ms): nothing differs.
+  assert.deepEqual(
+    latency(
+      session([
+        ['1-wow-e1', 'wow', 1],
+        ['1-wow-e1-2', 'wow', 2],
+        ['1-axon-e1', 'axon', 1],
+        ['1-axon-e1-2', 'axon', 2],
+      ]),
+    ),
+    [],
+  );
+  // The second pair three times apart: it is the one named.
+  assert.deepEqual(
+    latency(
+      session([
+        ['1-wow-e1', 'wow', 1],
+        ['1-wow-e1-2', 'wow', 1],
+        ['1-axon-e1', 'axon', 1],
+        ['1-axon-e1-2', 'axon', 3],
+      ]),
+    ),
+    ['1-wow-e1-2/1-axon-e1-2'],
+  );
+  // The first arm's first run failed: its second is still the other's second's pair, never the other's first.
+  assert.deepEqual(
+    latency(
+      session([
+        ['1-wow-e1', 'wow', 1, { status: 'failed' }],
+        ['1-wow-e1-2', 'wow', 3],
+        ['1-axon-e1', 'axon', 3],
+        ['1-axon-e1-2', 'axon', 1],
+      ]),
+    ),
+    ['1-wow-e1-2/1-axon-e1-2'],
+  );
+  // An own-share run is paired with the other arm's own-share run, never with a same-rate run of the scenario, whatever
+  // else either arm ran.
+  const views = session(
+    [
+      ['1-wow-e1', 'wow', 1],
+      [
+        '1-wow-e1-own',
+        'wow',
+        1,
+        { view: 'own-share', rate: 20000, checkpoints: 1 },
+      ],
+      [
+        '1-axon-e1-own',
+        'axon',
+        1,
+        { view: 'own-share', rate: 3000, checkpoints: 1 },
+      ],
+    ],
+    'axon-pg',
+  );
+  assert.deepEqual(
+    checkpointPairs(views).map(a => a.run),
+    [],
+  );
+  // A run whose counterpart failed is named with it; so is a run of a third arm, the checks pairing the first two.
+  const failedFirst = session([
+    ['1-wow-e1', 'wow', 1, { status: 'failed' }],
+    ['1-axon-e1', 'axon', 1],
+  ]);
+  failedFirst.kind = 'sessions';
+  assert.deepEqual(unpairedLines(failedFirst), [
+    '- axon-pg-same-rate@100k 1-axon-e1: no pair in the other arm (its counterpart 1-wow-e1 failed).',
+  ]);
+  const three = session([
+    ['1-wow-e1', 'wow', 1],
+    ['1-axon-e1', 'axon', 1],
+    ['1-other-e1', 'other', 1],
+  ]);
+  three.kind = 'sessions';
+  three.arms.push({ id: 'other' });
+  assert.deepEqual(unpairedLines(three), [
+    '- axon-pg-same-rate@100k 1-other-e1: no pair in the other arm (a third arm; the checks pair the first two).',
+  ]);
+  // A fixed suite pairs nothing by design: no note.
+  assert.deepEqual(unpairedLines({ ...failedFirst, kind: 'fixed' }), []);
 });
 
 test('every run names its measurement mode; runs of different modes are refused by name, never paired (#8669)', () => {
@@ -3982,4 +4100,100 @@ test("the report step renders the Axon comparison with only the Report job's che
     ),
   );
   assert.match(report, /### axon-pg@100k/);
+});
+
+test("a sessions table keeps each session's place, and a run without a pair is a note, not an anomaly (#9083)", () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-'));
+  const suite = runSuite('axon-pg', {
+    benchPath: fakeSessionBench(dir),
+    out: join(dir, 'out'),
+    warmUp: 30,
+    measure: 40,
+    repeats: 2,
+    fraction: 0.8,
+    installs: { axon: '/builds/axon-server' },
+  });
+  // Axon's first sweep of E1 and Wow's second of E3 found no sustainable rate: neither ran its own-share run.
+  const missing = ['1-axon-e1-own', '2-wow-e3-own'];
+  assert.ok(missing.every(name => suite.runs.some(run => run.name === name)));
+  const short = {
+    ...suite,
+    runs: suite.runs.filter(run => !missing.includes(run.name)),
+  };
+  const text = renderSuite(short);
+  // Axon's second session's run is in its second place, not its first.
+  assert.match(text, /\| E1 \| Rate \| 3200\/s, 3200\/s \| -, 400\/s \|/);
+  assert.match(
+    text,
+    /Runs without a pair \(a note, not an anomaly[^\n]*\n\n- axon-pg@100k 1-wow-e1-own: no pair in the other arm \(axon ran no counterpart\)\.\n- axon-pg@100k 2-axon-e3-own: no pair in the other arm \(wow ran no counterpart\)\./,
+  );
+  // The note changes no conclusion: the anomalies are those of the suite without the two runs, and the report has none.
+  const alone = {
+    ...short,
+    runs: short.runs.filter(
+      run => !['1-wow-e1-own', '2-axon-e3-own'].includes(run.name),
+    ),
+  };
+  assert.deepEqual(unpairedLines(alone), []);
+  assert.deepEqual(anomalies(short), anomalies(alone));
+  assert.match(renderReport([short]), /## Anomalies\n\nNone:/);
+  // The report names them under its anomalies, apart from the suite's own summary.
+  const section = renderReport([short])
+    .split('## Anomalies')[1]
+    .split('\n## ')[0];
+  assert.match(
+    section,
+    /Runs without a pair \(a note, not an anomaly[^\n]*\n\n- axon-pg@100k 1-wow-e1-own: no pair/,
+  );
+  assert.doesNotMatch(renderSuite(suite), /Runs without a pair/);
+});
+
+test('a session whose up failed keeps its places in the session tables, two runs a scenario or one sweep (#9083)', () => {
+  const options = dir => ({
+    benchPath: fakeSessionBench(dir),
+    out: join(dir, 'out'),
+    warmUp: 30,
+    measure: 40,
+    repeats: 2,
+    fraction: 0.8,
+    installs: { axon: '/builds/axon-server' },
+  });
+  const failedUp = (suite, kinds) => ({
+    ...suite,
+    sessions: suite.sessions.map(session =>
+      session.name === '1-wow' ? { ...session, status: 'failed' } : session,
+    ),
+    ...Object.fromEntries(
+      kinds.map(kind => [
+        kind,
+        suite[kind].filter(it => !(it.arm === 'wow' && it.round === 0)),
+      ]),
+    ),
+  });
+  // Each rate twice a session: the failed session holds two places.
+  const sameRate = runSuite(
+    'axon-pg-same-rate',
+    options(mkdtempSync(join(tmpdir(), 'bench-'))),
+  );
+  assert.match(
+    renderSuite(failedUp(sameRate, ['runs'])),
+    /\| E1 \| Rate \| -, -, 1000\/s, 1000\/s \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \|/,
+  );
+  // A suite recorded without one of its sessions still lists that session's runs, after the others.
+  assert.match(
+    renderSuite({
+      ...sameRate,
+      sessions: sameRate.sessions.filter(session => session.name !== '1-wow'),
+    }),
+    /\| E1 \| Rate \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \| 1000\/s, 1000\/s, 1000\/s, 1000\/s \|/,
+  );
+  // A sweep a session: the failed session's peak is `-` in its place.
+  const peaks = runSuite(
+    'axon-pg',
+    options(mkdtempSync(join(tmpdir(), 'bench-'))),
+  );
+  assert.match(
+    renderSuite(failedUp(peaks, ['runs', 'sweeps'])),
+    /\| E1 \| -; ≥ 13000\/s at 16384 \(top step\) \| 800\/s at 64; 800\/s at 64 \|/,
+  );
 });

@@ -15,7 +15,13 @@ import {
   SUITES,
   suitesOf,
 } from './bench.mjs';
-import { INSERT, readInsert, readSink, SINK } from './bench-sink.mjs';
+import {
+  INSERT,
+  readInsert,
+  readSink,
+  renderSink,
+  SINK,
+} from './bench-sink.mjs';
 
 /**
  * A stand-in for bench.sh's two sink programs. clickhouse-insert writes, per arm, CPU a row of 1 µs with no column,
@@ -162,6 +168,54 @@ test("a sink's ceiling down by more than the bar says so", () => {
     renderSuite(suite),
     /- head against base: -20\.0%, \*\*over\*\* the 10% bar\./,
   );
+});
+
+test("a sink's ceiling reads the head against the base by the suite's arms, whatever round failed (#9082)", () => {
+  const run = (name, arm, commitsPerSecond, status = 'ok') => ({
+    name,
+    arm,
+    status,
+    measure: {
+      expected: 120000,
+      written: 120000,
+      inserts: 1200,
+      commitsPerInsert: 1,
+      drainMs: 100000,
+      commitsPerSecond,
+    },
+  });
+  const ceiling = (base, head, failed) => {
+    const runs = [
+      run('1-base', 'base', base, failed === '1-base' ? 'failed' : 'ok'),
+      run('1-head', 'head', head),
+      run('2-head', 'head', head),
+      run('2-base', 'base', base),
+    ];
+    return {
+      name: 'sink-ch-ceiling',
+      program: 'sink',
+      arms: [{ id: 'base' }, { id: 'head' }],
+      runner: { cpu: 'a stand-in', cores: 1 },
+      runs,
+      failures: runs.filter(it => it.status !== 'ok').length,
+    };
+  };
+  const text = suite =>
+    renderSink(suite, { sink: 'clickhouse', ceiling: true });
+  assert.match(
+    text(ceiling(1000, 1200, '1-base')),
+    /- head against base: \+20\.0%, within the 10% bar\./,
+  );
+  assert.match(
+    text(ceiling(1000, 800, '1-base')),
+    /- head against base: -20\.0%, \*\*over\*\* the 10% bar\./,
+  );
+  // Every round of the base failed: the base is named, and nothing is compared.
+  const none = ceiling(1000, 800, '1-base');
+  none.runs[3].status = 'failed';
+  assert.match(text(none), /- base: no round measured; no comparison\./);
+  assert.match(text(none), /- head: 800 commits a second/);
+  assert.doesNotMatch(text(none), /against/);
 });
 
 test('the sink group is the insert experiment and the two sinks, on the head on PostgreSQL', () => {
