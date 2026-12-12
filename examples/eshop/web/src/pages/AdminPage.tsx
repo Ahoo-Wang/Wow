@@ -12,7 +12,6 @@
  */
 
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { asc, filter } from "@ahoo-wang/wow-client/dsl";
 import { type Snapshot, WaitPlan } from "@ahoo-wang/wow-client";
 import {
   type BrandState,
@@ -47,6 +46,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useStocks, type Stock } from "@/shop/catalog";
+import { asc } from "@ahoo-wang/wow-client/dsl";
+import { readWholeList } from "@/shop/lists";
 import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle, type Loaded } from "@/shop/useLoad";
@@ -103,20 +104,21 @@ export function AdminPage() {
   const [stockRevision, setStockRevision] = useState(0);
   const busyRef = useRef(new Set<string>());
   const [lists, reload] = useLoad(
+    // The whole of each list, by name, page by page through the service's
+    // cursor; a list past the read's bound is cut, and the page says so
+    // where it is shown.
     async (signal) => {
-      const all = { filter: filter.matchAll(), limit: 200 };
       const [brands, categories, products] = await Promise.all([
-        clients.catalog.brand.snapshots
-          .list({ ...all, sort: [asc("state.name")] }, { signal })
-          .then((result) => [...result.list]),
-        clients.catalog.category.snapshots
-          .list({ ...all, sort: [asc("state.name")] }, { signal })
-          .then((result) => [...result.list]),
-        clients.catalog.product.snapshots
-          .list({ ...all, sort: [asc("state.name")] }, { signal })
-          .then((result) => [...result.list]),
+        readWholeList(clients.catalog.brand.snapshots, [asc("state.name")], signal),
+        readWholeList(clients.catalog.category.snapshots, [asc("state.name")], signal),
+        readWholeList(clients.catalog.product.snapshots, [asc("state.name")], signal),
       ]);
-      return { brands, categories, products };
+      return {
+        brands: brands.rows,
+        categories: categories.rows,
+        products: products.rows,
+        cut: { brands: brands.cut, categories: categories.cut, products: products.cut },
+      };
     },
     `admin:${user.id}`,
   );
@@ -171,6 +173,7 @@ export function AdminPage() {
           kind="brand"
           title="Brands"
           records={lists.status === "loaded" ? lists.value.brands : undefined}
+          cut={lists.status === "loaded" && lists.value.cut.brands}
           create={(name, id) =>
             clients.catalog.brand.commands.createBrand({ name }, { aggregateId: id || undefined })
           }
@@ -182,6 +185,7 @@ export function AdminPage() {
           kind="category"
           title="Categories"
           records={lists.status === "loaded" ? lists.value.categories : undefined}
+          cut={lists.status === "loaded" && lists.value.cut.categories}
           create={(name, id) =>
             clients.catalog.category.commands.createCategory({ name }, { aggregateId: id || undefined })
           }
@@ -262,7 +266,7 @@ export function AdminPage() {
         </Card>
       </div>
       {lists.status === "loading" && <Skeleton className="h-32 w-full" />}
-      {lists.status === "loaded" && products.length === 0 && (
+      {lists.status === "loaded" && products.length === 0 && !lists.value.cut.products && (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No products yet</EmptyTitle>
@@ -278,6 +282,9 @@ export function AdminPage() {
           service="inventory"
           onRetry={() => setStockRevision((revision) => revision + 1)}
         />
+      )}
+      {lists.status === "loaded" && lists.value.cut.products && (
+        <CutNote count={products.length} what="products" />
       )}
       {lists.status === "loaded" && products.length > 0 && (
         <Table aria-label="Catalog products">
@@ -310,7 +317,23 @@ export function AdminPage() {
   );
 }
 
-/** A brand's or a category's selects of a product's form: none, or one of those listed. */
+/**
+ * The product's brand or category when the list does not hold it (past a
+ * cut list, or gone), by its id: the form keeps it unless it is changed,
+ * rather than saving none.
+ */
+function UnlistedOption({
+  id,
+  listed,
+}: {
+  id: string | null | undefined;
+  listed: readonly { readonly aggregateId: string }[];
+}) {
+  if (!id || listed.some((record) => record.aggregateId === id)) return null;
+  return <option value={id}>{id}</option>;
+}
+
+/** A brand's or a category's selects of a product's form: none, one of those listed, or the product's own. */
 function ReferenceFields({
   idPrefix,
   brands,
@@ -333,6 +356,7 @@ function ReferenceFields({
           defaultValue={product?.brandId ?? ""}
         >
           <option value="">None</option>
+          <UnlistedOption id={product?.brandId} listed={brands} />
           {brands.map((brand) => (
             <option key={brand.aggregateId} value={brand.aggregateId}>
               {brand.state.name}
@@ -349,6 +373,7 @@ function ReferenceFields({
           defaultValue={product?.categoryId ?? ""}
         >
           <option value="">None</option>
+          <UnlistedOption id={product?.categoryId} listed={categories} />
           {categories.map((category) => (
             <option key={category.aggregateId} value={category.aggregateId}>
               {category.state.name}
@@ -360,11 +385,23 @@ function ReferenceFields({
   );
 }
 
+/** Says that a list holds only the first `count` of its records by name. */
+function CutNote({ count, what }: { count: number; what: string }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {count === 0
+        ? `No ${what} are listed: the catalog says it has some.`
+        : `The first ${count} ${what} by name are listed: the catalog has more.`}
+    </p>
+  );
+}
+
 /** The brands or the categories: each listed and renamed in place, and a new one. */
 function NamedList({
   kind,
   title,
   records,
+  cut,
   create,
   rename,
   act,
@@ -373,6 +410,7 @@ function NamedList({
   kind: "brand" | "category";
   title: string;
   records: readonly Snapshot<BrandState | CategoryState>[] | undefined;
+  cut: boolean;
   create: (name: string, id: string) => Promise<unknown>;
   rename: (id: string, name: string) => Promise<unknown>;
   act: Act;
@@ -384,7 +422,7 @@ function NamedList({
         <CardTitle>{title}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {records && records.length === 0 && (
+        {records && records.length === 0 && !cut && (
           <p className="text-sm text-muted-foreground">None yet.</p>
         )}
         {records && records.length > 0 && (
@@ -429,6 +467,9 @@ function NamedList({
               </li>
             ))}
           </ul>
+        )}
+        {cut && records && (
+          <CutNote count={records.length} what={kind === "brand" ? "brands" : "categories"} />
         )}
         <form
           aria-label={`New ${kind}`}

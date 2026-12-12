@@ -14,7 +14,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { TruckIcon } from "lucide-react";
-import { desc, filter } from "@ahoo-wang/wow-client/dsl";
+import { desc } from "@ahoo-wang/wow-client/dsl";
 import type { OrderState } from "@/generated/ordering/eshop-ordering";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Spinner } from "@/components/ui/spinner";
+import { readWholeList } from "@/shop/lists";
 import { ProblemAlert } from "@/shop/problems";
 import { useSession } from "@/shop/session";
 import { money, useLoad, useTitle } from "@/shop/useLoad";
@@ -62,17 +63,9 @@ export function OrdersPage() {
   useTitle("Orders");
   const { user, clients } = useSession();
   const [orders, reload] = useLoad(
-    (signal) =>
-      clients.ordering.order.snapshots
-        .list(
-          {
-            filter: filter.matchAll(),
-            sort: [desc("firstEventTime")],
-            limit: 50,
-          },
-          { signal },
-        )
-        .then((result) => [...result.list]),
+    // Every order, newest first, page by page through the service's cursor;
+    // past the read's bound the page says that it lists only the newest.
+    (signal) => readWholeList(clients.ordering.order.snapshots, [desc("firstEventTime")], signal),
     `orders:${user.id}`,
   );
   const [problem, setProblem] = useState<unknown>();
@@ -108,7 +101,14 @@ export function OrdersPage() {
       {orders.status === "failed" && (
         <ProblemAlert error={orders.error} service="ordering" onRetry={reload} />
       )}
-      {orders.status === "loaded" && orders.value.length === 0 && (
+      {orders.status === "loaded" && orders.value.cut && (
+        <p className="text-sm text-muted-foreground">
+          {orders.value.rows.length === 0
+            ? "No orders are listed: the ordering service says it has some."
+            : `The ${orders.value.rows.length} newest orders are listed: older ones are not.`}
+        </p>
+      )}
+      {orders.status === "loaded" && orders.value.rows.length === 0 && !orders.value.cut && (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>No orders</EmptyTitle>
@@ -120,7 +120,7 @@ export function OrdersPage() {
           </EmptyHeader>
         </Empty>
       )}
-      {orders.status === "loaded" && orders.value.length > 0 && (
+      {orders.status === "loaded" && orders.value.rows.length > 0 && (
         <Table aria-label="Orders">
           <TableHeader>
             <TableRow>
@@ -133,7 +133,7 @@ export function OrdersPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {orders.value.map((order) => (
+            {orders.value.rows.map((order) => (
               <TableRow key={order.aggregateId} data-testid="order">
                 <TableCell>
                   <Link to={`/orders/${encodeURIComponent(order.aggregateId)}`}>

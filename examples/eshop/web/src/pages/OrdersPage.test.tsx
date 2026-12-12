@@ -19,6 +19,7 @@ import {
   type Answer,
   ERIN,
   fakeServices,
+  listAnswer,
   holdReads,
   problemAnswer,
   renderShop,
@@ -85,8 +86,9 @@ describe("the orders", () => {
       (r) => r.method === "POST" && r.path === "/eshop-ordering/order/snapshot/query",
     );
     expect(list?.body).toMatchObject({
-      kind: "list",
       filter: { op: "match-all" },
+      // Newest first, page by page through the service's cursor.
+      kind: "cursor",
       sort: [{ field: "firstEventTime", direction: "desc" }],
     });
   });
@@ -391,5 +393,66 @@ describe("Ship of two orders at once", () => {
     expect(received.filter((r) => r.path.endsWith("SO-2/ship-order"))).toHaveLength(1);
     answers.get("SO-2")?.();
     await waitFor(() => expect(second).toBeEnabled());
+  });
+});
+
+describe("the orders past one answer (#9120)", () => {
+  /** `count` paid orders, two of them at each time: their ids do not follow their times. */
+  function orders(count: number) {
+    return Array.from({ length: count }, (_, index) =>
+      snapshot(`SO-${String(index).padStart(4, "0")}`, ORDER, {
+        ownerId: "alice",
+        firstEventTime: 1_000 + Math.floor(((index * 37) % count) / 2),
+      }),
+    );
+  }
+
+  it("lists every order, newest first, page by page through the service's cursor", async () => {
+    const all = orders(260);
+    const { transport, received } = fakeServices([
+      ["POST", /^\/eshop-ordering\/order\/snapshot\/query$/, ({ body }) => listAnswer(all, body)],
+    ]);
+    renderShop("/orders", ERIN, transport);
+    await waitFor(() => expect(screen.getAllByTestId("order")).toHaveLength(260));
+    const times = screen
+      .getAllByTestId("order")
+      .map((row) => all.find((order) => order.aggregateId === within(row).getAllByRole("link")[0].textContent)!.firstEventTime);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    const reads = received.filter((r) => r.path === "/eshop-ordering/order/snapshot/query");
+    expect(reads.map((r) => (r.body as { cursor?: string }).cursor)).toEqual([
+      undefined,
+      "after-100",
+      "after-200",
+    ]);
+    expect(screen.queryByText(/older ones are not/)).toBeNull();
+  });
+
+  it("says which orders it lists when the ordering says it has more and answers none", async () => {
+    let reads = 0;
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-ordering\/order\/snapshot\/query$/,
+        () => ({ json: { list: reads++ === 0 ? orders(2) : [], nextCursor: "more" } }),
+      ],
+    ]);
+    renderShop("/orders", ERIN, transport);
+    expect(await screen.findByText("The 2 newest orders are listed: older ones are not.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("order")).toHaveLength(2);
+  });
+
+  it("says no order is listed, not that there are none, when the ordering says it has some and answers none", async () => {
+    const { transport } = fakeServices([
+      [
+        "POST",
+        /^\/eshop-ordering\/order\/snapshot\/query$/,
+        () => ({ json: { list: [], nextCursor: "more" } }),
+      ],
+    ]);
+    renderShop("/orders", ERIN, transport);
+    expect(
+      await screen.findByText("No orders are listed: the ordering service says it has some."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No orders")).toBeNull();
   });
 });

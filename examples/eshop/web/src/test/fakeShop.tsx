@@ -65,7 +65,7 @@ export function fakeServices(routes: Route[]) {
       ([method, path]) => method === request.method && path.test(request.path),
     );
     if (!route) return problem(404, "Not Found", "wow.route.not-found");
-    const answer = route[2](request);
+    const answer = cursorPageOf(request, route[2](request));
     if ("noContent" in answer) return new Response(null, { status: 204 });
     if ("stream" in answer) {
       return new Response(answer.stream, {
@@ -154,6 +154,93 @@ export function holdReads(transport: typeof fetch, method: string, path: RegExp)
           }),
       ),
   };
+}
+
+type Filter = { op: string; field?: string; value?: unknown; values?: unknown[]; operands?: Filter[] };
+
+/** A record's value at a dotted field path (`state.name`, `aggregateId`). */
+function valueAt(record: unknown, field: string): unknown {
+  return field.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], record);
+}
+
+function matches(record: unknown, where: Filter): boolean {
+  const value = () => valueAt(record, where.field ?? "") as string | number;
+  const than = where.value as string | number;
+  switch (where.op) {
+    case "match-all":
+      return true;
+    case "ids":
+      return (where.values ?? []).includes(valueAt(record, "aggregateId"));
+    case "eq":
+      return value() === than;
+    case "gt":
+      return value() > than;
+    case "lt":
+      return value() < than;
+    case "and":
+      return (where.operands ?? []).every((operand) => matches(record, operand));
+    case "or":
+      return (where.operands ?? []).some((operand) => matches(record, operand));
+    default:
+      throw new Error(`The fake services do not read the filter ${where.op}.`);
+  }
+}
+
+/**
+ * A snapshot query's answer over `records`, as a service answers it: those
+ * its filter matches (match-all, ids, eq, gt, lt, and, or), in its sort.
+ * A `list` answers at most its `limit` and whether more matched; a `cursor`
+ * appends the aggregate id to its sort, answers a page of its `size` (100
+ * when absent) from where its `cursor` says, and the cursor of the next
+ * page, or `null` after the last.
+ */
+export function listAnswer(records: readonly object[], body: unknown): Answer {
+  const query = body as {
+    kind?: string;
+    filter?: Filter;
+    sort?: { field: string; direction: "asc" | "desc" }[];
+    limit?: number;
+    size?: number;
+    cursor?: string | null;
+  };
+  const sort = [
+    ...(query.sort ?? []),
+    ...(query.kind === "cursor" ? [{ field: "aggregateId", direction: "asc" as const }] : []),
+  ];
+  const matched = records.filter((record) => matches(record, query.filter ?? { op: "match-all" }));
+  const sorted = [...matched].sort((a, b) => {
+    for (const { field, direction } of sort) {
+      const [x, y] = [valueAt(a, field) as string | number, valueAt(b, field) as string | number];
+      if (x !== y) return (x < y ? -1 : 1) * (direction === "desc" ? -1 : 1);
+    }
+    return 0;
+  });
+  if (query.kind === "cursor") {
+    const start = query.cursor ? Number(query.cursor.replace("after-", "")) : 0;
+    const end = start + (query.size ?? 100);
+    return {
+      json: { list: sorted.slice(start, end), nextCursor: end < sorted.length ? `after-${end}` : null },
+    };
+  }
+  const limit = query.limit ?? 100;
+  return { json: { list: sorted.slice(0, limit), limited: sorted.length > limit } };
+}
+
+/**
+ * A route's answer to a cursor query: a list answer that holds no
+ * `nextCursor` (a fixture's whole list, `{ list, limited }`) is the one and
+ * last page; a cursor page (`listAnswer`'s, or a route's own) as it is.
+ */
+function cursorPageOf(request: Received, answer: Answer): Answer {
+  const kind = (request.body as { kind?: string } | undefined)?.kind;
+  if (kind !== "cursor" || !("json" in answer) || (answer.status ?? 200) >= 400) return answer;
+  const json = answer.json as { list?: unknown; nextCursor?: unknown; limited?: unknown };
+  if (!Array.isArray(json?.list) || "nextCursor" in json) return answer;
+  if (json.limited === true)
+    throw new Error(
+      `${request.path}: a list answer that says more matched answers no cursor query; answer its pages (listAnswer).`,
+    );
+  return { ...answer, json: { list: json.list, nextCursor: null } };
 }
 
 /** A problem+json answer. */
