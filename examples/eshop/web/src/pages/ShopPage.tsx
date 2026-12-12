@@ -102,8 +102,9 @@ type Added = { readonly status: "adding" } | { readonly status: "added" } | {
   readonly error: unknown;
 };
 
-/** A product's stock as its card says it; nothing while it is unknown. */
-function StockNote({ stock }: { stock: Stock | undefined }) {
+/** A product's stock as its card says it: nothing while it is read, unknown when the inventory did not answer. */
+function StockNote({ stock, unread }: { stock: Stock | undefined; unread: boolean }) {
+  if (unread) return <span className="text-sm text-muted-foreground">Stock unknown</span>;
   if (!stock) return null;
   return stock.available > 0 ? (
     <span className="text-sm text-muted-foreground">{stock.available} in stock</span>
@@ -132,7 +133,7 @@ export function ShopPage() {
     setParams(query);
   }
 
-  const [categories] = useLoad<Snapshot<CategoryState>[]>(
+  const [categories, reloadCategories] = useLoad<Snapshot<CategoryState>[]>(
     (signal) =>
       clients.catalog.category.snapshots
         .list(
@@ -155,7 +156,7 @@ export function ShopPage() {
     JSON.stringify([user.id, view]),
   );
   const listed = products.status === "loaded" ? products.value.list : [];
-  const stocks = useStocks(listed.map((record) => record.aggregateId));
+  const [stocks, reloadStocks] = useStocks(listed.map((record) => record.aggregateId));
   const stockOf = (id: string) =>
     stocks.status === "loaded" ? stocks.value.get(id) ?? { available: 0, onHand: 0 } : undefined;
 
@@ -239,6 +240,13 @@ export function ShopPage() {
       {products.status === "failed" && (
         <ProblemAlert error={products.error} service="catalog" onRetry={reloadProducts} />
       )}
+      {/* The products answered and the categories did not: the category list is empty, so say why. */}
+      {products.status !== "failed" && categories.status === "failed" && (
+        <ProblemAlert error={categories.error} service="catalog" onRetry={reloadCategories} />
+      )}
+      {products.status === "loaded" && stocks.status === "failed" && (
+        <ProblemAlert error={stocks.error} service="inventory" onRetry={reloadStocks} />
+      )}
       {products.status === "loaded" && products.value.list.length === 0 && (
         <Empty>
           <EmptyHeader>
@@ -277,7 +285,7 @@ export function ShopPage() {
                     {record.state.status !== "PUBLISHED" && (
                       <Badge variant="outline">{record.state.status}</Badge>
                     )}
-                    <StockNote stock={stock} />
+                    <StockNote stock={stock} unread={stocks.status === "failed"} />
                   </CardContent>
                   {user.role === "buyer" && (
                     <CardFooter className="flex flex-col items-start gap-2">
@@ -285,7 +293,10 @@ export function ShopPage() {
                         <Button
                           variant="secondary"
                           onClick={() => addToBasket(record)}
-                          disabled={adding?.status === "adding" || stock?.available === 0}
+                          // Offered for a stock read and not out: a stock the inventory did not answer is not in stock.
+                          disabled={
+                            adding?.status === "adding" || stock === undefined || stock.available === 0
+                          }
                           aria-label={`Add ${record.state.name} to the basket`}
                         >
                           {adding?.status === "adding" ? (

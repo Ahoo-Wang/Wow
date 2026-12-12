@@ -55,7 +55,11 @@ function UserSwitcher() {
   );
 }
 
-/** How many items the buyer's basket holds, read again whenever this page changes it. */
+/**
+ * How many items the buyer's basket holds, read again whenever this page
+ * changes it; none while it is read or when the basket service did not
+ * answer, never a 0 it did not read. The basket page names that service.
+ */
 function useBasketCount(): number | undefined {
   const { user, clients, basketRevision } = useSession();
   const [count] = useLoad(

@@ -59,7 +59,9 @@ export function BasketPage() {
     `basket:${user.id}`,
   );
   const items = basket.status === "loaded" ? basket.value : [];
-  const names = useProductNames(items.map((item) => item.productId));
+  const { names, read: namesRead, retry: retryNames } = useProductNames(
+    items.map((item) => item.productId),
+  );
   const [problem, setProblem] = useState<unknown>();
   const [progress, setProgress] = useState<CheckoutProgress>();
   const [busy, setBusy] = useState(false);
@@ -155,6 +157,10 @@ export function BasketPage() {
       {basket.status === "loading" && <Skeleton className="h-32 w-full" />}
       {basket.status === "failed" && (
         <ProblemAlert error={basket.error} service="basket" onRetry={reload} />
+      )}
+      {/* The items are the basket's; their names, the catalog's: shown by id while it does not answer. */}
+      {basket.status === "loaded" && namesRead.status === "failed" && (
+        <ProblemAlert error={namesRead.error} service="catalog" onRetry={retryNames} />
       )}
       {basket.status === "loaded" && (
         <Card>

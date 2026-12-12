@@ -17,7 +17,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 import { routes } from "@/App";
 import { SessionProvider } from "@/shop/session";
-import { fakeServices } from "@/test/fakeShop";
+import { ALICE, fakeServices, renderShop, stateView } from "@/test/fakeShop";
 
 function renderApp() {
   const services = fakeServices([
@@ -86,5 +86,46 @@ describe("the user switcher", () => {
     localStorage.setItem("wow-eshop-web.user", "bob");
     renderApp();
     expect(screen.getByLabelText("User")).toHaveValue("bob");
+  });
+});
+
+describe("the basket's count in the header (#9107)", () => {
+  /** The shop page, its basket read answering `items`, or a gateway's 502 when it is `"down"`. */
+  function shopWithBasket(items: "down" | { productId: string; unitPrice: number; quantity: number }[]) {
+    return fakeServices([
+      ["POST", /category\/snapshot\/query$/, () => ({ json: { list: [], limited: false } })],
+      [
+        "POST",
+        /product\/snapshot\/query$/,
+        () => ({ json: { total: 0, exact: true, list: [] } }),
+      ],
+      [
+        "GET",
+        /^\/eshop-basket\/basket\/state$/,
+        () =>
+          items === "down"
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : {
+                json: stateView("eshop-basket", "basket", "alice", { checkouts: 0, items }, "alice"),
+              },
+      ],
+    ]);
+  }
+
+  it("counts the items the basket holds", async () => {
+    const { transport } = shopWithBasket([{ productId: "mug", unitPrice: 8.5, quantity: 3 }]);
+    renderShop("/", ALICE, transport);
+    expect(await screen.findByTestId("basket-count")).toHaveTextContent("3");
+  });
+
+  it("shows no count, never 0, when the basket does not answer", async () => {
+    const { transport, received } = shopWithBasket("down");
+    renderShop("/", ALICE, transport);
+    await waitFor(() =>
+      expect(received.some((r) => r.path === "/eshop-basket/basket/state")).toBe(true),
+    );
+    await screen.findByText("No products");
+    expect(screen.queryByTestId("basket-count")).toBeNull();
+    expect(screen.getByRole("link", { name: "Basket" })).not.toHaveTextContent("0");
   });
 });

@@ -121,7 +121,7 @@ export function AdminPage() {
     `admin:${user.id}`,
   );
   const products = lists.status === "loaded" ? lists.value.products : [];
-  const stocks = useStocks(
+  const [stocks] = useStocks(
     products.map((product) => product.aggregateId),
     stockRevision,
   );

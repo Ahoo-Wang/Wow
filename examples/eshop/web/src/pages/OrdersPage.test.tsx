@@ -61,6 +61,12 @@ function ordering(shipAnswer = (): Answer => ({ json: result() })) {
       }),
     ],
     ["POST", /ship-order$/, shipAnswer],
+    // The catalog's names of the items: none, so each is shown by its id.
+    [
+      "POST",
+      /^\/eshop-catalog\/product\/snapshot\/query$/,
+      () => ({ json: { list: [], limited: false } }),
+    ],
   ]);
 }
 
@@ -128,6 +134,12 @@ describe("the orders", () => {
         /^\/eshop-payment\/payment\/SO-261031-1\/state$/,
         () => ({ status: 502, json: { title: "Bad Gateway", status: 502 } }),
       ],
+      // The catalog's names of the items: none, so each is shown by its id.
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () => ({ json: { list: [], limited: false } }),
+      ],
     ]);
     renderShop("/orders/SO-261031-1", ERIN, transport);
     expect(await screen.findByText("Order SO-261031-1")).toBeInTheDocument();
@@ -194,5 +206,40 @@ describe("the orders", () => {
     ]);
     renderShop("/orders/SO-261031-2", ALICE, transport);
     expect(await screen.findByText("wow.aggregate.not-found")).toBeInTheDocument();
+  });
+});
+
+describe("an order when the catalog's names read does not answer (#9107)", () => {
+  it("names the catalog, shows each item by its id meanwhile, and its retry names them", async () => {
+    let namesDown = true;
+    const { transport } = fakeServices([
+      [
+        "GET",
+        /^\/eshop-ordering\/order\/SO-261031-1\/state$/,
+        () => ({ json: stateView("eshop-ordering", "order", "SO-261031-1", ORDER, "alice") }),
+      ],
+      [
+        "GET",
+        /^\/eshop-payment\/payment\/SO-261031-1\/state$/,
+        () => problemAnswer(404, "Not Found", "wow.aggregate.not-found"),
+      ],
+      [
+        "POST",
+        /^\/eshop-catalog\/product\/snapshot\/query$/,
+        () =>
+          namesDown
+            ? { status: 502, json: { title: "Bad Gateway", status: 502 } }
+            : { json: { list: [snapshot("mug", { name: "Wow mug" })], limited: false } },
+      ],
+    ]);
+    renderShop("/orders/SO-261031-1", ALICE, transport);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The catalog service did not answer (502 Bad Gateway).",
+    );
+    expect(within(screen.getByRole("table", { name: "Order items" })).getByText("mug")).toBeInTheDocument();
+    namesDown = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Wow mug")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
