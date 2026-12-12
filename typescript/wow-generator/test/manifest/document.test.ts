@@ -196,6 +196,30 @@ describe('a Manifest of a malformed shape', () => {
     );
   });
 
+  it('is refused naming a route parameter listed twice in one location (#9043)', () => {
+    // The generated method would declare it twice and fail to compile, called
+    // the generator's own bug; the compiler refuses such a route.
+    const limit = { name: 'limit', in: 'query' };
+    const id = { name: 'id', in: 'path' };
+    const route = (parameters: unknown[]) => ({
+      routes: [
+        { name: 'find', route: { method: 'GET', path: '/c/{id}' }, parameters },
+      ],
+    });
+    expect(problemsOf(route([id, limit, limit]))).toBe(
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the query parameter limit twice: give each its own name where the route is declared, and build the Manifest again.',
+    );
+    expect(problemsOf(route([id, id]))).toBe(
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice: give each its own name where the route is declared, and build the Manifest again.',
+    );
+    // Both, each named once, however often it is listed.
+    expect(problemsOf(route([id, limit, id, limit, limit]))).toBe(
+      'm.json is not a Manifest wow-generator can read: the route find of c lists the path variable {id} twice: give each its own name where the route is declared, and build the Manifest again; the route find of c lists the query parameter limit 3 times: give each its own name where the route is declared, and build the Manifest again.',
+    );
+    // A path variable and a query parameter of one name are two (#5528).
+    expect(problemsOf(route([id, { name: 'id', in: 'query' }]))).toBe('');
+  });
+
   it('reads a Manifest of the shape it needs', () => {
     expect(
       problemsOf({

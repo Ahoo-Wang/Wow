@@ -21,6 +21,7 @@ import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
 import { numberMarkAt } from './numberPaths.js';
 import { recordNumbers } from './recordNumbers.js';
 import { filterNumbers } from './filterNumbers.js';
+import { havingNumbers } from './havingNumbers.js';
 
 /**
  * The scope of each of an aggregation's elements, the prefix of the fields
@@ -61,8 +62,9 @@ function indexed<T>(
  * The marks of a query's body that write each filter's exact operands as
  * the numbers they spell (internal, #7320, #7499): the root filter's, read
  * against the record; each element's, against that element; each metric's,
- * against the innermost element, as the server reads them. `undefined`
- * when nothing is marked.
+ * against the innermost element, as the server reads them; and each operand
+ * of an aggregation's `having` given as a number's exact text (#9037).
+ * `undefined` when nothing is marked.
  *
  * @param query - The query, as it is sent; any kind
  * @param records - The marks of the records the query reads
@@ -71,7 +73,8 @@ export function bodyNumbers(
   query: object,
   records: TextNumbers | undefined,
 ): TextNumbers | undefined {
-  const { filter, elements, metrics } = query as Partial<AggregationQuery>;
+  const { filter, elements, metrics, having } =
+    query as Partial<AggregationQuery>;
   const scopes = elementScopes(elements);
   const inner = innerScope(scopes);
   return recordNumbers({
@@ -90,6 +93,7 @@ export function bodyNumbers(
         ),
       }),
     ),
+    having: havingNumbers(having),
   });
 }
 

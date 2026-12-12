@@ -204,6 +204,9 @@ internal object ServiceRouteResolver {
         var request: Map<String, Any?>? = null
         private var variables: List<String> = emptyList()
 
+        /** The parameters that take each query parameter, by its wire name: one each, else refused ([checkBound]). */
+        private val queries = linkedMapOf<String, MutableList<String>>()
+
         fun checkFunction(function: KSFunctionDeclaration, owner: KSClassDeclaration?, name: String) {
             if (owner == null || owner.classKind != ClassKind.CLASS) {
                 problems += "service route $where is not a member of a class: the host provides its handler as a bean"
@@ -233,6 +236,7 @@ internal object ServiceRouteResolver {
                     val name = parameter.argumentsOf(RouteQuery::class, problems)?.string(NAME_ARGUMENT)
                         ?.ifBlank { null } ?: parameterName
                     scalar(type, "query parameter $name")?.let { schemas["query:$name"] = it }
+                    queries.getOrPut(name) { mutableListOf() } += parameterName
                     RouteArgument.Query(name, type.makeNotNullable().render(), required = !type.isMarkedNullable)
                 }
                 parameterName in variables -> {
@@ -281,6 +285,13 @@ internal object ServiceRouteResolver {
                 problems += "service route $where: path variable {$it} binds no parameter"
             }
             if (arguments.count { it == RouteArgument.Call } > 1) problems += "service route $where takes two RouteCalls"
+            // One query parameter on the wire, which the Manifest, the OpenAPI document and a client would list twice.
+            queries.filterValues { it.size > 1 }.forEach { (name, parameters) ->
+                val times = if (parameters.size == 2) "twice" else "${parameters.size} times"
+                val named = parameters.dropLast(1).joinToString() + " and " + parameters.last()
+                problems += "service route $where takes the query parameter $name $times, as its parameters $named; " +
+                    "give each its own name with @RouteQuery(name)"
+            }
         }
 
         /** The schema of a scalar parameter: a string, a number, a boolean or an enum's entries; null, told, else. */
