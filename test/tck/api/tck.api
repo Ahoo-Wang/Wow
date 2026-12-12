@@ -489,6 +489,7 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 	public final fun a timer without causation, headers, operator or scope is found as put ()V
 	public final fun a timer's rule and slot read back as written, whatever the rule ()V
 	public final fun a timer's slot keeps its due time through claims and retries ()V
+	public final fun cancelling all of an owner's timers at a version takes the one held at it and leaves the next ()V
 	public final fun cancelling all of an owner's timers takes the pending ones only ()V
 	public final fun changes are written together, each on its own condition ()V
 	public final fun concurrent puts of one key keep the latest version ()V

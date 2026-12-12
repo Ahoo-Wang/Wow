@@ -165,7 +165,8 @@ internal class AggregateTimers<S : Any>(
     suspend fun record(stream: EventStreamRecord) {
         val owner = stream.ref
         if (stream.events.any { it.name == Lifecycle.AGGREGATE_DELETED }) {
-            timers.cancelAll(owner, stream.version)
+            // What the aggregate kept before the stream, not what the stream itself sets, as the subscription does.
+            timers.cancelAll(owner, stream.version - 1)
         }
         stream.events.filter { it.name in Schedules.EVENTS }.forEach { record ->
             when (val event = codec.decode(model, record)) {

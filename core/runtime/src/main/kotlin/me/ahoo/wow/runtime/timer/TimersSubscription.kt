@@ -53,8 +53,10 @@ import tools.jackson.core.JacksonException
  *   into its firing wheel at once when it owns the timer's partition and the timer is due soon, without waiting for
  *   its next read of the store.
  * - **Cancelled**: cancels the aggregate's PENDING (or parked) timer of the key.
- * - **Delete**: a stream that deletes the aggregate cancels every PENDING timer the aggregate keeps, before its own
- *   changes apply; a restore does not bring them back.
+ * - **Delete**: a stream that deletes the aggregate cancels every PENDING timer the aggregate kept before the stream
+ *   (held below its version), then its own changes apply; a restore does not bring them back. A timer the stream itself
+ *   sets, a cleanup say, is held at its version and never taken, so the stream delivered again leaves it as the first
+ *   delivery did (#8968).
  * - **Idempotent**: every write carries the stream's version, and the store ignores what it already holds at that
  *   version or a later one, so a replay or an old partition owner running beside the new one never moves
  *   a timer back nor revives one.
@@ -83,7 +85,8 @@ class TimersSubscription(
         val owner = stream.ref
         val version = stream.version
         if (stream.events.any { it.name == Lifecycle.AGGREGATE_DELETED }) {
-            store.cancelAll(owner, version)
+            // Below the stream's version: the timers it sets are held at it, and a second delivery must keep them.
+            store.cancelAll(owner, version - 1)
         }
         stream.events.forEach { event ->
             when (event.name) {

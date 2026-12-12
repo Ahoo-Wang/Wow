@@ -51,6 +51,8 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.Timers
 import org.junit.jupiter.api.Test
@@ -189,6 +191,119 @@ class TimersSubscriptionTest {
         )
         store.find(owner, "pay")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
         store.find(owner, "remind")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+        store.find(owner, "after")?.status.assert().isEqualTo(TimerStatus.PENDING)
+    }
+
+    private val deleted = EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}")
+
+    private val restored = EventRecord(Lifecycle.AGGREGATE_RESTORED, 1, "{}")
+
+    private suspend fun settle(key: String, next: (Timer) -> Timer) {
+        val loaded = checkNotNull(store.find(owner, key))
+        store.settle(listOf(TimerChange.of(loaded, next(loaded)))).single().assert().isTrue()
+    }
+
+    @Test
+    fun `the deleting stream delivered again keeps the timer it set`(): Unit = runBlocking {
+        handle(stream(1, put("pay", ScheduleRule.At(5_000))))
+        val deleting = stream(2, deleted, put("after", ScheduleRule.At(7_000)))
+        handle(deleting)
+        handle(deleting)
+        store.find(owner, "pay")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+        store.find(owner, "after")?.status.assert().isEqualTo(TimerStatus.PENDING)
+    }
+
+    @Test
+    fun `the deleting stream delivered again after its recurring timer fired keeps it at its next slot`(): Unit =
+        runBlocking {
+            val deleting = stream(2, deleted, put("sweep", ScheduleRule.Cron("0 0 9 * * *")))
+            handle(deleting)
+            settle("sweep") { it.copyWith(slot = it.slot + 1, slotDueAt = it.dueAt + DAY, dueAt = it.dueAt + DAY) }
+            val moved = store.find(owner, "sweep")
+            handle(deleting)
+            store.find(owner, "sweep").assert().isEqualTo(moved)
+            moved?.status.assert().isEqualTo(TimerStatus.PENDING)
+        }
+
+    @Test
+    fun `the deleting stream delivered again leaves its claimed or parked timer as it is`(): Unit = runBlocking {
+        listOf(TimerStatus.FIRING, TimerStatus.PARKED).forEach { status ->
+            val store = InMemoryTimerStore()
+            val timers = TimersSubscription(SHOP, store, PARTITIONS)
+            val deleting = stream(2, deleted, put("after", ScheduleRule.At(7_000)))
+            timers.subscription.handle(SubscribedEntry(deleting, null, deleting.events))
+            val loaded = checkNotNull(store.find(owner, "after"))
+            store.settle(listOf(TimerChange.of(loaded, loaded.copyWith(status = status)))).single().assert().isTrue()
+            timers.subscription.handle(SubscribedEntry(deleting, null, deleting.events))
+            store.find(owner, "after")?.status.assert().isEqualTo(status)
+        }
+    }
+
+    @Test
+    fun `the deleting stream delivered again after its timer fired does not bring it back`(): Unit = runBlocking {
+        val deleting = stream(2, deleted, put("after", ScheduleRule.At(7_000)))
+        handle(deleting)
+        settle("after") { it.copyWith(status = TimerStatus.FIRED, attempts = 1, outcome = "committed") }
+        handle(deleting)
+        store.find(owner, "after")?.status.assert().isEqualTo(TimerStatus.FIRED)
+    }
+
+    @Test
+    fun `the deleting stream that sets a key held before keeps its own timer of the key when delivered again`(): Unit =
+        runBlocking {
+            handle(stream(1, put("pay", ScheduleRule.At(5_000))))
+            val deleting = stream(2, deleted, put("pay", ScheduleRule.At(9_000)))
+            handle(deleting)
+            handle(deleting)
+            val pay = checkNotNull(store.find(owner, "pay"))
+            pay.version.assert().isEqualTo(2)
+            pay.status.assert().isEqualTo(TimerStatus.PENDING)
+        }
+
+    @Test
+    fun `a delete cancels the timer set by the stream just before it, and marks it at that stream's version`(): Unit =
+        runBlocking {
+            handle(stream(1, put("pay", ScheduleRule.At(5_000))))
+            handle(stream(2, put("remind", ScheduleRule.At(6_000))))
+            handle(stream(3, deleted))
+            store.find(owner, "pay")?.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            val remind = checkNotNull(store.find(owner, "remind"))
+            remind.status.assert().isEqualTo(TimerStatus.CANCELLED)
+            remind.version.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a replay from an earlier checkpoint leaves the timers as the first pass left them`(): Unit = runBlocking {
+        val history = listOf(
+            stream(1, put("pay", ScheduleRule.At(5_000))),
+            stream(2, put("remind", ScheduleRule.At(6_000)), cancel("pay")),
+            stream(3, deleted, put("after", ScheduleRule.At(7_000))),
+            stream(4, restored, put("later", ScheduleRule.At(8_000))),
+        )
+        history.forEach { handle(it) }
+        val first = listOf("pay", "remind", "after", "later").map { store.find(owner, it) }
+        history.forEach { handle(it) }
+        history.drop(1).forEach { handle(it) }
+        listOf("pay", "remind", "after", "later").map { store.find(owner, it) }.assert().isEqualTo(first)
+        first.map { it?.status }.assert().containsExactly(
+            TimerStatus.CANCELLED,
+            TimerStatus.CANCELLED,
+            TimerStatus.PENDING,
+            TimerStatus.PENDING,
+        )
+    }
+
+    @Test
+    fun `the deleting stream applied by an older node's cancel first keeps the timer it set`(): Unit = runBlocking {
+        // A rolling upgrade: a node before #8968 cancels at the stream's version, this one below it.
+        handle(stream(1, put("pay", ScheduleRule.At(5_000))))
+        store.cancelAll(owner, 2).assert().isEqualTo(1)
+        val deleting = stream(2, deleted, put("after", ScheduleRule.At(7_000)))
+        handle(deleting)
+        handle(deleting)
+        val pay = checkNotNull(store.find(owner, "pay"))
+        pay.status.assert().isEqualTo(TimerStatus.CANCELLED)
+        pay.version.assert().isEqualTo(2)
         store.find(owner, "after")?.status.assert().isEqualTo(TimerStatus.PENDING)
     }
 
@@ -393,6 +508,7 @@ class TimersSubscriptionTest {
         const val PARTITIONS = 4
         const val UNPARSED = "0 0 0 32 * *"
         const val UNKNOWN_ZONE = "Mars/Olympus"
+        const val DAY = 86_400_000L
     }
 }
 
