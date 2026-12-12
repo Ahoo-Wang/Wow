@@ -180,8 +180,17 @@ describe("a dataset's integer reference past 2^53", () => {
 
   it("offers no action on a row that already holds it as a rounded number, and says why", () => {
     const harness = actionHarness(referenceActions(ACTIONS, vi.fn()), [
-      { key: "o-1", data: { member: 9007199254740992 } } as unknown as RecordRow,
+      {
+        key: "o-1",
+        data: { member: 9007199254740992 },
+      } as unknown as RecordRow,
       { key: "o-2", data: { member: 42 } } as unknown as RecordRow,
+      {
+        key: "o-3",
+        data: { member: -9007199254740993 },
+      } as unknown as RecordRow,
+      // Not an integer, so no id a double rounded: sent as it reads.
+      { key: "o-4", data: { member: 1.5 } } as unknown as RecordRow,
     ]);
     expect(harness.state("member.Suspend", "o-1")).toMatchObject({
       available: false,
@@ -189,5 +198,7 @@ describe("a dataset's integer reference past 2^53", () => {
         "This row's id of crm.member was read as a number past 2^53, which may be another aggregate's: it is not sent.",
     });
     expect(harness.state("member.Suspend", "o-2").available).toBe(true);
+    expect(harness.state("member.Suspend", "o-3").available).toBe(false);
+    expect(harness.state("member.Suspend", "o-4").available).toBe(true);
   });
 });

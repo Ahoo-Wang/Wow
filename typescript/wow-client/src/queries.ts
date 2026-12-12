@@ -452,7 +452,11 @@ const DESCRIPTOR_FIELDS: readonly ShapeField[] = [
   ['model', 'string', isString],
 ];
 
-function invalidQueryAnswer(
+/**
+ * The `wow.query.failed` (502) error of a query answer that cannot be read
+ * (internal): `reason` says why.
+ */
+export function invalidQueryAnswer(
   operation: string,
   reason: string,
   cause?: unknown,

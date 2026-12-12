@@ -22,7 +22,11 @@ import {
   send,
   type WowClientOptions,
 } from './http.js';
-import { QueryModelClient, readQueryJson } from './queries.js';
+import {
+  invalidQueryAnswer,
+  QueryModelClient,
+  readQueryJson,
+} from './queries.js';
 import type { ShapeField } from './streams.js';
 import type { DatasetList } from './wire.js';
 
@@ -104,6 +108,18 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   ): Promise<DescriptorResult> {
     const result = await super.describe(version, options);
     if (!result.notModified) {
+      // Its fields say which numbers are exact: a descriptor without them
+      // cannot be read, as one without a model cannot.
+      const fields: unknown = result.descriptor.fields;
+      if (
+        !Array.isArray(fields) ||
+        !fields.every(field => Array.isArray(field?.types))
+      ) {
+        throw invalidQueryAnswer(
+          'describe',
+          'its fields and their types are missing.',
+        );
+      }
       this.described = descriptorNumbers(result.descriptor);
     }
     return result;
@@ -139,7 +155,7 @@ const node = (): Node => ({ exact: false, members: new Map() });
 /**
  * The exact numbers of a dataset's records, as its descriptor declares
  * them (internal): each field, and each dynamic key's pattern, whose value
- * types hold an integer, at its logical path. An array of elements is
+ * types hold an integer, at its logical path and at each of its aliases. An array of elements is
  * crossed by `'*'`, as a map's `{key}` is; an array of numbers is read
  * through its items. `undefined` when no field holds an integer.
  */
@@ -170,7 +186,14 @@ export function descriptorNumbers(
       path: entry.pattern,
     })),
   ]) {
-    if (field.types.some(type => EXACT_TYPES.has(type))) mark(field.path);
+    if (field.types.some(type => EXACT_TYPES.has(type))) {
+      mark(field.path);
+      // A query may name the field by an alias, which the server reads as
+      // its path: a filter's operand or a group's key on it is exact too.
+      for (const alias of 'aliases' in field ? field.aliases : []) {
+        mark(alias);
+      }
+    }
   }
   return root.members.size === 0 ? undefined : members(root);
 }

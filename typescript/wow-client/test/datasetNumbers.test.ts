@@ -44,6 +44,7 @@ interface Field {
   types: string[];
   kind?: string;
   scope?: string;
+  aliases?: string[];
 }
 
 function descriptor(
@@ -271,6 +272,69 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
       },
       { price: { cents: '9007199254740993' } },
     ]);
+  });
+
+  it('marks a field inside an element its descriptor names only by the field’s scope', async () => {
+    service(
+      () =>
+        json('{"list":[{"lines":[{"sku":9007199254740993}]}],"limited":false}'),
+      () =>
+        json(
+          JSON.stringify(
+            descriptor([
+              {
+                path: 'lines.sku',
+                types: [QueryValueTypes.INTEGER],
+                scope: 'lines',
+              },
+            ]),
+          ),
+        ),
+    );
+    const rows = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await rows.list(matchAll)).list).toEqual([
+      { lines: [{ sku: '9007199254740993' }] },
+    ]);
+  });
+
+  it('keeps a value exact where a query names its field by an alias', async () => {
+    const aliased = descriptor([
+      {
+        path: 'member',
+        types: [QueryValueTypes.INTEGER],
+        aliases: ['memberId'],
+      } as Field,
+    ]);
+    const { requests } = service(
+      () => json('{"rows":[{"m":9007199254740993}]}'),
+      () => json(JSON.stringify(aliased)),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    const result = await orders.aggregate({
+      filter: filter.eq('memberId', '9007199254740993'),
+      groupBy: [aggregation.terms('memberId', 'm')],
+    });
+    expect(result.rows).toEqual([{ m: '9007199254740993' }]);
+    expect(requests[1]!.text).toContain('"value":9007199254740993');
+  });
+
+  it('refuses a descriptor that names no fields or no types as an answer it cannot read', async () => {
+    for (const unreadable of [
+      { model: 'dataset' },
+      { model: 'dataset', fields: [{ path: 'member' }] },
+    ]) {
+      service(
+        () => json(`{"list":${ROWS},"limited":false}`),
+        () => json(JSON.stringify(unreadable)),
+      );
+      await expect(
+        new DatasetClient(client()).dataset('shop', 'orders').list(matchAll),
+      ).rejects.toMatchObject({
+        status: 502,
+        code: FrameworkErrorCodes.QUERY_FAILED,
+        retry: 'none',
+      });
+    }
   });
 
   it('takes the marks of each new descriptor the client reads', async () => {
