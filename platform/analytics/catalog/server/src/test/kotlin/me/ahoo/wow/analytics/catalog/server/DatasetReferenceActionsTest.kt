@@ -37,12 +37,16 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteRefusal
+import me.ahoo.wow.client.NamedCommand
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.test.answeringCommandClient
 import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
+import java.util.UUID
 
 /** The reference actions' rules apart from a node: what a row offers, and what the relay refuses or passes through. */
 class DatasetReferenceActionsTest {
@@ -279,6 +283,35 @@ class DatasetReferenceActionsTest {
         passed.code.assert().isEqualTo("crm.member.gone")
         passed.message.assert().isEqualTo("Gone.")
         passed.result.assert().isSameAs(rejected)
+    }
+
+    /**
+     * #8973: a row action whose answer was lost, sent again with its request id after another request set the price,
+     * is the repeat it is: the price stays the later request's.
+     */
+    @Test
+    fun `a row action sent again with its request id is not decided again`(): Unit = runBlocking {
+        // The owning service's aggregate as the relay reaches it: a price each command sets, each request id answered
+        // once (the aggregate's request-id rule), a repeat with the first commit.
+        var price: Int? = null
+        val taken = mutableMapOf<String, CommandResult>()
+        val member = answeringCommandClient { sent ->
+            taken.getOrPut(sent.requestId ?: UUID.randomUUID().toString()) {
+                price = ((sent.request.command as NamedCommand).body as ObjectNode)["price"].asInt()
+                sent.committed()
+            }
+        }
+        val actions = actions()
+        fun call(requestId: String) =
+            routeCall(caller = caller, queries = mockk(), commands = member, requestId = requestId)
+        fun price(value: Int) = WowJson.mapper.createObjectNode().put("price", value)
+        val first = actions.sendReferenceAction(call("R"), "shop.invoices", "member", "m-1", "Bare", price(10))
+        actions.sendReferenceAction(call("S"), "shop.invoices", "member", "m-1", "Bare", price(20))
+        price.assert().isEqualTo(20)
+        actions.sendReferenceAction(call("R"), "shop.invoices", "member", "m-1", "Bare", price(10))
+            .assert().isSameAs(first)
+        price.assert().isEqualTo(20)
+        taken.size.assert().isEqualTo(2)
     }
 
     private companion object {

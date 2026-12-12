@@ -14,6 +14,7 @@
 package me.ahoo.wow.http
 
 import io.mockk.mockk
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
@@ -33,6 +34,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
@@ -41,9 +43,12 @@ import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.client.InProcessCommandClient
+import me.ahoo.wow.spi.call.RouteCallRequests
+import me.ahoo.wow.spi.call.requestIdOf
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A service route's handler is given the caller the edge authenticated, and the tenant and scope its call acts in
@@ -82,6 +87,7 @@ class ServiceRouteCommandsTest {
                             route = RouteManifest("POST", "/$CONTEXT/relay/{how}/{id}"),
                         ),
                         ServiceRouteManifest(name = "read", route = RouteManifest("GET", "/$CONTEXT/read")),
+                        ServiceRouteManifest(name = "pair", route = RouteManifest("POST", "/$CONTEXT/pair")),
                     ),
                 ),
             ),
@@ -111,12 +117,24 @@ class ServiceRouteCommandsTest {
                 "elsewhere" -> call.commands.wait(AddItem("fig"), id) { targetTenant("third") }
                 // A request that names its caller's own tenant alone.
                 "own-tenant" -> call.commands.wait(AddItem("kiwi"), id) { targetTenant(call.caller.tenantId) }
+                // A request that names a request id of its own.
+                "named" -> call.commands.wait(AddItem("plum"), id) { requestId("business-1") }
                 else -> call.commands.wait(AddItem("apple"), id)
             }
             call.seen()
         },
         handler("read") { call, _ -> call.queries.let { call.seen() } },
+        // Two commands, to two carts; the first call fails between them when [failBetween] says so.
+        handler("pair") { call, _ ->
+            call.commands.wait(AddItem("apple"), "c-1")
+            check(!failBetween.getAndSet(false)) { "The call failed after its first command." }
+            call.commands.wait(AddItem("pear"), "c-2")
+            call.seen()
+        },
     )
+
+    /** Whether the next call of `pair` fails between its two commands. */
+    private val failBetween = AtomicBoolean()
 
     private fun handler(name: String, handle: suspend (RouteCall, RouteRequest) -> Any?) = object : ServiceRouteHandler {
         override val context: String = CONTEXT
@@ -125,11 +143,15 @@ class ServiceRouteCommandsTest {
     }
 
     /** A node of [tenants] serving [handlers], whose commands go through its own client. */
-    private fun nodeOf(tenants: TenantPolicy = TenantPolicy.CALLERS): HttpNode {
+    private fun nodeOf(
+        tenants: TenantPolicy = TenantPolicy.CALLERS,
+        callers: CallerResolver = headerCallers,
+    ): HttpNode {
         lateinit var built: HttpNode
         built = HttpNode(
             manifest = manifest,
             tenants = tenants,
+            callers = callers,
             serviceRoutes = ServiceRoutes(handlers, commands = NodeCommands { built }, queries = queryApi),
         )
         return built
@@ -266,18 +288,26 @@ class ServiceRouteCommandsTest {
     @Test
     fun `every way a handler sends takes the call's target, and a request's own scope replaces the call's`() {
         val sent = CopyOnWriteArrayList<Pair<Caller?, CommandRequest<*>>>()
+        val ids = CopyOnWriteArrayList<String?>()
         val recording = HttpNode(
             manifest = manifest,
             serviceRoutes = ServiceRoutes(
                 handlers.filter { it.name != "relay" } + sender,
-                commands = RecordingClient(sent),
+                commands = RecordingClient(sent, ids),
                 queries = queryApi,
             ),
         )
         listOf("send", "wait", "stream", "scoped").forEach { how ->
-            recording.post("/$CONTEXT/relay/$how/c-1", null, headers = elsewhere).status.assert().describedAs(how)
-                .isEqualTo(200)
+            recording.post("/$CONTEXT/relay/$how/c-1", null, headers = elsewhere + (WowHeaders.REQUEST_ID to "r-$how"))
+                .status.assert().describedAs(how).isEqualTo(200)
         }
+        // Each takes the id its call derives, which the client reads where it sends (#8973).
+        ids.assert().containsExactly(
+            routeId("relay", "r-send", 0),
+            routeId("relay", "r-wait", 0),
+            routeId("relay", "r-stream", 0),
+            routeId("relay", "r-scoped", 0),
+        )
         sent.map { (caller, _) -> caller?.tenantId to caller?.subject }.distinct().assert()
             .containsExactly(TENANT to "alice")
         sent.map { (_, request) -> request.targetScope.let { listOf(it?.tenantId, it?.scope?.ownerId) } }.assert()
@@ -301,20 +331,109 @@ class ServiceRouteCommandsTest {
         call.seen()
     }
 
-    /** A client that answers nothing and keeps each request it is given, with the caller it sends as, in [sent]. */
+    /**
+     * A client that answers nothing and keeps each request it is given, with the caller it sends as, in [sent], and the
+     * request id a Wow client would send it under in [ids].
+     */
     private class RecordingClient(
         private val sent: MutableList<Pair<Caller?, CommandRequest<*>>>,
+        private val ids: MutableList<String?>,
         private val caller: Caller? = null,
     ) : CommandClient {
-        override fun of(caller: Caller): CommandClient = RecordingClient(sent, caller)
+        override fun of(caller: Caller): CommandClient = RecordingClient(sent, ids, caller)
         override suspend fun send(request: CommandRequest<*>): CommandResult = record(request)
         override suspend fun wait(request: CommandRequest<*>): CommandResult = record(request)
         override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow { emit(record(request)) }
 
-        private fun record(request: CommandRequest<*>): CommandResult {
+        private suspend fun record(request: CommandRequest<*>): CommandResult {
             sent += caller to request
+            ids += currentCoroutineContext().requestIdOf(request)
             return mockk(relaxed = true)
         }
+    }
+
+    /**
+     * A route called again with the request id of a call whose answer was lost (`retry: 'same-request'`) sends its
+     * command under the same request id, so the aggregate answers the repeat with the first commit and does not decide
+     * it again, even after another request changed the aggregate in between (#8973).
+     */
+    @Test
+    fun `a route called again with the same request id does not decide its command twice`() {
+        val first = node.post("/$CONTEXT/relay/plain/c-1", null, headers = mapOf(WowHeaders.REQUEST_ID to "r-1"))
+        first.status.assert().describedAs(first.body.toString()).isEqualTo(200)
+        node.post("/$CONTEXT/cart/c-1/add-item", """{"sku":"apple"}""", headers = mapOf(WowHeaders.REQUEST_ID to "s-1"))
+            .status.assert().isEqualTo(200)
+        val again = node.post("/$CONTEXT/relay/plain/c-1", null, headers = mapOf(WowHeaders.REQUEST_ID to "r-1"))
+        again.status.assert().describedAs(again.body.toString()).isEqualTo(200)
+        node.commands.map { (it.body as AddItem).sku }.assert().containsExactly("apple", "apple")
+        // The route's command took the id derived from the call, under the framework's namespace.
+        node.commands.first().requestId.assert().isEqualTo(routeId("relay", "r-1", 0))
+    }
+
+    private fun routeId(route: String, requestId: String, index: Int, subject: String = "alice") =
+        RouteCallRequests.requestIdOf("$CONTEXT.$route", TENANT, subject, requestId, index)
+
+    private val r2 = mapOf(WowHeaders.REQUEST_ID to "r-2")
+
+    @Test
+    fun `a call's commands take one id each, and a retry after the first committed decides only the second`() {
+        failBetween.set(true)
+        val failed = node.post("/$CONTEXT/pair", null, headers = r2)
+        failed.status.assert().describedAs(failed.body.toString()).isEqualTo(500)
+        val again = node.post("/$CONTEXT/pair", null, headers = r2)
+        again.status.assert().describedAs(again.body.toString()).isEqualTo(200)
+        node.commands.map { (it.body as AddItem).sku }.assert().containsExactly("apple", "pear")
+        node.commands.map { it.requestId }.assert()
+            .containsExactly(routeId("pair", "r-2", 0), routeId("pair", "r-2", 1))
+        // Called once more, both are the duplicates they are.
+        node.post("/$CONTEXT/pair", null, headers = r2).status.assert().isEqualTo(200)
+        node.commands.size.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a command sent as another caller takes the call's id, not one of the caller it is sent as`() {
+        repeat(2) {
+            val r3 = mapOf(WowHeaders.REQUEST_ID to "r-3")
+            val routed = node.post("/$CONTEXT/relay/as-service/c-1", null, headers = r3)
+            routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
+        }
+        node.commands.single().requestId.assert().isEqualTo(routeId("relay", "r-3", 0))
+    }
+
+    @Test
+    fun `a request id the handler names wins, and a call without Wow-Request-Id derives a new id each time`() {
+        node.post("/$CONTEXT/relay/named/c-1", null, headers = mapOf(WowHeaders.REQUEST_ID to "r-4")).status
+            .assert().isEqualTo(200)
+        repeat(2) { node.post("/$CONTEXT/relay/plain/c-2", null).status.assert().isEqualTo(200) }
+        val (named, first, second) = node.commands.toList()
+        named.requestId.assert().isEqualTo("business-1")
+        first.requestId.assert().isNotEqualTo(second.requestId)
+    }
+
+    @Test
+    fun `another caller, or another route, sending the same request id derives another id`() {
+        val r5 = mapOf(WowHeaders.REQUEST_ID to "r-5", "X-Admin" to "true")
+        node.post("/$CONTEXT/relay/plain/c-1", null, headers = r5).status.assert().isEqualTo(200)
+        node.post("/$CONTEXT/relay/plain/c-6", null, user = "bob", headers = r5).status.assert().isEqualTo(200)
+        node.commands.map { it.requestId }.assert()
+            .containsExactly(routeId("relay", "r-5", 0), routeId("relay", "r-5", 0, subject = "bob"))
+        routeId("relay", "r-5", 0).assert().isNotEqualTo(routeId("pair", "r-5", 0))
+    }
+
+    /**
+     * A caller with no subject is not told apart from another: a call of the anonymous caller derives no id, so two
+     * such callers sending one request id are each decided, and neither is answered with the other's commit.
+     */
+    @Test
+    fun `a caller with no subject derives no id, and each call of it is decided`() {
+        // A caller the application resolves with no subject: its tenant and scope alone.
+        val node = nodeOf(callers = { Caller(tenantId = TENANT, scope = Scope("alice")) })
+        repeat(2) {
+            val routed = node.post("/$CONTEXT/relay/plain/c-1", null, headers = r2)
+            routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
+        }
+        node.commands.size.assert().isEqualTo(2)
+        node.commands.none { it.requestId.startsWith("wow:") }.assert().isTrue()
     }
 
     @Test

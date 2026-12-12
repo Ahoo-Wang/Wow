@@ -48,6 +48,7 @@ import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.call.RouteCallRequest
 import me.ahoo.wow.spi.call.requestIdOf
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import tools.jackson.core.JacksonException
@@ -230,9 +231,16 @@ internal class HttpCommandClient(
         // A command whose body names its aggregate goes to its route without an id, the body naming the request's.
         val byId = id != null && declared.idProperty == null
         val route = routeOf(declared.name, byId, declared.routes(byId))
-        // The request's id, else one derived from the command being decided when sent from a decide function, which a
-        // caller's request marks as the framework's (#7692), else a new one.
-        val requestId = currentCoroutineContext().requestIdOf(request)
+        // The request's id, else one derived from the command being decided when sent from a decide function, or from
+        // the call of a service route sending it (#8973), which a caller's request marks as the framework's (#7692),
+        // else a new one. User mode has no root to mark it, and the peer's public port refuses an unmarked derived id:
+        // a route call's is not taken there, so its command takes a new id and a retry of the call is decided again.
+        val context = currentCoroutineContext()
+        val requestId = if (transport.mode is ClientMode.User) {
+            context.minusKey(RouteCallRequest).requestIdOf(request)
+        } else {
+            context.requestIdOf(request)
+        }
         val headers = headersOf(request, plan, target, requestId ?: ids.next())
         val body = if (command is NamedCommand) command.body else command
         val http = PeerRequest(

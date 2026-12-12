@@ -50,7 +50,10 @@ interface RouteCall {
     /** The scope the call acts in: the caller's own, or the one its `Wow-Scope` targets when it may act elsewhere. */
     val scope: Scope
 
-    /** The request's id (`Wow-Request-Id`), or a new one. */
+    /**
+     * The request's id (`Wow-Request-Id`), or a new one. A caller retries a call under it, and the commands the handler
+     * sends through [commands] with no request id of their own take ids derived from it (#8973).
+     */
     val requestId: String
 
     /**
@@ -64,6 +67,12 @@ interface RouteCall {
      * The tenant and scope `Wow-Scope` named are [caller]'s: admission let that caller name them, and no other. So a
      * client of [caller] ([CommandClient.of]) still sends in them, and a client of another caller, such as a service
      * identity, sends in that caller's own tenant and scope.
+     *
+     * A request that names no request id of its own takes one derived from the route, [caller], [requestId] and its
+     * place among the call's commands, whichever caller it is sent as (#8973): a call retried under its request id sends
+     * the same commands under the same ids, which their aggregates answer with their first commits. So the handler
+     * sends its commands in a fixed order, one after another. A [caller] with no subject takes new ids, as does a
+     * command sent to a peer in user mode.
      */
     val commands: CommandClient
 
