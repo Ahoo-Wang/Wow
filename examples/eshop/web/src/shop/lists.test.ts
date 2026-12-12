@@ -69,3 +69,23 @@ describe("readWholeList", () => {
     expect(cursors).toHaveLength(READS_PER_LIST);
   });
 });
+
+describe("the fake services' cursor answers", () => {
+  it("fail the test whose fixture answers a cursor query with a list that says more matched", async () => {
+    const { fakeServices } = await import("@/test/fakeShop");
+    const { takeFixtureErrors } = await import("@/test/fixtureErrors");
+    const { transport } = fakeServices([
+      ["POST", /snapshot\/query$/, () => ({ json: { list: [], limited: true } })],
+    ]);
+    await expect(
+      transport("http://shop/eshop-catalog/product/snapshot/query", {
+        method: "POST",
+        body: JSON.stringify({ kind: "cursor" }),
+      }),
+    ).rejects.toThrow(/answers no cursor query/);
+    // Taken here, so that this test, which made the mistake on purpose, passes.
+    expect(takeFixtureErrors()).toEqual([
+      expect.stringMatching(/^\/eshop-catalog\/product\/snapshot\/query: a list answer that says more matched/),
+    ]);
+  });
+});

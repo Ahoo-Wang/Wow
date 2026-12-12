@@ -17,6 +17,7 @@ import type { CommandResult } from "@ahoo-wang/wow-client";
 import { commandResultOf } from "@ahoo-wang/wow-client/testing";
 import { routes } from "@/App";
 import { SessionProvider, type User } from "@/shop/session";
+import { fixtureError } from "./fixtureErrors";
 
 /** A request the fake services received. */
 export interface Received {
@@ -237,7 +238,7 @@ function cursorPageOf(request: Received, answer: Answer): Answer {
   const json = answer.json as { list?: unknown; nextCursor?: unknown; limited?: unknown };
   if (!Array.isArray(json?.list) || "nextCursor" in json) return answer;
   if (json.limited === true)
-    throw new Error(
+    throw fixtureError(
       `${request.path}: a list answer that says more matched answers no cursor query; answer its pages (listAnswer).`,
     );
   return { ...answer, json: { list: json.list, nextCursor: null } };
