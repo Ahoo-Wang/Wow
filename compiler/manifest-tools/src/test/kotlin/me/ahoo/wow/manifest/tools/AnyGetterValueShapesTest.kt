@@ -182,8 +182,11 @@ class SerializedCodeExtras(val sku: String) {
     val extras: Map<String, SerializedCode> = emptyMap()
 }
 
-/** A class written as its `@JsonValue` member, nothing sensitive. */
-class ValueCode(@get:JsonValue val code: String)
+/** A non-scalar payload written by [ValueCode]'s `@JsonValue` member, nothing sensitive. */
+data class ValueCodeBox(val code: String)
+
+/** A class written as its non-scalar `@JsonValue` member, nothing sensitive. */
+class ValueCode(@get:JsonValue val box: ValueCodeBox)
 
 /** A state whose any-getter's map holds a class written as its `@JsonValue` member. */
 class ValueCodeExtras(val sku: String) {
