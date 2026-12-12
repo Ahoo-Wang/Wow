@@ -331,7 +331,8 @@ describe("Ship of two orders at once", () => {
     await waitFor(() => expect(answers.size).toBe(2));
     answers.get("SO-1")?.();
     await waitFor(() => expect(first).toBeEnabled());
-    // SO-1's answer, and the list read after it, leave SO-2's ship in flight and its button busy.
+    // The list read after SO-1's ship has landed: only SO-2's own ship in flight keeps it busy.
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "false"));
     expect(second).toBeDisabled();
     await userEvent.click(second);
     expect(received.filter((r) => r.path.endsWith("SO-2/ship-order"))).toHaveLength(1);

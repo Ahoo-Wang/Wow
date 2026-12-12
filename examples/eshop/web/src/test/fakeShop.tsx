@@ -115,6 +115,7 @@ export function holdReads(transport: typeof fetch, method: string, path: RegExp)
     const url = new URL(String(input instanceof Request ? input.url : input), "http://shop");
     if (holding && (init.method ?? "GET") === method && path.test(url.pathname)) {
       const signal = init.signal ?? undefined;
+      signal?.throwIfAborted();
       const answer = await new Promise<Response | undefined>((resolve, reject) => {
         const wait = (value: Response | undefined) => {
           signal?.removeEventListener("abort", abort);
