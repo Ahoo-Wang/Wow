@@ -172,8 +172,11 @@ data class Pace(val timing: Pair<Int, Int>, val rate: Double? = null)
  * Runs [connections] workers ([worker] by index, each with its own connection) of [case]: [pace]'s warm-up unmeasured,
  * then its measured seconds, as fast as they go or at its rate. The store container's CPU ([cpu]) and the store's own
  * counters ([counters]) are read at the window's edges with every worker paused between flushes, so the units counted
- * and the counters' growth cover the same writes. With a rate, a flush's latency starts at its scheduled time, and a
- * flush that started more than [LATE_NANOS] after it counts as late.
+ * and the counters' growth cover the same writes. What the step reads of the store at an edge ([edge], named `Before`
+ * and `After`: a layout scan on PostgreSQL) is read in the same pauses, before the opening reads and after the closing
+ * ones, so neither the window nor the CPU's and counters' growth holds it; [watch] samples between the pauses, over the
+ * window, and so must be cheap. With a rate, a flush's latency starts at its scheduled time, and a flush that started
+ * more than [LATE_NANOS] after it counts as late.
  */
 fun runStep(
     case: RawCase,
@@ -184,6 +187,7 @@ fun runStep(
     ratios: (Map<String, Double>) -> Map<String, Double> = { emptyMap() },
     records: (Map<String, Double>, Map<String, Double>) -> Map<String, Double> = { _, _ -> emptyMap() },
     watch: () -> () -> Map<String, Double> = { { emptyMap() } },
+    edge: (String) -> Map<String, Double> = { emptyMap() },
     worker: (Int) -> RawWorker,
 ): RawStep {
     val (warmUpSeconds, seconds) = pace.timing
@@ -195,8 +199,11 @@ fun runStep(
         repeat(connections) { index -> workers += worker(index) }
         workers.forEachIndexed { index, w -> threads += Thread.ofPlatform().name("raw-$index").start { tally.loop(index, w) } }
         Thread.sleep(warmUpSeconds * MILLIS)
-        // The window opens as the pause ends and closes as the next one begins: its reads are outside it.
+        // The window opens as the pause ends and closes as the next one begins: its reads are outside it, and the
+        // edge reads outside the CPU's and the counters' reads too.
+        var edgeBefore: Map<String, Double> = emptyMap()
         val (cpuBefore, before, startedAt) = tally.paused {
+            edgeBefore = edge(BEFORE)
             val read = cpu.micros() to counters()
             tally.measuring.set(true)
             Triple(read.first, read.second, System.nanoTime())
@@ -204,10 +211,11 @@ fun runStep(
         val watched = watch()
         Thread.sleep(seconds * MILLIS)
         val diagnostics = watched()
+        var edgeAfter: Map<String, Double> = emptyMap()
         val (endedAt, cpuAfter, after) = tally.paused {
             val ended = System.nanoTime()
             tally.measuring.set(false)
-            Triple(ended, cpu.micros(), counters())
+            Triple(ended, cpu.micros(), counters()).also { edgeAfter = edge(AFTER) }
         }
         val elapsed = (endedAt - startedAt) / NANOS_PER_SECOND
         val units = tally.counted.sum()
@@ -230,7 +238,7 @@ fun runStep(
             p99FlushMs = percentile(latencies, P99) / NANOS_PER_MILLI,
             storeCpuMsPerUnit = perUnit(cpuBefore, cpuAfter, units),
             perUnit = growth.mapValues { (_, delta) -> if (units > 0) delta / units else 0.0 },
-            ratios = ratios(growth) + diagnostics,
+            ratios = ratios(growth) + diagnostics + edgeBefore + edgeAfter,
         )
     } finally {
         tally.stopping.set(true)
@@ -520,6 +528,10 @@ fun jsonOf(value: Any?): String = when (value) {
     is List<*> -> value.joinToString(",", "[", "]") { jsonOf(it) }
     else -> "\"" + value.toString().replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 }
+
+/** The names of a window's two edges, as its edge reads are told them. */
+const val BEFORE = "Before"
+const val AFTER = "After"
 
 /** How late a paced flush may start before it counts as late. */
 const val LATE_NANOS: Long = 1_000_000L

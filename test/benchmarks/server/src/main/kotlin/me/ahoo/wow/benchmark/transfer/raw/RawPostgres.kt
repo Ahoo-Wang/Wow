@@ -96,17 +96,17 @@ class RawPostgres(
     fun recordsOf(case: RawCase): (Map<String, Double>, Map<String, Double>) -> Map<String, Double> =
         if (case.name == CALIBRATION) ::records else { _, _ -> emptyMap() }
 
-    /** Watches the store's horizon over a window (PostgresCounters.watch), and the clone's snapshot table's layout. */
-    fun watch(): () -> Map<String, Double> = watching("raw_snapshot")
+    /** Watches the store's horizon over a window (PostgresCounters.watch). */
+    fun watch(): () -> Map<String, Double> = stats.watch()
 
-    /** As [watch], with Wow's snapshot table's layout: Wow's own run's. */
-    fun watchWow(): () -> Map<String, Double> = watching(SNAPSHOT)
+    /**
+     * The clone's snapshot table's layout at a window's edge, named by it ([layoutOf]: a full scan of the table, read
+     * at the edge with no write in flight, outside the window: runStep's edge).
+     */
+    fun layout(edge: String): Map<String, Double> = connect().use { layoutOf(it, "raw_snapshot", edge) }
 
-    private fun watching(table: String): () -> Map<String, Double> {
-        val before = connect().use { layoutOf(it, table, "Before") }
-        val horizon = stats.watch()
-        return { horizon() + before + connect().use { layoutOf(it, table, "After") } }
-    }
+    /** As [layout], of Wow's snapshot table: Wow's own run's. */
+    fun layoutWow(edge: String): Map<String, Double> = connect().use { layoutOf(it, SNAPSHOT, edge) }
 
     /** The WAL between two counters' reads by record type and table (PostgresCounters). */
     fun records(before: Map<String, Double>, after: Map<String, Double>): Map<String, Double> =

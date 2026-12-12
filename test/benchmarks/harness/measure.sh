@@ -534,7 +534,9 @@ sink_written() {
   fi
 }
 
-# Waits until measure_sink's sink holds $1 commits, or its count stops growing for 30 s.
+# Waits until measure_sink's sink holds $1 commits, or its count stops growing for 30 s. With a backlog its polls run
+# inside the drain's timed window, since they are how its end is seen; each is cheap: ClickHouse answers count() from
+# its parts' row counts, Elasticsearch _count from its segments', neither reading a row.
 sink_await() {
   local rows last=-1 still=0
   while [ "$still" -lt 30 ]; do
