@@ -67,8 +67,6 @@ export function NumberInput({
   id,
   required,
   inputRef,
-  min,
-  max,
   onPasteCapture,
 }: ControlChromeProps & {
   /** The number in force, if there is one. */
@@ -92,9 +90,6 @@ export function NumberInput({
   required?: boolean;
   /** The input element, for a caller that reads the text being typed. */
   inputRef?: RefObject<HTMLInputElement | null>;
-  /** The bounds the field clamps to; Base UI's ±(2^53 − 1) when unsaid. */
-  min?: number;
-  max?: number;
   /** Told of a paste before the field reads it. */
   onPasteCapture?: (event: ClipboardEvent<HTMLDivElement>) => void;
 }) {
@@ -106,8 +101,6 @@ export function NumberInput({
       value={numberOrBlank(value)}
       onValueChange={next => onNumber(next)}
       locale={locale}
-      {...(min !== undefined ? { min } : {})}
-      {...(max !== undefined ? { max } : {})}
       {...(onPasteCapture ? { onPasteCapture } : {})}
       disabled={disabled}
       // The primitive's root is a wrapper with nothing of its own to draw,
@@ -343,13 +336,16 @@ function readTyped(
   raw: string,
   { group, decimal }: Separators,
 ): string | undefined {
-  const text = latinDigits(raw.trim())
+  // A bidi mark Intl writes before a negative in Hebrew, Arabic or Persian
+  // (U+200E, U+061C, U+200F) is formatting, not a character of the number.
+  const bare = latinDigits(raw.replace(/\p{Cf}/gu, '').trim())
+    .replace(/^([^-\u2212\uFF0D]+)[-\u2212\uFF0D]$/, '-$1')
     .replace(/^[\u2212\uFF0D]/, '-')
-    .replace(/^(\d[\d.,\s]*)[-\u2212]$/, '-$1')
     .replace(/^\+/, '')
-    .replace(/\s/g, '')
-    .split(group)
-    .join('');
+    .replace(/\s/g, '');
+  // An apostrophe groups wherever a curly one does (Swiss German).
+  const groups = group === '\u2019' ? [group, "'"] : [group];
+  const text = groups.reduce((left, mark) => left.split(mark).join(''), bare);
   const point = decimal === '.' ? text : text.split(decimal).join('.');
   return TYPING.test(point) ? point : undefined;
 }

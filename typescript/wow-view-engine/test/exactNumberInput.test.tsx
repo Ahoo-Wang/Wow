@@ -220,6 +220,39 @@ describe('an integer field read exactly', () => {
     expect(last(changes)).toBe(-12);
   });
 
+  it('reads a negative with the bidi mark Hebrew writes before it, and Swiss grouping with a trailing minus', async () => {
+    const user = userEvent.setup();
+    const hebrew = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'he',
+    );
+    await user.click(screen.getByLabelText('amount'));
+    await user.paste('\u200E-42');
+    expect(last(hebrew)).toBe(-42);
+    cleanup();
+    const swiss = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'de-CH',
+    );
+    await user.click(screen.getByLabelText('amount'));
+    await user.paste("1'234-");
+    expect(last(swiss)).toBe(-1234);
+  });
+
+  it('takes a long negative pasted with a bidi mark into a decimal field', async () => {
+    const user = userEvent.setup();
+    const changes = editor(
+      { input: 'number', exactNumbers: 'decimal' },
+      null,
+      'he',
+    );
+    await user.click(screen.getByLabelText('amount'));
+    await user.paste('\u200E-12345678901234567890');
+    expect(changes).toEqual(['-12345678901234567890']);
+  });
+
   it('shows a number past what String writes plainly as its digits', () => {
     editor({ input: 'number', exactNumbers: 'integer' }, 1e21);
     expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
