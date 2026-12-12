@@ -93,7 +93,9 @@ export function digitsOf(value: unknown): string {
 
 /**
  * A number as `String` writes it, without an exponent: `1e+21` is
- * `1000000000000000000000`, so the box shows every digit.
+ * `1000000000000000000000`, `1.5e-7` is `0.00000015`, so the box shows
+ * every digit. `String` writes an exponent only from 10^21 up and below
+ * 10^-6, so the point falls past the digits or before them.
  */
 export function plainDigits(text: string): string {
   const match = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
@@ -102,9 +104,7 @@ export function plainDigits(text: string): string {
   const digits = `${whole}${fraction}`;
   const point = whole.length + Number(power);
   if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`;
-  if (point >= digits.length)
-    return `${sign}${digits}${'0'.repeat(point - digits.length)}`;
-  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+  return `${sign}${digits}${'0'.repeat(point - digits.length)}`;
 }
 
 /** A field read exactly, as `readNumber` takes it. */
