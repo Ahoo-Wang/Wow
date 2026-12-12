@@ -35,7 +35,6 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet.NameSites
 import me.ahoo.wow.compiler.model.symbol.Descriptions
-import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNameCheck
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.AFTER_COMMAND_ANNOTATION
@@ -89,20 +88,12 @@ internal class AggregateAnalyzer(
         val rootArguments = root.argumentsOf(AggregateRoot::class, problems)
         val state = RootStateResolver.stateOf(root, problems)
         val rootIsState = state == root
-        if (GenericPayloads.isGeneric(state)) {
-            problems += GenericPayloads.stateProblem(state.simpleName.asString())
-        }
-        if (!rootIsState && GenericPayloads.isGeneric(root)) {
-            problems += GenericPayloads.rootProblem(root.simpleName.asString())
-        }
         val stateArguments = StateConstructors.stateArguments(state, problems)
 
         val dependencies = linkedMapOf<String, Dependency>()
-        val (commands, sourcing, afters, genericEvents) =
-            handlersOf(root, rootArguments, state, dependencies, problems, warnings)
-        if (!rootIsState) {
-            problems += RootStateResolver.misplacedProblems(root, state)
-        }
+        val handlers = handlersOf(root, rootArguments, state, dependencies, problems, warnings)
+        val (commands, sourcing, afters) = handlers
+        problems += RootStateResolver.misplacedProblems(root, state)
         val aggregateName = root.toName(problems)
         problems += aliasProblems(aggregateName, commands, sourcing) + ModelNameCheck.problems(commands, sourcing)
         val upgradeBindings = upgradeBindings(sourcing, problems)
@@ -128,7 +119,7 @@ internal class AggregateAnalyzer(
             dependencies = dependencies.values.toList(),
             commands = commands,
             sourcing = sourcing,
-            genericEvents = genericEvents,
+            genericEvents = handlers.genericEvents,
             afters = afters,
             upgrades = upgradeBindings,
             problems = problems,

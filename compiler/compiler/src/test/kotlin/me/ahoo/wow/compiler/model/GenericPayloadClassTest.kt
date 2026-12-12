@@ -41,8 +41,8 @@ class GenericPayloadClassTest {
     fun `a generic class the kernel finds by its class is refused once where it is bound`(row: Row) {
         val (_, result) = compileModel("generate", OPTIONS, *row.sources.toTypedArray())
         errorsOf(result).assert().withFailMessage { result.messages }.isEqualTo(row.errors)
-        val expected = if (row.errors.isEmpty()) KotlinCompilation.ExitCode.OK else KotlinCompilation.ExitCode.COMPILATION_ERROR
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(expected)
+        val exit = if (row.errors.isEmpty()) KotlinCompilation.ExitCode.OK else KotlinCompilation.ExitCode.COMPILATION_ERROR
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(exit)
     }
 
     companion object {
@@ -135,16 +135,58 @@ class GenericPayloadClassTest {
             """.trimIndent(),
         )
 
+        /** A generic base root and state, whose subclasses bind concrete command and event classes. */
+        private val LEDGER = SourceFile.kotlin(
+            "Ledger.kt",
+            """
+            package sample.shop
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.OnCommand
+            import me.ahoo.wow.api.annotation.OnSourcing
+
+            interface Tagged<T> { val tag: T }
+
+            @CreateAggregate
+            data class AddEntry(val text: String)
+            data class EntryAdded(override val tag: String) : Tagged<String>
+
+            abstract class Ledger<C : Any, E : Any> {
+                @OnCommand
+                open fun onAdd(command: C): E = toEvent(command)
+                abstract fun toEvent(command: C): E
+            }
+
+            abstract class LedgerState<E : Tagged<String>> {
+                val tags = mutableListOf<String>()
+
+                @OnSourcing
+                open fun onAdded(event: E) {
+                    tags += event.tag
+                }
+            }
+
+            class JournalState : LedgerState<EntryAdded>()
+
+            @AggregateRoot
+            class Journal(state: JournalState) : Ledger<AddEntry, EntryAdded>() {
+                override fun toEvent(command: AddEntry) = EntryAdded(command.text)
+            }
+            """.trimIndent(),
+        )
+
         private fun refused(name: String, vararg sources: SourceFile, error: String = ENVELOPE_REFUSED) =
             Row(name, sources.toList(), listOf(error))
 
         private fun valid(name: String, vararg sources: SourceFile) = Row(name, sources.toList(), emptyList())
 
         @JvmStatic
-        fun rows(): List<Arguments> = (eventRows() + otherRows() + validRows()).map { Arguments.of(it) }
+        fun rows(): List<Arguments> =
+            (issueRows() + surfaceEventRows() + commandRows() + stateRows() + validRows()).map { Arguments.of(it) }
 
-        /** The event of a generic class: the issue's five shapes and the further ones of the surface. */
-        private fun eventRows(): List<Row> = listOf(
+        /** The event of a generic class, in the issue's five shapes. */
+        private fun issueRows(): List<Row> = listOf(
             refused(
                 "an aggregate whose event class has a type parameter",
                 cart("@OnCommand fun onPack(cmd: PackCart) = listOf(Packed(cmd.sku), Envelope(cmd.sku))", ON_ENVELOPE),
@@ -177,6 +219,10 @@ class GenericPayloadClassTest {
                         "fun onEnvelope(event: StateTypedEvent<CartState, Envelope<String>>) = Unit",
                 ),
             ),
+        )
+
+        /** The further shapes of the surface's events: a return type, `<*>`, two instantiations, a sealed parent, a peer. */
+        private fun surfaceEventRows(): List<Row> = listOf(
             refused(
                 "a command function whose return type is the generic event",
                 cart("@OnCommand fun onPack(cmd: PackCart): Envelope<String> = Envelope(cmd.sku)", ON_ENVELOPE),
@@ -219,8 +265,8 @@ class GenericPayloadClassTest {
             ),
         )
 
-        /** The command, the state and the root of a generic class. */
-        private fun otherRows(): List<Row> = listOf(
+        /** The command of a generic class, bound by a command function or mounted. */
+        private fun commandRows(): List<Row> = listOf(
             refused(
                 "a command function taking a generic command class",
                 cart(
@@ -246,6 +292,10 @@ class GenericPayloadClassTest {
                 cart(types = "@MountedCommand(aggregate = \"cart\")\ndata class Note<T>(val value: T)"),
                 error = "$STATE: mounted command Note has type parameters: $COMMAND_REASON",
             ),
+        )
+
+        /** The state and the root of a generic class. */
+        private fun stateRows(): List<Row> = listOf(
             refused(
                 "a state with a type parameter",
                 cart(state = "data class CartState<T>(var sku: String = \"\")"),
@@ -302,45 +352,7 @@ class GenericPayloadClassTest {
             ),
             valid(
                 "a generic base class whose subclasses bind concrete classes",
-                SourceFile.kotlin(
-                    "Ledger.kt",
-                    """
-                    package sample.shop
-
-                    import me.ahoo.wow.api.annotation.AggregateRoot
-                    import me.ahoo.wow.api.annotation.CreateAggregate
-                    import me.ahoo.wow.api.annotation.OnCommand
-                    import me.ahoo.wow.api.annotation.OnSourcing
-
-                    interface Tagged<T> { val tag: T }
-
-                    @CreateAggregate
-                    data class AddEntry(val text: String)
-                    data class EntryAdded(override val tag: String) : Tagged<String>
-
-                    abstract class Ledger<C : Any, E : Any> {
-                        @OnCommand
-                        open fun onAdd(command: C): E = toEvent(command)
-                        abstract fun toEvent(command: C): E
-                    }
-
-                    abstract class LedgerState<E : Tagged<String>> {
-                        val tags = mutableListOf<String>()
-
-                        @OnSourcing
-                        open fun onAdded(event: E) {
-                            tags += event.tag
-                        }
-                    }
-
-                    class JournalState : LedgerState<EntryAdded>()
-
-                    @AggregateRoot
-                    class Journal(state: JournalState) : Ledger<AddEntry, EntryAdded>() {
-                        override fun toEvent(command: AddEntry) = EntryAdded(command.text)
-                    }
-                    """.trimIndent(),
-                ),
+                LEDGER,
             ),
             valid(
                 "concrete classes with generic properties",

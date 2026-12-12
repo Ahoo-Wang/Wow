@@ -36,7 +36,6 @@ import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
-import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /** The sourcing functions of an aggregate's state, and the events its handlers produce. */
 internal object SourcingResolver {
