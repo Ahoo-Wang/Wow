@@ -383,6 +383,7 @@ private fun Changes.checkEventTombstones(
         baseline,
         current,
         eventTombstones["$scope.${baseline.name}"],
+        schemas.baselineDefs,
         schemas.currentDefs,
         schemas.baselineSource,
         schemas.currentSource,
