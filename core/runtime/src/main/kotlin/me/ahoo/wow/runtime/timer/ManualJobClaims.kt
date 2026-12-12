@@ -103,8 +103,8 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      * Moves the deadline of [claim] a claim's time ahead of the clock, from the row as the store last confirmed it;
      * false when the schedule was replaced or cancelled under the run and there is no claim to keep.
      *
-     * @throws ManualClaimLostException when the store holds the timer otherwise: claimed by another after a lapse, or
-     * parked.
+     * @throws ManualClaimLostException when the store holds the timer otherwise: claimed by another after a lapse, moved
+     * on to another slot, fired, parked, or put back with its slot come due.
      */
     private suspend fun renew(claim: ManualTimerClaim.Held): Boolean {
         repeat(2) {

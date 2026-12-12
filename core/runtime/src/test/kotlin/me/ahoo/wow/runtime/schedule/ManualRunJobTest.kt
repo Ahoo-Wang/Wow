@@ -334,6 +334,8 @@ class ManualRunJobTest {
                 result.status.assert().isEqualTo(TriggerStatus.FAILED)
                 result.reason!!.assert().contains("lost the claim of its tick timer")
                 result.reason!!.assert().contains("may have sent commands that are not listed")
+                // Said once: the run learned the loss at a renewal, and the release found it lost again.
+                Regex("lost the claim").findAll(result.reason!!).count().assert().isEqualTo(1)
                 result.commands.assert().isEmpty()
             }
             between.complete(Unit)
@@ -382,7 +384,9 @@ class ManualRunJobTest {
             val result = manual.await()
             result.status.assert().isEqualTo(TriggerStatus.FAILED)
             result.reason!!.assert().contains("lost the claim of its tick timer")
-            result.reason!!.assert().contains("The run had failed:")
+            // The run's own failure, as the node's classification gives it.
+            val own = "java.lang.IllegalStateException: caused by java.lang.IllegalStateException"
+            result.reason!!.assert().endsWith("The run had failed: $own")
         }
     }
 
