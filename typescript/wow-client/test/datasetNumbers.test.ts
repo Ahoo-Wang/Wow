@@ -13,7 +13,11 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DatasetClient, FrameworkErrorCodes } from '../src/index.js';
+import {
+  DatasetClient,
+  FrameworkErrorCodes,
+  QueryModelClient,
+} from '../src/index.js';
 import {
   aggregation,
   filter,
@@ -465,6 +469,63 @@ describe("a dataset's integers, read as its descriptor declares them (#8975)", (
     ]);
     await rows.count({ filter: filter.eq('code', '123') });
     expect(requests[2]!.text).toContain('"value":"123"');
+  });
+
+  it('reads as earlier versions did where nothing serves the descriptor, and asks once', async () => {
+    for (const status of [404, 405]) {
+      const { requests } = service(
+        () => json(`{"list":${ROWS},"limited":false}`),
+        // What a gateway answers a route or a method it does not pass on.
+        () => new Response('Not Found', { status }),
+      );
+      const orders = new DatasetClient(client()).dataset('shop', 'orders');
+      // An integer past 2^53 rounds, as on `main`.
+      const plain = [
+        { id: 'o-1', member: 9007199254740992, paid: true, price: 1.5 },
+        { id: 'o-2', member: 9007199254740992, paid: false, price: 2 },
+        { id: 'o-3', member: 42, paid: true, price: null },
+      ];
+      expect((await orders.list(matchAll)).list).toEqual(plain);
+      expect((await orders.list(matchAll)).list).toEqual(plain);
+      expect(sent(requests)).toEqual([
+        ['GET', PATH, undefined],
+        ['POST', PATH, 'list'],
+        ['POST', PATH, 'list'],
+      ]);
+    }
+  });
+
+  it('fails a read whose descriptor a Wow service refuses, a server fails or no server answers', async () => {
+    const answers: (() => Response)[] = [
+      () => problemResponse(404, FrameworkErrorCodes.QUERY_DATASET_NOT_FOUND),
+      () => new Response('Forbidden', { status: 403 }),
+      () => new Response('Server Error', { status: 500 }),
+      () => {
+        throw new TypeError('fetch failed');
+      },
+    ];
+    for (const answer of answers) {
+      const { requests } = service(
+        () => json(`{"list":${ROWS},"limited":false}`),
+        answer,
+      );
+      await expect(
+        new DatasetClient(client()).dataset('shop', 'orders').list(matchAll),
+      ).rejects.toBeDefined();
+      expect(requests.map(request => request.method)).toEqual(['GET']);
+    }
+  });
+
+  it('a query client that is not a dataset’s sends its query alone', async () => {
+    const { requests } = stubFetch(() =>
+      json(`{"list":${ROWS},"limited":false}`),
+    );
+    await new QueryModelClient('/shop/order/snapshot/query', client()).list(
+      matchAll,
+    );
+    expect(sent(requests)).toEqual([
+      ['POST', '/shop/order/snapshot/query', 'list'],
+    ]);
   });
 
   it('takes the marks of each new descriptor the client reads', async () => {

@@ -280,6 +280,24 @@ describe('the V10 data sources', () => {
     ]);
   });
 
+  it('read a dataset whose service serves no descriptor as earlier versions did (#8975)', async () => {
+    // The Storybook's V10 walkthrough serves its rows from a source with no
+    // descriptor: the service answers its descriptor with a 404 and no code.
+    const dataset = orders();
+    delete (dataset.source as { describe?: unknown }).describe;
+    const fake = installFake({ datasets: [dataset] });
+    const source = datasetCatalogOf(
+      new DatasetClient({ fetcher: actingAs({}) }),
+    ).source({ context: 'sales', dataset: 'orders' });
+    expect((await source.paged({} as never)).list).toEqual(ROWS);
+    expect((await source.paged({} as never)).list).toEqual(ROWS);
+    expect(
+      fake.requests
+        .filter(({ path }) => path.endsWith('/orders/query'))
+        .map(({ method }) => method),
+    ).toEqual(['GET', 'POST', 'POST']);
+  });
+
   it('answer a descriptor still current as not modified, and a changed one with its version', async () => {
     const fake = installFake();
     const source: ViewSource = new DatasetClient({

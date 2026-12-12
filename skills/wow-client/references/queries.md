@@ -52,7 +52,7 @@ const page = await orders.paged(
 
 Generated query and state clients read the state's and events' `int64`, `bigint` and `decimal` fields as exact strings (`textNumbers`). Compare and sort them on the server, not after `Number(...)` in the browser.
 
-A dataset's client (`DatasetClient.dataset(context, dataset)`, no marks given) reads the dataset's descriptor before its first query and keeps an integer field's value a `number` while `Number.isSafeInteger` holds, its digits as a `string` past ±(2^53 − 1): type such a field `number | string`. A digit string goes back in a filter as the number it spells. A query whose descriptor cannot be read fails with that answer (`wow.query.failed` for one it cannot use); pass `{}` as the third argument to read every number as `JSON.parse` does.
+A dataset's client (`DatasetClient.dataset(context, dataset)`, no marks given) reads the dataset's descriptor before its first query and keeps an integer field's value a `number` while `Number.isSafeInteger` holds, its digits as a `string` past ±(2^53 − 1): type such a field `number | string`. A digit string goes back in a filter as the number it spells. A query whose descriptor cannot be read fails with that answer (`wow.query.failed` for one it cannot use), except where nothing serves the descriptor (a 404 or 405 without a Wow code): then integers past 2^53 read as on earlier versions; pass `{}` as the third argument to read every number as `JSON.parse` does.
 
 ## Refusals
 

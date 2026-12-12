@@ -16,6 +16,7 @@ import type {
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
 import { pastSafeIntegers, type TextNumbers } from './exactJson.js';
+import { WowProblemError } from './problem.js';
 import {
   pathSegment,
   type RequestOptions,
@@ -70,7 +71,9 @@ export class DatasetClient {
    * takes the fields from each descriptor it reads
    * ({@link QueryModelClient.describe}), and reads the descriptor first when
    * a read comes before any. A read whose descriptor cannot be read fails
-   * with that answer, rather than read the rows rounded. `textNumbers`
+   * with that answer, rather than read the rows rounded; where nothing
+   * serves the descriptor (a 404 or 405 with no Wow code), it reads as
+   * earlier versions did, an integer past 2^53 rounded. `textNumbers`
    * given, the client reads with those alone, and `{}` reads every number as
    * JSON does.
    *
@@ -99,7 +102,9 @@ const DATASET_LIST_FIELDS: readonly ShapeField[] = [
  * A dataset's query client whose rows' exact numbers are its descriptor's:
  * taken from each descriptor it reads, and read first when a read comes
  * before any. A describe that answers "not modified" before any descriptor
- * was read leaves them unknown, and the next read reads it whole.
+ * was read leaves them unknown, and the next read reads it whole. Where
+ * nothing serves the descriptor (a gateway that routes only the query), the
+ * client reads without marks, as earlier versions did.
  */
 class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   R,
@@ -112,7 +117,13 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     version?: string,
     options?: RequestOptions,
   ): Promise<DescriptorResult> {
-    const result = await super.describe(version, options);
+    let result: DescriptorResult;
+    try {
+      result = await super.describe(version, options);
+    } catch (error) {
+      if (unserved(error)) this.described = undefined;
+      throw error;
+    }
     if (!result.notModified) {
       // Its fields say which numbers are exact: a descriptor without them
       // cannot be read, as one without a model cannot.
@@ -132,9 +143,29 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
     // scope and cancelled by its own signal.
-    if (this.described === null) await this.describe(undefined, options);
+    if (this.described === null) {
+      try {
+        await this.describe(undefined, options);
+      } catch (error) {
+        if (!unserved(error)) throw error;
+      }
+    }
     return this.described ?? undefined;
   }
+}
+
+/**
+ * Whether a descriptor read failed because nothing serves it: a 404 or 405
+ * with no Wow code, as a gateway answers a method or route it does not pass
+ * on. A Wow service answers its own refusals with a code, and those, a 5xx
+ * and a failure no server answered still fail the read.
+ */
+function unserved(error: unknown): boolean {
+  return (
+    error instanceof WowProblemError &&
+    (error.status === 404 || error.status === 405) &&
+    error.code === undefined
+  );
 }
 
 /**

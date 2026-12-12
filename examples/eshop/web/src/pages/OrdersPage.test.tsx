@@ -72,7 +72,12 @@ describe("the orders", () => {
     expect(within(row).getByText("PAID")).toBeInTheDocument();
     expect(within(row).getByText("$17.00")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ship/ })).toBeNull();
-    expect(received[0].body).toMatchObject({
+    // The page reads the basket too, at the same time: the order list is
+    // found by its route, not by the order the two requests went out in.
+    const list = received.find(
+      (r) => r.method === "POST" && r.path === "/eshop-ordering/order/snapshot/query",
+    );
+    expect(list?.body).toMatchObject({
       kind: "list",
       filter: { op: "match-all" },
       sort: [{ field: "firstEventTime", direction: "desc" }],
