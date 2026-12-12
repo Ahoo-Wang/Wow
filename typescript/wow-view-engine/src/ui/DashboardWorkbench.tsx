@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import {
   audienceOf,
   type DashboardFilters,
@@ -147,6 +147,12 @@ export interface DashboardWorkbenchProps {
   /** Told whenever the sidebar opens or closes, for a host that mirrors it. */
   onSidebarOpenChange?(open: boolean): void;
   /**
+   * Optional host content rendered directly below the title bar, staying
+   * mounted across view switches and loading transitions (for example,
+   * preset view tabs or summary strips).
+   */
+  headerBelow?: ReactNode;
+  /**
    * Whether this workbench offers to fill the screen. On by default, and the
    * fold itself belongs to the shell — a host only says whether the control
    * exists, because a page that is already one full-screen view of one thing
@@ -237,6 +243,7 @@ function DashboardWorkbenchBody({
   optionsFor,
   defaultSidebarOpen,
   onSidebarOpenChange,
+  headerBelow,
   expandable,
   landmark,
   onRenderFailure,
@@ -369,6 +376,7 @@ function DashboardWorkbenchBody({
   const view = (
     <WorkbenchShell
       workbench={workbench}
+      definitionId={definitionId}
       title={engine.definitions.get(definitionId)?.title}
       colorMode={colorMode}
       preset={preset}
@@ -380,6 +388,7 @@ function DashboardWorkbenchBody({
       clock={engine.environment}
       defaultSidebarOpen={defaultSidebarOpen}
       onSidebarOpenChange={onSidebarOpenChange}
+      headerBelow={headerBelow}
       expandable={expandable}
       landmark={landmark}
       manage={featuresOf(features).manage}

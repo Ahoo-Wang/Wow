@@ -31,6 +31,7 @@ import {
 } from '../src/ui/workbench/WorkbenchShell.js';
 import { defaultMessages } from '../src/ui/kit/messages.js';
 import {
+  deferred,
   ordersDefinition,
   recordConfig,
   testSource,
@@ -685,5 +686,290 @@ describe('the sidebar the shell decides', () => {
     rect.mockReturnValue({ width: 1280 } as DOMRect);
     resize();
     expect(block('view-sidebar')).toBeNull();
+  });
+});
+
+/**
+ * Issue #8965: switching from one opened view to the next keeps the header
+ * chrome mounted instead of swapping it out for a skeleton, and a host's
+ * `headerBelow` slot stays mounted at one tree position across every
+ * lifecycle transition.
+ */
+describe('header stability and headerBelow across view switches', () => {
+  const second: ViewInstance = {
+    id: 'other',
+    definitionId: 'orders',
+    title: 'Other orders',
+    scope: 'shared',
+    revision: '1',
+    config: recordConfig(),
+  };
+
+  function controllable(instances: ViewInstance[] = [saved, second]) {
+    const store = new MemoryViewStore({ instances });
+    const baseGet = store.get.bind(store);
+    const gates = new Map<string, ReturnType<typeof deferred<ViewInstance>>>();
+    store.get = (id: string) => {
+      const gate = gates.get(id);
+      if (gate) return gate.promise;
+      return baseGet(id);
+    };
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    return {
+      engine,
+      hold(id: string) {
+        const gate = deferred<ViewInstance>();
+        gates.set(id, gate);
+        return gate;
+      },
+    };
+  }
+
+  function SwitchingShell({
+    engine,
+    instanceId,
+    ...props
+  }: {
+    engine: ViewEngine;
+    instanceId: string;
+  } & Partial<WorkbenchShellProps>) {
+    const workbench = useWorkbench(engine, 'orders', {
+      viewKinds: ['record'],
+      instanceId,
+    });
+    return (
+      <WorkbenchShell
+        workbench={workbench}
+        title="Orders"
+        editor={<div data-slot="stub-editor">conditions</div>}
+        editorLabel="Filter"
+        editorModes={<div data-slot="stub-modes">modes</div>}
+        result={<div data-slot="stub-result">rows</div>}
+        {...props}
+      />
+    );
+  }
+
+  it.each([true, false])(
+    'keeps the exact view-header-block DOM node mounted across view switches (defaultSidebarOpen=%s)',
+    async defaultSidebarOpen => {
+      const { engine, hold } = controllable();
+      const { rerender } = render(
+        <SwitchingShell
+          engine={engine}
+          instanceId="mine"
+          defaultSidebarOpen={defaultSidebarOpen}
+        />,
+      );
+      await screen.findByText('rows');
+
+      const headerBefore = block('view-header-block')!;
+      expect(headerBefore).not.toBeNull();
+      expect(headerBefore.hasAttribute('data-switching')).toBe(false);
+      const foldedBefore = block('view-collapsed');
+
+      // Hold the next view open so the switching frame stays visible.
+      const gate = hold('other');
+      rerender(
+        <SwitchingShell
+          engine={engine}
+          instanceId="other"
+          defaultSidebarOpen={defaultSidebarOpen}
+        />,
+      );
+
+      await waitFor(() =>
+        expect(block('view-header-block')?.dataset.switching).toBe('true'),
+      );
+
+      // Exact same header node (and folded sidebar node when collapsed).
+      const headerDuring = block('view-header-block')!;
+      expect(headerDuring).toBe(headerBefore);
+      if (!defaultSidebarOpen) {
+        expect(block('view-collapsed')).toBe(foldedBefore);
+        // Incoming view's title resolves from the list rather than flashing
+        // "Choose view".
+        expect(block('view-switcher-label')?.textContent).toBe('Other orders');
+      } else {
+        expect(block('view-title')?.textContent).toBe('Other orders');
+      }
+
+      // No header skeleton; body opening skeleton sits BELOW the header.
+      expect(block('view-header-skeleton')).toBeNull();
+      const bodySkeleton = block('opening-skeleton')!;
+      expect(bodySkeleton).not.toBeNull();
+      expect(
+        headerDuring.compareDocumentPosition(bodySkeleton) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      // Header controls stay mounted and disabled/inert during the switch.
+      expect(
+        (screen.getByRole('button', { name: 'Filter' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(
+        (
+          document.querySelector(
+            '[data-slot="refresh-now"]',
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        (
+          document.querySelector(
+            '[data-slot="save-actions"] button',
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+
+      // Settle the switch: header stays the exact same DOM node and clears data-switching.
+      act(() => gate.resolve(second));
+      await screen.findByText('rows');
+      await waitFor(() =>
+        expect(block('view-header-block')?.hasAttribute('data-switching')).toBe(
+          false,
+        ),
+      );
+      expect(block('view-header-block')).toBe(headerBefore);
+      if (!defaultSidebarOpen) {
+        expect(block('view-collapsed')).toBe(foldedBefore);
+      }
+      expect(block('opening-skeleton')).toBeNull();
+    },
+  );
+
+  it('keeps the exact headerBelow DOM node mounted across initial load, open, switch and unopenable', async () => {
+    const { engine, hold } = controllable();
+    const firstGate = hold('mine');
+    const below = (
+      <div data-slot="host-tabs" role="tablist">
+        <button type="button" role="tab">
+          All
+        </button>
+      </div>
+    );
+
+    const { rerender } = render(
+      <SwitchingShell
+        engine={engine}
+        instanceId="mine"
+        defaultSidebarOpen
+        headerBelow={below}
+      />,
+    );
+
+    // 1. Initial load: header skeleton sits above headerBelow, body skeleton below.
+    await waitFor(() => expect(block('opening-skeleton')).not.toBeNull());
+    const belowInitial = block('view-header-below')!;
+    const tabsInitial = block('host-tabs')!;
+    expect(belowInitial).not.toBeNull();
+    const headerSkel = block('view-header-skeleton')!;
+    const bodySkel = block('opening-skeleton')!;
+    expect(
+      bodySkel.querySelector('[data-slot="view-header-skeleton"]'),
+    ).toBeNull();
+    expect(
+      headerSkel.compareDocumentPosition(belowInitial) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      belowInitial.compareDocumentPosition(bodySkel) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 2. First view opens: exact same DOM node.
+    act(() => firstGate.resolve(saved));
+    await screen.findByText('rows');
+    expect(block('view-header-below')).toBe(belowInitial);
+    expect(block('host-tabs')).toBe(tabsInitial);
+    expect(
+      block('view-header-block')!.compareDocumentPosition(belowInitial) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 3. Switching to second view: exact same DOM node, above body skeleton.
+    const secondGate = hold('other');
+    rerender(
+      <SwitchingShell
+        engine={engine}
+        instanceId="other"
+        defaultSidebarOpen
+        headerBelow={below}
+      />,
+    );
+    await waitFor(() =>
+      expect(block('view-header-block')?.dataset.switching).toBe('true'),
+    );
+    expect(block('view-header-below')).toBe(belowInitial);
+    expect(block('host-tabs')).toBe(tabsInitial);
+    expect(
+      belowInitial.compareDocumentPosition(block('opening-skeleton')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // 4. Second view opens: exact same DOM node.
+    act(() => secondGate.resolve(second));
+    await screen.findByText('rows');
+    expect(block('view-header-below')).toBe(belowInitial);
+    expect(block('host-tabs')).toBe(tabsInitial);
+
+    // 5. Unopenable view: exact same DOM node remains mounted above Unopenable.
+    rerender(
+      <SwitchingShell
+        engine={engine}
+        instanceId="no-such-view"
+        defaultSidebarOpen
+        headerBelow={below}
+      />,
+    );
+    await screen.findByRole('alert');
+    expect(block('view-header-below')).toBe(belowInitial);
+    expect(block('host-tabs')).toBe(tabsInitial);
+  });
+
+  it('closes and resets an open header dialog when switching to another view', async () => {
+    const user = userEvent.setup();
+    const { engine, hold } = controllable();
+    const { rerender } = render(
+      <SwitchingShell engine={engine} instanceId="mine" defaultSidebarOpen />,
+    );
+    await screen.findByText('rows');
+
+    // Open Save As from the header's "More view actions" menu on View A.
+    await user.click(
+      screen.getByRole('button', {
+        name: defaultMessages['label.header.more'],
+      }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: defaultMessages['label.save.save-as'],
+      }),
+    );
+    expect(await screen.findByRole('dialog')).toBeDefined();
+
+    // Switch to View B while the dialog is open.
+    const gate = hold('other');
+    rerender(
+      <SwitchingShell engine={engine} instanceId="other" defaultSidebarOpen />,
+    );
+    await waitFor(() =>
+      expect(block('view-header-block')?.dataset.switching).toBe('true'),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Once View B settles, View A's Save As dialog must stay closed (not resurrect).
+    act(() => gate.resolve(second));
+    await screen.findByText('rows');
+    await waitFor(() =>
+      expect(block('view-header-block')?.hasAttribute('data-switching')).toBe(
+        false,
+      ),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

@@ -78,32 +78,7 @@ export function OpeningSkeleton({
         {messages.label(word('label.workbench.opening'))}
       </span>
 
-      {header && (
-        // The same banner the title bar is drawn in, unruled as it is.
-        <div
-          data-slot="view-header-skeleton"
-          aria-hidden
-          className={cn(
-            'fve:-mx-4 fve:flex fve:min-h-10 fve:items-center fve:px-4',
-            SPACE.GROUPS,
-          )}
-        >
-          {/* The kind's icon, the view's name — the left group says which
-              view this is — and two controls at the right end, which is
-              where the ones about how it is being looked at stand. */}
-          <Skeleton className="fve:size-5 fve:shrink-0" />
-          <Skeleton className="fve:h-5 fve:w-40" />
-          <div
-            className={cn(
-              'fve:ml-auto fve:flex fve:items-center',
-              SPACE.GROUPS,
-            )}
-          >
-            <Skeleton className="fve:h-8 fve:w-20" />
-            <Skeleton className="fve:size-8" />
-          </div>
-        </div>
-      )}
+      {header && <HeaderSkeleton />}
 
       <ResultBlock framed={framed}>
         {/* The toolbar is the block's first row (D12 Ⅳ), so it wears the
@@ -137,6 +112,32 @@ export function OpeningSkeleton({
           ))}
         </div>
       </ResultBlock>
+    </div>
+  );
+}
+
+/**
+ * The title bar's skeleton row, drawn inside `OpeningSkeleton` on initial load
+ * or above `headerBelow` when a host supplies a bar below the header.
+ */
+export function HeaderSkeleton() {
+  return (
+    <div
+      data-slot="view-header-skeleton"
+      aria-hidden
+      className={cn('fve:flex fve:min-h-10 fve:items-center', SPACE.GROUPS)}
+    >
+      {/* The kind's icon, the view's name — the left group says which
+          view this is — and two controls at the right end, which is
+          where the ones about how it is being looked at stand. */}
+      <Skeleton className="fve:size-5 fve:shrink-0" />
+      <Skeleton className="fve:h-5 fve:w-40" />
+      <div
+        className={cn('fve:ml-auto fve:flex fve:items-center', SPACE.GROUPS)}
+      >
+        <Skeleton className="fve:h-8 fve:w-20" />
+        <Skeleton className="fve:size-8" />
+      </div>
     </div>
   );
 }

@@ -47,6 +47,7 @@ import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
 import { addAnswered } from './AddToDashboardDialog.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
+import { useHeaderSwitching } from './stableHeader.js';
 import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
 import { InReachContext, useEngineInReach } from './engineInReach.js';
 import { TEXT_UI } from '../kit/layout.js';
@@ -166,11 +167,13 @@ export function ViewHeader({
 }: ViewHeaderProps) {
   const messages = useViewMessages();
   const generatedId = useId();
+  const switching = useHeaderSwitching();
   // Whether the question in front of ↺ is on screen. It is this bar's and
   // not the mark's: `UnsavedMark` draws the command, and what a command
   // costs is decided where the view is, next to the leave guard that asks
   // the same thing about the same draft.
   const [asking, setAsking] = useState(false);
+  if (switching && asking) setAsking(false);
   const lookOnly =
     state?.saved != null &&
     presentationOnlyEdits(state.draft, state.saved.config);
@@ -441,7 +444,7 @@ export function ViewHeader({
       </div>
 
       <RevertDialog
-        open={asking}
+        open={asking && !switching}
         onOpenChange={setAsking}
         onConfirm={commands.revert}
         landing={heading}

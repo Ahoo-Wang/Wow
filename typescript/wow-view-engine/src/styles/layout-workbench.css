@@ -167,6 +167,25 @@
   max-height: none;
 }
 
+/*
+ * Reserve the vertical scrollbar gutter inside the workbench's own result
+ * scrollports so switching between short and tall views does not change
+ * `clientWidth` or shift right-pinned columns on classic-scrollbar platforms.
+ * Scoped to the workbench's direct result slots (not embeds or dashboard
+ * panels, and not horizontal kanban).
+ */
+.fve-root
+  > [data-slot='workbench-main']
+  [data-slot='result-block']
+  > :is([data-slot='record-table'][data-scrolls], [data-slot='record-cards']),
+.fve-root
+  > [data-slot='workbench-main']
+  [data-slot='result-block']
+  > [data-slot='analysis-result']
+  > [data-slot='analysis-table'][data-scrolls] {
+  scrollbar-gutter: stable;
+}
+
 .fve-root
   > [data-slot='workbench-main']
   [data-slot='result-block']

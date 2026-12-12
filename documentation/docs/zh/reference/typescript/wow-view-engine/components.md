@@ -41,12 +41,15 @@ description: 'DataWorkbench、DashboardWorkbench、EmbeddedView 与 EmbeddedDash
 | `expandable` | 是否提供铺满屏幕，缺省开 |
 | `landmark` | 工作列是什么地标：缺省 `main`；页面已经有自己的 `<main>` 时写 `region` |
 | `defaultSidebarOpen`、`onSidebarOpenChange` | 侧栏起始状态：视图状态，不保存、离开确认也不问。缺省收起，按一下展开；给 `true` 则从展开开始 |
+| `defaultEditorOpen` | 每个打开视图的编辑带起始展开状态：不传时新视图展开、已保存视图收起（作者留有空条件时除外）；给 `true` 或 `false` 覆盖缺省，读者仍可手动切换 |
+| `headerBelow` | 紧贴标题栏下方渲染的宿主内容，在视图切换与加载过渡期间保持挂载不卸载 |
 | `colorMode`、`density`、`preset`、`tokens` | 这个界面及其弹层的明暗、密度、固定的预设、宿主自己的 `--fve-*` |
 | `onRenderFailure` | 某个边界接住渲染失败时告诉宿主；那部分照常原地显示可恢复的错误状态 |
 
 ```ts
 export interface DataWorkbenchProps {
   colorMode?: ColorMode;
+  defaultEditorOpen?: boolean;
   defaultSidebarOpen?: boolean;
   definitionId: string;
   density?: ViewDensity;
@@ -54,6 +57,7 @@ export interface DataWorkbenchProps {
   expandable?: boolean;
   features?: WorkbenchFeatures;
   handOver?: ViewHandOver | null;
+  headerBelow?: import('react').ReactNode;
   instanceId?: string | null;
   landmark?: WorkbenchLandmark;
   locale?: string;
@@ -112,7 +116,7 @@ export interface RecordViewOptions {
 | `features` | 只有 `manage`（视图管理器）与 `export`（记录面板的「导出数据…」）；数据不能离开页面的仪表盘关掉 `export` |
 | `template` | 新仪表盘从什么开始，缺省为空仪表盘 |
 
-其余属性（`definitionId`、`expandable`、`landmark`、侧栏、外观、`onRenderFailure`）与 `DataWorkbench` 相同。
+其余属性（`definitionId`、`headerBelow`、`expandable`、`landmark`、侧栏、外观、`onRenderFailure`）与 `DataWorkbench` 相同。
 
 ```ts
 export interface DashboardWorkbenchProps {
@@ -125,6 +129,7 @@ export interface DashboardWorkbenchProps {
   features?: Pick<WorkbenchFeatures, 'manage' | 'export'>;
   defaultFilters?: DashboardFilters | null;
   defaultTab?: string | null;
+  headerBelow?: import('react').ReactNode;
   instanceId?: string | null;
   landmark?: WorkbenchLandmark;
   locale?: string;

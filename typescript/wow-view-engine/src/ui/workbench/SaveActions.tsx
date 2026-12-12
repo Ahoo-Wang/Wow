@@ -35,6 +35,7 @@ import { SAVE_KEYS, isSaveKey, useSurfaceKey } from '../kit/surfaceKeys.js';
 import { AlertDialogContent } from '../kit/popups.js';
 import { MoreViewActions } from './MoreViewActions.js';
 import { SaveAsDialog } from './SaveAsDialog.js';
+import { useHeaderSwitching } from './stableHeader.js';
 import type { ViewWriteCallbacks } from './WriteOutcome.js';
 import { useKindWord } from '../kit/kinds.js';
 import { isBarred, type FinalFocus } from '../kit/focus.js';
@@ -93,8 +94,13 @@ export function SaveActions({
 }: SaveActionsProps) {
   const messages = useViewMessages();
   const word = useKindWord();
+  const switching = useHeaderSwitching();
   const [copying, setCopying] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  if (switching) {
+    if (copying) setCopying(false);
+    if (confirming) setConfirming(false);
+  }
   const { can, state } = commands;
   const group = useRef<HTMLDivElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -180,7 +186,7 @@ export function SaveActions({
   const first = state.isNew;
   const copy = can.saveAs && (
     <SaveAsDialog
-      open={copying}
+      open={copying && !switching}
       onOpenChange={setCopying}
       commands={commands}
       title={title}
@@ -224,7 +230,7 @@ export function SaveActions({
   // wins and has not answered. A refusal, though, is over — the store never
   // took it, nothing is pending, and trying again with a corrected draft is
   // exactly what the user should do next.
-  const stopped = state.pending || stillAnswering;
+  const stopped = switching || state.pending || stillAnswering;
   // `hasErrors` judges the draft *for the audience it already sits in*, which
   // is the question a save in place asks. The primary button asks a different
   // one when the user may not write here: Save As creates a copy somewhere
@@ -293,7 +299,7 @@ export function SaveActions({
 
       {copy}
       <SharedSaveConfirm
-        open={confirming}
+        open={confirming && !switching}
         title={title}
         onOpenChange={setConfirming}
         onConfirm={() => {
