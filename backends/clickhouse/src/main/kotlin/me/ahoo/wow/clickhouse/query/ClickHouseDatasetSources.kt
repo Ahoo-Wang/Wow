@@ -103,7 +103,7 @@ class ClickHouseDatasetSources(
         // dropped: a dataset over it is held to them as over the table of the name it has now.
         val former = ClickHouseSinkSchema.formerNamesOf(type).entries.associate { (old, now) -> now to old }
         return columns.map { (table, of) -> source(table, of) } +
-            columns.mapNotNull { (table, of) -> former[table]?.let { source(it, of) } }
+            columns.map { (table, of) -> source(former.getValue(table), of) }
     }
 
     /**
