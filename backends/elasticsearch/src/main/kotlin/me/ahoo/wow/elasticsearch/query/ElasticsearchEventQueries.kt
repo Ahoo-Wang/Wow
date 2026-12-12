@@ -72,7 +72,7 @@ internal class ElasticsearchEventQueries(
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.events(type.context, type.name)
         return QueryBackendBinding(
-            ElasticsearchQueryBackend(type, client, index, StreamDocuments),
+            ElasticsearchQueryBackend(type, client, index, StreamDocuments, before = { bodyMappings.follow(index) }),
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.EVENTS) { logical ->
                 if (indexDdl.creates) {
                     bodyMappings.manage(index, logical)

@@ -123,7 +123,13 @@ internal class ElasticsearchSnapshotQueries(
     private fun bind(type: AggregateType): QueryBackendBinding<QueryBackend> {
         val index = names.snapshots(type.context, type.name)
         return QueryBackendBinding(
-            ElasticsearchQueryBackend(type, client, index, SnapshotDocuments) {
+            ElasticsearchQueryBackend(
+                type,
+                client,
+                index,
+                SnapshotDocuments,
+                before = { stateMappings.follow(index) },
+            ) {
                 // An index missing under its table's record was removed: refused, never answered as empty. One with no
                 // record does not exist yet.
                 if (storeDdl.checks && ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name)) {

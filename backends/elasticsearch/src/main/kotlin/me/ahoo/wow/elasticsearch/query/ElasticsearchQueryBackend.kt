@@ -87,6 +87,8 @@ internal class ElasticsearchQueryBackend(
     private val documents: ElasticsearchQueryDocuments,
     private val batchSize: Int = DEFAULT_SEARCH_BATCH_SIZE,
     keepAlive: Duration = DEFAULT_PIT_KEEP_ALIVE,
+    /** Run before each query: the index's mappings look at a rewrite it owes ([ElasticsearchStateMappings.follow]). */
+    private val before: suspend () -> Unit = {},
     /**
      * Asked when a read finds the index missing, before it is answered as empty: it throws the refusal of an index
      * that was removed, and returns for one that does not exist yet.
@@ -258,6 +260,7 @@ internal class ElasticsearchQueryBackend(
      * not map are the logical model's, not the index's. The provisional schema is never cached.
      */
     private suspend fun <T> orMissing(query: AdmittedQuery<*>, missing: () -> T, block: suspend () -> T): T {
+        before()
         val result = try {
             block()
         } catch (failure: ElasticsearchException) {
@@ -275,6 +278,7 @@ internal class ElasticsearchQueryBackend(
      * only).
      */
     private fun Flow<ObjectNode>.orMissing(query: AdmittedQuery<*>): Flow<ObjectNode> = flow {
+        before()
         var missing = false
         emitAll(
             catch { failure ->
