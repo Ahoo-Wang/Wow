@@ -54,7 +54,7 @@ Gateways, CoSec policies and API docs keyed on the 9.x paths move too: list ever
 | `useFetcher*Query({ url, fetcher })` (fetcher-react, 9.x wow-react) | The `use*Query` hook with `execute: (query, options) => client.<kind>(query, options)` on the generated query client, created once outside the component; a dataset's client is `new DatasetClient(options).dataset(context, name)` |
 | `useListStreamQuery`, a stream executor over `stream` | `useStreamQuery` with `execute: (query, options) => client.streamRows(query, options)`; it also returns `position`, which `requestOptions: { resume: { lastEventId } }` resumes after |
 | A cursor page through `useSingleQuery` and `setQuery({ ...query, cursor })`; `client.aggregate` in an effect | `useCursorQuery` (`items`, `hasMore`, `fetchNext()`; its query has no `cursor`) and `useAggregateQuery` |
-| A hook's error type argument `E` (`useSingleQuery<R, F, MyError>`) | Gone: `error` is an `Error`, and `problem` the `WowProblemError` when the service answered with one |
+| A hook's error type argument `E` (`useSingleQuery<R, F, MyError>`) | Gone: `error` is an `Error` (a `WowProblemError` when the service answered with a problem), and `problem` the RFC 9457 `Problem` body it answered |
 | A failed command resolving with an error code | Every command that did not succeed rejects: a rejected one with a `CommandRejectedError` (`code`, `error`, `violations`, `result`), anything else with a `WowProblemError` |
 
 ### `@ahoo-wang/wow-client` names (V10 pre-release)
@@ -110,16 +110,16 @@ A host written against a V10 pre-release of the view engine, wow-view-store or w
 | `new DatasetResources(engine, catalogs, onError?, onWordingError?, options?)`, `DatasetResourcesOptions` | `new DatasetResources(engine, { catalogs, onError?, onWordingError?, onDuplicate?, onCatalogError? })`, its one argument a `DatasetResourcesOptions` (`DatasetResourcesInit` in an earlier pre-release); `refresh({ signal })` |
 | `DatasetCatalog.list()`, `DatasetWordingStore.list(signal?)` | `list({ signal })` (`ReadOptions`) |
 | `DatasetDirectoryEntry { contextName, name, title: string \| null, version: string \| null }` | `{ context, dataset, title?, version? }`; a directory lists only what it serves, so no `null` version |
-| `SHARED_OWNER_ID`, `SYSTEM_OWNER_ID`, `SYSTEM_TENANT_ID` (wow-view-store) | gone from the entry: name an audience by `SHARED_SCOPE` / `SYSTEM_SCOPE` (`Wow-Scope`); no path carries an owner |
+| `SHARED_OWNER_ID`, `SYSTEM_OWNER_ID`, `SYSTEM_TENANT_ID` (wow-view-store) | gone from the entry, with no constant in their place: the store names the audience itself (the host never sets `Wow-Scope` for it); no path carries an owner |
 | `typeof WowViewStoreErrorCodes[keyof …]` written by hand | `WowViewStoreErrorCode` |
 | `GET /view-store/system-views/{id}`; `WowViewStore.get` asking as the caller, then as `(shared)`, then among the system views | `GET /view-store/views/{id}` answers the view wherever it is (`scope`), so `get` sends one request; a gateway with route-scoped policies must allow `GET /view-store/views/{id}` |
 | `ViewEngine extends EngineResources`; `EngineResources`, `ResourceHost` | `ViewEngine` extends nothing, and neither type is exported; `engine.resolveSource(key)` is removed |
 | `register({ definition, source?, wording? })`, `DatasetRegistrar.definitions: ReadonlyMap<string, unknown>` | `register(resource: ViewResource)` (`ViewResource.wording?`); `ReadonlyMap<string, ViewDefinition>` |
 | `saveAs` / `saveOwnedView` / `copyPanelView` with `{ title, scope }`; `SaveTargetInput` (`/react`) | `SaveAsInput` (root); `saveOwnedView` / `copyPanelView(dashboard: DashboardRuntime, …)` |
-| `useAnalysisEditor(runtime: ViewRuntime \| null)` | `useAnalysisEditor(runtime: AnalysisViewRuntime \| null)`: narrow with `runtime?.kind === 'analysis'` or `isAnalysisRuntime` |
+| `useAnalysisEditor(runtime: ViewRuntime \| null)` | `useAnalysisEditor(runtime: AnalysisViewRuntime \| null)`: narrow with `runtime?.kind === 'analysis'` |
 | `ViewRouter`, `ViewLocation`, `ViewDestination`, … from `/ui` only | also from the root; `/react-router` exports `ViewRouter`, `ViewLocation`; `/testing` exports `ViewDestination`, `ViewRoute` |
 | `memorySource(rows, { now: () => ms })`, `matches(doc, filter, { now: () => ms })` | `{ now: () => new Date(ms) }`: a clock is `() => Date` |
-| `actionHarness(list, rows, { now: ms })`, `ActionContext.now: number`, `RecordActionsController.now: number` | `{ now: new Date(ms) }`; `now: Date` (compare with `now.getTime()`) |
+| `actionHarness(list, rows, { now: ms })`, `ActionContext.now: number`, `RecordActionsController.now: number` | `{ now: () => new Date(ms) }` (a clock); `now: Date` (compare with `now.getTime()`) |
 | `RecordAction.changesAt(row, ctx) => ms \| null`, `ActionHarness.changesAt(key?): number \| null` | `=> Date \| null` (e.g. `new Date(ms)`); a number is no longer read |
 | `RefreshController.now()` | `refreshNow()` |
 | `useRecordActions` read the system clock | it reads `options.environment.now()` (`useActionSurface` passes the engine's), so a pinned `RuntimeEnvironment.now` drives the rules |
@@ -128,20 +128,20 @@ A host written against a V10 pre-release of the view engine, wow-view-store or w
 | a stored board without `columns`, with `filter`/`filterMode`, or without `derivesTime`, rewritten on read | read as stored: one without `columns` is refused (`dashboard.grid.unsupported`); `filter`/`filterMode` are no longer read; `derivesTime` is gone and a board's time wires are always derived |
 | `theme="light\|dark\|system"` on `ViewSurface`, the workbenches and the embeds; `ViewTheme` | `colorMode="…"`; `ColorMode` |
 | `ViewHost theme="host"`; `useSurfaceTheme()` | `tokenSource="host"`; the hook is gone with no replacement: the surface hands its colour mode to its own popups |
-| `KIND_ICON`, `AUDIENCE_ICON`, `SYSTEM_ICON`, `TONE_ICON` typed by lucide; `PopoverHandle`/`DialogHandle` as Base UI handles | `ViewIcon` (any SVG component); opaque engine handles a host passes along and does not open itself |
+| `KIND_ICON`, `AUDIENCE_ICON`, `SYSTEM_ICON`, `TONE_ICON` typed by lucide; `PopoverHandle`/`DialogHandle` as Base UI handles | not exported, with no replacement: the engine's icons and handles are its own |
 | `useViewEngine(options)` (`/react`); `useEngine` (`/ui`) | `useCreateViewEngine(options)`; `useEngine` from `/react` |
-| `DashboardPanel` component, `DashboardPanelProps` (`/ui`) | `DashboardPanelCard`, `DashboardPanelCardProps` (the model's `DashboardPanel` type is unchanged) |
+| `DashboardPanel` component, `DashboardPanelProps` (`/ui`) | not exported, with no replacement (the model's `DashboardPanel` type is unchanged) |
 | `const served = await resources.refresh()`; `resources.duplicates` | `const { datasets, duplicates } = await resources.refresh()` (`DatasetRefresh`), or `onDuplicate` |
 | `useDatasets(resources, key)`, `useDatasets(resources, null)` | `useDatasets(resources, { key })`, `useDatasets(resources, { paused: true })` (`UseDatasetsOptions`; `DatasetsReading` in an earlier pre-release) |
 | `datasetBindings(served, { route, options })` | `datasetBindings(served, { route, binding })`; the dataset APIs are no longer `@beta` |
 | `loading` on `OpenViewState`, `ViewListState`, `DatasetsState`, `RecordTableController`, `RefreshController`, `DashboardController`, `RecordDetailController` | `status: QueryStatus` and `error: Issue \| null` on every async hook (the hooks reference's "Async state"); `DatasetsState.error` is an `Issue`, not the caught value |
 | `ViewListState.preferences` / `preferencesError` / `preferencesSettled` | `preferences: { value, status, error }` (`ViewListPreferences`) |
-| `useValueCandidates(source, query, active)`, its `reason`, the key `label.filter.values-failed` | `useValueCandidates(source, { query, active })`, `error: Issue` (code `filter.values.failed`) |
-| `useOpenView(engine, id, scopeFilter, opening)`, `useViewManager(engine, id, list)`, `useReleaseDeleted(openId, chosen, opened, setChosen)`, `useHandedRemoval(filter, handed, runtime)` | `useOpenView(engine, id, { scopeFilter, opening })`, `useViewManager(engine, id, { list })`, `useReleaseDeleted({ openId, chosen, opened, setChosen })`, `useHandedRemoval(filter, { handed, runtime })` |
-| `useAnalysisResult(runtime, analysis, workbench)`, `usePanelFollowUps(runtime, navigate, handOver)`, `useRecordExport(runtime, table, { deliver })` | `useAnalysisResult(runtime, { analysis, workbench })`, `usePanelFollowUps(runtime, { navigate, handOver })`, `useRecordExport(runtime, { table, deliver })` |
+| `useValueCandidates(source, query, active)`, its `reason`, the key `label.filter.values-failed` | not exported; a failed read of the values is the issue `filter.values.failed` |
+| `useOpenView(engine, id, scopeFilter, opening)`, `useViewManager(engine, id, list)`, `useReleaseDeleted(openId, chosen, opened, setChosen)`, `useHandedRemoval(filter, handed, runtime)` | `useOpenView(engine, id, { scopeFilter, opening })`, `useViewManager(engine, id, { list })`; `useReleaseDeleted` and `useHandedRemoval` are not exported |
+| `useAnalysisResult(runtime, analysis, workbench)`, `usePanelFollowUps(runtime, navigate, handOver)`, `useRecordExport(runtime, table, { deliver })` | `useAnalysisResult(runtime, { analysis, workbench })`, `useRecordExport(runtime, { table, deliver })`; `usePanelFollowUps` is not exported |
 | `<DatasetWorkbench datasets={list} loading onRefresh={…}>` | `<DatasetWorkbench datasets={useDatasets(…)} />`: it draws the read's state and its failure itself |
 | `QuestionEditing = ReturnType<typeof questionEditing>`, `QuestionEditingInput` | an explicit `QuestionEditing` interface; `QuestionEditingInput` is not exported |
-| `ColumnSettings` / `RecordPagination` `table: RecordTableController` | `ColumnSettingsTable` / `RecordPaginationTable`, the members each reads (a whole controller still fits) |
+| `ColumnSettings` / `RecordPagination` `table: RecordTableController` | `RecordPaginationTable`, the members it reads (a whole controller still fits); `ColumnSettings` is not exported |
 | `CartesianSeries.smooth: true`; root `isSmooth`, `withSmooth`; key `label.chart.smooth` | `line: 'smooth'`, or `line: 'step'` (each value holds until the next point; drawn as ECharts `step: 'end'`); unwritten is straight, and a stored `smooth` is not read; the helpers are gone; `label.chart.line` and its `.straight` / `.smooth` / `.step` / `.step.hint` |
 | `/testing` `memorySource`: TERMS over an array keyed by the whole array (`[]` a non-null key) | one group per distinct non-null value, each record counted once in each; an empty, absent or all-null array in the null group (or `missingKey`); several groups give their cross product — as every Wow backend groups |
 | a field under a descriptor's `dynamic` pattern never sorts or aggregates | it sorts and aggregates where the pattern grants it (`sort`, `aggregate`); `defineView` sorts it by default and offers it in analysis |
@@ -173,7 +173,7 @@ These were exported for the default UI's own use, and the default UI still uses 
 | `@ahoo-wang/wow-view-engine/react`: `failureReasons`, `ownedNavigation`, `kindMismatch`, `retryableOpen`, `VALUE_CANDIDATE_DEBOUNCE_MS` | not exported, no replacement export. A host's own UI reads the hooks' results instead: `BulkOutcome` for a bulk run's failures, `WorkbenchController.unopenable` for a view of a kind the workbench cannot draw, `OpenViewState.retry()` to open again |
 | `@ahoo-wang/wow-view-engine/react`: `toIssue` | not exported: every hook and controller already reports a failure as an `Issue` |
 | `@ahoo-wang/wow-view-engine/ui`: `useSurfaceTokens`, `useSurfaceColorMode`, `useSurfaceFont`, `useSurfaceHostTokens`, `useSurfaceAttributes` | not exported: the surface hands its tokens, colour mode, font and attributes to its own charts and popups. `useSurfaceDisplay` stays: the language and zone a host's own cell writes values in |
-| root: `CARTESIAN_MISSING`, `DERIVED_KINDS`, `REFERENCE_STATISTICS`, `FIELD_METRIC_TYPES`, `DURATION_COMPARISONS`, `DASHBOARD_GRID_COLUMNS` | not exported. The types are written out as their literals: `CartesianMissing`, `DerivedKind`, `ReferenceStatistic`, `FieldMetricType`, `ComparisonOperatorName`; `DashboardViewConfig.columns` is the literal `24` |
+| root: `CARTESIAN_MISSING`, `DERIVED_KINDS`, `REFERENCE_STATISTICS`, `FIELD_METRIC_TYPES`, `DURATION_COMPARISONS`, `DASHBOARD_GRID_COLUMNS` | not exported. The types are written out as their literals: `CartesianMissing`, `DerivedKind`, `ReferenceStatistic`, `ComparisonOperatorName` (a field metric type has no exported name); `DashboardViewConfig.columns` is the literal `24` |
 | root: `havingRows` | not exported: `AnalysisEditorController.having` is the rows (`HavingRow[] \| null`) |
 
 ### The view engine's last renames (V10 pre-release)

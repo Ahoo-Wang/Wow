@@ -61,7 +61,7 @@ For an application with an HTTP surface, issue real requests against the started
 - `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` when Actuator/probes are selected and exposed; explain which external dependency makes health `DOWN` instead of rewriting it as a false pass;
 - `/v3/api-docs` and the enabled Swagger UI route when OpenAPI/Swagger is selected;
 - OpenAPI application name, published application version, path count, and critical paths, compared with an explicit baseline or expectation rather than a fixed universal count;
-- one Wow-generated query/state endpoint when the corresponding Wow WebFlux/OpenAPI capability is selected; use a command endpoint only with an authorized isolated write target;
+- one Wow-generated query/state endpoint as the target serves it (a V10 host's public port, with `wow-http`; a pre-V10 target, when its WebFlux/OpenAPI capability is selected); use a command endpoint only with an authorized isolated write target;
 - one application-owned Controller endpoint when one exists and is confirmed read-only or its side effects are explicitly authorized;
 - one read-only query when the application exposes one;
 - missing query, path, and body inputs; malformed body; and validation failures for each applicable REST binding contract;
