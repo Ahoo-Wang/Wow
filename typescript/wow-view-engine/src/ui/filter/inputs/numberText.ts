@@ -87,6 +87,16 @@ export function readTyped(
     : group === "'" || group === '\u2019'
       ? /['\u2019]/g
       : new RegExp(group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
+  // Typed, a group mark after the decimal mark is no number (`1.234,5` in
+  // English), as `Number` and the number field's keys refuse it.
+  if (!pasted) {
+    const point = signed.search(
+      new RegExp(`[${decimal.replace(/[\]\\^-]/g, '\\$&')}\uFF0E\u066B]`),
+    );
+    groups.lastIndex = 0;
+    if (point !== -1 && groups.test(signed.slice(point))) return undefined;
+    groups.lastIndex = 0;
+  }
   let text = latinDigits(signed)
     .replace(groups, '')
     .replace(/\s/g, '')

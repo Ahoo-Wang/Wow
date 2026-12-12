@@ -377,12 +377,16 @@ function DigitsInput({
       setDraft({ text: raw, over: value });
       return true;
     }
-    setDraft({ text: raw, over: next });
+    // A pasted text read by its last point is shown as it was read, in the
+    // language's decimal mark: as pasted, no edit of it would read typed.
+    const shown =
+      pasted && readTyped(raw, separators, false) === undefined
+        ? digitsOf(next, separators.decimal)
+        : raw;
+    setDraft({ text: shown, over: next });
     if (!Object.is(next, value)) onNumber(next);
     return true;
   };
-  // A paste, told apart from typing for its points (`readTyped`).
-  const pasting = useRef(false);
   // An input method's text not yet composed.
   const composing = useRef(false);
   useEffect(() => {
@@ -433,13 +437,13 @@ function DigitsInput({
         // value in force again.
         if (!take(event.currentTarget.value)) setDraft(null);
       }}
-      onPaste={() => {
-        pasting.current = true;
-      }}
       onChange={event => {
         const raw = event.currentTarget.value;
-        const pasted = pasting.current;
-        pasting.current = false;
+        // A paste or a drop, told apart from typing for its points
+        // (`readTyped`) by the edit itself, not by an event before it.
+        const { inputType } = event.nativeEvent as InputEvent;
+        const pasted =
+          inputType === 'insertFromPaste' || inputType === 'insertFromDrop';
         // An input method's text is read once it is composed: half of it
         // may be no number yet, and refusing it would undo the composition.
         if ((event.nativeEvent as InputEvent).isComposing) {
@@ -549,7 +553,8 @@ export function parseNumber(
   // script's digits — is read as the boxes read it, in the surface's
   // language.
   if (!exact) return null;
-  const read = readTyped(trimmed, separatorsOf(locale));
+  // Typed: a second decimal mark is refused, as the boxes refuse it.
+  const read = readTyped(trimmed, separatorsOf(locale), false);
   const typed = numberOfDigits(read === undefined ? undefined : finished(read));
   return typed === undefined ? null : typed;
 }

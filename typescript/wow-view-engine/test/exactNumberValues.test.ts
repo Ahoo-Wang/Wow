@@ -117,5 +117,9 @@ describe('parseNumber, the list chips and board options', () => {
     expect(parseNumber('1,234', true, 'en')).toBe(1234);
     expect(parseNumber('1,234', false, 'en')).toBeNull();
     expect(parseNumber('abc', true, 'en')).toBeNull();
+    // Typed into a list, a second decimal mark is no number, as on main.
+    expect(parseNumber('1.2.5', true, 'en')).toBeNull();
+    expect(parseNumber('1,2,5', true, 'de-DE')).toBeNull();
+    expect(parseNumber('1.234,5', true, 'en')).toBeNull();
   });
 });

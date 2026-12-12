@@ -343,6 +343,21 @@ describe('an integer field read exactly', () => {
     expect(last(changes)).toBe(12);
   });
 
+  it('reads typing after a paste that changed nothing as typing, and lets a paste read by its last point be edited', async () => {
+    const user = userEvent.setup();
+    const changes = editor({ input: 'number', exactNumbers: 'integer' }, 12.5);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.click(box);
+    await user.keyboard('{End}.7');
+    expect(last(changes)).toBe(12.57);
+    await user.clear(box);
+    await user.paste('1.234.567');
+    expect(last(changes)).toBe(1234.567);
+    expect(box.value).toBe('1234.567');
+    await user.keyboard('{Backspace}');
+    expect(last(changes)).toBe(1234.56);
+  });
+
   it('keeps the value in force for a plus sign alone', async () => {
     const user = userEvent.setup();
     const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);
