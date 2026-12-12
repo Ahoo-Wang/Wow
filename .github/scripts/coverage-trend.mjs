@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import {
   AFTER_N_BUILDS,
   codecovClients,
-  reportComplete,
+  reportState,
   retryable,
   retrying,
 } from './codecov-report.mjs';
@@ -32,11 +32,13 @@ import {
 // compare and the job says so.
 //
 // Each total is read up to three times while Codecov answers a 5xx or 429 or
-// does not answer (codecov-report.mjs's `retrying`). A total still unanswered
-// is left out like a total the report lacks, and named in the summary and a
-// warning; the flags that were read are judged as ever. When no total could be
-// compared and one was unanswered, nothing was judged, so the job fails, as it
-// does when Codecov does not hold the report in time.
+// does not answer (codecov-report.mjs's `retrying`). A total still unanswered,
+// or a flag of the nightly's own report whose totals Codecov did not answer
+// until the wait's end (its uploads all in), is left out like a total the
+// report lacks, and named in the summary and a warning; the flags that were
+// read are judged as ever. When no total could be compared and one went
+// unanswered, nothing was judged, so the job fails, as it does when Codecov
+// does not hold the report in time.
 
 export const OVERALL_DROP = 0.5;
 export const FLAG_DROP = 1;
@@ -94,17 +96,20 @@ export function compareTotals({
 /**
  * A commit's totals, overall and per flag, read together: a total `totalsOf`
  * fails retryably for is null and named in `unavailable`; any other failure is
- * thrown.
+ * thrown. The `unanswered` flags (those the wait could not check) are not read:
+ * null and named.
  */
 export async function readTotals({
   sha,
   totalsOf,
   flags = Object.keys(AFTER_N_BUILDS),
+  unanswered = [],
 }) {
   const names = ['overall', ...flags];
-  const failed = new Set();
+  const failed = new Set(unanswered);
   const values = await Promise.all(
     names.map(async (name, index) => {
+      if (failed.has(name)) return null;
       try {
         return await totalsOf(sha, index === 0 ? undefined : name);
       } catch (error) {
@@ -135,7 +140,44 @@ export function weekOld(runs, at) {
   );
 }
 
-/** Polls until `complete()` or the deadline; whether it completed. */
+/**
+ * The week's comparison of `head` with `base`, each total read through
+ * `retrying` (`sleep` waits between the tries).
+ */
+export async function trend({
+  head,
+  base,
+  totalsOf,
+  flags,
+  unanswered = [],
+  sleep,
+  log = () => {},
+}) {
+  const read = retrying(totalsOf, { sleep, log });
+  return compareTotals({
+    now: await readTotals({ sha: head, totalsOf: read, flags, unanswered }),
+    then: await readTotals({ sha: base, totalsOf: read, flags }),
+  });
+}
+
+/** The job's annotations of a comparison: a warning, then an error. */
+export function annotations(result) {
+  return [
+    ...(result.unavailable?.length
+      ? [
+          `::warning::Codecov did not answer for: ${result.unavailable.join(', ')}`,
+        ]
+      : []),
+    ...(result.state === 'passed' ? [] : [`::error::${result.message}`]),
+  ];
+}
+
+/**
+ * Polls `complete()` (a boolean, or `reportState`'s `{ complete, unanswered }`)
+ * until the report is complete with every flag answered, or the deadline. At
+ * the deadline, a report complete but for `unanswered` flags is returned as
+ * it is; `error` is the last poll's failure, if it failed.
+ */
 export async function waitForReport({
   complete,
   sleep,
@@ -146,9 +188,27 @@ export async function waitForReport({
 }) {
   const deadline = now() + timeoutMs;
   for (;;) {
-    if (await complete().catch(() => false)) return true;
-    if (now() + intervalMs > deadline) return false;
-    log("Codecov does not hold every flag's sessions yet; waiting");
+    let state;
+    try {
+      const answer = await complete();
+      state =
+        typeof answer === 'object' && answer !== null
+          ? {
+              complete: answer.complete,
+              unanswered: answer.unanswered ?? [],
+              error: null,
+            }
+          : { complete: answer === true, unanswered: [], error: null };
+    } catch (error) {
+      state = { complete: false, unanswered: [], error };
+    }
+    if (state.complete && state.unanswered.length === 0) return state;
+    if (now() + intervalMs > deadline) return state;
+    log(
+      state.complete
+        ? `Codecov did not answer for: ${state.unanswered.join(', ')}; waiting`
+        : "Codecov does not hold every flag's sessions yet; waiting",
+    );
     await sleep(intervalMs);
   }
 }
@@ -196,39 +256,39 @@ if (
     );
     process.exit(0);
   }
-  const complete = await waitForReport({
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const log = message => console.log(message);
+  const waited = await waitForReport({
     complete: () =>
-      reportComplete({
+      reportState({
         sha: HEAD_SHA,
         uploadsOf,
         totalsWithSessionsOf,
       }),
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    log: message => console.log(message),
+    sleep,
+    log,
   });
-  if (!complete) {
+  if (!waited.complete) {
+    const last = waited.error
+      ? ` (its last answer: ${waited.error.message})`
+      : '';
     console.error(
-      `::error::Codecov does not hold every flag's sessions of ${HEAD_SHA} 20 minutes after the uploads; rerun the coverage-trend job once it does`,
+      `::error::Codecov does not hold every flag's sessions of ${HEAD_SHA} 20 minutes after the uploads${last}; rerun the coverage-trend job once it does`,
     );
     process.exit(1);
   }
-  const totalOf = retrying(totalsOf, {
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-    log: message => console.log(message),
-  });
-  const result = compareTotals({
-    now: await readTotals({ sha: HEAD_SHA, totalsOf: totalOf }),
-    then: await readTotals({ sha: base.head_sha, totalsOf: totalOf }),
+  const result = await trend({
+    head: HEAD_SHA,
+    base: base.head_sha,
+    totalsOf,
+    unanswered: waited.unanswered,
+    sleep,
+    log,
   });
   const text = table(result, HEAD_SHA, base.head_sha);
   console.log(text);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, text);
-  if (result.unavailable.length)
-    console.log(
-      `::warning::Codecov did not answer for: ${result.unavailable.join(', ')}`,
-    );
-  if (result.state !== 'passed') {
-    console.error(`::error::${result.message}`);
-    process.exit(1);
-  }
+  for (const line of annotations(result))
+    (line.startsWith('::error::') ? console.error : console.log)(line);
+  if (result.state !== 'passed') process.exit(1);
 }
