@@ -45,9 +45,11 @@ import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import { DataViewRuntime } from '../src/runtime/viewRuntime.js';
 import { canonicalBoard } from '../src/runtime/dashboard/canonical.js';
 import type { PanelView } from '../src/runtime/dashboard/children.js';
+import { DESCRIBE_DEADLINE_MS } from '../src/capabilities/cache.js';
 import {
   analysisConfig,
   dashboardConfig,
+  deferred,
   nextTask,
   ordersDefinition,
   overviewDefinition,
@@ -336,6 +338,53 @@ describe('a field the definition names by an alias', () => {
       sort: [{ field: 'total', direction: SortDirection.DESC }],
     });
     expect(state.dirty).toBe(false);
+  });
+
+  it('leaves a held config that is no config of its kind unrenamed when a late descriptor renames, for admission (#9068)', async () => {
+    const saved: ViewInstance = {
+      id: 'broken',
+      definitionId: 'orders',
+      title: 'Broken',
+      scope: 'personal',
+      revision: '1',
+      config: {
+        ...recordConfig({
+          sort: [{ field: 'amount', direction: SortDirection.DESC }],
+        }),
+        table: 'oops',
+      } as unknown as ViewInstance['config'],
+    };
+    const late = deferred<ReturnType<typeof read>>();
+    const clock = testEnvironment();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () =>
+        testSource({ describe: () => late.promise }),
+      ),
+      store: new MemoryViewStore({ instances: [saved] }),
+      environment: clock.environment,
+    });
+    // Past the deadline the view opens on the definition as declared; the
+    // descriptor that lands later renames `amount` to `total`.
+    const opening = engine.open('broken');
+    await nextTask();
+    clock.advance(DESCRIBE_DEADLINE_MS + 1);
+    const runtime = await opening;
+    if (!(runtime instanceof DataViewRuntime))
+      throw new Error('expected a data view');
+    late.resolve(read(renamedDescriptor()));
+    await nextTask();
+
+    // Refused in admission's words, held as it was stored — not a refusal
+    // of the definition carrying a TypeError's text.
+    const codes = runtime.getSnapshot().issues.map(found => found.code);
+    expect(codes).toContain('record.table.invalid');
+    expect(codes).not.toContain('view.definition.invalid');
+    expect(runtime.getSnapshot().draft).toEqual(saved.config);
+
+    // A repaired revision taken whole is then read under the path and
+    // admitted.
+    runtime.adoptSaved({ ...saved, revision: '2', config: recordConfig() });
+    expect(runtime.getSnapshot().issues).toEqual([]);
   });
 
   it('matches a search field and an element field by an alias too', () => {

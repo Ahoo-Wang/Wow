@@ -25,7 +25,11 @@ import type {
   ViewDefinition,
   ViewInstance,
 } from '../model/index.js';
-import { issue, type FieldKindRegistry } from '../filter/index.js';
+import {
+  isPlainObject,
+  issue,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import { isOwnedPanel, panelsOf } from '../dashboard/index.js';
 import {
   DESCRIBE_DEADLINE_MS,
@@ -126,8 +130,11 @@ export class SourceCapabilities {
     if (definition.kind === 'data') return this.prepare(definition);
     const config = instance.config;
     if (config.kind !== 'dashboard') return;
+    // A stored board's panels are data: an `owned` that is no object names
+    // no definition, and is refused by admission, not read here (#9068).
     const owned = panelsOf(config)
       .filter(isOwnedPanel)
+      .filter(panel => isPlainObject(panel.owned))
       .map(panel => this.host.declared(panel.owned.definitionId))
       .filter(entry => entry !== undefined);
     await Promise.all(owned.map(entry => this.prepare(entry)));

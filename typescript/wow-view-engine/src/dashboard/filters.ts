@@ -48,6 +48,7 @@ import {
   type FieldKindRegistry,
 } from '../filter/index.js';
 import { bindingsOf, clicksFilter, isViewPanel, panelsOf } from './panels.js';
+import { timeGroupingOf } from './validateShape.js';
 
 /**
  * The operator a filter of each of the six types is asked with: a date
@@ -124,7 +125,7 @@ export function defaultFilters(config: DashboardViewConfig): DashboardFilters {
   const values: Record<string, FilterValue> = {};
   for (const field of filtersOf(config))
     if (field.default !== undefined) values[field.name] = field.default;
-  const unit = config.timeGrouping?.default;
+  const unit = timeGroupingOf(config)?.default;
   return unit === undefined ? { values } : { values, unit };
 }
 
@@ -305,7 +306,7 @@ export function admitFilters(
       if (fallback !== undefined) values[field.name] = fallback;
     }
   const held = from ? { values, from } : { values };
-  const grouping = config.timeGrouping;
+  const grouping = timeGroupingOf(config);
   if (!grouping) return { filters: held, refused };
   const unit = wanted.unit;
   if (unit !== undefined && !grouping.units.includes(unit))

@@ -214,6 +214,7 @@ src/
     project.ts                — projectRecord — the columns a table draws, the edge each is held against (`ColumnEdge`), the card layout (`RecordCardView`), the rows and their paging, a kanban's lanes (`RecordLaneView`)
     summaries.ts              — projectSummaries, pageSummaries — the summary row (`SummaryCell`, `SummaryRow`): its cells over the rows on screen (`page`) or read back from their own aggregation (`total`), the two scopes reduced by one arithmetic so they cannot drift
     validate.ts               — validateRecord — columns, sort, card, summaries and the kanban against the definition
+    validateShape.ts          — The skeleton every other rule reads through: sort, table, card, summaries and the kanban's containers; imported by path, not re-exported
     index.ts                  — The record kernel: a definition and a config in, a Wow query or a rendered view out
   analysis/                   — Analysis kernel — imports model and filter
     budget.ts                 — Depth and node budgets of a walked tree
@@ -312,6 +313,7 @@ src/
     validateContent.ts        — A content panel admitted: a heading's or markdown's text within its length, an image's addresses, a links panel's items, an unknown kind refused
     shape.ts                  — `shape`: a value of the wrong shape in a board's config, said one way (`dashboard.shape.invalid`) for the whole of the board's admission: `validate.ts`, `validateContent.ts`, `validateFilters.ts`, `tabs.ts`
     validateFilters.ts        — The board's filters as declared (type, default, required, multiple, a list) and its time grouping
+    validateShape.ts          — The skeleton every other rule reads through (the grid, `tabs`, `fields`, `panels`); `timeGroupingOf`, the time grouping only when its units is a list; imported by path, not re-exported
     wiring.ts                 — Which field of which panel a filter narrows (D22 G), over what of a panel says which view it shows (`DataPanelSource`: all a panel being added has) and that view's fields (`PanelFields`): `wireableFields`, `bindPanel` (by hand, then auto-connect: same name, same type, any tab, any data; a search filter by search box, whatever its name), `unbindPanels`, `autoBindings` for a panel being added, the list the wired fields declare (`wiredOptions`), and what reaches a panel (`filterReach`) or a tab (`filtersOnTab`)
     index.ts                  — The dashboard kernel: admission, panel binding resolution and the global filter merge
   capabilities/               — The server's capability descriptor adopted (capabilities.md, N5) — imports model and filter only, a peer of the kernels
@@ -365,7 +367,7 @@ src/
     runtimeStore.ts           — The store both runtimes are made of: the state, its listeners, the refresh timer's bookkeeping and the rollover's (`expiresAt`), dirty-against-saved; `hasError`
     savedConditions.ts        — `conditionsDrifted`: whether the conditions in force are other than the ones the view was saved with
     scope.ts                  — What an injected scope does to admission: the merge, and what it alone is refused for
-    storedConfig.ts           — `readConfig` / `readSaved`: a stored data config as a runtime reads it — under the paths aliases rename (#3519), each condition as its field's kind reads it — on opening, for a board's panel view, and on a reload (`adoptSaved`)
+    storedConfig.ts           — `storedShapeIssues`: whether a stored config has its kind's skeleton (the kernels' `validateShape`), the gate the runtime's readers of a stored data config stop at (`readConfig`, `readState`, `regrouped`, `shapedOr`) — one that fails is handed on unread, for admission to refuse (#9068); `readState`, a held draft, applied config and baseline renamed by a new narrowing, each only where its skeleton holds; `readConfig` / `readSaved`: a stored data config as a runtime reads it — under the paths aliases rename (#3519), each condition as its field's kind reads it — on opening, for a board's panel view, and on a reload (`adoptSaved`)
     source.ts                 — resolveSource — three QueryApi methods, and `describe`, the capability descriptor, where the source has one
     localEval.ts              — zero-dependency filter, sort, projection, and aggregation evaluator backing `localSource`
     sources.ts                — `scopedSource`, `snapshotSource`, and zero-dependency `localSource` combinators over `ViewSource`

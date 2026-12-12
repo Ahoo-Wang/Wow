@@ -24,7 +24,7 @@ import {
   type FilterTree,
   type RecordViewConfig,
 } from '../model/index.js';
-import { durationFrom } from '../filter/index.js';
+import { durationFrom, isPlainObject } from '../filter/index.js';
 
 /**
  * A config with every field it names by an alias renamed to the field's
@@ -166,6 +166,9 @@ function renamedExpression(
   expression: AnalysisExpression,
   name: (field: string) => string,
 ): AnalysisExpression {
+  // Past the skeleton a stored config holds anything (#9068): what is no
+  // expression is left as it is, for admission to say.
+  if (!isPlainObject(expression)) return expression;
   if (expression.type === AggregationExpressionTypes.FIELD)
     return { ...expression, field: name(expression.field) };
   if (expression.type === AggregationExpressionTypes.BINARY)
@@ -194,6 +197,10 @@ function renamedNode(
   node: FilterNode,
   name: (field: string) => string,
 ): FilterNode {
+  // A tree from a store may hold anything: an entry that is no node is
+  // left as it is, for admission to say (`filter.node.invalid`, #9068).
+  const held: unknown = node;
+  if (typeof held !== 'object' || held === null) return node;
   if ('children' in node && Array.isArray(node.children))
     return {
       ...node,
@@ -215,18 +222,23 @@ function renamedNode(
 /**
  * A view's draft, applied config and saved baseline under the paths a
  * narrowing renames aliases to, as a patch; `null` when nothing names an
- * alias. The baseline moves with them, so the view is not left dirty.
+ * alias. The baseline moves with them, so the view is not left dirty. A
+ * config `renames` declines (`readState`: one that is no config of its kind)
+ * is left as it is.
  */
 export function withCanonicalState<C extends DataViewConfig>(
   state: { draft: C; applied: C; saved: ViewInstance | null },
   renamed: Readonly<Record<string, string>>,
+  renames: (config: DataViewConfig) => boolean,
 ): { draft: C; applied: C; saved?: ViewInstance } | null {
   const { draft, applied, saved } = state;
-  const nextDraft = withCanonicalNames(draft, renamed);
-  const nextApplied = withCanonicalNames(applied, renamed);
+  const named = <T extends DataViewConfig>(config: T): T =>
+    renames(config) ? withCanonicalNames(config, renamed) : config;
+  const nextDraft = named(draft);
+  const nextApplied = named(applied);
   const savedConfig =
     saved && saved.config.kind !== 'dashboard'
-      ? withCanonicalNames(saved.config, renamed)
+      ? named(saved.config)
       : saved?.config;
   if (
     nextDraft === draft &&
