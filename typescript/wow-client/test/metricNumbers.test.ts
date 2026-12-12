@@ -22,6 +22,7 @@ import {
 } from '../src/index.js';
 import {
   aggregation,
+  type AggregationMetric,
   type AggregationQuery,
   QueryModels,
   QueryValueKind,
@@ -91,9 +92,13 @@ type Read = (
 ) => Promise<{ readonly rows: readonly Record<string, unknown>[] }>;
 
 const snapshots: Read = query =>
-  new SnapshotQueryClient(ORDER, { fetcher: testFetcher() }).aggregate(query);
+  new SnapshotQueryClient<unknown, string>(ORDER, {
+    fetcher: testFetcher(),
+  }).aggregate(query);
 const events: Read = query =>
-  new EventQueryClient(ORDER, { fetcher: testFetcher() }).aggregate(query);
+  new EventQueryClient(ORDER, { fetcher: testFetcher() }).aggregate(
+    query as Parameters<EventQueryClient['aggregate']>[0],
+  );
 const dataset: Read = query =>
   new DatasetClient({ fetcher: testFetcher() })
     .dataset('shop', 'members')
@@ -105,7 +110,7 @@ const dataset: Read = query =>
  */
 async function answered(
   read: Read,
-  metrics: AggregationQuery<string, string>['metrics'],
+  metrics: readonly AggregationMetric[],
   values: readonly string[],
   elements?: AggregationQuery<string, string>['elements'],
 ): Promise<Record<string, unknown> | undefined> {
@@ -115,7 +120,11 @@ async function answered(
   stubFetch(request =>
     request.method === 'GET' ? json(JSON.stringify(MEMBERS)) : json(body),
   );
-  return (await read({ ...(elements ? { elements } : {}), metrics })).rows[0];
+  const query = {
+    ...(elements ? { elements } : {}),
+    metrics: metrics as [AggregationMetric, ...AggregationMetric[]],
+  };
+  return (await read(query)).rows[0];
 }
 
 const field = aggregation.field;
