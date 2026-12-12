@@ -96,7 +96,7 @@ internal object BaselineGate {
      * text ([FrameworkText]) when that is all they differ in, which passes. A baseline unequal to the build at no path
      * the record writes still fails, as it did.
      */
-    private fun drift(recorded: Baseline, built: Baseline): Pair<List<BaselineDifference>?, List<BaselineDifference>> {
+    internal fun drift(recorded: Baseline, built: Baseline): Pair<List<BaselineDifference>?, List<BaselineDifference>> {
         if (recorded == built) return null to emptyList()
         val recordedTree = recorded.tree()
         val builtTree = built.tree()

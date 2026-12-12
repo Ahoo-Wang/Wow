@@ -14,21 +14,24 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The members the framework writes into every service's Manifest, and of them its own text, which a service's
  * baseline need not equal (#9029, the owner's decision B).
  *
- * The framework writes the top-level `errors` (its table of `wow.*` codes, in its order) and the `$defs` of its system
- * commands (`wow.lifecycle.TransferOwner`, …). Of these, its TEXT is the description, retry and retry-after of each
- * `wow.*` error code, and the annotation keywords ([SchemaShapes.ANNOTATIONS]: `title`, `description`, `examples`, …)
- * anywhere in a `wow.*` system command's schema: a framework release that rewords one would otherwise leave every
+ * The framework writes the top-level `errors` (its table of `wow.*` codes, in its order) and the `$defs` of its types,
+ * keyed `wow.*` (its system commands, `wow.lifecycle.TransferOwner`, …). Of these, its TEXT is the description, retry and
+ * retry-after of each `wow.*` error code, and the words of a `wow.*` schema anywhere within it ([TEXT_KEYWORDS]:
+ * `title`, `description`, `examples`, `$comment`): a framework release that rewords one would otherwise leave every
  * service's baseline stale with nothing of its own changed. The text stays in the baseline file and is rewritten at the
  * service's next record; until then the baseline, and a client generated from it, keep the earlier text. The rest is
- * still judged: a framework code's status, its presence, the table's order, a system command's shape.
+ * still judged: a framework code's status, its presence, the table's order, and every other keyword of a schema
+ * (`readOnly`, `writeOnly`, `default`, `deprecated` among the annotations), which say how a value is read or written.
  *
- * None of this text is read by the comparison of the Manifests ([ManifestCompatibility]): it is left out of the
- * equality alone, so nothing a change line classifies passes unseen.
+ * The comparison of the Manifests ([ManifestCompatibility]) reads none of the schema words, nor an error's description
+ * or retry advice, and it runs on the Manifests whole: the text is left out of the gate's equality alone. A service's
+ * own schema override on a framework type writes into such a `$defs` entry too, and its words are told as these.
  */
 internal object FrameworkText {
     /** The top-level error codes, the framework's table. */
@@ -42,11 +45,8 @@ internal object FrameworkText {
     /** The members of an error code that are its text, beside its code and status. */
     private val ERROR_TEXT = setOf("description", "retry", "retryAfter")
 
-    /** A schema's keywords whose value names schemas, which are walked by their values alone. */
-    private val NAMED_SCHEMAS = setOf("properties", "patternProperties", DEFS, "definitions", "dependentSchemas")
-
-    /** A schema's keywords whose value is a JSON value, not a schema: never walked. */
-    private val VALUES = setOf("enum", "const")
+    /** The words of a schema: what it is said to be, which no rule of its values and no reader of them reads. */
+    private val TEXT_KEYWORDS = setOf(SchemaWords.TITLE, SchemaWords.DESCRIPTION, "examples", "\$comment")
 
     /** Whether [path] lies under a member the framework writes into every service's Manifest. */
     fun owns(path: String): Boolean = path == ERRORS || ROOTS.any { path.startsWith(it) }
@@ -54,7 +54,7 @@ internal object FrameworkText {
     /** The report's section of the framework [text] that differs in [baseline] and that [update] rewrites. */
     fun report(text: List<BaselineDifference>, baseline: String, update: String): String =
         "Framework text: ${text.size} path(s) of $baseline differ in the framework's own text alone (the description, " +
-            "retry and retry-after of its wow.* error codes, the annotations of its wow.* system commands' schemas), " +
+            "retry and retry-after of its wow.* error codes, the words of its wow.* schemas), " +
             "which the baseline need not equal; the next $update rewrites them:\n" +
             text.joinToString("") { "  - $it\n" }
 
@@ -76,11 +76,13 @@ internal object FrameworkText {
         return entry.filterKeys { it !in ERROR_TEXT }
     }
 
+    /** [schema] without its words, walked as every schema walk is ([me.ahoo.wow.manifest.SchemaWalk]). */
     private fun stripSchema(schema: Any?): Any? = when (schema) {
-        is Map<*, *> -> schema.entries.filterNot { it.key in SchemaShapes.ANNOTATIONS }.associate { (keyword, value) ->
-            keyword to when (keyword) {
-                in VALUES -> value
-                in NAMED_SCHEMAS -> (value as? Map<*, *>)?.mapValues { stripSchema(it.value) } ?: stripSchema(value)
+        is Map<*, *> -> schema.entries.filterNot { it.key in TEXT_KEYWORDS }.associate { (keyword, value) ->
+            val name = keyword.toString()
+            keyword to when {
+                SensitiveSchemas.holdsValues(name) -> value
+                name in SensitiveSchemas.NAMED && value is Map<*, *> -> value.mapValues { stripSchema(it.value) }
                 else -> stripSchema(value)
             }
         }

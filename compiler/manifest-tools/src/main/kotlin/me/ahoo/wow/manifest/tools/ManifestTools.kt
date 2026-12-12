@@ -327,8 +327,8 @@ object ManifestTools {
      * version aside, or not of the service's major: every change is recorded, so the baseline's diff in review shows
      * what the clients will see. That last failure names the paths of the baseline its record would rewrite, whether or
      * not a classified change explains them ([BaselineDifferences], #9029), and [report] lists every one of them. The
-     * framework's own text ([FrameworkText]: its error codes' descriptions and retry advice, the annotations of its
-     * system commands' schemas) is left out of that equality: a baseline that differs in it alone passes, and [report]
+     * framework's own text ([FrameworkText]: its error codes' descriptions and retry advice, the words of its `wow.*`
+     * schemas) is left out of that equality: a baseline that differs in it alone passes, and [report]
      * lists those paths, which the next record rewrites. Each failure names `updateWowManifestBaseline`: an unreadable change's names first
      * what keeps the history readable, then [DISCARD_HISTORY] for a service that gives that history up. Returns the
      * number of additive changes.

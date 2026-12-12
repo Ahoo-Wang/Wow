@@ -34,9 +34,9 @@ import java.io.File
 /** A stale baseline's failure names what the record would rewrite, classified or not (#9029). */
 class BaselineDifferencesTest {
     private val owner = "project ':shop-server'"
-    private val framework = "Only members the framework writes differ (its error codes, its system commands): most " +
-        "likely the framework's own text or shapes changed with its version (a schema override of the service on a " +
-        "type a system command uses changes them too); run updateWowManifestBaseline of $owner to record them."
+    private val framework = "Only members the framework writes differ (its error codes, its wow.* schemas): most " +
+        "likely the framework changed them with its version (a schema override of the service on a framework type " +
+        "changes them too); run updateWowManifestBaseline of $owner to record them."
 
     private class Service(directory: File) {
         val baseline = File(directory, "manifest/baseline.json")

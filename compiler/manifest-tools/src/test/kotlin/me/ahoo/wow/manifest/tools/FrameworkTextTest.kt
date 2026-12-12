@@ -143,6 +143,28 @@ class FrameworkTextTest {
     }
 
     @Test
+    fun `a system command's keywords that say how a value is read or written should still fail`(
+        @TempDir directory: File,
+    ) {
+        val service = Service(directory)
+        service.record(withDelete("properties" to mapOf("reason" to mapOf("type" to "string"))))
+        listOf("readOnly" to true, "writeOnly" to true, "default" to "none", "deprecated" to true).forEach { keyword ->
+            service.build(withDelete("properties" to mapOf("reason" to mapOf("type" to "string", keyword))))
+            service.failure().assert().contains("  - \$defs[$DELETE].properties.reason.${keyword.first}: (absent) -> ")
+        }
+    }
+
+    @Test
+    fun `a baseline unequal to the build at no path the record writes should still be told stale`() {
+        val recorded = Baseline.of(BASELINE.copyWith(requires = listOf("b", "a")), 10)
+        val built = Baseline.of(BASELINE.copyWith(requires = listOf("a", "b")), 10)
+
+        val none = emptyList<BaselineDifference>()
+        BaselineGate.drift(recorded, built).assert().isEqualTo(none to none)
+        BaselineGate.drift(built, built).assert().isEqualTo(null to none)
+    }
+
+    @Test
     fun `the service's own words should still fail`(@TempDir directory: File) {
         val service = Service(directory)
         val addItem = BASELINE.defs.getValue("shop.AddItem") as Map<*, *>
@@ -174,6 +196,8 @@ class FrameworkTextTest {
                     "const" to mapOf("title" to "kept"),
                     "anyOf" to listOf(mapOf("title" to "dropped", "type" to "string")),
                     "properties" to mapOf("title" to mapOf("type" to "string", "description" to "dropped")),
+                    "x-wow-note" to mapOf("description" to "kept"),
+                    "readOnly" to true,
                     "patternProperties" to "not an object",
                 ),
                 "shop.Cmd" to mapOf("description" to "kept"),
@@ -195,6 +219,8 @@ class FrameworkTextTest {
                         "const" to mapOf("title" to "kept"),
                         "anyOf" to listOf(mapOf("type" to "string")),
                         "properties" to mapOf("title" to mapOf("type" to "string")),
+                        "x-wow-note" to mapOf("description" to "kept"),
+                        "readOnly" to true,
                         "patternProperties" to "not an object",
                     ),
                     "shop.Cmd" to mapOf("description" to "kept"),
