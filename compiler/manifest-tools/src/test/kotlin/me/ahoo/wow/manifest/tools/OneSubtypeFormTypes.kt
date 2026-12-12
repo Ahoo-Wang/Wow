@@ -174,3 +174,24 @@ sealed interface GrowSchemeBothTwo {
 }
 
 data class GrowSchemeBothTwoHolder(val payment: GrowSchemeBothTwo)
+
+/** A plain nested object, no type id, held nullable: `zip` a string, gone, then back as an object. */
+data class GrowAddressOne(val street: String, val zip: String)
+
+data class GrowAddressLess(val street: String)
+
+data class GrowAddressBack(val street: String, val zip: GrowNote?)
+
+data class GrowNullableAddressOneHolder(val payment: GrowAddressOne?)
+
+data class GrowNullableAddressLessHolder(val payment: GrowAddressLess?)
+
+data class GrowNullableAddressBackHolder(val payment: GrowAddressBack?)
+
+data class GrowNullableAddressesOneHolder(val payment: List<GrowAddressOne>?)
+
+data class GrowNullableAddressesLessHolder(val payment: List<GrowAddressLess>?)
+
+data class GrowNullableAddressesBackHolder(val payment: List<GrowAddressBack>?)
+
+data class GrowNullableSchemeHolder(val payment: GrowScheme?)

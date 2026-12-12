@@ -347,6 +347,33 @@ class OneSubtypeTombstonesTest {
                 "anyOf[1].number",
                 root = true
             ),
+            // A nullable value that is no polymorphic type is read as its value with `null` among its types, as on `main`.
+            Row(
+                "nullable plain object",
+                listOf(
+                    GrowNullableAddressOneHolder::class.java,
+                    GrowNullableAddressLessHolder::class.java,
+                    GrowNullableAddressBackHolder::class.java,
+                ),
+                listOf("payment.zip"),
+                "payment.zip",
+            ),
+            Row(
+                "nullable list of plain objects",
+                listOf(
+                    GrowNullableAddressesOneHolder::class.java,
+                    GrowNullableAddressesLessHolder::class.java,
+                    GrowNullableAddressesBackHolder::class.java,
+                ),
+                listOf("payment[].zip"),
+                "payment[].zip",
+            ),
+            Row(
+                "nullable enum, unchanged",
+                List(3) { GrowNullableSchemeHolder::class.java },
+                emptyList(),
+                null,
+            ),
             // A nullable one-subtype type made plain as it loses `number`, kept at the type's own key; and its type id.
             Row(
                 "nullable one made plain, plain back",
