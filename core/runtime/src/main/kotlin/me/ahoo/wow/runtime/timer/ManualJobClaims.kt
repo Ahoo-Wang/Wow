@@ -42,14 +42,19 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
      * it renewed ([withClaim]), so [TimerLoop] on any node cannot fire a regular tick for the same job instance
      * while the run is in it. The clock is read here, where the claim is written: a run of several job instances (the
      * shards of a job) gives each its claim's full time.
+     *
+     * Only a PENDING timer is claimed. A claim that lapsed is never taken over ([ManualTimerClaim.Lapsed]): its holder,
+     * the regular loop or a fire-timer, may still be sending the slot's tick, which would then run beside the manual
+     * run, or after it under the slot's own id (#9014). The owner of the partition sends the slot again under that id,
+     * or puts a slot not due back.
      */
     suspend fun claim(owner: AggregateRef, key: String): ManualTimerClaim {
         val loaded = store.find(owner, key) ?: return ManualTimerClaim.None
         val realNow = runner.clock.millis()
-        if (loaded.status == TimerStatus.FIRING && loaded.dueAt > realNow) {
-            return ManualTimerClaim.InProgress
+        if (loaded.status == TimerStatus.FIRING) {
+            return if (loaded.dueAt > realNow) ManualTimerClaim.InProgress else ManualTimerClaim.Lapsed
         }
-        if (loaded.status != TimerStatus.PENDING && loaded.status != TimerStatus.FIRING) {
+        if (loaded.status != TimerStatus.PENDING) {
             return ManualTimerClaim.None
         }
         val part = runner.partOf(loaded.partition)
@@ -214,6 +219,9 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
 internal sealed interface ManualTimerClaim {
     data object None : ManualTimerClaim
     data object InProgress : ManualTimerClaim
+
+    /** Claimed by another whose claim lapsed, the slot perhaps still being sent: left to the partition's owner. */
+    data object Lapsed : ManualTimerClaim
 
     /** The claim [ManualJobClaims.claim] won, renewed while the run lasts ([ManualJobClaims.withClaim]). */
     class Held(val loaded: Timer, claimed: Timer, val part: TimerRunner.Part?) : ManualTimerClaim {
