@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -37,14 +38,28 @@ internal class SubscriptionProgress(
      * running worker's watermark, else the saved checkpoint) is at or past the stream's position, and the stream's
      * aggregate is not parked.
      */
-    suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean {
-        val target = resolveName(subscription) ?: return false
-        val id = directory[target]?.takeIf { it.filter.context == stream.ref.type.context }?.id ?: return false
-        val position = source.positionOf(stream.ref, stream.version) ?: return false
+    suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean =
+        handlingOf(subscription, stream.ref, stream.version) == StreamHandling.HANDLED
+
+    /**
+     * Where [subscription] stands with the stream of [ref] at [version]: [StreamHandling.HANDLED] when it is past it
+     * for good ([hasHandled]); past it but with the aggregate parked under it, [StreamHandling.PARKED], so a caller can
+     * say what the operator does; not past it, [StreamHandling.PENDING]; [StreamHandling.UNKNOWN] when the
+     * subscription or the stream's position is not known here. The ledger is read only once the progress is past.
+     */
+    suspend fun handlingOf(subscription: String, ref: AggregateRef, version: Int): StreamHandling {
+        val target = resolveName(subscription) ?: return StreamHandling.UNKNOWN
+        val id = directory[target]?.takeIf { it.filter.context == ref.type.context }?.id
+            ?: return StreamHandling.UNKNOWN
+        val position = source.positionOf(ref, version) ?: return StreamHandling.UNKNOWN
         val progress = workers()?.get(target to position.partition)?.watermark
             ?: checkpoints.load(group, target, position.partition)
             ?: 0L
-        return progress >= position.sequence && !ledger.isParked(id, stream.ref)
+        return when {
+            progress < position.sequence -> StreamHandling.PENDING
+            ledger.isParked(id, ref) -> StreamHandling.PARKED
+            else -> StreamHandling.HANDLED
+        }
     }
 
     /**
@@ -82,4 +97,19 @@ internal class SubscriptionProgress(
     fun positions(): List<SubscriptionPosition> = workers()?.values?.map {
         SubscriptionPosition(it.subscription.name, it.partition, it.watermark, it.inFlight)
     }.orEmpty()
+}
+
+/** Where a subscription stands with one stream ([SubscriptionProgress.handlingOf]). */
+internal enum class StreamHandling {
+    /** Past the stream for good: its progress is at or past the stream's position, the aggregate not parked. */
+    HANDLED,
+
+    /** Not past the stream yet: running it, retrying it, or not come to it. */
+    PENDING,
+
+    /** Past the stream, its aggregate parked under the subscription: an operator retries or skips it. */
+    PARKED,
+
+    /** The subscription, or the stream's position, is not known here. */
+    UNKNOWN,
 }

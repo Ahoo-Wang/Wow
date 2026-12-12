@@ -351,7 +351,7 @@ class TimerRunnerFireNowTest {
     }
 
     @Test
-    fun `fireNow and claimForManualJob should reclaim expired FIRING timers and handle non-claimable statuses`(): Unit =
+    fun `fireNow should reclaim expired FIRING timers, a manual claim leave them, and both refuse non-claimable statuses`(): Unit =
         runBlocking {
             val store = InMemoryTimerStore()
             val loop = TimerLoop(
@@ -388,12 +388,12 @@ class TimerRunnerFireNowTest {
                     baseNow.toEpochMilli() - 1_000,
                     expiredSlotDue
                 )
-                val held = runner.manualJobs.claim(expiredManual.owner, "k")
-                    as ManualTimerClaim.Held
-                runner.manualJobs.release(held, advance = false, realNow = baseNow.toEpochMilli())
-                val restoredManual = store.find(expiredManual.owner, "k")!!
-                restoredManual.status.assert().isEqualTo(TimerStatus.PENDING)
-                restoredManual.dueAt.assert().isEqualTo(expiredSlotDue)
+                // A manual run never takes over a lapsed claim, whose slot may still be being sent (#9014): the
+                // owner of the partition sends it again or puts it back.
+                runner.manualJobs.claim(expiredManual.owner, "k").assert().isEqualTo(ManualTimerClaim.Lapsed)
+                val leftManual = store.find(expiredManual.owner, "k")!!
+                leftManual.status.assert().isEqualTo(TimerStatus.FIRING)
+                leftManual.dueAt.assert().isEqualTo(baseNow.toEpochMilli() - 1_000)
 
                 listOf(TimerStatus.CANCELLED, TimerStatus.FIRED, TimerStatus.PARKED).forEachIndexed { idx, status ->
                     val base = putSettled(store, "status-$idx", status)

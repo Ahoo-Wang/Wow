@@ -17,12 +17,14 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
@@ -247,18 +249,18 @@ class TimerRunner(
             claimed = claim
             val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow)
             if (firedResult.failed != null) {
-                store.settle(listOf(TimerChange(claim, restored)))
+                val failed = putBack(claim, restored, reasonOf(firedResult))
                 claimed = null
-                offer(restored)
+                offer(failed)
                 return TimerTriggerResult(
                     status = TriggerStatus.FAILED,
                     owner = owner,
                     key = key,
                     now = effectiveInstant,
                     timerId = loaded.id,
-                    timerStatus = restored.status,
+                    timerStatus = failed.status,
                     commands = listOf(firedResult.command),
-                    reason = firedResult.command.error?.message ?: classification.reasonOf(firedResult.failed),
+                    reason = failed.outcome,
                 )
             }
             val next = fired(claim, checkNotNull(firedResult.outcome).value, loop.clock.millis(), probe)
@@ -275,10 +277,10 @@ class TimerRunner(
                 commands = listOf(firedResult.command),
             )
         } catch (cancelled: CancellationException) {
-            claimed?.let { runCatching { store.settle(listOf(TimerChange(it, restored))) } }
+            claimed?.let { runCatching { putBack(it, restored, classification.reasonOf(cancelled)) } }
             throw cancelled
         } catch (failure: Exception) {
-            claimed?.let { runCatching { store.settle(listOf(TimerChange(it, restored))) } }
+            claimed?.let { runCatching { putBack(it, restored, classification.reasonOf(failure)) } }
             return TimerTriggerResult(
                 status = TriggerStatus.FAILED,
                 owner = owner,
@@ -292,6 +294,20 @@ class TimerRunner(
             part?.sending?.remove(loaded.id)
         }
     }
+
+    /**
+     * Puts [claimed] back as [restored] after a fire that failed for [reason], which it records: the send's outcome may
+     * be unknown, so a manual run of the slot waits for the slot's own tick (#9014). Never cut by the fire's
+     * cancellation (its caller gone), which may come after its send reached the target.
+     */
+    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer =
+        restored.copyWith(outcome = reason).also {
+            withContext(NonCancellable) { store.settle(listOf(TimerChange(claimed, it))) }
+        }
+
+    /** Why a fire failed: its command's error, else its failure as the node classifies it. */
+    private fun reasonOf(fired: TimerFireResult): String =
+        fired.command.error?.message ?: classification.reasonOf(checkNotNull(fired.failed))
 
     /** The partition [partition] this runner sends, or null when it does not own it. */
     internal fun partOf(partition: Int): Part? = parts[partition]

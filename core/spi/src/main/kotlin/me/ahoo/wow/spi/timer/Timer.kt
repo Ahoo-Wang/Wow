@@ -55,7 +55,9 @@ import me.ahoo.wow.spi.log.Partitioner
  *   command's, which the command inherits, and [scope] the setting commit's, the owner and space
  *   the command is sent in.
  * - [status], [attempts] and [outcome] record what the firing loop did: [outcome] is what the target answered
- *   ([TimerOutcomes]), or why a timer is parked.
+ *   ([TimerOutcomes]), or why a send of the slot failed (the timer pending at that slot again) or why it is parked.
+ *   A pending timer with attempts spent, or with an outcome that is not one of [TimerOutcomes], has a send of its slot
+ *   that failed or whose outcome is unknown: a manual run of a job's slot waits for it.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

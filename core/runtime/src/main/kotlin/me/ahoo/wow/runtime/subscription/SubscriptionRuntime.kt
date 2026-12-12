@@ -176,7 +176,7 @@ class SubscriptionRuntime internal constructor(
     private var running: Running? = null
 
     /** How far the subscriptions have come: the running workers', else the saved checkpoints. */
-    private val progressOf = SubscriptionProgress(
+    internal val progressOf = SubscriptionProgress(
         group,
         source,
         checkpoints,
