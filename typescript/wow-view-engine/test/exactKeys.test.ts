@@ -444,8 +444,9 @@ describe('a map key read as exact text (#9030)', () => {
       UNMEASURED,
     ]);
     // A board filter's number kind refuses a key held as its text, as it
-    // does a plain int64 field's on `main`: #9015 keeps typed and pressed
-    // exact text as text. On `main` this map key's group was a `number`.
+    // does a plain int64 field's on `main`, until #9015 (open) keeps typed
+    // and pressed exact text as text. On `main` this map key's group was a
+    // `number`, which it took.
     const numbers = builtinFieldKindRegistry.get('number')!;
     expect(
       numbers

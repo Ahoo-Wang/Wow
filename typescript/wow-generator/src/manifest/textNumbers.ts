@@ -78,6 +78,12 @@ interface Shape {
   readonly ref?: string;
   /** What else is said of a {@link ref}'s value, beside its type (`allOf`). */
   readonly beside?: Shape;
+  /**
+   * The names of an object's own properties where its other keys are a
+   * map's (`'*'`, `additionalProperties`): each is read by its own marks,
+   * none when it has no exact number, never by the map's (#9030).
+   */
+  readonly declared?: readonly string[];
 }
 
 /** Two alternatives that read what is at `path` differently, as `detail` says. */
@@ -227,7 +233,19 @@ export class TextNumbers {
     if (Array.isArray(schema.allOf)) {
       parts.push(...schema.allOf.map(part => this.shape(part, where)));
     }
-    return all(parts);
+    const shape = all(parts);
+    if (shape?.members === undefined || !Object.hasOwn(shape.members, '*')) {
+      return shape;
+    }
+    // A property beside the map's values is no key of the map, wherever
+    // the object declares it (its class, an `allOf` part): its own marks
+    // hold, those of a string or a plain number too.
+    const declared = new Set([
+      ...(shape.declared ?? []),
+      ...Object.keys(this.properties(schema, new Set())),
+    ]);
+    declared.delete('*');
+    return declared.size === 0 ? shape : { ...shape, declared: [...declared] };
   }
 
   /**
@@ -422,9 +440,11 @@ export class TextNumbers {
         path === '' ? name : `${path}.${name}`,
       )!;
     }
+    const declared = declaredOf(left, right);
     return {
       ...(number === undefined ? {} : { number }),
       ...(Object.keys(members).length === 0 ? {} : { members }),
+      ...(declared === undefined ? {} : { declared }),
     };
   }
 
@@ -472,6 +492,13 @@ export class TextNumbers {
       inner = cases === undefined ? undefined : { by: shape.by.name, cases };
     } else if (shape.members !== undefined) {
       const members = marksOf(shape.members, member => this.toMarks(member));
+      // Beside a marked map, a property with no exact number is marked as
+      // one, `{}`: the client reads an own mark before the map's (#9030).
+      if (members !== undefined && Object.hasOwn(members, '*')) {
+        for (const name of shape.declared ?? []) {
+          if (!Object.hasOwn(members, name)) members[name] = { members: {} };
+        }
+      }
       inner = members === undefined ? undefined : { members };
     }
     if (!shape.number?.exact) return inner;
@@ -519,12 +546,13 @@ function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
       members[name] = all([members[name], shape])!;
     }
     const by = left.by ?? right.by;
+    const declared = declaredOf(left, right);
     return {
       ...(number === undefined ? {} : { number }),
       ...(by === undefined
         ? Object.keys(members).length === 0
           ? {}
-          : { members }
+          : { members, ...(declared === undefined ? {} : { declared }) }
         : {
             // Members said beside the cases hold in every case.
             by: {
@@ -539,6 +567,13 @@ function all(parts: readonly (Shape | undefined)[]): Shape | undefined {
           }),
     };
   }, undefined);
+}
+
+/** The declared properties of two shapes of one value, `undefined` when neither declares any. */
+function declaredOf(left: Shape, right: Shape): readonly string[] | undefined {
+  if (left.declared === undefined) return right.declared;
+  if (right.declared === undefined) return left.declared;
+  return [...new Set([...left.declared, ...right.declared])];
 }
 
 /** The marks of each entry that marks something, or undefined when none does. */

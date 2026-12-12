@@ -50,6 +50,9 @@ afterEach(() => vi.unstubAllGlobals());
 /** A recursive value: a number read exactly, or an array or a map of such values. */
 const VALUE: TextNumbers = textNumbersOr({ '*': () => VALUE });
 
+/** {@link VALUE}, written by hand: its lazy mark builds new marks at each call. */
+const FRESH = (): TextNumbers => textNumbersOr({ '*': FRESH });
+
 /** A tree whose `amount` is exact, and whose `children` are a list or a map of trees. */
 const TREE: TextNumbers = { amount: true, children: { '*': () => TREE } };
 
@@ -98,6 +101,7 @@ describe('the marks of a path through a map key (#9030)', () => {
     ['a list of recursive trees', { t: TREE }, 't.children.amount', true],
     ['a recursive value', { v: VALUE }, 'v', true],
     ['a recursive value, a key deep', { v: VALUE }, 'v.x.y.z', true],
+    ['a lazy mark built anew at each call', { v: FRESH }, 'v.x.y.z', true],
   ] as const)('marks %s', (_, marks, path, expected) => {
     expect(numberMarkAt(marks as TextNumbers, path)).toEqual(expected);
   });
@@ -121,6 +125,19 @@ describe('the marks of a path through a map key (#9030)', () => {
     // A map key that names an object is not a number.
     ['a map key naming an object', { m: { '*': { amount: true } } }, 'm.k'],
     ['a tree’s unmarked member', { t: TREE }, 't.children.x.name'],
+    // A case is an object's marks: its `'*'` is a map's, whose value under
+    // `amount` is an object, not an array whose items hold one.
+    [
+      'a member of a map’s objects in a case',
+      { e: textNumbersBy('kind', { a: { '*': { amount: true } } }) },
+      'e.amount',
+    ],
+    // A discriminant is a string wherever a case applies.
+    [
+      'the discriminant of an object a member chooses',
+      { e: textNumbersBy('kind', { a: { '*': true } }) },
+      'e.kind',
+    ],
   ] as const)('leaves %s unmarked', (_, marks, path) => {
     expect(numberMarkAt(marks as TextNumbers, path)).toBeUndefined();
   });
@@ -193,20 +210,37 @@ const own = (members: Members | undefined, name: string) =>
   members !== undefined && Object.prototype.hasOwnProperty.call(members, name);
 
 /**
+ * Whether marks are an object's: they name a member besides `'*'`, which an
+ * array's items never are, or a member's value chooses them.
+ */
+const objects = (members: Members | undefined) =>
+  members !== undefined &&
+  (keyOf(members, 'wow.textNumbersBy') !== undefined ||
+    Object.keys(members).some(name => name !== '*'));
+
+/**
  * Every JSON document of one value, `N` for its number, that holds a value
- * at `path`, shaped as `marks` allow: an object at each member, and an
- * array of the items before it wherever the marks do not name that member
- * (a member they name is an object's); a number, an array of numbers or an
- * array of those at its end; the case a discriminant chooses for each case
- * of a `textNumbersBy`. The marks choose only the shapes: the parser reads them.
+ * at `path`, shaped as `marks` allow: an object at each member, the case a
+ * discriminant chooses for each case of a `textNumbersBy`, and, where the
+ * marks are no object's, an array or an array of arrays of the items, before
+ * a member and at the end, where the value is a number. The marks choose
+ * only the shapes: the parser reads them.
  */
 function documents(
   marks: TextNumbers | undefined,
   path: readonly string[],
-  array = false,
+  arrays = 0,
 ): string[] {
-  if (path.length === 0) return ['N', '[N]', '[[N]]'];
   const members = compound(marks);
+  const items = (): string[] =>
+    arrays < 2 && !objects(members)
+      ? documents(
+          own(members, '*') ? members!['*'] : undefined,
+          path,
+          arrays + 1,
+        ).map(each => `[${each}]`)
+      : [];
+  if (path.length === 0) return ['N', ...items()];
   const [name, ...rest] = path as [string, ...string[]];
   const object = (each: TextNumbers | undefined, beside: string) => {
     const at = compound(each);
@@ -231,12 +265,7 @@ function documents(
       object(each, `${JSON.stringify(discriminant)}:${JSON.stringify(name)},`),
     );
   }
-  const shapes = object(members, '');
-  if (!array && !own(members, name)) {
-    const items = own(members, '*') ? members!['*'] : undefined;
-    shapes.push(...documents(items, path, true).map(each => `[${each}]`));
-  }
-  return shapes;
+  return [...object(members, ''), ...items()];
 }
 
 /** The values a document holds at `path`: an array's items crossed, at its end too. */
@@ -313,6 +342,27 @@ describe('the lookup and the parser agree (#9030)', () => {
     ],
     ['a recursive tree', { t: TREE }],
     ['a recursive value', { v: VALUE }],
+    [
+      'a property beside a map, as the generator marks it',
+      { attributes: { color: {}, count: {}, '*': true } },
+    ],
+    [
+      'an element array of maps with an excluded key',
+      {
+        lines: {
+          '*': { name: {}, '*': pastSafeIntegers({ '*': pastSafeIntegers() }) },
+        },
+      },
+    ],
+    [
+      'an object beside an array’s items',
+      { m: { id: true, '*': { amount: true } } },
+    ],
+    ['a map in a case', { k: textNumbersBy('d', { x: { '*': true } }) }],
+    [
+      'a map of objects in a case',
+      { k: textNumbersBy('d', { x: { '*': { amount: true } } }) },
+    ],
     [
       'a dataset integer and its items',
       { member: pastSafeIntegers({ '*': pastSafeIntegers() }) },
@@ -417,6 +467,58 @@ describe('a query on a map key read exactly (#9030)', () => {
   });
 });
 
+/**
+ * A type whose `attributes` hold a declared `color` string and `count` int32
+ * beside int64 values under any other key (an any-getter's map), as the
+ * generator marks them: each property by its own marks, `{}` for none.
+ */
+const TAGGED: AggregateType = {
+  context: 'shop',
+  name: 'tagged',
+  textNumbers: {
+    state: { attributes: { color: {}, count: {}, '*': true } },
+  },
+};
+
+describe("a property beside a map's exact values (#9030)", () => {
+  it('reads, filters and groups a declared property by its own marks, a key of the map by the map’s', async () => {
+    const { requests } = stubFetch(request =>
+      request.text?.includes('"groupBy"')
+        ? json(`{"rows":[{"count":5,"weight":${KEY}}]}`)
+        : json(
+            `{"list":[{"state":{"attributes":{"color":"123","count":5,"weight":${KEY}}}}],"limited":false}`,
+          ),
+    );
+    const client = new SnapshotQueryClient<unknown, string>(TAGGED, {
+      fetcher: testFetcher(),
+    });
+    const { list } = await client.list({
+      filter: filter.and([
+        filter.eq('state.attributes.color', '123'),
+        filter.eq('state.attributes.count', '5'),
+        filter.eq('state.attributes.weight', KEY),
+      ]),
+    });
+    expect(list).toEqual([
+      { state: { attributes: { color: '123', count: 5, weight: KEY } } },
+    ]);
+    const body = requests[0]!.text!;
+    expect(body).toContain('"field":"state.attributes.color","value":"123"');
+    expect(body).toContain('"field":"state.attributes.count","value":"5"');
+    expect(body).toContain(`"field":"state.attributes.weight","value":${KEY}`);
+    const { rows } = await client.aggregate(
+      aggregation.query({
+        groupBy: [
+          aggregation.terms('state.attributes.count', 'count'),
+          aggregation.terms('state.attributes.weight', 'weight'),
+        ],
+        metrics: [aggregation.count('n')],
+      }),
+    );
+    expect(rows).toEqual([{ count: 5, weight: KEY }]);
+  });
+});
+
 /** A dataset whose `attributes.{key}` are integers, but for `color`, its own field: a string. */
 const MAPPED = {
   model: QueryModels.DATASET,
@@ -445,9 +547,9 @@ const MAPPED = {
 
 describe("a dataset's map key its pattern declares an integer (#9030)", () => {
   /** The dataset's client, its descriptor and `answer` served. */
-  function rows(answer: string) {
+  function rows(answer: string, described: object = MAPPED) {
     const fetched = stubFetch(request =>
-      request.method === 'GET' ? json(JSON.stringify(MAPPED)) : json(answer),
+      request.method === 'GET' ? json(JSON.stringify(described)) : json(answer),
     );
     return {
       ...fetched,
@@ -472,6 +574,48 @@ describe("a dataset's map key its pattern declares an integer (#9030)", () => {
     expect(body).toContain(`"field":"attributes.weight","value":${KEY}`);
     expect(body).toContain(`"field":"attributes.color","value":"${KEY}"`);
     expect(body).toContain(`"field":"labels.weight","value":"${KEY}"`);
+  });
+
+  it('excludes a key at every map its pattern holds: in an element, and at each `{key}`', async () => {
+    const dynamic = (
+      pattern: string,
+      type: string,
+      excludedKeys?: string[],
+    ) => ({
+      pattern,
+      types: [type],
+      kind: QueryValueKind.SCALAR,
+      nullable: true,
+      ...(excludedKeys ? { excludedKeys } : {}),
+    });
+    const { requests, orders } = rows('{"list":[],"limited":false}', {
+      ...MAPPED,
+      fields: [],
+      elements: [{ path: 'lines', filter: true, aggregate: true }],
+      dynamic: [
+        // A line's map: an element is an object of named marks, never an
+        // array its `'*'` would read a number of.
+        dynamic('lines.{key}', QueryValueTypes.INTEGER, ['name']),
+        // `x` excluded at either key, a string pattern of its own.
+        dynamic('m.{key}.n.{key}', QueryValueTypes.INTEGER, ['x']),
+        dynamic('m.x.n.{key}', QueryValueTypes.STRING),
+      ],
+    });
+    await orders.list({
+      filter: filter.and([
+        filter.elementMatch(
+          'lines',
+          filter.and([filter.eq('name', '123'), filter.eq('weight', KEY)]),
+        ),
+        filter.eq('m.x.n.k', '123'),
+        filter.eq('m.a.n.k', KEY),
+      ]),
+    });
+    const body = requests.find(request => request.method === 'POST')!.text!;
+    expect(body).toContain('"field":"name","value":"123"');
+    expect(body).toContain(`"field":"weight","value":${KEY}`);
+    expect(body).toContain('"field":"m.x.n.k","value":"123"');
+    expect(body).toContain(`"field":"m.a.n.k","value":${KEY}`);
   });
 
   it('reads a terms key past 2^53 as its digits, and a safe one as a number', async () => {

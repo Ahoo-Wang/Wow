@@ -78,6 +78,90 @@ describe('the exact numbers of a schema', () => {
     ]);
   });
 
+  it("marks a property beside a map's exact values by its own marks, none for a string or a plain number (#9030)", () => {
+    const string = { type: 'string' };
+    const int = { type: 'integer', format: 'int32' };
+    const derived = numbers({});
+    // The client reads an own mark before the map's `'*'`: an unmarked
+    // property would be read, filtered and grouped as a map key.
+    expect(
+      derived.marks(
+        {
+          type: 'object',
+          properties: { color: string, count: int, id: long },
+          additionalProperties: long,
+        },
+        'Attributes',
+      ),
+    ).toEqual({
+      members: {
+        color: { members: {} },
+        count: { members: {} },
+        id: true,
+        '*': true,
+      },
+    });
+    // Declared in one part of an allOf, the map in another.
+    expect(
+      derived.marks(
+        {
+          allOf: [
+            object({ color: string }),
+            { type: 'object', additionalProperties: long },
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({ members: { color: { members: {} }, '*': true } });
+    expect(
+      derived.marks(
+        {
+          allOf: [
+            {
+              type: 'object',
+              properties: { color: string },
+              additionalProperties: long,
+            },
+            object({ count: int }),
+          ],
+        },
+        'Attributes',
+      ),
+    ).toEqual({
+      members: { color: { members: {} }, count: { members: {} }, '*': true },
+    });
+    // A class by reference, its map in an unwrapped allOf part, as the
+    // Manifest writes an any-getter's (SchemaShapes.additionalPropertiesOf).
+    expect(
+      numbers({ Item: object({ sku: string, qty: int }) }).marks(
+        {
+          allOf: [ref('Item'), { type: 'object', additionalProperties: long }],
+        },
+        'Item',
+      ),
+    ).toEqual({
+      members: { sku: { members: {} }, qty: { members: {} }, '*': true },
+    });
+    // A map of plain values marks nothing, its properties nothing either.
+    expect(
+      derived.marks(
+        {
+          type: 'object',
+          properties: { color: string },
+          additionalProperties: int,
+        },
+        'Attributes',
+      ),
+    ).toBeUndefined();
+    // A map alone, and an object alone, are marked as before.
+    expect(
+      derived.marks({ type: 'object', additionalProperties: long }, 'Map'),
+    ).toEqual({ members: { '*': true } });
+    expect(derived.marks(object({ color: string, id: long }), 'Item')).toEqual({
+      members: { id: true },
+    });
+  });
+
   it('keeps every part of an allOf, and members said beside the cases in every case', () => {
     const derived = numbers({
       Tagged: {

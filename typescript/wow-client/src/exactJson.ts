@@ -527,14 +527,17 @@ function replace(
 /**
  * Whether `marks` mark the value at the dotted `path` as an exact number
  * (internal): the path's members in turn, as the parser reads them (#9030).
- * A member the marks name is read by its own marks. Any other is read by
- * `'*'`, which the marks do not say is a map's or an array's: as a map's
- * value under that key, and as the member of each item of an array, which
- * a path crosses without naming it. Either may hold, so both are read. A
- * lazy mark is followed, the object side of a {@link textNumbersOr} is
- * taken, and every case of a {@link textNumbersBy} is read: a path names no
- * case, so it is marked where any case marks it (#7615), as the server reads
- * an event body path in every event that declares it.
+ * Marks that name a member are an object's (an array's items are never
+ * named), as are the cases of a {@link textNumbersBy}: a member they name
+ * is read by its own marks, any other by their `'*'`, a map's value under
+ * that key. Marks of `'*'` alone do not say whether it is a map's or an
+ * array's: a member is read as a map's value under that key, and as the
+ * member of each item of an array, which a path crosses without naming it.
+ * Either may hold, so both are read. A lazy mark is followed, the object side of a
+ * {@link textNumbersOr} is taken, and every case of a {@link textNumbersBy}
+ * is read: a path names no case, so it is marked where any case marks it
+ * (#7615), as the server reads an event body path in every event that
+ * declares it.
  *
  * @param marks - The marks of the value the path starts at
  * @param path - The path, `state.ownerKey`
@@ -566,8 +569,8 @@ export function numberMarkAt(
 
 /**
  * The marks of a number `marks` mark: of the number itself, or of an
- * array's items, where they are an array of numbers. A recursive mark is
- * read once (`seen`).
+ * array's items, where they are an array of numbers. Marks of an object
+ * ({@link objects}) are no array's. A recursive mark is read once (`seen`).
  */
 function numberMark(
   marks: TextNumbers,
@@ -577,14 +580,46 @@ function numberMark(
   const number =
     mine === true ? true : pastSafe(mine) ? pastSafeIntegers() : undefined;
   const compound = kind(marks, true);
-  if (compound === undefined || compound === true || seen.has(compound)) {
+  if (
+    compound === undefined ||
+    compound === true ||
+    objects(compound) ||
+    readBefore(seen, marks, compound)
+  ) {
     return number;
   }
-  seen.add(compound);
   return strongest([
     number,
-    ...membersOf(compound, '*').map(each => numberMark(each, seen)),
+    // Marks of no object hold `'*'` alone: an array's items, if any.
+    ...(Object.prototype.hasOwnProperty.call(compound, '*')
+      ? [numberMark((compound as Record<string, TextNumbers>)['*']!, seen)]
+      : []),
   ]);
+}
+
+/**
+ * Whether the marks of an object or array are an object's: they name a
+ * member besides `'*'`, or a member's value chooses them (a
+ * {@link textNumbersBy}). An array's items are never named, so such marks'
+ * `'*'` is a map's, never an array's items.
+ */
+function objects(marks: object): boolean {
+  return BY in marks || Object.keys(marks).some(name => name !== '*');
+}
+
+/**
+ * Whether the marks, as given or as read, are in `seen`; adds them. A lazy
+ * mark is known by its function as well as by what it returns, which a
+ * hand-written one may build anew at each call.
+ */
+function readBefore(
+  seen: Set<TextNumbers>,
+  given: TextNumbers,
+  read: TextNumbers,
+): boolean {
+  if (seen.has(given) || seen.has(read)) return true;
+  seen.add(given).add(read);
+  return false;
 }
 
 /** `true` when any of `marks` is, else a {@link pastSafeIntegers} one, else `undefined`. */
@@ -597,28 +632,35 @@ function strongest(
 
 /**
  * The marks of the member `name` of a value marked `marks`, as the parser
- * reads it ({@link child}): the member the marks name, alone, for it is an
- * object's; else `'*'`, a map's value under the key `name`, and also, since
- * `'*'` may be an array's items, the member `name` of each item. Each case
- * of a {@link textNumbersBy} is read. A recursive mark is read once
- * (`seen`), so a path ends.
+ * reads it ({@link child}): the member the marks name; else `'*'`, a map's
+ * value under the key `name`, and also, where `'*'` may be an array's items
+ * (marks of no object, {@link objects}), the member `name` of each item.
+ * Each case of a {@link textNumbersBy}, an object's, is read, but for its
+ * discriminant, a string wherever a case applies. A recursive mark is read
+ * once (`seen`), so a path ends.
+ *
+ * @param object - The value is an object: a case of a `textNumbersBy`
  */
 function membersOf(
   marks: TextNumbers | undefined,
   name: string,
   seen: Set<TextNumbers> = new Set(),
+  object = false,
 ): TextNumbers[] {
+  if (marks === undefined) return [];
   const at = kind(marks, true);
-  if (at === undefined || at === true || seen.has(at)) return [];
-  seen.add(at);
+  if (at === undefined || at === true || readBefore(seen, marks, at)) {
+    return [];
+  }
   if (BY in at) {
+    if (name === at[BY].discriminant) return [];
     return Object.values(at[BY].cases).flatMap(each =>
-      membersOf(each, name, seen),
+      membersOf(each, name, seen, true),
     );
   }
   const member = child(at, name);
   if (member === undefined) return [];
-  return Object.prototype.hasOwnProperty.call(at, name)
+  return object || objects(at)
     ? [member]
     : [member, ...membersOf(member, name, seen)];
 }

@@ -264,13 +264,17 @@ export function descriptorNumbers(
     nodeAt(path).exact = true;
   };
   // A map key a pattern excludes is a field of its own, whose marks are its
-  // own: none unless it is declared an integer, never the pattern's.
+  // own: none unless it is declared an integer, never the pattern's. The
+  // descriptor does not say which `{key}` of a pattern of several it
+  // excludes, so it is excluded at each.
   for (const entry of descriptor.dynamic ?? []) {
-    const at = entry.pattern.lastIndexOf('{key}');
+    const slots = entry.pattern.split('{key}');
     for (const key of entry.excludedKeys ?? []) {
-      nodeAt(
-        `${entry.pattern.slice(0, at)}${key}${entry.pattern.slice(at + 5)}`,
-      );
+      for (let at = 1; at < slots.length; at++) {
+        nodeAt(
+          `${slots.slice(0, at).join('{key}')}${key}${slots.slice(at).join('{key}')}`,
+        );
+      }
     }
   }
   // A field that may also hold a string is left as JSON reads it: a digit
