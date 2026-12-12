@@ -96,7 +96,7 @@ function owned(id: string, config = analysisConfig()): DashboardPanel {
   } as DashboardPanel;
 }
 
-/** A write elsewhere read back with these panels, and applied. */
+/** A write elsewhere read back with these panels: adopted, it is on screen (#9067). */
 function adopt(runtime: DashboardViewRuntime, panels: DashboardPanel[]): void {
   const saved = runtime.getSnapshot().saved;
   if (!saved) throw new Error('expected a saved board');
@@ -104,7 +104,6 @@ function adopt(runtime: DashboardViewRuntime, panels: DashboardPanel[]): void {
     ...saved,
     config: { ...runtime.getSnapshot().draft, panels },
   });
-  runtime.apply();
 }
 
 function harness(scope: ViewScope = 'personal') {

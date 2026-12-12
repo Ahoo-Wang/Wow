@@ -42,6 +42,7 @@ import {
 } from '../src/capabilities/index.js';
 import { withCanonicalPanelFields } from '../src/dashboard/panelFieldNames.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
+import { DataViewRuntime } from '../src/runtime/viewRuntime.js';
 import { canonicalBoard } from '../src/runtime/dashboard/canonical.js';
 import type { PanelView } from '../src/runtime/dashboard/children.js';
 import {
@@ -251,6 +252,45 @@ describe('a field the definition names by an alias', () => {
       }),
       { signal: expect.any(AbortSignal) },
     );
+  });
+
+  it('reloads a view another writer saved under the alias under the path, as opening reads it (#9067)', async () => {
+    const byPath: ViewInstance = {
+      id: 'by-amount',
+      definitionId: 'orders',
+      title: 'By amount',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const descriptor = renamedDescriptor();
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () =>
+        testSource({ describe: () => Promise.resolve(read(descriptor)) }),
+      ),
+      store: new MemoryViewStore({ instances: [byPath] }),
+    });
+    const runtime = await engine.open('by-amount');
+    await nextTask();
+    if (!(runtime instanceof DataViewRuntime))
+      throw new Error('expected a data view');
+
+    // What 「重新载入」 hands it: a revision sorted by the alias.
+    runtime.adoptSaved({
+      ...byPath,
+      revision: '2',
+      config: recordConfig({
+        sort: [{ field: 'amount', direction: SortDirection.DESC }],
+      }),
+    });
+
+    const state = runtime.getSnapshot();
+    expect(state.issues).toEqual([]);
+    expect(state.dirty).toBe(false);
+    expect(state.draft).toMatchObject({
+      sort: [{ field: 'total', direction: SortDirection.DESC }],
+    });
+    expect(state.saved?.config).toEqual(state.draft);
   });
 
   it('renames an open view when a new version starts naming a field by its path', async () => {

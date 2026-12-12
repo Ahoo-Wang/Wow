@@ -101,7 +101,10 @@ export class PanelSync {
     if (this.host.disposed()) return;
     this.synced = true;
     const applied = patch.applied ?? this.host.state().applied;
-    const issues = this.host.admit(applied, this.host.state().scope);
+    // A board adopted from the store may move audience in the same change:
+    // its panels are judged where it is going (`adoptSaved`).
+    const scope = patch.scope ?? this.host.state().scope;
+    const issues = this.host.admit(applied, scope);
     // Only the tab on screen runs (D22 E). A panel elsewhere keeps the child
     // it has, rows and all, exactly as it stands — neither re-scoped nor
     // re-run — until its tab is shown; one never shown has none yet.

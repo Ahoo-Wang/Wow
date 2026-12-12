@@ -552,15 +552,28 @@ export class DashboardViewRuntime
     });
   }
 
+  /**
+   * The board as the store now holds it, on screen — 「重新载入」 on a save
+   * conflict, 放进仪表盘 on a board open and clean here (#9067). What is
+   * adopted is what is shown: the draft and the applied board are the
+   * stored config, written in one state with the panels brought in line
+   * (`sync`), as `commit` writes an edit, so no subscriber sees a draft the
+   * screen does not show. It is not an apply: a board the stored config
+   * stops (`blocksBoard`) is shown with its panels, none running, and its
+   * error above them, rather than leaving the board it replaced running
+   * under it. Nothing is recorded: no step of the
+   * history (it starts again), not dirty.
+   */
   adoptSaved(stored: ViewInstance): void {
     if (this.disposed) return;
     const instance = canonicalSaved(stored, this.canonical) ?? stored;
     const draft = instance.config as DashboardViewConfig;
-    this.store.setState({
+    this.sync({
       saved: instance,
       title: instance.title,
       scope: instance.scope,
       draft,
+      applied: draft,
       issues: this.admit(draft, instance.scope),
       dirty: false,
       write: null,
