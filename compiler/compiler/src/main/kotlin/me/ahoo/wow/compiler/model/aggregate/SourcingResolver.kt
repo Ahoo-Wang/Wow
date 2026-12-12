@@ -22,6 +22,7 @@ import me.ahoo.wow.api.annotation.Alias
 import me.ahoo.wow.api.annotation.Revision
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
 import me.ahoo.wow.compiler.model.symbol.Descriptions
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ANY_TYPES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.BLOCKING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.EVENT_STREAM
@@ -30,6 +31,7 @@ import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
+import me.ahoo.wow.compiler.model.symbol.concreteClasses
 import me.ahoo.wow.compiler.model.symbol.declaredName
 import me.ahoo.wow.compiler.model.symbol.isOpenConcrete
 import me.ahoo.wow.compiler.model.symbol.render
@@ -37,12 +39,19 @@ import me.ahoo.wow.compiler.model.symbol.renderInFull
 
 /** The sourcing functions of an aggregate's state, and the events its handlers produce. */
 internal object SourcingResolver {
-    /** `@OnCommand(produces)` lists events of the aggregate only. */
-    fun producesProblems(commands: List<CommandBinding>, sourcing: List<SourcingBinding>): List<String> {
+    /**
+     * `@OnCommand(produces)` lists events of the aggregate only. A class with type parameters a sourcing function
+     * takes, of [generic] by source name, is refused there ([genericEvents]), and not again here.
+     */
+    fun producesProblems(
+        commands: List<CommandBinding>,
+        sourcing: List<SourcingBinding>,
+        generic: Set<String>,
+    ): List<String> {
         // A system event is always one: a command composes a lifecycle event beside its own.
         val events = sourcing.map { it.event }.toSet() + SYSTEM_EVENTS
         return commands.flatMap { command ->
-            command.declaredProduces.filterNot { it in events }.map {
+            command.declaredProduces.filterNot { it in events || it.isIn(generic) }.map {
                 "@OnCommand(produces) of ${command.function}(${command.command}) lists $it, which is not an event " +
                     "of the aggregate: no sourcing function takes it"
             }
@@ -52,39 +61,68 @@ internal object SourcingResolver {
     /**
      * What a command function or an after hook produces, as its return type says ([EventYield]), is an event of the
      * aggregate: the kernel cannot evolve the state with an event no sourcing function takes, so every
-     * such command would fail at run time. A system event (lifecycle, schedule) is always one.
+     * such command would fail at run time. A system event (lifecycle, schedule) is always one, and a class with type
+     * parameters a sourcing function takes, of [generic] by source name, is refused there ([genericEvents]), and not
+     * again here.
      */
     fun yieldProblems(
         commands: List<CommandBinding>,
         afters: List<AfterBinding>,
         sourcing: List<SourcingBinding>,
+        generic: Set<String>,
     ): List<String> {
         val events = sourcing.map { it.event }.toSet() + SYSTEM_EVENTS
+        fun String.isEvent() = this in events || isIn(generic)
         val fix = "no sourcing function takes it; add one to the state, an empty one when the event changes nothing"
         // `@OnCommand(produces)` is checked on its own ([producesProblems]).
         return commands.filter { it.declaredProduces.isEmpty() }.flatMap { command ->
-            command.yields.orEmpty().filterNot { it in events }.map {
+            command.yields.orEmpty().filterNot { it.isEvent() }.map {
                 "${command.function}(${command.command}) produces $it, which is not an event of the aggregate: $fix"
             }
         } + afters.flatMap { after ->
-            after.yields.orEmpty().filterNot { it in events }.map {
+            after.yields.orEmpty().filterNot { it.isEvent() }.map {
                 "after hook ${after.function} produces $it, which is not an event of the aggregate: $fix"
             }
         }
+    }
+
+    /** Whether this event, as a source name with or without its type arguments, is one of the [generic] classes. */
+    private fun String.isIn(generic: Set<String>): Boolean = substringBefore('<') in generic
+
+    /**
+     * The event classes with type parameters the sourcing [functions] take, directly or as a sealed type's concrete
+     * subclass, each with the problem that refuses it at the first function taking it: an event is stored and read
+     * back by its class alone ([GenericPayloads]). One class is refused once, however many functions or
+     * instantiations take it.
+     */
+    fun genericEvents(functions: List<KSFunctionDeclaration>): Map<KSClassDeclaration, String> {
+        val refused = functions.flatMap { function ->
+            val type = function.parameters.firstOrNull()?.type?.resolve() ?: return@flatMap emptyList()
+            val event = type.declaration as? KSClassDeclaration ?: return@flatMap emptyList()
+            concreteClasses(event).filter(GenericPayloads::isGeneric).map { generic ->
+                val site = "sourcing function ${function.simpleName.asString()}"
+                generic to GenericPayloads.eventProblem(site, type.render(), generic.takeIf { it != event })
+            }
+        }
+        return refused.distinctBy { (event, _) -> event }.toMap()
     }
 
     /**
      * The bindings of the sourcing [functions] of [state]. A function taking a sealed type evolves each of its
      * concrete subclasses, those another function takes by their own class aside; one taking any other
      * interface or abstract class is a problem: the kernel finds a sourcing function by the event's exact class.
+     * An event class of [generic], source names of [genericEvents], is refused, and its functions are not compared.
      */
     fun sourcingOf(
         functions: List<KSFunctionDeclaration>,
         state: KSClassDeclaration,
+        generic: Set<String>,
         problems: MutableList<String>,
     ): List<SourcingBinding> {
         val bound = functions.map { function -> function to sourcingBinding(function, state, problems) }
+        // A class of [generic] is refused once, not again as two evolve functions of two of its instantiations.
         val direct = bound.filter { (_, binding) -> binding != null && !binding.sealed }.map { it.second!! }
+            .filterNot { it.event.isIn(generic) }
         // Two of one event would be two evolve functions of it, which the kernel refuses when the host builds the
         // model (#6836): refused here instead, as the host words it.
         direct.groupBy { it.event }.filterValues { it.size > 1 }.forEach { (event, twice) ->

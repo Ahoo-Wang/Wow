@@ -17,6 +17,7 @@ import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
+import me.ahoo.wow.compiler.model.symbol.GenericPayloads
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ANY
 import me.ahoo.wow.compiler.model.symbol.ModelNames.COMMAND
 import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
@@ -30,7 +31,8 @@ internal object CommandTypeResolver {
     /**
      * The command type a command function taking [declared] first decides: [declared], or its argument when it is
      * the [admitted] `Command<X>`. Null, with a problem, when it names no command class: `Command<*>`, `Any`, a type
-     * parameter, or a framework type.
+     * parameter, or a framework type; or a class with type parameters, whose body is read by its class alone
+     * ([GenericPayloads]).
      */
     fun commandTypeOf(
         name: String,
@@ -62,6 +64,10 @@ internal object CommandTypeResolver {
         }
         nonConcreteProblem(name, commandType, command)?.let {
             problems += it
+            return null
+        }
+        if (GenericPayloads.isGeneric(command)) {
+            problems += GenericPayloads.commandProblem(name, commandType.render())
             return null
         }
         return commandType
