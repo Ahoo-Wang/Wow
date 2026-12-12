@@ -80,7 +80,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       # gradle.properties, every package.json and the release tag agree.
@@ -132,7 +132,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       # A version, once pushed, is never replaced by other bytes (#8453). Check
@@ -351,7 +351,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       # A version, once pushed, is never replaced by other bytes (#8453). What
@@ -572,7 +572,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Check the published images

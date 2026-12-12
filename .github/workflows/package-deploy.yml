@@ -98,7 +98,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       # A v<version> tag of the highest major; pre-release or stable, and
@@ -159,7 +159,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Install JavaScript dependencies
@@ -455,7 +455,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Check Maven Central
@@ -493,7 +493,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.23.0
+          node-version: 24.24.0
           package-manager-cache: false
 
       - name: Set up npm
