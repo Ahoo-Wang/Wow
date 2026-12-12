@@ -59,9 +59,9 @@ const PAST_SAFE: unique symbol = Symbol('wow.textNumbersPastSafe');
  * it is an integer `Number.isSafeInteger` refuses (past ±(2^53 − 1)), or an
  * object or array its `members` mark (internal, #8975). A dataset's client
  * reads its integer fields so: a safe integer stays the `number` it always
- * was, and only one a double would round is kept as its digits. A filter's
- * operand on such a field that is a JSON-number string is written unquoted,
- * as for any marked number.
+ * was, and only one a double would round is kept as its digits. These
+ * marks read a JSON text; a body is written with the `true` marks
+ * `filterNumbers` gives a filter's operands on such a field.
  */
 export function pastSafeIntegers(
   members: Readonly<Record<string, TextNumbers>> = {},
@@ -502,7 +502,7 @@ function replace(
   if (mine === undefined || value === null || value === undefined) {
     return value;
   }
-  if (mine === true || (pastSafe(mine) && typeof value === 'string')) {
+  if (mine === true) {
     if (typeof value !== 'string') return value;
     if (!JSON_NUMBER.test(value)) {
       throw new TypeError(`Not a JSON number: [${value}].`);

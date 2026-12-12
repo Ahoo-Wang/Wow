@@ -362,13 +362,4 @@ describe('an integer read as its text only past 2^53 (pastSafeIntegers, #8975)',
       list: ['9007199254740992', '-9007199254740992', 1.5, 1e300],
     });
   });
-
-  it('writes such a digit string as the number it spells, and a number as it is', () => {
-    expect(
-      stringifyJson(
-        { n: '9007199254740993', list: [42, '9007199254740992'] },
-        marks,
-      ),
-    ).toBe('{"n":9007199254740993,"list":[42,9007199254740992]}');
-  });
 });
