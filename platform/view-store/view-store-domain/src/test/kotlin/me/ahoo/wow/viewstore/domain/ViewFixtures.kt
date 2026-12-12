@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.viewstore.domain
 
+import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.AccessScope
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -35,9 +37,12 @@ object ViewFixtures {
 
     fun owner(ownerId: String): Scope = Scope(ownerId = ownerId)
 
-    /** The signed-in user [id] of [TENANT], in their own scope, calling from [app] (from none when it is null). */
-    fun user(id: String, app: String? = APP): Caller =
-        Caller.of(tenantId = TENANT, scope = owner(id), subject = id, attributes = appOf(app))
+    /**
+     * The signed-in user [id] of [TENANT], in their own scope and in [space] (in none when it is null), calling from
+     * [app] (from none when it is null).
+     */
+    fun user(id: String, app: String? = APP, space: String? = null): Caller =
+        Caller.of(tenantId = TENANT, scope = Scope(id, space), subject = id, attributes = appOf(app))
 
     /** No user of [TENANT], calling in [scope] from [app] (from none when it is null). */
     fun nobody(scope: Scope = Scope.NONE, app: String? = APP): Caller =
@@ -88,14 +93,24 @@ object ViewFixtures {
     }
 
     val preferencesAccess: AccessPolicy<ViewPreferencesState> = accessPolicy {
-        read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-        write { caller -> ownerAndSpace(caller) }
+        val space = ViewPreferencesStateAccess.SPACE
+        read { caller ->
+            allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller), exactSpace(space, caller))
+        }
+        write { caller -> allOf(ownerAndSpace(caller), exactSpace(space, caller)) }
     }
 
     val wordingAccess: AccessPolicy<DatasetWordingState> = accessPolicy {
-        read { caller -> allOf(DatasetWordingStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-        write { caller -> ownerAndSpace(caller) }
+        val space = DatasetWordingStateAccess.SPACE
+        read { caller ->
+            allOf(DatasetWordingStateAccess.APP_ID eq caller.app, ownerAndSpace(caller), exactSpace(space, caller))
+        }
+        write { caller -> allOf(ownerAndSpace(caller), exactSpace(space, caller)) }
     }
+
+    /** The aggregates of [caller]'s exact space, or of none when it names none (#8976). */
+    private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
+        caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 
     fun recordConfig(): Map<String, Any?> = mapOf("kind" to "record", "columns" to listOf("id", "status"))
 

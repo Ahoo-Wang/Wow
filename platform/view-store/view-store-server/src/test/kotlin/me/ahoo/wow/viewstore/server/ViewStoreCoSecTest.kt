@@ -147,6 +147,136 @@ class ViewStoreCoSecTest {
             .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
     }
 
+    private fun setPreferences(who: Who, definition: String, order: String): Answer =
+        store.post(PREFERENCES, """{"definitionId":"$definition","order":["$order"]}""", who)
+
+    /** The orders of the preferences of [definition] [who] reads, one per stream it sees. */
+    private fun preferencesOrders(who: Who, definition: String): List<String> = store.post(
+        PREFERENCES_QUERY,
+        """{"kind":"list","filter":{"op":"eq","field":"state.definitionId","value":"$definition"}}""",
+        who,
+    ).assertOk().json["list"].values().map { it["state"]["order"].values().joinToString { order -> order.asString() } }
+
+    private fun setWording(who: Who, dataset: String, title: String): Answer =
+        store.post(WORDING, """{"dataset":"$dataset","title":"$title"}""", who)
+
+    private fun clearWording(who: Who, dataset: String): Answer =
+        store.post(WORDING_CLEAR, """{"dataset":"$dataset"}""", who)
+
+    /** The titles of the wordings of [dataset] [who] reads, one per stream it sees; a cleared one's is `null`. */
+    private fun wordingTitles(who: Who, dataset: String): List<String> = store.post(
+        WORDING_QUERY,
+        """{"kind":"list","filter":{"op":"eq","field":"state.dataset","value":"$dataset"}}""",
+        who,
+    ).assertOk().json["list"].values().map { it["state"]["title"] }.map { if (it.isNull) "null" else it.asString() }
+
+    @Test
+    fun `a caller's preferences and a dataset's wording should be one per space (#8976)`() {
+        val definition = definition()
+        val dataset = "sales-${UUID.randomUUID()}"
+        val inA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val inB = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-b")
+
+        val preferencesInA = setPreferences(inA, definition, "a").assertOk().id
+        setPreferences(inB, definition, "b").assertOk().id.assert().isNotEqualTo(preferencesInA)
+        preferencesOrders(inA, definition).assert().containsExactly("a")
+        preferencesOrders(inB, definition).assert().containsExactly("b")
+
+        val wordingInA = setWording(inA, dataset, "A").assertOk().id
+        setWording(inB, dataset, "B").assertOk().id.assert().isNotEqualTo(wordingInA)
+        wordingTitles(inA, dataset).assert().containsExactly("A")
+        wordingTitles(inB, dataset).assert().containsExactly("B")
+        clearWording(inB, dataset).assertOk()
+        wordingTitles(inB, dataset).assert().containsExactly("null")
+        wordingTitles(inA, dataset).assert().containsExactly("A")
+        clearWording(inA, dataset).assertOk()
+        wordingTitles(inA, dataset).assert().containsExactly("null")
+    }
+
+    @Test
+    fun `a caller given a space later should start empty in it, its own no-space ones kept apart (#8976)`() {
+        val definition = definition()
+        val dataset = "sales-${UUID.randomUUID()}"
+        val none = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+        val inA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+
+        setPreferences(none, definition, "none").assertOk()
+        preferencesOrders(inA, definition).assert().isEmpty()
+        setPreferences(inA, definition, "a").assertOk()
+        preferencesOrders(none, definition).assert().containsExactly("none")
+        preferencesOrders(inA, definition).assert().containsExactly("a")
+
+        setWording(none, dataset, "none").assertOk()
+        wordingTitles(inA, dataset).assert().isEmpty()
+        setWording(inA, dataset, "A").assertOk()
+        wordingTitles(none, dataset).assert().containsExactly("none")
+        wordingTitles(inA, dataset).assert().containsExactly("A")
+        clearWording(inA, dataset).assertOk()
+        wordingTitles(none, dataset).assert().containsExactly("none")
+        clearWording(none, dataset).assertOk()
+        wordingTitles(inA, dataset).assert().containsExactly("null")
+    }
+
+    /**
+     * Worse than `main`, as decided on #8976: there a caller with no space wrote into, read and cleared the preferences
+     * and wording a caller in a space created, one stream under one id.
+     */
+    @Test
+    fun `a caller with no space should no longer read, clear or overwrite what a caller in a space wrote (#8976)`() {
+        val definition = definition()
+        val dataset = "sales-${UUID.randomUUID()}"
+        val inA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val none = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+
+        val preferencesInA = setPreferences(inA, definition, "a").assertOk().id
+        preferencesOrders(none, definition).assert().isEmpty()
+        setPreferences(none, definition, "none").assertOk().id.assert().isNotEqualTo(preferencesInA)
+        preferencesOrders(inA, definition).assert().containsExactly("a")
+
+        val wordingInA = setWording(inA, dataset, "A").assertOk().id
+        wordingTitles(none, dataset).assert().isEmpty()
+        clearWording(none, dataset).assertProblem(NOT_FOUND, "wow.aggregate.not-found")
+        setWording(none, dataset, "none").assertOk().id.assert().isNotEqualTo(wordingInA)
+        wordingTitles(inA, dataset).assert().containsExactly("A")
+    }
+
+    /**
+     * A caller with no space gets today's ids byte for byte, those `main` and the 9.x view store derived (the 9.x ones
+     * `migrate-data` keeps are pinned in `ScopedIdsTest`), so no stream of a deployment without spaces moves.
+     */
+    @Test
+    fun `a caller with no space should write under today's ids (#8976)`() {
+        val none = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+        setPreferences(none, "orders-8976-golden", "none").assertOk().id.assert()
+            .isEqualTo("a2321d35b24d31f0beca6006c6ad3dff")
+        setWording(none, "sales-8976-golden", "none").assertOk().id.assert()
+            .isEqualTo("1094ed099764c9bb9610ea003338ba1d")
+    }
+
+    /**
+     * The parts of an id are joined by NUL, so a definition or dataset holding one could derive, for a caller with no
+     * space, the id a caller in a space derives for another and take it first. Over HTTP the edge refuses a body
+     * holding NUL before the view store sees it; the view store refuses any control character itself (#8976), as the
+     * command topic is not behind that edge (`DerivedIdsTest` holds that path).
+     */
+    @Test
+    fun `a definition or dataset holding a control character should be refused (#8976)`() {
+        val definition = definition()
+        val dataset = "sales-${UUID.randomUUID()}"
+        val none = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER)
+        val inA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+
+        setPreferences(none, "$definition\\u0000space-a", "none").assertProblem(BAD_REQUEST, "wow.command.malformed")
+        setPreferences(none, "$definition\\u0001", "none")
+            .assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID).json["detail"].asString()
+            .assert().contains("control character")
+        setWording(none, "$dataset\\u0001", "none").assertProblem(BAD_REQUEST, ViewStoreRejections.INVALID)
+        setPreferences(inA, definition, "a").assertOk()
+        preferencesOrders(inA, definition).assert().containsExactly("a")
+        setWording(inA, dataset, "A").assertOk()
+        wordingTitles(inA, dataset).assert().containsExactly("A")
+    }
+
     @Test
     fun `an identity without an app should write and read nothing, whatever app the client declares`() {
         val alice = signedIn("alice", USER_ROLE, app = "").with(APP_ID_HEADER, APP)
@@ -176,6 +306,11 @@ class ViewStoreCoSecTest {
         const val VIEW_QUERY = "/view-store/view/snapshot/query"
         const val SYSTEM_VIEWS = "/view-store/system-views"
         const val VIEW_BY_ID = "/view-store/views"
+        const val PREFERENCES = "/view-store/view_preferences/set-view-preferences"
+        const val PREFERENCES_QUERY = "/view-store/view_preferences/snapshot/query"
+        const val WORDING = "/view-store/dataset_wording/set-dataset-wording"
+        const val WORDING_CLEAR = "/view-store/dataset_wording/clear-dataset-wording"
+        const val WORDING_QUERY = "/view-store/dataset_wording/snapshot/query"
         const val RECORD = """{"kind":"record","columns":["id"]}"""
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401

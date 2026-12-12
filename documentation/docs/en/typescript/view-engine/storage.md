@@ -156,6 +156,8 @@ Hand `store` to `new ViewEngine({ store, resources })`.
 
 A personal view belongs to the reader. A shared view belongs to the reserved owner `(shared)`, and a stored system view to the owner `(system)` of the tenant `(platform)`; the store acts as them with the `Wow-Scope` header. Naming them is all the header grants: they are the service's reserved targets, which any of its callers names, and they reach no other tenant and no other scope, so the service's operator routes answer such a caller as any caller of its tenant. "Make shared" and "Make personal" move a view to the other owner in place, keeping its id, so a board that shows it keeps showing it.
 
+Preferences and a dataset's wording are one per space: a reader whose identity names a space reads and writes those of that space, and one that names none those of no space, so what a reader sets in one space neither shows nor blocks what it sets in another. The shared preferences belong to the reserved owner `(shared)`, which names no space, so they stay one for the tenant.
+
 Every reader reads shared and stored system views. Writing shared views (sharing a personal one among them), the shared preferences and the tenant's dataset wording takes the role `view-store.shared-writer`; writing system views takes `view-store.system-writer`, a platform role, which counts only for a caller of the tenant `(platform)`: one of another tenant that holds it is refused on every request ([Platform roles](../../operate/security#platform-roles)). The service authorizes every write; `permissions` in the front end only decides which buttons are enabled, so answer it by the same roles, or a button is enabled whose write is then refused.
 
 | Permission | Buttons | When left out |
@@ -167,7 +169,7 @@ Every reader reads shared and stored system views. Writing shared views (sharing
 | `editSystem` | Publish as a system view; edit and unpublish stored system views | **refused** |
 | `editDatasetWording` | Edit the wording of the definition's dataset: its title, record noun and field labels | **refused** |
 
-`editSystem` and `editDatasetWording` are the permissions whose silence refuses: a system view reaches every reader of every tenant, and the wording every reader of the tenant, so only a host that says so opens them.
+`editSystem` and `editDatasetWording` are the permissions whose silence refuses: a system view reaches every reader of every tenant, and the wording every reader of the tenant in its space, so only a host that says so opens them.
 
 ### System views
 

@@ -30,11 +30,11 @@ import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 
 /**
- * A tenant's wording over one dataset in one application: what its readers call the dataset, its records and its
- * fields (the view engine's dataset overrides). It is the whole tenant's (`Ownership.TENANT`): every
- * reader of the tenant reads it, and the service's authorizer decides who writes it, which 9.x kept under the owner
- * `(shared)`. The service derives its id ([me.ahoo.wow.viewstore.domain.ScopedIds.wording]), and a command under
- * another one is refused.
+ * A tenant's wording over one dataset in one application, in one space: what its readers call the dataset, its records
+ * and its fields (the view engine's dataset overrides). It is no owner's (`Ownership.TENANT`): every reader of the
+ * tenant in its space reads it (a caller with no space, the wording of no space; #8976), and the service's authorizer
+ * decides who writes it, which 9.x kept under the owner `(shared)`. The service derives its id
+ * ([me.ahoo.wow.viewstore.domain.ScopedIds.wording]), and a command under another one is refused.
  *
  * The server checks its shape and size, not its meaning: a field the dataset no longer has is kept, and the view
  * engine passes over it.
@@ -52,7 +52,10 @@ class DatasetWording(private val state: DatasetWordingState) {
         }
         val body = command.body
         problemOf(body)?.let { reject(ViewStoreRejections.INVALID, it) }
-        ScopedIds.rejectUnderived(command, ScopedIds.wording(command.ref.tenantId, appId, body.dataset))
+        ScopedIds.rejectUnderived(
+            command,
+            ScopedIds.wording(command.ref.tenantId, appId, body.dataset, command.scope.spaceId),
+        )
         return DatasetWordingSet(
             dataset = body.dataset,
             appId = appId,
@@ -66,11 +69,17 @@ class DatasetWording(private val state: DatasetWordingState) {
     @OnCommand
     fun onClear(command: Command<ClearDatasetWording>): DatasetWordingCleared? {
         ViewApps.rejectOtherApp(command, state.appId)
-        ScopedIds.rejectUnderived(command, ScopedIds.wording(command.ref.tenantId, state.appId, command.body.dataset))
+        ScopedIds.rejectUnderived(
+            command,
+            ScopedIds.wording(command.ref.tenantId, state.appId, command.body.dataset, command.scope.spaceId),
+        )
         return if (state.isEmpty) null else DatasetWordingCleared
     }
 
-    private fun problemOf(body: SetDatasetWording): String? = when {
+    private fun problemOf(body: SetDatasetWording): String? =
+        ScopedIds.partProblem("wording's dataset", body.dataset) ?: shapeProblem(body)
+
+    private fun shapeProblem(body: SetDatasetWording): String? = when {
         body.dataset.isBlank() || body.dataset.length > ViewConfigs.MAX_ID_LENGTH ->
             "The wording's dataset must be 1 to ${ViewConfigs.MAX_ID_LENGTH} characters."
 

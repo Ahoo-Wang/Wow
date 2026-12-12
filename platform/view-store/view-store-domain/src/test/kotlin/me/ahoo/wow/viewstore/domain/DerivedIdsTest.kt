@@ -36,6 +36,7 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.user
 import me.ahoo.wow.viewstore.domain.ViewFixtures.wordingAccess
 import me.ahoo.wow.viewstore.domain.preferences.viewPreferencesModel
 import me.ahoo.wow.viewstore.domain.wording.datasetWordingModel
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import kotlin.reflect.KClass
@@ -73,6 +74,33 @@ class DerivedIdsTest {
         verify(row)
     }
 
+    /**
+     * The parts are joined by NUL, so a definition or a dataset holding one derives, for a caller with no space, the id
+     * of a spaced caller's; sent on the command topic under that id, it is refused rather than taking it (#8976).
+     */
+    @Test
+    fun `a definition or dataset holding a control character should be refused, not take a spaced id`() {
+        val definition = "orders\u0000$SPACE_A"
+        ScopedIds.preferences(TENANT, ALICE, APP, definition).assert().isEqualTo(ALICES_IN_A)
+        aggregateSpec(viewPreferencesModel(), id = ALICES_IN_A, caller = user(ALICE), policy = preferencesAccess) {
+            whenCommand(SetViewPreferences(definition)) {
+                expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("control character") }
+            }
+        }
+        ScopedIds.wording(TENANT, APP, definition).assert().isEqualTo(ORDERS_IN_A)
+        aggregateSpec(datasetWordingModel(), id = ORDERS_IN_A, caller = nobody(), policy = wordingAccess) {
+            whenCommand(SetDatasetWording(definition, title = "Orders")) {
+                expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("control character") }
+            }
+        }
+        listOf("orders\u0001", "orders\u007f").forEach {
+            val id = ScopedIds.preferences(TENANT, ALICE, APP, it)
+            aggregateSpec(viewPreferencesModel(), id = id, caller = user(ALICE), policy = preferencesAccess) {
+                whenCommand(SetViewPreferences(it)) { expectRejected(ViewStoreRejections.INVALID) }
+            }
+        }
+    }
+
     private fun <S : Any> verify(row: Row<S>) {
         aggregateSpec(row.model, id = row.id, caller = row.caller, policy = row.policy) {
             if (row.given.isNotEmpty()) given(*row.given.toTypedArray(), scope = row.scope)
@@ -95,6 +123,9 @@ class DerivedIdsTest {
         private val ALICES = ScopedIds.preferences(TENANT, ALICE, APP, "orders")
         private val ORDERS = ScopedIds.wording(TENANT, APP, "orders")
         private val ORDERS_SET = DatasetWordingSet("orders", APP, "Orders", null, null)
+        private const val SPACE_A = "space-a"
+        private val ALICES_IN_A = ScopedIds.preferences(TENANT, ALICE, APP, "orders", SPACE_A)
+        private val ORDERS_IN_A = ScopedIds.wording(TENANT, APP, "orders", SPACE_A)
 
         /**
          * A row of the preferences, Alice's `orders` in [APP] unless [command] and [caller] say otherwise; any [given]
@@ -107,6 +138,7 @@ class DerivedIdsTest {
             caller: Caller = user(ALICE),
             command: Any = SetViewPreferences("orders"),
             given: List<Any> = emptyList(),
+            derived: String = ALICES,
         ) = Row(
             name,
             viewPreferencesModel(),
@@ -116,7 +148,7 @@ class DerivedIdsTest {
             command,
             caller,
             committed,
-            ALICES,
+            derived,
             Scope(ownerId = ALICE),
         )
 
@@ -128,7 +160,19 @@ class DerivedIdsTest {
             given: List<Any> = emptyList(),
             committed: KClass<*>? = null,
             derived: String = ORDERS,
-        ) = Row(name, datasetWordingModel(), wordingAccess, id, given, command, nobody(), committed, derived)
+            space: String? = null,
+        ) = Row(
+            name,
+            datasetWordingModel(),
+            wordingAccess,
+            id,
+            given,
+            command,
+            nobody(Scope(spaceId = space)),
+            committed,
+            derived,
+            Scope(spaceId = space),
+        )
 
         @JvmStatic
         fun rows(): List<Row<*>> {
@@ -185,7 +229,56 @@ class DerivedIdsTest {
                     written,
                     DatasetWordingCleared::class,
                 ),
-            )
+            ) + spaceRows(set, written)
         }
+
+        /** A caller in a space derives the ids of its space, and only those (#8976). */
+        private fun spaceRows(set: SetDatasetWording, written: List<Any>): List<Row<*>> = listOf(
+            preferences(
+                "#8976 preferences in a space under the id of none",
+                ALICES,
+                caller = user(ALICE, space = SPACE_A),
+                derived = ALICES_IN_A,
+            ),
+            preferences(
+                "#8976 preferences in a space under their derived id",
+                ALICES_IN_A,
+                ViewPreferencesSet::class,
+                user(ALICE, space = SPACE_A),
+                derived = ALICES_IN_A,
+            ),
+            wording(
+                "#8976 a wording in a space under the id of none",
+                ORDERS,
+                set,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a wording in a space under its derived id",
+                ORDERS_IN_A,
+                set,
+                committed = DatasetWordingSet::class,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a clear in a space of the wording under the id of none",
+                ORDERS,
+                ClearDatasetWording("orders"),
+                written,
+                derived = ORDERS_IN_A,
+                space = SPACE_A,
+            ),
+            wording(
+                "#8976 a clear in a space of the wording under its derived id",
+                ORDERS_IN_A,
+                ClearDatasetWording("orders"),
+                written,
+                DatasetWordingCleared::class,
+                ORDERS_IN_A,
+                SPACE_A,
+            ),
+        )
     }
 }

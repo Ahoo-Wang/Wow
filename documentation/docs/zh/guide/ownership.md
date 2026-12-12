@@ -155,7 +155,7 @@ var appId: String = ""
 
 ## 编写访问策略 {#write-an-access-policy}
 
-访问策略针对一个调用方，说明它能读取一种聚合中的哪些、能修改其中的哪些。每个聚合声明一个，作为其状态的 `AccessPolicy<S>` 类型的 Bean，由 `accessPolicy { … }` 构建。视图存储的策略：调用方读取它自己的应用里、它自己的所有者和空间之内的视图、偏好和数据集措辞，修改它的所有者和空间之内的那些：
+访问策略针对一个调用方，说明它能读取一种聚合中的哪些、能修改其中的哪些。每个聚合声明一个，作为其状态的 `AccessPolicy<S>` 类型的 Bean，由 `accessPolicy { … }` 构建。视图存储的策略：调用方读取它自己的应用里、它自己的所有者和空间之内的视图、偏好和数据集措辞，修改它的所有者和空间之内的那些。偏好和措辞每个空间一份，所以限定在调用方确切的空间里：未指明空间的调用方只能触及不属于任何空间的那些，而默认规则此时不比较空间：
 
 <!-- sample: platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/ViewStoreConfiguration.kt#access -->
 
@@ -166,22 +166,35 @@ fun viewAccess(): AccessPolicy<ViewState> = accessPolicy {
     write { caller -> ownerAndSpace(caller) }
 }
 
+/** Preferences are one per space: a caller sees one stream of a definition, the one whose id it derives. */
 @Bean
 fun preferencesAccess(): AccessPolicy<ViewPreferencesState> = accessPolicy {
-    read { caller -> allOf(ViewPreferencesStateAccess.APP_ID eq caller.app, ownerAndSpace(caller)) }
-    write { caller -> ownerAndSpace(caller) }
+    read { caller ->
+        allOf(
+            ViewPreferencesStateAccess.APP_ID eq caller.app,
+            ownerAndSpace(caller),
+            exactSpace(ViewPreferencesStateAccess.SPACE, caller),
+        )
+    }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(ViewPreferencesStateAccess.SPACE, caller)) }
 }
 
+/** A wording is one per space, as preferences are: a caller sees one stream of a dataset. */
 @Bean
 fun wordingAccess(): AccessPolicy<DatasetWordingState> = accessPolicy {
     read { caller ->
         allOf(
             DatasetWordingStateAccess.APP_ID eq caller.app,
-            ownerAndSpace(caller)
+            ownerAndSpace(caller),
+            exactSpace(DatasetWordingStateAccess.SPACE, caller),
         )
     }
-    write { caller -> ownerAndSpace(caller) }
+    write { caller -> allOf(ownerAndSpace(caller), exactSpace(DatasetWordingStateAccess.SPACE, caller)) }
 }
+
+/** The aggregates of [caller]'s exact space, or of none when it names none (the default rule then compares none). */
+private fun <S : Any> AccessScope<S>.exactSpace(space: AccessAttribute.Single<S, String>, caller: Caller) =
+    caller.scope.spaceId?.let { space eq it } ?: space.isNull()
 ```
 
 - **`read` 与 `write`。** 策略两者都要给出：`read { caller -> … }` 说明调用方能读取什么，`write { caller -> … }` 说明它能修改什么，`readWrite { caller -> … }` 给出两者共用的一个谓词。没有什么是因省略而授予的，所以没有 `write` 的策略在构建时就被拒绝：`write { denyAll() }` 明确表示没有调用方能修改这个聚合。
