@@ -236,6 +236,26 @@ describe('the exact numbers of a schema', () => {
     expect(derived.declarations()).toEqual([]);
   });
 
+  it('combines the parts of an allOf in either order', () => {
+    // A recursive reference after what is said beside it, as before it.
+    const derived = numbers({
+      Node: object({
+        amount: long,
+        next: { allOf: [object({ fee: decimal }), ref('Node')] },
+      }),
+    });
+    expect(derived.marks(ref('Node'), 'Node')).toEqual({
+      members: {
+        amount: true,
+        next: { lazy: { name: 'nodeNumbers2', file: 'shop/textNumbers.ts' } },
+      },
+    });
+    // An exact number after a plain one.
+    expect(
+      numbers({}).marks({ allOf: [{ type: 'integer' }, long] }, 'Id'),
+    ).toBe(true);
+  });
+
   it('keeps what an allOf says beside a recursive type it is still reading', () => {
     const derived = numbers({
       Node: object({
