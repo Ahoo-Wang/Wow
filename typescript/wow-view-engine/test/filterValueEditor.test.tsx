@@ -229,6 +229,24 @@ describe('FilterValueEditor', () => {
     expect(trigger.className).not.toMatch(/(^|\s)min-w-(?!0)/);
   });
 
+  it('drops the native size=20 intrinsic floor on chip inputs inside a pill', () => {
+    editor({ input: 'number', multiple: true }, [100]);
+
+    const input = screen.getByRole('combobox', {
+      name: 'New amount',
+    }) as HTMLInputElement;
+    expect(input.size).toBe(1);
+    // A **surviving class assertion**: prevents HTML default size=20 intrinsic
+    // width from inflating flex-wrap; measured in Chromium stories.
+    expect(input.className).toContain('fve:w-0');
+    const chips = input.closest<HTMLElement>('[data-slot="combobox-chips"]')!;
+    expect(chips.className).toContain('fve:min-w-0');
+    const chip = chips.querySelector<HTMLElement>(
+      '[data-slot="combobox-chip"]',
+    )!;
+    expect(chip.className).toContain('fve:max-w-full');
+  });
+
   it('offers yes and no for a boolean', async () => {
     const user = userEvent.setup();
     const { changes } = editor({ input: 'boolean' }, true);

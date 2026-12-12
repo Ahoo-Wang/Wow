@@ -25,7 +25,11 @@
 import type * as React from 'react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { ComboboxChips, ComboboxInput } from '../components/combobox.js';
+import {
+  ComboboxChips,
+  ComboboxChipsInput,
+  ComboboxInput,
+} from '../components/combobox.js';
 import { Input } from '../components/input.js';
 import { SelectTrigger } from '../components/select.js';
 
@@ -100,10 +104,33 @@ export function PillChips({
   return (
     <ComboboxChips
       className={cn(
-        'fve:min-h-7 fve:px-1 fve:py-0.5',
+        'fve:min-h-7 fve:min-w-0 fve:px-1 fve:py-0.5',
         controlChromeVariants({ chrome }),
         className,
       )}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The typing box inside `PillChips`.
+ *
+ * HTML `<input>` defaults to `size=20` (~162px of intrinsic `min-content`
+ * width), which bubbles up through flex containers and pushes a condition
+ * pill onto a second line even when empty. `size={1}` and `fve:w-0` drop that
+ * intrinsic floor so the input grows from zero via `ComboboxChipsInput`'s
+ * `fve:flex-1` and `fve:min-w-16` to fill whatever room the chips leave.
+ */
+export function PillChipsInput({
+  className,
+  size = 1,
+  ...props
+}: React.ComponentProps<typeof ComboboxChipsInput>) {
+  return (
+    <ComboboxChipsInput
+      size={size}
+      className={cn('fve:w-0', className)}
       {...props}
     />
   );

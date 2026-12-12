@@ -21,7 +21,6 @@ import { Button } from '../../components/button.js';
 import {
   Combobox,
   ComboboxChip,
-  ComboboxChipsInput,
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
@@ -33,7 +32,11 @@ import { formatNumber } from '../../kit/numbers.js';
 import { IconTooltip } from '../../kit/IconButton.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
 import { ComboboxContent } from '../../kit/popups.js';
-import { PillChips, PillComboboxInput } from '../../kit/pills.js';
+import {
+  PillChips,
+  PillChipsInput,
+  PillComboboxInput,
+} from '../../kit/pills.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { isPlainEnter } from '../enter.js';
 import { scalarText, type ValueProps } from './shared.js';
@@ -298,8 +301,13 @@ function SuggestedList({
           {(selected: string[]) => (
             <>
               {selected.map(entry => (
-                <ComboboxChip key={entry} aria-label={entry} showRemove={false}>
-                  {entry}
+                <ComboboxChip
+                  key={entry}
+                  aria-label={entry}
+                  className="fve:max-w-full"
+                  showRemove={false}
+                >
+                  <span className="fve:min-w-0 fve:truncate">{entry}</span>
                   <IconTooltip
                     label={messages.label('label.filter.remove-value', {
                       value: entry,
@@ -316,7 +324,7 @@ function SuggestedList({
                   </IconTooltip>
                 </ComboboxChip>
               ))}
-              <ComboboxChipsInput
+              <PillChipsInput
                 aria-label={label}
                 aria-invalid={invalid}
                 placeholder={

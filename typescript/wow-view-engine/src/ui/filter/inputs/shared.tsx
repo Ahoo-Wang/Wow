@@ -104,6 +104,7 @@ export function ChoiceValue({
         aria-describedby={control?.describedBy}
         size="sm"
         chrome={chrome}
+        className="fve:max-w-full fve:min-w-0"
       >
         <SelectValue placeholder={placeholder} />
       </PillSelectTrigger>

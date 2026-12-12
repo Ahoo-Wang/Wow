@@ -24,7 +24,6 @@ import { Button } from '../../components/button.js';
 import {
   Combobox,
   ComboboxChip,
-  ComboboxChipsInput,
   ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
@@ -36,7 +35,7 @@ import { useViewMessages } from '../../kit/MessagesProvider.js';
 import type { DisplayContext } from '../../kit/display.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { ComboboxContent } from '../../kit/popups.js';
-import { PillChips } from '../../kit/pills.js';
+import { PillChips, PillChipsInput } from '../../kit/pills.js';
 import { useCandidates } from './candidates.js';
 import type { ValueProps } from './shared.js';
 import { TextValue } from './text.js';
@@ -291,8 +290,12 @@ function CandidateValue({
           {(items: ReferenceItem[]) => (
             <>
               {items.map(item => (
-                <ComboboxChip key={String(item.id)} showRemove={false}>
-                  {item.label}
+                <ComboboxChip
+                  key={String(item.id)}
+                  className="fve:max-w-full"
+                  showRemove={false}
+                >
+                  <span className="fve:min-w-0 fve:truncate">{item.label}</span>
                   <ComboboxPrimitive.ChipRemove
                     render={<Button variant="ghost" size="icon-xs" />}
                     aria-label={messages.label('label.filter.remove-value', {
@@ -305,7 +308,7 @@ function CandidateValue({
                   </ComboboxPrimitive.ChipRemove>
                 </ComboboxChip>
               ))}
-              <ComboboxChipsInput
+              <PillChipsInput
                 aria-label={label}
                 placeholder={
                   items.length === 0
