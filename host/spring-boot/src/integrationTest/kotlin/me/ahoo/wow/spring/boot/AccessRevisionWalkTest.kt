@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test
 import org.postgresql.ds.PGSimpleDataSource
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * #7379 on each log backend: a version that derives an access attribute another way, its name, kind and multiplicity
@@ -70,6 +71,11 @@ abstract class AccessRevisionWalkSpec {
     /** A log of the context `office` on a database of its own, its schema created. */
     protected abstract fun log(): EventLog
 
+    /**
+     * The walks of [model] over [log], on a clock that stands still (#8489): the deadline that
+     * [AccessStampOptions.interval] sets for one `maintain()` never passes, so a walk ends with its last page, never
+     * because a loaded machine was slow.
+     */
     private fun walking(log: EventLog, model: AggregateModel<*>) = AccessWalking(
         "office",
         LeaseGroup.of("service", "office"),
@@ -79,6 +85,7 @@ abstract class AccessRevisionWalkSpec {
         { log },
         InMemoryLeaseStore(),
         AccessStampOptions(walkBatch = 10, walkRate = 1_000_000, interval = 1.seconds),
+        time = TestTimeSource(),
     )
 
     private suspend fun departments(log: EventLog, id: String): List<Any?> =
