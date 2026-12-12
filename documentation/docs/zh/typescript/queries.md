@@ -194,6 +194,8 @@ const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
 console.log(rows.list.length, rows.limited);
 ```
 
+数据集的行没有 Manifest 类型，所以它的客户端按数据集的描述符所声明的来读：每个整数字段都读成它的数字文本（`string`），与生成的客户端读 `int64` 字段一样。于是超过 2^53 的标识不会变成另一个数（是 `'9007199254740993'`，不是 `9007199254740992`），读到的值放回过滤条件时按它所写的数字发送。客户端在第一次查询前读一次描述符（同一路径上的 `GET`），之后每次调用 `describe` 时再读。读不到描述符的查询以该应答失败，而不是读出被舍入的数。要自己指定标记，把它们作为第三个参数传入（[精确数字](./generate#exact-numbers)）：`{}` 像 `JSON.parse` 一样读每个数，`{ quantity: true }` 只把 `quantity` 读成文本。
+
 数据集查询在 10.0 中是实验性的：它的 API 仍可能改变。
 
 ## 查询失败时 {#when-a-query-fails}

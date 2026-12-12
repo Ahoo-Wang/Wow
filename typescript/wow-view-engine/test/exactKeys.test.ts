@@ -12,7 +12,7 @@
  */
 
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { QueryModelClient } from '@ahoo-wang/wow-client';
+import { DatasetClient, QueryModelClient } from '@ahoo-wang/wow-client';
 import {
   AggregationGroupType,
   FilterOperator,
@@ -28,7 +28,11 @@ import {
 import { dataViewRuntime } from '../src/runtime/recordRuntime.js';
 import type { RecordDataViewRuntime } from '../src/runtime/recordRuntime.js';
 import { RequestRunner } from '../src/runtime/requestRunner.js';
-import { recordSource } from '../src/runtime/source.js';
+import { recordSource, type ViewSource } from '../src/runtime/source.js';
+import { formatMessage } from '../src/ui/kit/messages.js';
+import { cellText } from '../src/ui/kit/display.js';
+import { en } from '../src/ui/messages/en.js';
+import type { MessageFormatters } from '../src/ui/index.js';
 import {
   analysisConfig,
   ordersDefinition,
@@ -71,23 +75,63 @@ function exactSource() {
   return { source, bodies };
 }
 
+/**
+ * A dataset's client, no marks given, over a stubbed fetch: its descriptor
+ * declares `id` an integer (#8975); its page holds two ids that differ by
+ * one past 2^53. The bodies it posted.
+ */
+function datasetSource() {
+  const bodies: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            model: 'dataset',
+            fields: [
+              { path: 'id', types: ['integer'], kind: 'scalar', aliases: [] },
+            ],
+            elements: [],
+            dynamic: [],
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      bodies.push(String(init?.body));
+      return new Response(
+        `{"total":2,"list":[{"id":${KEY},"amount":1},{"id":9007199254740992,"amount":2}]}`,
+        { headers: { 'Content-Type': 'application/json' } },
+      );
+    }),
+  );
+  const source = new DatasetClient({
+    fetcher: new Fetcher({ baseURL: 'http://shop.test', headers: {} }),
+  }).dataset('shop', 'orders');
+  return { source, bodies };
+}
+
+function runtimeOver(source: ViewSource): RecordDataViewRuntime {
+  return dataViewRuntime({
+    id: 'runtime-1',
+    definition: ordersDefinition(),
+    config: recordConfig(),
+    title: 'Mine',
+    scope: 'personal',
+    saved: null,
+    kinds: builtinFieldKindRegistry,
+    limits: DEFAULT_RUNTIME_LIMITS,
+    environment: testEnvironment().environment,
+    source: recordSource(source),
+    runner: new RequestRunner(),
+    labels: testLabels(),
+  }) as RecordDataViewRuntime;
+}
+
 describe('an int64 key read as exact text', () => {
   it('is sent back as a number when a record is read whole by it', async () => {
     const { source, bodies } = exactSource();
-    const runtime = dataViewRuntime({
-      id: 'runtime-1',
-      definition: ordersDefinition(),
-      config: recordConfig(),
-      title: 'Mine',
-      scope: 'personal',
-      saved: null,
-      kinds: builtinFieldKindRegistry,
-      limits: DEFAULT_RUNTIME_LIMITS,
-      environment: testEnvironment().environment,
-      source: recordSource(source),
-      runner: new RequestRunner(),
-      labels: testLabels(),
-    }) as RecordDataViewRuntime;
+    const runtime = runtimeOver(source);
 
     await expect(runtime.fetchRecord(KEY)).resolves.toMatchObject({
       id: KEY,
@@ -124,5 +168,34 @@ describe('an int64 key read as exact text', () => {
     await source.paged({ filter: compiled });
 
     expect(bodies[bodies.length - 1]).toContain(`"value":${KEY}`);
+  });
+});
+
+describe("a dataset's integer id, read as its descriptor declares it (#8975)", () => {
+  const words: MessageFormatters = {
+    label: key => formatMessage(en, key),
+    say: value => value,
+    issue: () => '',
+    issues: () => '',
+  };
+
+  it('shows every digit in its cell, and goes back as the number it spells', async () => {
+    const { source, bodies } = datasetSource();
+    const page = await recordSource(source).paged({
+      filter: { op: FilterOperator.MATCH_ALL },
+    } as never);
+    expect(
+      page.list.map(row =>
+        cellText(row.id, { kind: 'number' }, words, {
+          locale: 'en-GB',
+          timeZone: 'UTC',
+        }),
+      ),
+    ).toEqual(['9007199254740993', '9007199254740992']);
+
+    await expect(runtimeOver(source).fetchRecord(KEY)).resolves.toMatchObject({
+      id: KEY,
+    });
+    expect(bodies[bodies.length - 1]).toContain(`"field":"id","value":${KEY}`);
   });
 });

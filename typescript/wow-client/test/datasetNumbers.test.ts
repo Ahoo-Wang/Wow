@@ -1,0 +1,397 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DatasetClient, FrameworkErrorCodes } from '../src/index.js';
+import {
+  aggregation,
+  filter,
+  QueryModels,
+  QueryValueKind,
+  QueryValueTypes,
+  type QueryModelDescriptor,
+} from '../src/dsl.js';
+import { problemResponse } from './fixtures/clients.js';
+import {
+  BASE_URL,
+  hangUntilAborted,
+  readAll,
+  sseResponse,
+  stubFetch,
+  testFetcher,
+  type SentRequest,
+} from './fixtures/fetchStub.js';
+
+// A dataset is registered at run time, so no Manifest marks its rows' exact
+// numbers: its descriptor does (#8975). Each integer field is read as its
+// digits, never through a double.
+
+const PATH = '/wow/dataset/shop/orders/query';
+const client = () => ({ fetcher: testFetcher() });
+
+interface Field {
+  path: string;
+  types: string[];
+  kind?: string;
+  scope?: string;
+}
+
+function descriptor(
+  fields: Field[],
+  extra: Partial<QueryModelDescriptor> = {},
+): QueryModelDescriptor {
+  return {
+    model: QueryModels.DATASET,
+    version: 'sha256:1',
+    fields: fields.map(field => ({
+      kind: QueryValueKind.SCALAR,
+      nullable: true,
+      project: true,
+      aliases: [],
+      ...field,
+    })),
+    elements: [],
+    dynamic: [],
+    ...extra,
+  } as unknown as QueryModelDescriptor;
+}
+
+const ORDERS = descriptor([
+  { path: 'id', types: [QueryValueTypes.STRING] },
+  { path: 'member', types: [QueryValueTypes.INTEGER] },
+  { path: 'paid', types: [QueryValueTypes.BOOLEAN] },
+  { path: 'price', types: [QueryValueTypes.DECIMAL] },
+]);
+
+/** The rows as ClickHouse writes them: 64-bit integers as plain JSON numbers. */
+const ROWS = `[
+  {"id":"o-1","member":9007199254740993,"paid":true,"price":1.5},
+  {"id":"o-2","member":9007199254740992,"paid":false,"price":2},
+  {"id":"o-3","member":42,"paid":true,"price":null}
+]`;
+
+const EXACT = [
+  { id: 'o-1', member: '9007199254740993', paid: true, price: 1.5 },
+  { id: 'o-2', member: '9007199254740992', paid: false, price: 2 },
+  { id: 'o-3', member: '42', paid: true, price: null },
+];
+
+const json = (text: string, headers: Record<string, string> = {}) =>
+  new Response(text, {
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+
+/** The service: `described` for a descriptor read, `answer` for a query. */
+function service(
+  answer: (request: SentRequest) => Response,
+  described: () => Response = () =>
+    json(JSON.stringify(ORDERS), { ETag: '"sha256:1"' }),
+) {
+  return stubFetch(request =>
+    request.method === 'GET' ? described() : answer(request),
+  );
+}
+
+const sent = (requests: SentRequest[]) =>
+  requests.map(request => [
+    request.method,
+    request.url.replace(BASE_URL, ''),
+    (request.body as { kind?: string } | undefined)?.kind,
+  ]);
+
+const matchAll = { filter: filter.matchAll() };
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("a dataset's integers, read as its descriptor declares them (#8975)", () => {
+  it('reads them as their digits, describing the dataset before its first read', async () => {
+    const { requests } = service(() =>
+      json(`{"list":${ROWS},"limited":false}`),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect(await orders.list(matchAll)).toEqual({
+      list: EXACT,
+      limited: false,
+    });
+    expect(await orders.list(matchAll)).toEqual({
+      list: EXACT,
+      limited: false,
+    });
+    expect(sent(requests)).toEqual([
+      ['GET', PATH, undefined],
+      ['POST', PATH, 'list'],
+      ['POST', PATH, 'list'],
+    ]);
+  });
+
+  it('takes them from a describe the caller made, with no read of its own (the view engine describes first)', async () => {
+    const { requests } = service(() =>
+      json(`{"list":${ROWS},"total":3,"exact":true}`),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    await orders.describe();
+    expect((await orders.paged(matchAll)).list).toEqual(EXACT);
+    expect(sent(requests)).toEqual([
+      ['GET', PATH, undefined],
+      ['POST', PATH, 'paged'],
+    ]);
+  });
+
+  it('reads every kind of answer with them: a cursor, a single row, a stream', async () => {
+    service(request => {
+      const kind = (request.body as { kind: string }).kind;
+      if (kind === 'cursor') return json(`{"list":${ROWS},"nextCursor":null}`);
+      if (kind === 'single')
+        return json(
+          '{"id":"o-1","member":9007199254740993,"paid":true,"price":1.5}',
+        );
+      return sseResponse(
+        `data:{"id":"o-1","member":9007199254740993}\n\n` +
+          `data:{"id":"o-2","member":9007199254740992}\n\n` +
+          'event:end\ndata:{"reason":"complete"}\n\n',
+      );
+    });
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.cursor(matchAll)).list).toEqual(EXACT);
+    expect(await orders.single(matchAll)).toEqual(EXACT[0]);
+    expect(await readAll(await orders.stream(matchAll))).toEqual([
+      { id: 'o-1', member: '9007199254740993' },
+      { id: 'o-2', member: '9007199254740992' },
+    ]);
+  });
+
+  it('sends a value read from a row back as the number it spells', async () => {
+    const { requests } = service(() => json('{"count":1,"exact":true}'));
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    await orders.count({ filter: filter.eq('member', '9007199254740993') });
+    expect(requests[1]!.text).toContain('"value":9007199254740993');
+  });
+
+  it("sends a filter's value saved as a number as it was saved", async () => {
+    const { requests } = service(() => json('{"count":1,"exact":true}'));
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    await orders.count({
+      filter: filter.and([
+        filter.eq('member', 42),
+        filter.gt('member', 9007199254740992),
+      ]),
+    });
+    expect(requests[1]!.body).toMatchObject({
+      filter: {
+        operands: [
+          { field: 'member', value: 42 },
+          { field: 'member', value: 9007199254740992 },
+        ],
+      },
+    });
+  });
+
+  it("reads an aggregation's group key and stored value of such a field as its digits, a computed one as a number", async () => {
+    const { requests } = service(() =>
+      json(
+        '{"rows":[{"m":9007199254740993,"any":9007199254740993,"n":2},' +
+          '{"m":9007199254740992,"any":9007199254740992,"n":1}]}',
+      ),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    const result = await orders.aggregate({
+      filter: filter.gt('member', '9007199254740992'),
+      groupBy: [aggregation.terms('member', 'm')],
+      metrics: [aggregation.any('member', 'any'), aggregation.count('n')],
+    });
+    expect(result.rows).toEqual([
+      { m: '9007199254740993', any: '9007199254740993', n: 2 },
+      { m: '9007199254740992', any: '9007199254740992', n: 1 },
+    ]);
+    expect(requests[1]!.text).toContain('"value":9007199254740992');
+  });
+
+  it('marks an integer inside an element, under a map key and in an array of them', async () => {
+    const nested = descriptor(
+      [
+        { path: 'lines', types: [QueryValueTypes.OBJECT], kind: 'array' },
+        {
+          path: 'lines.sku',
+          types: [QueryValueTypes.INTEGER],
+          scope: 'lines',
+        },
+        { path: 'codes', types: [QueryValueTypes.INTEGER], kind: 'array' },
+        { path: 'totals.net', types: [QueryValueTypes.INTEGER] },
+        { path: 'totals.gross', types: [QueryValueTypes.INTEGER] },
+        // An integer, or an object holding one.
+        {
+          path: 'price',
+          types: [QueryValueTypes.INTEGER, QueryValueTypes.OBJECT],
+          kind: 'union',
+        },
+        { path: 'price.cents', types: [QueryValueTypes.INTEGER] },
+      ],
+      {
+        elements: [{ path: 'lines', filter: true, aggregate: true }],
+        dynamic: [
+          {
+            pattern: 'attributes.{key}',
+            types: [QueryValueTypes.INTEGER],
+            kind: QueryValueKind.SCALAR,
+            nullable: true,
+          },
+        ],
+      } as unknown as Partial<QueryModelDescriptor>,
+    );
+    service(
+      () =>
+        json(
+          '{"list":[{"lines":[{"sku":9007199254740993}],' +
+            '"codes":[9007199254740993],' +
+            '"totals":{"net":9007199254740993,"gross":9007199254740993},' +
+            '"price":9007199254740993,' +
+            '"attributes":{"weight":9007199254740993}},' +
+            '{"price":{"cents":9007199254740993}}],"limited":false}',
+        ),
+      () => json(JSON.stringify(nested)),
+    );
+    const rows = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await rows.list(matchAll)).list).toEqual([
+      {
+        lines: [{ sku: '9007199254740993' }],
+        codes: ['9007199254740993'],
+        totals: { net: '9007199254740993', gross: '9007199254740993' },
+        price: '9007199254740993',
+        attributes: { weight: '9007199254740993' },
+      },
+      { price: { cents: '9007199254740993' } },
+    ]);
+  });
+
+  it('takes the marks of each new descriptor the client reads', async () => {
+    const republished = descriptor([
+      { path: 'member', types: [QueryValueTypes.INTEGER] },
+      { path: 'points', types: [QueryValueTypes.INTEGER] },
+    ]);
+    let current = ORDERS;
+    service(
+      () =>
+        json(
+          '{"list":[{"member":9007199254740993,"points":9007199254740993}],"limited":false}',
+        ),
+      () => json(JSON.stringify(current)),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect((await orders.list(matchAll)).list).toEqual([
+      { member: '9007199254740993', points: 9007199254740992 },
+    ]);
+    current = republished;
+    await orders.describe('sha256:1');
+    expect((await orders.list(matchAll)).list).toEqual([
+      { member: '9007199254740993', points: '9007199254740993' },
+    ]);
+  });
+
+  it('reads the descriptor whole when a describe answered only that it is unchanged', async () => {
+    const { requests } = stubFetch(request => {
+      if (request.method === 'POST')
+        return json(`{"list":${ROWS},"limited":false}`);
+      return request.headers.has('If-None-Match')
+        ? new Response(null, { status: 304, headers: { ETag: '"sha256:1"' } })
+        : json(JSON.stringify(ORDERS));
+    });
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    expect(await orders.describe('sha256:1')).toMatchObject({
+      notModified: true,
+    });
+    expect((await orders.list(matchAll)).list).toEqual(EXACT);
+    expect(
+      requests.map(request => [
+        request.method,
+        request.headers.get('If-None-Match'),
+      ]),
+    ).toEqual([
+      ['GET', '"sha256:1"'],
+      ['GET', null],
+      ['POST', null],
+    ]);
+  });
+
+  it('fails a read whose descriptor cannot be read, rather than read it rounded, and describes again on the next', async () => {
+    let failing = true;
+    const { requests } = service(
+      () => json(`{"list":${ROWS},"limited":false}`),
+      () =>
+        failing
+          ? problemResponse(503, FrameworkErrorCodes.QUERY_BUSY)
+          : json(JSON.stringify(ORDERS)),
+    );
+    const orders = new DatasetClient(client()).dataset('shop', 'orders');
+    await expect(orders.list(matchAll)).rejects.toMatchObject({
+      status: 503,
+      code: FrameworkErrorCodes.QUERY_BUSY,
+    });
+    failing = false;
+    expect((await orders.list(matchAll)).list).toEqual(EXACT);
+    expect(sent(requests)).toEqual([
+      ['GET', PATH, undefined],
+      ['GET', PATH, undefined],
+      ['POST', PATH, 'list'],
+    ]);
+  });
+
+  it('describes as the read: in its space, and cancelled by its signal', async () => {
+    const { requests } = service(() =>
+      json(`{"list":${ROWS},"limited":false}`),
+    );
+    await new DatasetClient(client())
+      .dataset('shop', 'orders')
+      .list(matchAll, { space: 's1' });
+    expect(requests.map(request => request.headers.get('Wow-Space'))).toEqual([
+      's1',
+      's1',
+    ]);
+
+    const cancel = new AbortController();
+    const hanging = stubFetch(hangUntilAborted);
+    const read = new DatasetClient(client())
+      .dataset('shop', 'orders')
+      .list(matchAll, { signal: cancel.signal });
+    await vi.waitFor(() => expect(hanging.requests).toHaveLength(1));
+    cancel.abort();
+    await expect(read).rejects.toBeDefined();
+    expect(hanging.requests.map(request => request.method)).toEqual(['GET']);
+  });
+
+  it("reads with the caller's own marks when it passes them, and none with {}", async () => {
+    const { requests } = service(() =>
+      json(`{"list":${ROWS},"limited":false}`),
+    );
+    const datasets = new DatasetClient(client());
+    expect(
+      (await datasets.dataset('shop', 'orders', {}).list(matchAll)).list,
+    ).toEqual([
+      { id: 'o-1', member: 9007199254740992, paid: true, price: 1.5 },
+      { id: 'o-2', member: 9007199254740992, paid: false, price: 2 },
+      { id: 'o-3', member: 42, paid: true, price: null },
+    ]);
+    expect(
+      (await datasets.dataset('shop', 'orders', { price: true }).list(matchAll))
+        .list[0],
+    ).toEqual({
+      id: 'o-1',
+      member: 9007199254740992,
+      paid: true,
+      price: '1.5',
+    });
+    expect(sent(requests)).toEqual([
+      ['POST', PATH, 'list'],
+      ['POST', PATH, 'list'],
+    ]);
+  });
+});

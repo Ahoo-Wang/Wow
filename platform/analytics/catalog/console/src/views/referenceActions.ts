@@ -69,11 +69,15 @@ export const REFERENCE_WORDS = {
     confirm: "{action} on {count} rows?",
     body: "The catalog sends it to {aggregate}, as you: that service decides whether you may.",
     noReference: "This row refers to no {aggregate}.",
+    rounded:
+      "This row's id of {aggregate} was read as a number past 2^53, which may be another aggregate's: it is not sent.",
   },
   "zh-CN": {
     confirm: "对 {count} 行执行 {action}？",
     body: "目录以你的身份将其发送给 {aggregate}：由该服务决定你是否可以执行。",
     noReference: "此行没有引用 {aggregate}。",
+    rounded:
+      "此行的 {aggregate} 标识被读成了超过 2^53 的数字，可能是另一个聚合的标识：不会发送。",
   },
 } satisfies Words;
 
@@ -148,6 +152,21 @@ function idIn(row: RecordRow, field: string): string | null {
 }
 
 /**
+ * Whether the row's `field` holds an integer past 2^53 as a `number`: read
+ * through a double, it may be another aggregate's id, and no id is rebuilt
+ * from it (#8975). The dataset's client reads an integer field as its
+ * digits; a source that does not is refused here rather than trusted.
+ */
+function rounded(row: RecordRow, field: string): boolean {
+  const value = (row.data as Record<string, unknown>)[field];
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    !Number.isSafeInteger(value)
+  );
+}
+
+/**
  * A served dataset's row actions (D238 ⑤, D257): each command a REFERENCE
  * field offers, on the aggregate whose id the row holds there, sent through
  * the catalog's relay (`send`), which sends it to the owning service as the
@@ -171,7 +190,9 @@ export function referenceActions(
           available: (row: RecordRow) =>
             idIn(row, field.field) === null
               ? t.noReference.replace("{aggregate}", aggregate)
-              : true,
+              : rounded(row, field.field)
+                ? t.rounded.replace("{aggregate}", aggregate)
+                : true,
           ...(command.inputs.length ? { form: formOf(command.inputs) } : {}),
           confirm: {
             title: t.confirm.replace("{action}", action),

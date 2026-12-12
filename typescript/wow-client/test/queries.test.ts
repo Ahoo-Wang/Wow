@@ -318,11 +318,13 @@ describe('query clients', () => {
     });
   });
 
-  it('lists and queries datasets', async () => {
+  it('lists and queries datasets, a dataset read after its descriptor (#8975)', async () => {
     const { requests } = stubFetch(request =>
-      request.method === 'GET'
-        ? jsonResponse({ datasets: [] })
-        : jsonResponse({ list: [], limited: false }),
+      request.method === 'POST'
+        ? jsonResponse({ list: [], limited: false })
+        : request.url.endsWith('/wow/dataset')
+          ? jsonResponse({ datasets: [] })
+          : jsonResponse({ model: 'dataset', fields: [] }),
     );
     const datasets = new DatasetClient(client());
     expect(await datasets.list()).toEqual({ datasets: [] });
@@ -333,6 +335,7 @@ describe('query clients', () => {
     ).toEqual({ list: [], limited: false });
     expect(requests.map(r => [r.method, r.url])).toEqual([
       ['GET', `${BASE_URL}/wow/dataset`],
+      ['GET', `${BASE_URL}/wow/dataset/eshop-ordering/sales/query`],
       ['POST', `${BASE_URL}/wow/dataset/eshop-ordering/sales/query`],
     ]);
   });

@@ -154,9 +154,13 @@ describe('the V10 data sources', () => {
       notModified: false,
       descriptor: DESCRIPTOR,
     });
+    // Its descriptor first, which says which of its rows' numbers are exact
+    // (#8975), then the three reads and the describe asked for.
     expect(
-      fake.requests.filter(({ path }) => path.endsWith('/orders/query')),
-    ).toHaveLength(4);
+      fake.requests
+        .filter(({ path }) => path.endsWith('/orders/query'))
+        .map(({ method }) => method),
+    ).toEqual(['GET', 'POST', 'POST', 'POST', 'GET']);
   });
 
   it('hand the directory read its signal', async () => {
@@ -214,6 +218,13 @@ describe('the V10 data sources', () => {
     fake.failNext(
       /query$/,
       () =>
+        new Response(JSON.stringify(DATASET_DESCRIPTOR), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    fake.failNext(
+      /query$/,
+      () =>
         new Response(
           JSON.stringify({ total: null, exact: false, list: ROWS }),
           { headers: { 'Content-Type': 'application/json' } },
@@ -227,6 +238,46 @@ describe('the V10 data sources', () => {
       exact: false,
       list: ROWS,
     });
+  });
+
+  it("read a dataset's integer field as its digits, as its descriptor declares it (#8975)", async () => {
+    const fake = installFake();
+    const declared = {
+      ...DATASET_DESCRIPTOR,
+      fields: [
+        ...DATASET_DESCRIPTOR.fields,
+        {
+          ...DATASET_DESCRIPTOR.fields[0],
+          path: 'member',
+          types: [QueryValueTypes.INTEGER],
+        },
+      ],
+    };
+    fake.failNext(
+      /query$/,
+      () =>
+        new Response(JSON.stringify(declared), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    fake.failNext(
+      /query$/,
+      () =>
+        new Response(
+          '{"total":2,"exact":true,"list":[' +
+            '{"order_id":"a","member":9007199254740993},' +
+            '{"order_id":"b","member":9007199254740992}]}',
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+    );
+    const source = datasetCatalogOf(
+      new DatasetClient({ fetcher: actingAs({}) }),
+    ).source({ context: 'sales', dataset: 'orders' });
+    await source.describe!();
+    expect((await source.paged({} as never)).list).toEqual([
+      { order_id: 'a', member: '9007199254740993' },
+      { order_id: 'b', member: '9007199254740992' },
+    ]);
   });
 
   it('answer a descriptor still current as not modified, and a changed one with its version', async () => {

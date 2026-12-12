@@ -82,8 +82,8 @@ export {
   toWowProblemError,
   WowProblemError,
 } from './problem.js';
+export { DatasetClient } from './datasets.js';
 export {
-  DatasetClient,
   EventQueryClient,
   type StreamOptions,
   type Including,

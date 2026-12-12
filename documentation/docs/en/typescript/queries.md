@@ -194,6 +194,8 @@ const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
 console.log(rows.list.length, rows.limited);
 ```
 
+A dataset's rows have no Manifest types, so its client reads them as the dataset's descriptor declares them. Every integer field is read as its digits, a `string`, the way a generated client reads an `int64` field. An id past 2^53 is then never another number (`'9007199254740993'`, not `9007199254740992`), and a value you read goes back in a filter as the number it spells. The client reads the descriptor (`GET` on the same path) before its first query, and again whenever you call `describe`. A query whose descriptor cannot be read fails with that answer instead of reading rounded numbers. To choose the marks yourself, pass them as the third argument ([Exact numbers](./generate#exact-numbers)): `{}` reads every number as `JSON.parse` does, `{ quantity: true }` reads only `quantity` as text.
+
 Dataset queries are experimental in 10.0: their API may still change.
 
 ## When a query fails
