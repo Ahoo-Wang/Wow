@@ -76,7 +76,7 @@ public final class JavaWordedContracts {
             return label;
         }
 
-        public String getHiddenValue() {
+        public String getHidden() {
             return hidden;
         }
     }

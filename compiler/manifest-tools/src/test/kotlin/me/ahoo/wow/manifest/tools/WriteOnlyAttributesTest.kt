@@ -46,14 +46,14 @@ class InternalRegion(@Access internal val region: String = "")
 class IgnoredGetterNamedParameterRegion(@Access @get:JsonIgnore @param:JsonProperty("region") val region: String = "")
 
 class SecondaryCreatorRegion(@Access val region: String, val shelf: Int) {
-    @JsonCreator constructor(@JsonProperty("region", access = WRITE_ONLY) region: String) : this(region, 0)
+    @JsonCreator constructor(@JsonProperty("region", access = WRITE_ONLY) region: String = "") : this(region, 0)
 }
 
 class FactoryCreatorRegion private constructor(@Access val region: String, val shelf: Int) {
     companion object {
         @JvmStatic
         @JsonCreator
-        fun of(@JsonProperty("region", access = WRITE_ONLY) region: String) = FactoryCreatorRegion(region, 0)
+        fun of(@JsonProperty("region", access = WRITE_ONLY) region: String = "") = FactoryCreatorRegion(region, 0)
     }
 }
 

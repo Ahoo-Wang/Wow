@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
@@ -52,7 +51,7 @@ class UnwrittenReadsCorpusTest {
             UcHoldsLocation::class.java,
         )
 
-        private val SAME: List<Row> = Writer.entries.flatMap {
+        private val SAME: List<Row> = CORPUS_WRITERS.flatMap {
             listOf(
                 // What the class read as reads beyond the declared type's own declaration: held to the declared type.
                 Row(
@@ -144,7 +143,7 @@ class UnwrittenReadsCorpusTest {
                 listOf("held.pin, a setter of UcFieldMarkedAs"),
                 listOf("held.pin, a setter of UcFieldMarkedAsSub"),
             ),
-        ) + Writer.entries.map {
+        ) + CORPUS_WRITERS.map {
             // A subtype listed on the property that lists its own: the model flattens the middle into the leaves.
             Row(
                 UcHoldsDeepListed::class.java,
@@ -155,7 +154,7 @@ class UnwrittenReadsCorpusTest {
         }
 
         /** Step 4's rows: the model's answer on each fixture. */
-        private val STEP_4: List<Row> = Writer.entries.map {
+        private val STEP_4: List<Row> = CORPUS_WRITERS.map {
             Row(
                 UcHoldsAs::class.java,
                 it,
@@ -167,7 +166,7 @@ class UnwrittenReadsCorpusTest {
                     "held.tag, a setter of UcAsSub",
                 ),
             )
-        } + Writer.entries.flatMap {
+        } + CORPUS_WRITERS.flatMap {
             listOf(
                 Row(UcHoldsUnwrappedSetter::class.java, it, emptyList(), listOf("pin, a setter of UcUnwrappedSetter")),
                 Row(UcHoldsUnwrappedField::class.java, it, emptyList(), listOf("code, a field of UcUnwrappedField")),

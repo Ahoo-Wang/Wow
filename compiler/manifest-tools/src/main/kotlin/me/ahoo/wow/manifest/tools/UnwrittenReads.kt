@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -30,7 +31,10 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * - a command's body, which Wow writes again from its object on every hop it makes (a forward, the command topic, a
  *   peer's relay, a saga's or a timer's command, a schedule), by [CommandBodyJson], which writes what the class reads,
  *   a write-only property included;
- * - an event, which the log holds as Wow's JSON writes it ([StateJson]), and a write-only value is in none of it.
+ * - an event, which the log holds as Wow's JSON writes it ([StateJson]), and a write-only value is in none of it;
+ * - a state, which Wow's JSON writes the same way in its snapshot, the state a node shares and a state event's state
+ *   (#9078); there a value its class gives a default of is kept by the class (see #9143), so only a value the class
+ *   reads with none (a creator's parameter of no default) is refused.
  *
  * So a write-only property travels on a command and is refused on an event, by the same rule. What the class reads
  * and what Wow's JSON writes of it is the model of the payload ([WrittenModel], one walk of each in a run through
@@ -76,7 +80,30 @@ internal object UnwrittenReads {
                 return owner.properties.filter { it.written }.mapTo(HashSet()) { it.name } + owner.open?.appended.orEmpty()
             }
         },
+        SNAPSHOT(
+            "States",
+            "Wow's JSON",
+            StateJson.mapper,
+            "Wow's JSON writes a state, in its snapshot, the state a node shares and a state event's state, and a " +
+                "value it writes under no name the class reads it by (a write-only or a private one) is in none of " +
+                "it, so such a value is lost wherever the state is read again: one that may be null reads back as " +
+                "null, and a required one fails to read, so the snapshot is never used and every load replays the " +
+                "log, and a handler of the state event fails. Keep the value in a property Wow's JSON writes under " +
+                "the name the class reads (a val, not write-only, not private), or give the parameter a default",
+        ) {
+            override fun written(owner: Node.Object): Set<String>? = WOW_JSON.written(owner)
+
+            // A back reference's reader sets it from the object that holds it, whatever the JSON holds.
+            override fun loses(property: Node.Property?): Boolean =
+                property != null && !property.defaulted && Shape.MANAGED_REFERENCE !in property.shapes
+        },
         ;
+
+        /**
+         * Whether a value this writer leaves out, which the class reads as [property] (null for the entries of an
+         * `@JsonAnySetter`), is refused: every one, but on a state, whose class keeps a value it gives a default of.
+         */
+        open fun loses(property: Node.Property?): Boolean = true
 
         /**
          * The names this writer writes of [owner]: of its class, for the body a node writes; of the object at its
@@ -91,18 +118,22 @@ internal object UnwrittenReads {
     }
 
     /**
-     * Where the commands and the events of [fragment], of the classes [types] holds by schema key, read a value their
-     * writer leaves out, by the models of this run ([models]).
+     * Where the commands, the events and the states of [fragment], of the classes [types] holds by schema key, read a
+     * value their writer leaves out, by the models of this run ([models]).
      */
     fun problems(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels): List<Problem> = buildList {
-        fun check(owner: String, kind: String, name: String, schema: String, writer: Writer) {
+        fun check(payload: String, schema: String, writer: Writer) {
             val type = types[Manifest.schemaKey(schema)] ?: return
-            addAll(problems("$owner $kind $name (${type.name})", type, writer, models))
+            addAll(problems("$payload (${type.name})", type, writer, models))
         }
+
+        fun check(owner: String, kind: String, name: String, schema: String, writer: Writer) =
+            check("$owner $kind $name", schema, writer)
         fragment.contexts.forEach { context ->
             context.commands.forEach { check(context.name, "command", it.name, it.schema, Writer.COMMAND_BODY) }
             context.aggregates.forEach { aggregate ->
                 val owner = "${context.name}.${aggregate.name}"
+                check("$owner state", aggregate.state.schema, Writer.SNAPSHOT)
                 aggregate.commands.forEach { check(owner, "command", it.name, it.schema, Writer.COMMAND_BODY) }
                 aggregate.events.forEach { check(owner, "event", it.name, it.schema, Writer.WOW_JSON) }
             }
@@ -125,8 +156,8 @@ internal object UnwrittenReads {
     fun problem(problems: List<Problem>): String =
         problems.groupBy { it.writer }.entries.joinToString(" ") { (writer, found) ->
             "${writer.payloads} whose classes read a value ${writer.writerName} leaves out: " +
-                "${found.joinToString("; ")}. ${writer.consequence}; an @JsonAnySetter needs an @JsonAnyGetter that " +
-                "gives its entries."
+                "${found.joinToString("; ")}. ${writer.consequence}" +
+                if (writer.loses(null)) "; an @JsonAnySetter needs an @JsonAnyGetter that gives its entries." else "."
         }
 
     /** One payload's walk of its model, each object checked once at the first path that reaches it. */
@@ -211,6 +242,7 @@ internal object UnwrittenReads {
                         (writer != Writer.COMMAND_BODY || it.internalName !in body) &&
                         (it.unwrapped == null || !it.written)
                 }
+                .filter(writer::loses)
                 .map { "${at(path, it.name)}, ${siteOf(inner, it)}" }
             return properties + listOfNotNull(entriesOf(inner, path))
         }
@@ -220,12 +252,13 @@ internal object UnwrittenReads {
             if (!owner.readsProperties) return emptyList()
             val properties = owner.properties
                 .filter { it.read != null && it.name !in written && (it.unwrapped == null || !it.written) }
+                .filter(writer::loses)
                 .map { "${at(path, it.name)}, ${siteOf(owner, it)}" }
             return properties + listOfNotNull(entriesOf(owner, path))
         }
 
         private fun entriesOf(owner: Node.Object, path: String): String? {
-            val anySetter = owner.anySetter ?: return null
+            val anySetter = owner.anySetter?.takeIf { writer.loses(null) } ?: return null
             val reads = "the entries the @JsonAnySetter of ${anySetter.name} reads"
             return if (path.isEmpty()) reads else "$path, $reads"
         }

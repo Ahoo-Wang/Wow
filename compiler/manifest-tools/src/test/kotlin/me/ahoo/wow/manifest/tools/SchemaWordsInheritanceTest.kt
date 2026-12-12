@@ -295,8 +295,8 @@ class SchemaWordsInheritanceTest {
     }
 
     class KotlinImplementingJava(
-        private val rawCode: String,
-        private val rawActive: Boolean,
+        private val rawCode: String = "",
+        private val rawActive: Boolean = false,
     ) : JavaWordedContracts.DirectCoded {
         override fun getCode(): String = rawCode
 

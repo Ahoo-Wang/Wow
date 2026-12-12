@@ -74,7 +74,7 @@ class TransientAndIgnoredTypeSchemasTest {
         var open: String = "o"
     }
 
-    class GenericHolder<T>(val held: T)
+    class GenericHolder<T>(val held: T? = null)
 
     class IgnoredTypeSchemaState(val id: String = "i") {
         var secret: IgnoredSecret = IgnoredSecret()

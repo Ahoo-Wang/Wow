@@ -54,11 +54,18 @@ data class WWriteOnlyState(
     val note: String,
     @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val pin: String? = null,
+)
+
+/** W6: a state that reads a write-only value of no default, which Wow's JSON writes none of: a snapshot loses it. */
+data class WUnwrittenState(
+    val note: String,
+    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     val pin: String?,
 )
 
 /**
- * The rows of a value its class reads and its writer leaves out (#7684, #7702, #7705: refused by the build, #7720), and
+ * The rows of a value its class reads and its writer leaves out (#7684, #7702, #7705, #9078: refused by the build, #7720), and
  * of a write-only value a stored payload holds (#7711): never answered and never published, or masked as its mark says.
  */
 object WrittenValueRows {
@@ -89,6 +96,10 @@ object WrittenValueRows {
 
     /** W2. */
     val EVENT_UNWRITTEN = refused("unwritten-event-private-value", Declaration(WNote::class.java, WHidden::class.java))
+
+    /** W6. */
+    val STATE_UNWRITTEN =
+        refused("unwritten-state-write-only-value", Declaration(WUnwrittenState::class.java, WNote::class.java))
 
     /** W3. */
     val STORED_OCCURRED_AT =
@@ -143,5 +154,12 @@ object WrittenValueRows {
     }
 
     val ALL: List<ShapeCase> =
-        listOf(COMMAND_UNWRITTEN, EVENT_UNWRITTEN, STORED_OCCURRED_AT, SCHEDULED_WRITE_ONLY, STORED_WRITE_ONLY)
+        listOf(
+            COMMAND_UNWRITTEN,
+            EVENT_UNWRITTEN,
+            STATE_UNWRITTEN,
+            STORED_OCCURRED_AT,
+            SCHEDULED_WRITE_ONLY,
+            STORED_WRITE_ONLY,
+        )
 }

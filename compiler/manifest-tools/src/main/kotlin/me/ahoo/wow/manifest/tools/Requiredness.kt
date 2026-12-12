@@ -20,13 +20,9 @@ import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
-import java.lang.reflect.Constructor
-import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.primaryConstructor
-import kotlin.reflect.full.valueParameters
-import kotlin.reflect.jvm.kotlinFunction
 
 /**
  * Whether a body may leave a property out, and whether its value takes `null`, as Wow's JSON reads the class being
@@ -150,27 +146,12 @@ internal class Requiredness(private val models: WrittenModels = WrittenModels())
     private fun kotlinParameterOf(member: MemberScope<*, *>, parameter: AnnotatedParameter): KParameter? {
         val described = member.declarationDetails.schemaTargetType.erasedType
         if (!described.isKotlin()) return null
-        // A creator is a constructor or a factory method, nothing else.
-        val function = when (val creator = parameter.owner.member) {
-            is Constructor<*> -> creator.kotlinFunction ?: syntheticOf(creator)?.kotlinFunction
-            else -> (creator as Method).kotlinFunction
-        }
-        return function?.valueParameters?.getOrNull(parameter.index) ?: error(
+        return KotlinCreators.parameterOf(parameter) ?: error(
             "The Kotlin module maps the creator of ${described.name} that takes ${member.declaredName} " +
                 "(${parameter.owner.member}) to no Kotlin parameter, so whether a body may leave it out cannot be " +
                 "told as Wow's JSON reads it.",
         )
     }
-
-    /**
-     * The synthetic constructor beside [constructor], which Kotlin compiles for a constructor that takes a value class
-     * and which kotlin-reflect maps to that constructor: its parameters and a `DefaultConstructorMarker`. The Kotlin
-     * module finds a creator's function the same way. Null when there is none.
-     */
-    private fun syntheticOf(constructor: Constructor<*>): Constructor<*>? =
-        constructor.declaringClass.declaredConstructors.firstOrNull { candidate ->
-            candidate.parameterTypes.toList() == constructor.parameterTypes.toList() + DEFAULT_CONSTRUCTOR_MARKER
-        }
 
     /**
      * Whether [field] is a non-null Kotlin property of a class body, which Wow's JSON always writes: not one the
@@ -205,8 +186,4 @@ internal class Requiredness(private val models: WrittenModels = WrittenModels())
     }
 
     private fun Class<*>.isKotlin(): Boolean = isAnnotationPresent(Metadata::class.java)
-
-    private companion object {
-        val DEFAULT_CONSTRUCTOR_MARKER: Class<*> = Class.forName("kotlin.jvm.internal.DefaultConstructorMarker")
-    }
 }
