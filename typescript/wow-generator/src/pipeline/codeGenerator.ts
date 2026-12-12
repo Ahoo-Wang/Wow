@@ -243,7 +243,10 @@ export class CodeGenerator {
     const analysis = analyzeManifest(manifest);
     warn(analysis.warnings);
     const modules = new ModuleSet(filePath => output.claim(filePath));
-    emitManifestGeneration(analysis.model, modules, options.outputDir);
+    emitManifestGeneration(analysis.model, modules, options.outputDir, {
+      manifest,
+      emitSchemas: options.emitSchemas,
+    });
     modules.build();
     output.forgetStale();
     const outputDirectory = this.project.getDirectory(options.outputDir);
