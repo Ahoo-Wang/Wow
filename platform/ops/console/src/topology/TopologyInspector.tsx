@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { PARKED_PATH } from "@/views/bindings.ts";
@@ -37,7 +37,9 @@ interface Props {
   onCloseMobile?: () => void;
 }
 
-export function TopologyInspector({
+const INSPECTOR_CROSS_PREVIEW = 30;
+
+export const TopologyInspector = memo(function TopologyInspector({
   level,
   activeContext,
   records,
@@ -54,6 +56,7 @@ export function TopologyInspector({
     null,
   );
   const [removeReason, setRemoveReason] = useState("");
+  const [showAllCrossLinks, setShowAllCrossLinks] = useState(false);
   const realRecords = records.filter((r) => !r.placeholder);
   const activeRecord = activeContext
     ? records.find((r) => r.name === activeContext) ?? null
@@ -126,21 +129,27 @@ export function TopologyInspector({
             {inbound.map((l) => (
               <div
                 key={l.id}
-                className="rounded border border-border bg-background px-2.5 py-1.5 font-mono"
+                className="break-words rounded border border-border bg-background px-2.5 py-1.5 font-mono"
               >
-                ← <span className="font-semibold">{l.fromContext}</span>:{" "}
-                {l.items.join(", ")}{" "}
-                <span className="text-muted-foreground">({l.protocol})</span>
+                <div>
+                  ← <span className="font-semibold">{l.fromContext}</span>:{" "}
+                  {l.items.join(", ")}{" "}
+                  <span className="text-muted-foreground">({l.protocol})</span>
+                </div>
+                <div className="mt-0.5 text-muted-foreground">{l.toDetail}</div>
               </div>
             ))}
             {outbound.map((l) => (
               <div
                 key={l.id}
-                className="rounded border border-border bg-background px-2.5 py-1.5 font-mono"
+                className="break-words rounded border border-border bg-background px-2.5 py-1.5 font-mono"
               >
-                → <span className="font-semibold">{l.toContext}</span>:{" "}
-                {l.items.join(", ")}{" "}
-                <span className="text-muted-foreground">({l.protocol})</span>
+                <div>
+                  → <span className="font-semibold">{l.toContext}</span>:{" "}
+                  {l.items.join(", ")}{" "}
+                  <span className="text-muted-foreground">({l.protocol})</span>
+                </div>
+                <div className="mt-0.5 text-muted-foreground">{l.fromDetail}</div>
               </div>
             ))}
             {inbound.length === 0 && outbound.length === 0 ? (
@@ -290,7 +299,10 @@ export function TopologyInspector({
               {words.crossSummary} ({crossLinks.length})
             </div>
             <div className="space-y-1.5">
-              {crossLinks.map((l) => (
+              {(showAllCrossLinks
+                ? crossLinks
+                : crossLinks.slice(0, INSPECTOR_CROSS_PREVIEW)
+              ).map((l) => (
                 <div
                   key={l.id}
                   className="rounded-md border border-border bg-background px-2.5 py-2"
@@ -306,6 +318,19 @@ export function TopologyInspector({
                   </div>
                 </div>
               ))}
+              {crossLinks.length > INSPECTOR_CROSS_PREVIEW ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => setShowAllCrossLinks((v) => !v)}
+                >
+                  {showAllCrossLinks
+                    ? words.showLess
+                    : `${words.showAll} (${crossLinks.length})`}
+                </Button>
+              ) : null}
             </div>
           </div>
         </>
@@ -334,16 +359,16 @@ export function TopologyInspector({
           {g.links.map((l) => (
             <div
               key={l.id}
-              className="space-y-1 rounded-lg border border-border bg-background p-2.5 font-mono"
+              className="space-y-1 break-words rounded-lg border border-border bg-background p-2.5 font-mono"
             >
-              <div className="text-muted-foreground">
+              <div className="break-all text-muted-foreground">
                 {l.fromContext} ·{" "}
                 <span className="font-semibold text-foreground">{l.fromDetail}</span>
               </div>
-              <div className="border-l-2 border-primary pl-2 font-semibold text-primary">
+              <div className="border-l-2 border-primary pl-2 break-words font-semibold text-primary">
                 {l.items.join(", ")} ({l.protocol})
               </div>
-              <div className="text-muted-foreground">
+              <div className="break-all text-muted-foreground">
                 → {l.toContext} ·{" "}
                 <span className="font-semibold text-foreground">{l.toDetail}</span>
               </div>
@@ -715,18 +740,18 @@ export function TopologyInspector({
           {grp.items.map((it) => (
             <div
               key={it.id}
-              className="space-y-1 rounded-lg border border-border bg-background p-2.5 font-mono"
+              className="space-y-1 break-words rounded-lg border border-border bg-background p-2.5 font-mono"
             >
-              <div className="text-muted-foreground">
+              <div className="break-all text-muted-foreground">
                 {it.link.fromContext} · {it.link.fromDetail}
               </div>
-              <div className="font-semibold text-primary">
+              <div className="break-words font-semibold text-primary">
                 → {it.link.items.join(", ")}{" "}
                 <span className="font-normal text-muted-foreground">
                   ({it.link.protocol})
                 </span>
               </div>
-              <div className="text-muted-foreground">
+              <div className="break-all text-muted-foreground">
                 → {it.link.toContext} · {it.link.toDetail}
               </div>
             </div>
@@ -754,14 +779,14 @@ export function TopologyInspector({
     );
     content = (
       <>
-        <div className="space-y-1.5 rounded-lg border border-border bg-background p-3 font-mono">
-          <div className="text-muted-foreground">
+        <div className="space-y-1.5 break-words rounded-lg border border-border bg-background p-3 font-mono">
+          <div className="break-all text-muted-foreground">
             {item.link.fromContext} · {item.link.fromDetail}
           </div>
-          <div className="font-semibold text-primary">
+          <div className="break-words font-semibold text-primary">
             → {item.link.items.join(", ")} ({item.link.protocol})
           </div>
-          <div className="text-muted-foreground">
+          <div className="break-all text-muted-foreground">
             → {item.link.toContext} · {item.link.toDetail}
           </div>
         </div>
@@ -786,7 +811,7 @@ export function TopologyInspector({
           <div className="truncate text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {kicker}
           </div>
-          <h2 className="truncate text-sm font-semibold">{title}</h2>
+          <h2 className="break-words text-sm font-semibold">{title}</h2>
         </div>
         {onCloseMobile ? (
           <button
@@ -804,4 +829,4 @@ export function TopologyInspector({
       </div>
     </div>
   );
-}
+});

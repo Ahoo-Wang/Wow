@@ -598,18 +598,45 @@ export interface L1EdgeGeometry {
   cy2: number;
 }
 
-/** Estimates an L1 context card height from its aggregates and processors so stacked cards do not overlap. */
-export function estimateL1CardHeight(rec: TopologyRecord): number {
-  if (rec.placeholder) return 76;
-  const headerH = 66;
-  const aggHeaderH = 24;
-  const aggRowsH = Math.max(1, rec.aggregates.length) * 34;
+export const L1_MAX_AGG_PREVIEW = 5;
+export const L1_MAX_PROC_PREVIEW = 6;
+export const L1_DENSE_AGG_PREVIEW = 2;
+export const L1_DENSE_PROC_PREVIEW = 3;
+
+/** Estimates an L1 context card height from its previewed aggregates and processors so stacked cards do not overlap. */
+export function estimateL1CardHeight(rec: TopologyRecord, dense = false): number {
+  if (rec.placeholder) return 68;
+  const maxAgg = dense ? L1_DENSE_AGG_PREVIEW : L1_MAX_AGG_PREVIEW;
+  const maxProc = dense ? L1_DENSE_PROC_PREVIEW : L1_MAX_PROC_PREVIEW;
+  const headerH = dense ? 52 : 64;
+  const aggHeaderH = 20;
+  const shownAggs = Math.min(rec.aggregates.length, maxAgg);
+  const aggOverflowH = rec.aggregates.length > maxAgg ? 20 : 0;
+  const aggRowsH = Math.max(1, shownAggs) * (dense ? 26 : 32) + aggOverflowH;
   const procCount = groupProcessors(rec).length;
-  const procH = procCount > 0 ? 24 + Math.ceil(procCount / 2) * 32 : 24;
-  return headerH + 24 + aggHeaderH + aggRowsH + 10 + procH + 16;
+  const shownProcs = Math.min(procCount, maxProc);
+  const procOverflow = procCount > maxProc ? 1 : 0;
+  const procH =
+    procCount > 0 ? 20 + Math.ceil((shownProcs + procOverflow) / 2) * (dense ? 24 : 30) : 20;
+  return headerH + (dense ? 14 : 20) + aggHeaderH + aggRowsH + 8 + procH + 12;
 }
 
-/** Computes a clean layered left-to-right layout for arbitrary bounded context graphs. */
+function splitBalancedColumns(
+  items: readonly TopologyRecord[],
+  maxPerCol: number,
+): TopologyRecord[][] {
+  if (items.length === 0) return [];
+  if (items.length <= maxPerCol) return [[...items]];
+  const colCount = Math.ceil(items.length / maxPerCol);
+  const cols: TopologyRecord[][] = Array.from({ length: colCount }, () => []);
+  const perCol = Math.ceil(items.length / colCount);
+  items.forEach((item, idx) => {
+    cols[Math.min(colCount - 1, Math.floor(idx / perCol))].push(item);
+  });
+  return cols.filter((c) => c.length > 0);
+}
+
+/** Computes a balanced widescreen multi-column left-to-right layout for small and large bounded context graphs. */
 export function layoutL1(
   records: readonly TopologyRecord[],
   grouped: readonly GroupedCrossLink[],
@@ -635,30 +662,49 @@ export function layoutL1(
     }
   }
 
-  // Assign columns: pure sources / isolated left (col 0), hubs in middle (col 1), sinks on right (col 2)
-  const columns: TopologyRecord[][] = [[], [], []];
+  // Assign directional tiers: pure sources/isolated left, hubs middle, sinks right
+  const sources: TopologyRecord[] = [];
+  const hubs: TopologyRecord[] = [];
+  const sinks: TopologyRecord[] = [];
   for (const r of records) {
     const incoming = inDegree.get(r.name) ?? 0;
     const outgoing = outDegree.get(r.name) ?? 0;
     if (incoming === 0 && outgoing > 0) {
-      columns[0].push(r);
+      sources.push(r);
     } else if (incoming > 0 && outgoing > 0) {
-      columns[1].push(r);
+      hubs.push(r);
     } else if (incoming > 0 && outgoing === 0) {
-      columns[2].push(r);
+      sinks.push(r);
     } else {
-      // Isolated / pure upstream published context
-      columns[0].push(r);
+      sources.push(r);
     }
   }
 
-  // Collapse empty columns so small graphs stay compact
-  const nonEmpty = columns.filter((col) => col.length > 0);
-  const colWidth = 285;
-  const colGap = 180;
-  const rowGap = 28;
-  const padX = 36;
-  const padY = 32;
+  // Order hubs by net outbound flow so upstream-heavy hubs sit further left than downstream-heavy hubs.
+  hubs.sort((a, b) => {
+    const netA = (outDegree.get(a.name) ?? 0) - (inDegree.get(a.name) ?? 0);
+    const netB = (outDegree.get(b.name) ?? 0) - (inDegree.get(b.name) ?? 0);
+    if (netA !== netB) return netB - netA;
+    const degA = (outDegree.get(a.name) ?? 0) + (inDegree.get(a.name) ?? 0);
+    const degB = (outDegree.get(b.name) ?? 0) + (inDegree.get(b.name) ?? 0);
+    if (degA !== degB) return degB - degA;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Prefer a widescreen 3-to-4-row layout for large graphs so everything fits in a single screen with minimal vertical scroll.
+  const dense = records.length > 6;
+  const maxPerCol = !dense ? 6 : records.length <= 12 ? 3 : 4;
+  const nonEmpty: TopologyRecord[][] = [
+    ...splitBalancedColumns(sources, maxPerCol),
+    ...splitBalancedColumns(hubs, maxPerCol),
+    ...splitBalancedColumns(sinks, maxPerCol),
+  ];
+
+  const colWidth = dense ? 264 : 300;
+  const colGap = dense ? 110 : 170;
+  const rowGap = dense ? 16 : 24;
+  const padX = dense ? 24 : 36;
+  const padY = dense ? 18 : 32;
 
   const colIndexOf = new Map<string, number>();
   const cardHeightOf = new Map<string, number>();
@@ -667,7 +713,7 @@ export function layoutL1(
     col.forEach((rec, rowIdx) => {
       colIndexOf.set(rec.name, colIdx);
       const measured = measuredHeights?.[rec.name];
-      const h = measured && measured > 0 ? measured : estimateL1CardHeight(rec);
+      const h = measured && measured > 0 ? measured : estimateL1CardHeight(rec, dense);
       cardHeightOf.set(rec.name, h);
       sum += h + (rowIdx > 0 ? rowGap : 0);
     });
@@ -675,15 +721,16 @@ export function layoutL1(
   });
 
   const maxColHeight = colHeights.reduce((m, h) => Math.max(m, h), 0);
-  const totalHeight = Math.max(460, padY * 2 + maxColHeight);
+  const totalHeight = Math.max(420, padY * 2 + maxColHeight);
 
   const positions: Record<string, L1Position> = {};
   nonEmpty.forEach((col, colIdx) => {
     const x = padX + colIdx * (colWidth + colGap);
     const colH = colHeights[colIdx];
-    let curY = Math.max(padY, Math.round((totalHeight - colH) / 2));
+    const centeredOffset = Math.min(80, Math.max(0, Math.round((totalHeight - colH) / 2) - padY));
+    let curY = padY + centeredOffset;
     col.forEach((rec) => {
-      const h = cardHeightOf.get(rec.name) ?? estimateL1CardHeight(rec);
+      const h = cardHeightOf.get(rec.name) ?? estimateL1CardHeight(rec, dense);
       positions[rec.name] = { x, y: curY, w: colWidth, h };
       curY += h + rowGap;
     });
@@ -698,7 +745,7 @@ export function layoutL1(
         colIndexOf.get(g.fromContext) === lastColIdx &&
         colIndexOf.get(g.toContext) === lastColIdx,
     );
-  const padRight = hasSameColInLast ? 180 : padX;
+  const padRight = hasSameColInLast ? (dense ? 140 : 200) : padX;
 
   const width = Math.max(
     720,
@@ -710,12 +757,13 @@ export function layoutL1(
   return { positions, width, height: totalHeight };
 }
 
-/** Routes an L1 cross-context edge; same-column edges loop on the right side instead of cutting across cards. */
+/** Routes an L1 cross-context edge; same-column edges loop on the right side with staggered lanes instead of cutting across cards. */
 export function computeL1EdgePath(
   from: L1BoxRect,
   to: L1BoxRect,
   idx: number,
   bucketLength: number,
+  sameColLane: number = idx,
 ): L1EdgeGeometry {
   const sameColumn = Math.abs(from.x - to.x) < 1;
   const centerOffset = idx - (bucketLength - 1) / 2;
@@ -725,10 +773,11 @@ export function computeL1EdgePath(
     const x2 = to.x + to.w;
     const clampY = (box: L1BoxRect, y: number) =>
       Math.min(box.y + box.h - 14, Math.max(box.y + 14, y));
-    const y1 = clampY(from, from.y + from.h * 0.5 + centerOffset * 16);
-    const y2 = clampY(to, to.y + to.h * 0.5 + centerOffset * 16);
-    const bulge = 64 + idx * 38;
-    const yShift = centerOffset * 34;
+    const laneSlot = sameColLane % 7;
+    const y1 = clampY(from, from.y + from.h * 0.5 + centerOffset * 14);
+    const y2 = clampY(to, to.y + to.h * 0.5 + centerOffset * 14);
+    const bulge = 46 + laneSlot * 18;
+    const yShift = centerOffset * 28;
     const cx1 = x1 + bulge;
     const cy1 = y1 + yShift;
     const cx2 = x2 + bulge;
@@ -740,19 +789,19 @@ export function computeL1EdgePath(
   }
 
   const goingRight = to.x + to.w / 2 >= from.x + from.w / 2;
-  const spread = centerOffset * 44;
+  const spread = centerOffset * 38;
 
   const x1 = goingRight ? from.x + from.w : from.x;
-  const y1 = from.y + from.h * 0.5 + spread * 0.45;
+  const y1 = from.y + from.h * 0.5 + spread * 0.4;
   const x2 = goingRight ? to.x : to.x + to.w;
-  const y2 = to.y + to.h * 0.5 + spread * 0.45;
+  const y2 = to.y + to.h * 0.5 + spread * 0.4;
 
   const dx = Math.abs(x2 - x1);
-  const ctrl = Math.max(60, dx * 0.45);
+  const ctrl = Math.max(56, Math.min(220, dx * 0.42));
   const cx1 = goingRight ? x1 + ctrl : x1 - ctrl;
-  const cy1 = y1 + spread * 0.9;
+  const cy1 = y1 + spread * 0.85;
   const cx2 = goingRight ? x2 - ctrl : x2 + ctrl;
-  const cy2 = y2 + spread * 0.9;
+  const cy2 = y2 + spread * 0.85;
 
   const d = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
   const mx = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
@@ -796,6 +845,7 @@ export interface L2BoundaryItem {
   secondaryText: string;
   targetNodeId?: string;
   sourceNodeIds?: string[];
+  wildcard?: boolean;
   link: CrossContextLink;
 }
 
@@ -814,6 +864,7 @@ export interface L2Edge {
   receiptKind?: "committed" | "rejected";
   loop?: "top" | "bottom";
   handler?: string;
+  wildcard?: boolean;
 }
 
 export interface L2Model {
@@ -916,7 +967,7 @@ export function buildL2Model(
           protocol: "event",
           peerContext: l.fromContext,
           primaryText: l.items.join(", "),
-          secondaryText: l.sourceAggregates?.join(",") || "*",
+          secondaryText: `${l.sourceAggregates?.join(",") || "*"} → ${l.processor}.${l.fn}()`,
           targetNodeId: `hdl:${l.subscriptionName}`,
           link: l,
         });
@@ -929,7 +980,7 @@ export function buildL2Model(
           receiptKind: l.receiptKind,
           peerContext: l.fromContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.targetAggregate ?? ""} → ${l.fn}()`,
+          secondaryText: `${l.processor}.${l.fn}()`,
           targetNodeId: `hdl:${l.subscriptionName}`,
           link: l,
         });
@@ -945,7 +996,7 @@ export function buildL2Model(
           protocol: l.protocol,
           peerContext: l.toContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `→ ${l.targetAggregate ?? ""}`,
+          secondaryText: `${l.processor}.${l.fn}() → ${l.targetAggregate ?? ""}`,
           sourceNodeIds: [`hdl:${l.subscriptionName}`],
           link: l,
         });
@@ -957,14 +1008,19 @@ export function buildL2Model(
           l.items.length === 0 || (l.items.length === 1 && l.items[0] === "*");
         const sourceSet = new Set<string>();
         for (const aName of targetAggs) {
-          const aggEvts = events.filter((e) => e.aggName === aName);
-          const matched = isWildcard
-            ? aggEvts
-            : aggEvts.filter((e) => l.items.includes(e.evt.name));
-          if (matched.length > 0) {
-            for (const ev of matched) sourceSet.add(ev.id);
-          } else if (aggregates.some((a) => a.agg.name === aName)) {
-            sourceSet.add(`agg:${aName}`);
+          if (isWildcard) {
+            // Wildcard subscriptions connect once from the aggregate trunk instead of fanning from every event.
+            if (aggregates.some((a) => a.agg.name === aName)) {
+              sourceSet.add(`agg:${aName}`);
+            }
+          } else {
+            const aggEvts = events.filter((e) => e.aggName === aName);
+            const matched = aggEvts.filter((e) => l.items.includes(e.evt.name));
+            if (matched.length > 0) {
+              for (const ev of matched) sourceSet.add(ev.id);
+            } else if (aggregates.some((a) => a.agg.name === aName)) {
+              sourceSet.add(`agg:${aName}`);
+            }
           }
         }
         if (sourceSet.size === 0 && targetAggs[0]) {
@@ -979,6 +1035,7 @@ export function buildL2Model(
           primaryText: l.processor,
           secondaryText: `${l.fn}() ← ${l.items.join(", ")}`,
           sourceNodeIds: Array.from(sourceSet),
+          wildcard: isWildcard,
           link: l,
         });
       }
@@ -1043,19 +1100,35 @@ export function buildL2Model(
         const targetAggs = h.source.aggregates.length
           ? h.source.aggregates
           : ctx.aggregates.map((a) => a.name);
+        const isWildcard =
+          h.source.events.length === 0 ||
+          (h.source.events.length === 1 && h.source.events[0] === "*");
         for (const aName of targetAggs) {
-          const aggEvts = events.filter((e) => e.aggName === aName);
-          const matched = h.source.events.length
-            ? aggEvts.filter((e) => h.source.events.includes(e.evt.name))
-            : aggEvts;
-          for (const ev of matched) {
-            edges.push({
-              id: `ep:${ev.id}->${hdlId}`,
-              from: ev.id,
-              to: hdlId,
-              kind: "event",
-              handler: h.fn,
-            });
+          if (isWildcard) {
+            if (aggregates.some((a) => a.agg.name === aName)) {
+              edges.push({
+                id: `ep:agg:${aName}.*->${hdlId}`,
+                from: `agg:${aName}`,
+                to: hdlId,
+                kind: "event",
+                handler: h.fn,
+                wildcard: true,
+              });
+            }
+          } else {
+            const aggEvts = events.filter((e) => e.aggName === aName);
+            const matched = aggEvts.filter((e) =>
+              h.source.events.includes(e.evt.name),
+            );
+            for (const ev of matched) {
+              edges.push({
+                id: `ep:${ev.id}->${hdlId}`,
+                from: ev.id,
+                to: hdlId,
+                kind: "event",
+                handler: h.fn,
+              });
+            }
           }
         }
       }
@@ -1125,6 +1198,7 @@ export function buildL2Model(
         from: sourceNodeId,
         to: item.id,
         kind: item.protocol,
+        wildcard: item.wildcard,
       });
     }
   }
@@ -1188,12 +1262,16 @@ export function computeL2CausalHighlight(
     model.outbound.filter((x) => x.peerContext === peer).forEach((x) => seeds.push(x.id));
   }
 
+  const allowWildcard =
+    !selectedId.startsWith("cmd:") && !selectedId.startsWith("evt:");
+
   const nodeSet = new Set(seeds);
   const edgeSet = new Set<string>();
   const forward = new Map<string, { node: string; edgeId: string }[]>();
   const backward = new Map<string, { node: string; edgeId: string }[]>();
 
   for (const e of model.edges) {
+    if (e.wildcard && !allowWildcard) continue;
     const fList = forward.get(e.from) ?? [];
     fList.push({ node: e.to, edgeId: e.id });
     forward.set(e.from, fList);
@@ -1221,6 +1299,18 @@ export function computeL2CausalHighlight(
 
   traverse(forward);
   traverse(backward);
+
+  // When a wildcard processor/handler or outbound subscriber reaches an aggregate trunk, include that aggregate's
+  // commands and events so the full upstream domain flow stays illuminated.
+  if (allowWildcard && !selectedId.startsWith("agg:")) {
+    for (const a of model.aggregates) {
+      if (nodeSet.has(a.id)) {
+        const aName = a.agg.name;
+        model.commands.filter((c) => c.aggName === aName).forEach((c) => nodeSet.add(c.id));
+        model.events.filter((e) => e.aggName === aName).forEach((e) => nodeSet.add(e.id));
+      }
+    }
+  }
 
   for (const p of model.procs) {
     if (p.handlers.some((h) => nodeSet.has(`hdl:${h.name}`))) {
