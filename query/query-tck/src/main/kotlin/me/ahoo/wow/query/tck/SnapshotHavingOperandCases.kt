@@ -86,6 +86,9 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
         )
         val having = HavingExpression.Condition.of(TOTAL, ComparisonOperator.EQ, BigDecimal("0.300000000000000044"))
         fixture.aggregate(sum(doubled, having)).map { it.status() }.assert().containsExactly("BOTH")
+        // An operand a double cannot tell from 0 is 0 to it, as it always was: never a store's failure to cast it.
+        val tiny = HavingExpression.Condition.of(TOTAL, ComparisonOperator.GT, BigDecimal("1E-400"))
+        fixture.aggregate(sum(doubled, tiny)).map { it.status() }.assert().containsExactly("BOTH")
     }
 
     private fun sum(expression: AggregationExpression, having: HavingExpression) = AggregationQuery(

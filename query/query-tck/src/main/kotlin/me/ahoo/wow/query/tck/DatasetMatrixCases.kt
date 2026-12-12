@@ -236,7 +236,14 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 ),
             )
             "$label ${rows.size}"
-        }.assert().containsExactly("past eq 1", "past gt 0", "past between 1", "past in 1", "even eq 0", "even lt 1")
+        }.assert().isEqualTo(
+            if (SnapshotAggregationCases.EXACT_PLAIN_AGGREGATE in semanticDivergences) {
+                // In doubles both sums and the operand are 2^53.
+                listOf("past eq 1", "past gt 0", "past between 1", "past in 1", "even eq 1", "even lt 0")
+            } else {
+                listOf("past eq 1", "past gt 0", "past between 1", "past in 1", "even eq 0", "even lt 1")
+            },
+        )
     }
 
     /**

@@ -71,8 +71,11 @@ class PostgresHavingOperandTest {
     }
 
     @Test
-    fun `an operand past numeric's digits binds its double, as before, rather than failing the statement`() {
-        parameters(condition(BigDecimal("1E-20000"))).assert()
-            .containsExactly(SqlParameter.Numeric(BigDecimal.valueOf(0.0)))
+    fun `an operand past numeric's digits, or one a double cannot tell from 0, binds its double, as before`() {
+        // `1E-400` fits `numeric`, but a float8 metric casts it to a double, which PostgreSQL refuses below 4.9E-324.
+        listOf("1E-20000", "1E-400", "-1E-400").forEach { text ->
+            parameters(condition(BigDecimal(text))).assert()
+                .containsExactly(SqlParameter.Numeric(BigDecimal.valueOf(0.0)))
+        }
     }
 }
