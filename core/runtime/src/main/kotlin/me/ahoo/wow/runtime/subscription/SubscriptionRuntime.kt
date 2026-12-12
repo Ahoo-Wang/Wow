@@ -263,7 +263,9 @@ class SubscriptionRuntime internal constructor(
             // partition held back reads none yet ([startPartition]).
             val reading = run.partitions.filterValues { it.reading }.keys
             // A node of the release before may still park under a member's name ([FormerMemberEntries]).
-            directory.values.forEach { formerMembers.adopt(it, reading) }
+            directory.values.forEach { subscription ->
+                formerMembers.adoptQuietly(subscription, reading) { run.workers[subscription.name to it] }
+            }
             retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
                 entries.zip(source.partitionsOf(entries)) { entry, partition ->
                     run.workers[entry.subscription.name to partition]?.takeIf { it.paused == null }

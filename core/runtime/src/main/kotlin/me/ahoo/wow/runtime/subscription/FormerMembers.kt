@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -39,8 +40,16 @@ internal class FormerMemberEntries(
      * it converges on one entry: a crash between the two writes leaves both, and the next run parks again, which the
      * ledger keeps from the earlier from version, then resolves. Reads one page of the ledger per member, over all of
      * [partitions] at once, and one more for each further page; logs only when it took any.
+     *
+     * Where a worker of [subscription] already runs an entry's partition ([workerOf]), the park waits for a retry of the
+     * aggregate it runs, so that retry's resolve cannot erase what the park merged, and the worker is told of the
+     * entry, so it holds the aggregate's later commits at once, as a rejection receipt's park does (#7456).
      */
-    suspend fun adopt(subscription: Subscription, partitions: Collection<Int>): Map<String, Int> {
+    suspend fun adopt(
+        subscription: Subscription,
+        partitions: Collection<Int>,
+        workerOf: (partition: Int) -> SubscriptionWorker? = { null },
+    ): Map<String, Int> {
         if (subscription.memberNames.isEmpty() || partitions.isEmpty()) {
             return emptyMap()
         }
@@ -52,8 +61,11 @@ internal class FormerMemberEntries(
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
                 page.forEach { entry ->
+                    val worker = workerOf(entry.partition)
+                    worker?.awaitRetry(entry.ref)
                     ledger.park(entry.copyWith(subscription = subscription.id, nextAttemptAt = null, revision = 0))
                     ledger.resolve(memberId, entry.ref, entry.partition)
+                    worker?.let { ledger.parked(subscription.id, entry.ref)?.let(it::parkedExternally) }
                     count++
                 }
                 after = page.lastOrNull()?.ref
@@ -70,6 +82,28 @@ internal class FormerMemberEntries(
             }
         }
         return adopted
+    }
+
+    /**
+     * [adopt] for a scan of the parked entries: a failure is logged and left to the next scan, so the scan's retries
+     * of every subscription still run.
+     */
+    @Suppress("TooGenericExceptionCaught") // A failed adoption is tried again on the next scan.
+    suspend fun adoptQuietly(
+        subscription: Subscription,
+        partitions: Collection<Int>,
+        workerOf: (partition: Int) -> SubscriptionWorker?,
+    ) {
+        try {
+            adopt(subscription, partitions, workerOf)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            logger.warn(failure) {
+                "Failed to take over the entries parked under the former member names of ${subscription.name} " +
+                    "of group ${shown().display}; retrying on the next scan."
+            }
+        }
     }
 }
 
