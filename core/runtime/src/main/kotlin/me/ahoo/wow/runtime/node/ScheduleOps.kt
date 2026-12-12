@@ -41,6 +41,8 @@ import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.schedule.JobOptions
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.runtime.timer.ManualClaimLostException
+import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.timer.TimerStatus
 import java.time.Clock
@@ -52,8 +54,11 @@ import java.time.Instant
  * synchronous execution reporting.
  *
  * Manual runs coordinate with regular schedule ticks and [me.ahoo.wow.runtime.timer.TimerLoop] through both the node's
- * per-job-instance execution gate and atomic [me.ahoo.wow.spi.timer.TimerStore.settle] claims, so a manual trigger and
- * a regular run never process the same work concurrently or twice.
+ * per-job-instance execution gate and atomic [me.ahoo.wow.spi.timer.TimerStore.settle] claims, renewed for as long as
+ * the run lasts ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), so a manual trigger and a regular run never
+ * process the same work concurrently or twice. A run whose claim is found held by another (its node paused, or clocks
+ * apart, for longer than two thirds of the claim) stops where it stands and answers [TriggerStatus.FAILED]: the
+ * regular tick may run the slot.
  */
 @InternalWowApi
 class ScheduleOps internal constructor(
@@ -100,61 +105,7 @@ class ScheduleOps internal constructor(
                 effectiveNow = effectiveNow,
             )
         }
-        return summarizeJobResult(context.context, job.name, effectiveTenant, effectiveInstant, outcomes)
-    }
-
-    private fun summarizeJobResult(
-        context: String,
-        job: String,
-        effectiveTenant: String,
-        effectiveInstant: Instant,
-        outcomes: List<InstanceOutcome>,
-    ): JobTriggerResult {
-        val commands = outcomes.flatMap { it.commands }
-        val filteredOut = outcomes.sumOf { it.filteredOut }
-        fun result(
-            status: TriggerStatus,
-            resultCommands: List<TriggeredCommand> = emptyList(),
-            resultFiltered: Int = 0,
-            reason: String? = null,
-        ) = JobTriggerResult(
-            status = status,
-            context = context,
-            job = job,
-            tenantId = effectiveTenant,
-            now = effectiveInstant,
-            commands = resultCommands,
-            filteredOut = resultFiltered,
-            reason = reason,
-        )
-
-        if (outcomes.all { it.status == TriggerStatus.DISABLED }) {
-            return result(TriggerStatus.DISABLED, reason = "Job '$job' is disabled for tenant '$effectiveTenant'.")
-        }
-        val failedCommand = commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
-        val failureReason = outcomes.firstOrNull { it.status == TriggerStatus.FAILED }?.reason
-        if (failureReason != null || failedCommand != null) {
-            return result(
-                TriggerStatus.FAILED,
-                commands,
-                filteredOut,
-                failureReason ?: failedCommand?.error?.message ?: "One or more derived commands failed.",
-            )
-        }
-        val inProgressReason = outcomes.firstOrNull { it.status == TriggerStatus.IN_PROGRESS }?.reason
-        val executedAny = outcomes.any { it.status == TriggerStatus.EXECUTED || it.status == TriggerStatus.NO_WORK }
-        if (inProgressReason != null && !executedAny) {
-            return result(TriggerStatus.IN_PROGRESS, commands, filteredOut, inProgressReason)
-        }
-        if (commands.isEmpty()) {
-            val reason = if (filteredOut > 0) {
-                "Job '$job' derived $filteredOut command(s), none matching the requested filter."
-            } else {
-                "Job '$job' derived no commands."
-            }
-            return result(TriggerStatus.NO_WORK, resultFiltered = filteredOut, reason = reason)
-        }
-        return result(TriggerStatus.EXECUTED, commands, filteredOut)
+        return jobTriggerResultOf(context.context, job.name, effectiveTenant, effectiveInstant, outcomes)
     }
 
     /**
@@ -204,35 +155,37 @@ class ScheduleOps internal constructor(
         }
         return context.jobGate.tryWithLock(instanceRef) {
             val runner = timerRunnerFor(context, instanceRef)
-            val claim = when (val claimed = runner?.claimForManualJob(instanceRef, ScheduleJobs.TICK_KEY, realNow)) {
-                TimerRunner.ManualTimerClaim.InProgress -> return@tryWithLock InstanceOutcome(
-                    TriggerStatus.IN_PROGRESS,
-                    reason = "Job '${job.name}' instance '${instanceRef.id}' is already running.",
-                )
-
-                is TimerRunner.ManualTimerClaim.Held -> claimed
-                TimerRunner.ManualTimerClaim.None, null -> null
+            val claimed = runner?.manualJobs?.claim(instanceRef, ScheduleJobs.TICK_KEY)
+            if (claimed == ManualTimerClaim.InProgress) {
+                return@tryWithLock alreadyRunning(job, instanceRef)
             }
+            val claim = claimed as? ManualTimerClaim.Held
             var advanceTimer = false
-            try {
+            var held = true
+            val outcome = try {
                 val slot = claim?.loaded?.slot ?: state?.slot?.plus(1)?.coerceAtLeast(1L) ?: 1L
-                val result = executeSyntheticTick(
-                    context = context,
-                    binding = binding,
-                    job = job,
-                    state = state,
-                    instanceRef = instanceRef,
-                    partition = partition,
-                    slot = slot,
-                    effectiveTenant = effectiveTenant,
-                    tenantFilter = tenantFilter,
-                    aggregateIds = aggregateIds,
-                    requestedNow = requestedNow,
-                    effectiveNow = effectiveNow,
-                )
+                val result = runner.underClaim(claim) {
+                    executeSyntheticTick(
+                        context = context,
+                        binding = binding,
+                        job = job,
+                        state = state,
+                        instanceRef = instanceRef,
+                        partition = partition,
+                        slot = slot,
+                        effectiveTenant = effectiveTenant,
+                        tenantFilter = tenantFilter,
+                        aggregateIds = aggregateIds,
+                        requestedNow = requestedNow,
+                        effectiveNow = effectiveNow,
+                    )
+                }
                 advanceTimer = result.status != TriggerStatus.FAILED &&
                     shouldAdvanceTimer(claim, requestedNow, aggregateIds, tenantFilter, job, realNow)
                 result
+            } catch (lost: ManualClaimLostException) {
+                logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
+                InstanceOutcome(TriggerStatus.FAILED, reason = lostReason(job, instanceRef))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -240,14 +193,26 @@ class ScheduleOps internal constructor(
                 InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
             } finally {
                 if (claim != null && runner != null) {
-                    runner.releaseManualJob(claim, advanceTimer, clock.millis())
+                    held = runner.manualJobs.release(claim, advanceTimer, clock.millis())
                 }
             }
-        } ?: InstanceOutcome(
-            TriggerStatus.IN_PROGRESS,
-            reason = "Job '${job.name}' instance '${instanceRef.id}' is already running.",
-        )
+            if (held) outcome else outcome.lost(lostReason(job, instanceRef))
+        } ?: alreadyRunning(job, instanceRef)
     }
+
+    private fun alreadyRunning(job: ScheduleJob, instanceRef: AggregateRef) = InstanceOutcome(
+        TriggerStatus.IN_PROGRESS,
+        reason = "Job '${job.name}' instance '${instanceRef.id}' is already running.",
+    )
+
+    /** Runs [block] under [claim], renewed while it runs, or as it is when the run took no claim. */
+    private suspend fun <T> TimerRunner?.underClaim(claim: ManualTimerClaim.Held?, block: suspend () -> T): T =
+        if (this != null && claim != null) manualJobs.withClaim(claim, block) else block()
+
+    private fun lostReason(job: ScheduleJob, instanceRef: AggregateRef): String =
+        "Job '${job.name}' instance '${instanceRef.id}' lost the claim of its tick timer while it ran, so the regular " +
+            "tick may run the same slot. The commands listed were executed; a run stopped before its end may have " +
+            "sent commands that are not listed."
 
     @Suppress("LongParameterList")
     private suspend fun executeSyntheticTick(
@@ -414,7 +379,7 @@ class ScheduleOps internal constructor(
     }
 
     private fun shouldAdvanceTimer(
-        claim: TimerRunner.ManualTimerClaim.Held?,
+        claim: ManualTimerClaim.Held?,
         requestedNow: Instant?,
         aggregateIds: Set<String>?,
         tenantFilter: String?,
@@ -500,13 +465,6 @@ class ScheduleOps internal constructor(
             (0 until partitions).map { ScheduleJobModel.shardRef(context, job.name, it, partitions) to it }
         }
     }
-
-    private class InstanceOutcome(
-        val status: TriggerStatus,
-        val commands: List<TriggeredCommand> = emptyList(),
-        val filteredOut: Int = 0,
-        val reason: String? = null,
-    )
 
     private companion object {
         val logger = KotlinLogging.logger {}
