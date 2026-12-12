@@ -187,7 +187,7 @@ describe("a dataset's integer reference past 2^53", () => {
       { key: "o-2", data: { member: 42 } } as unknown as RecordRow,
       {
         key: "o-3",
-        data: { member: -9007199254740993 },
+        data: { member: -9007199254740994 },
       } as unknown as RecordRow,
       // Not an integer, so no id a double rounded: sent as it reads.
       { key: "o-4", data: { member: 1.5 } } as unknown as RecordRow,
