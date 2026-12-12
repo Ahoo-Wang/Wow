@@ -236,7 +236,7 @@ export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValid
 有两类值读取时不带标记，其中的大数字仍会被取整（聚合查询中以带标记的字段分组的 `terms` 键，以及对这类字段取 `any`、`first` 或 `last` 的指标值，即该字段的一个值，与该字段一样按文本读取，在元素之下也是如此，所以两个分组不会读成同一个键）：
 
 - 命令结果的 `results` 是服务自己的值，Manifest 没有给出它们的 schema：命令在其中返回的 `Long` 或 `BigDecimal` 会以 JavaScript `number` 到达。请把这样的值以字符串返回，或者从聚合的状态中读取。
-- 聚合查询中计算得出的指标值：对精确字段求和或取最大值，结果超出 `number` 能表示的范围时会被取整。
+- 聚合查询中计算得出的指标值：平均值、百分位数或表达式上的指标，结果超出 `number` 能表示的范围时会被取整。对精确字段取 `min`、`max` 或 `sum`，在 2^53 以内是 `number`，超过 2^53 时为其数字文本（[查询快照](./queries#query-snapshots)）。
 
 Kotlin 的 `Double` 或 `Float` 是 `number`。持有非数或无穷的值以字符串 `"NaN"`、`"Infinity"` 或 `"-Infinity"` 到达，与 Wow 的 JSON 写出的一样（[JSON 值](../reference/json-values)），尽管它的类型写着 `number`：可能持有这类值的字段要检查 `typeof value === 'string'`。为一个状态很少持有的值放宽每个 double，会让每个调用方都多一层负担。
 

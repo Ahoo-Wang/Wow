@@ -263,9 +263,10 @@ function rowsCurrency(
  * A date's earliest or latest comes back the way its source keeps it — an
  * ISO instant from one, epoch milliseconds from another — so it is taken as
  * it comes, once the date kind's reader confirms it is a moment at all, and
- * shown by the column's own reading. Everything else is a number or it is
- * nothing: a cell the source could not answer has to read as missing rather
- * than as zero.
+ * shown by the column's own reading. Everything else is a number, or a
+ * number's exact text as a page summary takes it (a `MIN`, `MAX` or `SUM`
+ * of an integer column past 2^53, #9021), or it is nothing: a cell the
+ * source could not answer has to read as missing rather than as zero.
  */
 function readAggregated(
   row: RecordData | undefined,
@@ -278,7 +279,7 @@ function readAggregated(
       readInstant(value) !== undefined
       ? value
       : null;
-  return typeof value === 'number' ? value : null;
+  return typeof value === 'number' || isExactNumberText(value) ? value : null;
 }
 
 /**

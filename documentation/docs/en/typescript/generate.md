@@ -236,7 +236,7 @@ export type OrderEvent = CommittedEvent<'eshop-ordering.order.OrderAwaitingValid
 Two kinds of value are read without marks, so their large numbers are still rounded (an aggregation's `terms` key over a marked field, and the value of an `any`, `first` or `last` metric over one, a value of the field, are read as their text, as the field is, under an element too, so two groups never read as one key):
 
 - A command result's `results` are the service's own values, which the Manifest gives no schema: a `Long` or `BigDecimal` a command returns there arrives as a JavaScript `number`. Return such a value as a string, or read it from the aggregate's state.
-- An aggregation's computed metric values: a sum or a maximum over an exact field that exceeds what a `number` holds is rounded.
+- An aggregation's computed metric values: an average, a percentile or a metric of an expression that exceeds what a `number` holds is rounded. A `min`, `max` or `sum` of an exact field is a `number` up to 2^53 and its digits past it ([Query snapshots](./queries#query-snapshots)).
 
 A Kotlin `Double` or `Float` is a `number`. One that holds not-a-number or an infinity arrives as the string `"NaN"`, `"Infinity"` or `"-Infinity"`, as Wow's JSON writes it ([JSON Values](../reference/json-values)), though its type says `number`: a field that may hold one checks `typeof value === 'string'`. Widening every double would burden every caller for a value state seldom holds.
 
