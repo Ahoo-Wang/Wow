@@ -535,6 +535,15 @@ export type {
   ViewSource,
 } from './runtime/source.js';
 export {
+  type LocalSourceOptions,
+  type LocalViewSource,
+  type SnapshotSourceOptions,
+  type SourceScope,
+  localSource,
+  scopedSource,
+  snapshotSource,
+} from './runtime/sources.js';
+export {
   ReferenceLabelTimeoutError,
   isReferenceLabelTimeoutError,
   type ReferenceId,
