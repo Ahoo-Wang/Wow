@@ -50,13 +50,16 @@ interface RouteCall {
     /** The scope the call acts in: the caller's own, or the one its `Wow-Scope` targets when it may act elsewhere. */
     val scope: Scope
 
-    /** The request's id (`Wow-Request-Id`), or a new one. */
+    /**
+     * The request's id (`Wow-Request-Id`), or a new one. A caller retries a call under it, and the commands the handler
+     * sends through [commands] with no request id of their own take ids derived from it (#8973).
+     */
     val requestId: String
 
     /**
      * The commands the handler sends as [caller], such as a relay of the caller's command to the service of it, in
-     * [tenantId] and [scope]. Admission records [caller] as their operator, in its own tenant, acting elsewhere when the
-     * call does; its right to act there, the platform tenant's backstop and the authorizers are asked of [caller]
+     * [tenantId] and [scope]. Admission records [caller] as their operator, in its own tenant, acting elsewhere when
+     * the call does; its right to act there, the platform tenant's backstop and the authorizers are asked of [caller]
      * itself, for a command this node admits. A request that names a target of its own
      * ([me.ahoo.wow.api.client.CommandRequest.targetScope]) replaces the tenant and the scope it names; what it leaves
      * out stays the call's.
@@ -64,6 +67,13 @@ interface RouteCall {
      * The tenant and scope `Wow-Scope` named are [caller]'s: admission let that caller name them, and no other. So a
      * client of [caller] ([CommandClient.of]) still sends in them, and a client of another caller, such as a service
      * identity, sends in that caller's own tenant and scope.
+     *
+     * A request that names no request id of its own takes one derived from the route, [caller], [tenantId] and [scope],
+     * [requestId], and its target with its place among the call's requests to that target, whichever caller it is sent
+     * as (#8973): a call retried under its request id sends the same commands under the same ids, which their
+     * aggregates answer with their first commits. So the handler sends in a fixed order the commands of one type to one
+     * aggregate, and those of one type whose request names no aggregate (one whose body names it, or a creation). A
+     * [caller] with no subject takes new ids, as does a command sent to a peer in user mode.
      */
     val commands: CommandClient
 

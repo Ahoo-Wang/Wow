@@ -50,6 +50,7 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
+import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.JsonReadFailures
@@ -212,6 +213,7 @@ internal class ServiceRouteHandling(
             acting = acting,
             target = target,
             requestId = requestId,
+            requests = RouteCallRequests("${context.name}.${route.name}", caller, target, requestId),
             client = routes.commands,
             queryApi = routes.queries,
         )
@@ -349,13 +351,15 @@ internal class ServiceRouteHandling(
      * named ([RouteCallQueries]): each read of a type held to the read side's rule of a target, as a query route's is
      * (a type whose tenant is fixed refuses a target naming another). Its commands are sent as [caller] in
      * the [target] its `Wow-Scope` named ([RouteCallCommands]): admission records the caller as their operator, in its
-     * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526).
+     * own tenant, acting elsewhere, and asks the caller itself whether it may act there (#7526). A command with no
+     * request id of its own takes the call's next of [requests], derived from [requestId] (#8973).
      */
     private class Call(
         override val caller: Caller,
         private val acting: Caller,
         private val target: TargetScope?,
         override val requestId: String,
+        private val requests: RouteCallRequests,
         private val client: CommandClient?,
         private val queryApi: QueryApi?,
     ) : RouteCall {
@@ -368,6 +372,7 @@ internal class ServiceRouteHandling(
                 checkNotNull(client) { "This node gives its service routes no command client." },
                 caller,
                 target,
+                requests,
             )
 
         override val queries: Queries

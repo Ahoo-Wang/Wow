@@ -229,8 +229,8 @@ fun interface DecidingCarrier {
 /**
  * The request id of [request], a command a client sends in this context: its own ([CommandRequest.requestId]), else
  * the next of the command being decided ([DecidingCommand.nextRequestId], found by [DecidingCommand.decidingIn]), else
- * null, for the client to choose.
+ * the one a service route's call gives it ([RouteCallRequest], #8973), else null, for the client to choose.
  */
 @InternalWowApi
 fun CoroutineContext.requestIdOf(request: CommandRequest<*>): String? =
-    request.requestId ?: DecidingCommand.decidingIn(this)?.nextRequestId(request)
+    request.requestId ?: DecidingCommand.decidingIn(this)?.nextRequestId(request) ?: this[RouteCallRequest]?.take()

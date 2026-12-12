@@ -34,6 +34,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CallerAnswer
+import me.ahoo.wow.spi.call.RouteCallRequests
 import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -125,6 +126,34 @@ class RouteCallsTest {
             askedAs.single().assert().isEqualTo(Caller.ANONYMOUS to null)
             call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
             commands.calls.single().caller.assert().isEqualTo(Caller.ANONYMOUS)
+        }
+
+    /** The id a call of mary under `r-1` in its own scope derives for its first [request] to that target. */
+    private fun derived(request: CommandRequest<*>) =
+        RouteCallRequests.requestIdOf("", "t1", "mary", null, "r-1", request, 0)
+
+    /** A handler called twice with one request id sends the same request ids, as a node's call does (#8973). */
+    @Test
+    fun `a route call's commands take ids derived from its request id, none for a caller with no subject`(): Unit =
+        runBlocking {
+            val commands = answeringCommandClient { it.committed() }
+            repeat(2) {
+                val call = routeCall(caller = mary, commands = commands, requestId = "r-1")
+                call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+                call.commands.of(billing).wait(CommandRequest.of(Reserve("cup"), "cup", type = stock))
+                call.commands.wait(CommandRequest.of(Reserve("pen"), "pen", type = stock, requestId = "own"))
+            }
+            val ids = commands.calls.map { it.requestId }
+            ids.take(3).assert().isEqualTo(ids.drop(3))
+            ids.take(2).assert().containsExactly(
+                derived(CommandRequest.of(Reserve("mug"), "mug", type = stock)),
+                derived(CommandRequest.of(Reserve("cup"), "cup", type = stock)),
+            )
+            ids[2].assert().isEqualTo("own")
+            val anonymous = answeringCommandClient { it.committed() }
+            routeCall(commands = anonymous, requestId = "r-1").commands
+                .wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+            anonymous.calls.single().requestId.assert().isNull()
         }
 
     @Test
