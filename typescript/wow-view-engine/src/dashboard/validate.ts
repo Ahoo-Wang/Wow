@@ -56,6 +56,7 @@ import {
 import { isViewPanel } from './panels.js';
 import { validateContentPanel } from './validateContent.js';
 import { shape } from './shape.js';
+import { validateShape } from './validateShape.js';
 import { validateOpens, validatePresentation } from './panelLook.js';
 import {
   declaredView,
@@ -144,7 +145,7 @@ export function validateDashboard(
   // A config arrives from a store. When its skeleton is not a dashboard's,
   // nothing below can be judged, and saying so is the kernel's job rather
   // than a `TypeError`'s.
-  const skeleton = validateSkeleton(config);
+  const skeleton = validateShape(config);
   if (skeleton.length > 0) return skeleton;
   const panelFieldsOf: PanelFieldsOf = panel =>
     panelView(panel, ['panels'], refs, options.lookup).view?.fields;
@@ -195,35 +196,6 @@ export function validateDashboard(
     );
   });
 
-  return issues;
-}
-
-/**
- * The parts every later check reads without asking: the grid the layouts
- * are written in, the three arrays, and each field entry, which the shared
- * config check maps by name before this kernel's own rules get to look at
- * it.
- *
- * A grid other than this engine's is refused rather than drawn: its numbers
- * mean other cells. A config that does not say its grid is refused the
- * same way, since nothing says which cells its numbers mean.
- */
-function validateSkeleton(config: DashboardViewConfig): Issue[] {
-  const issues: Issue[] = [];
-  if (config.columns !== DASHBOARD_GRID_COLUMNS)
-    issues.push(
-      issue('dashboard.grid.unsupported', ['columns'], {
-        columns: DASHBOARD_GRID_COLUMNS,
-      }),
-    );
-  if (!Array.isArray(config.tabs)) issues.push(shape(['tabs'], 'array'));
-  if (!Array.isArray(config.fields)) issues.push(shape(['fields'], 'array'));
-  else
-    config.fields.forEach((field, index) => {
-      if (!isPlainObject(field) || typeof field.name !== 'string')
-        issues.push(shape(['fields', index], 'object'));
-    });
-  if (!Array.isArray(config.panels)) issues.push(shape(['panels'], 'array'));
   return issues;
 }
 

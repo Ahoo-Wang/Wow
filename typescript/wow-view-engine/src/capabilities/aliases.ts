@@ -24,7 +24,7 @@ import {
   type FilterTree,
   type RecordViewConfig,
 } from '../model/index.js';
-import { durationFrom } from '../filter/index.js';
+import { durationFrom, isPlainObject } from '../filter/index.js';
 
 /**
  * A config with every field it names by an alias renamed to the field's
@@ -166,6 +166,9 @@ function renamedExpression(
   expression: AnalysisExpression,
   name: (field: string) => string,
 ): AnalysisExpression {
+  // Past the skeleton a stored config holds anything (#9068): what is no
+  // expression is left as it is, for admission to say.
+  if (!isPlainObject(expression)) return expression;
   if (expression.type === AggregationExpressionTypes.FIELD)
     return { ...expression, field: name(expression.field) };
   if (expression.type === AggregationExpressionTypes.BINARY)
@@ -194,6 +197,10 @@ function renamedNode(
   node: FilterNode,
   name: (field: string) => string,
 ): FilterNode {
+  // A tree from a store may hold anything: an entry that is no node is
+  // left as it is, for admission to say (`filter.node.invalid`, #9068).
+  const held: unknown = node;
+  if (typeof held !== 'object' || held === null) return node;
   if ('children' in node && Array.isArray(node.children))
     return {
       ...node,

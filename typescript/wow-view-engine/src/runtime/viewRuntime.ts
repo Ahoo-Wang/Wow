@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { readSaved } from './storedConfig.js';
+import { readSaved, shapedOr } from './storedConfig.js';
 import { askLabels } from './labelIds.js';
 import type { ReferenceLabels } from './referenceLabels.js';
 import { dequal } from 'dequal';
@@ -234,7 +234,8 @@ export class DataViewRuntime<
   rolloverAt(): number | null {
     const result = this.state.result;
     if (!result || result.data.kind !== 'analysis') return null;
-    const draft = this.state.draft;
+    // A draft adopted whole may be no config of its kind (#9068): not read.
+    const draft = shapedOr(this.state.draft, result.config);
     if (draft.kind !== 'analysis' || result.config.kind !== 'analysis')
       return null;
     const askedAt = result.receivedAt - result.elapsedMs;

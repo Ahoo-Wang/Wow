@@ -22,6 +22,7 @@ import type {
 import { issue } from '../../filter/index.js';
 import { analysisScope } from '../../analysis/index.js';
 import { AggregationGroupTypes } from '../../model/index.js';
+import { storedShapeIssues } from '../storedConfig.js';
 
 /**
  * What the board's time grouping does to one panel: its time dimension
@@ -51,6 +52,9 @@ export function regrouped(
 ): { config: DataViewConfig; grouping: PanelGrouping; issues: Issue[] } {
   const none = { config, grouping: null, issues: [] };
   if (unit === undefined || config.kind !== 'analysis') return none;
+  // A view whose stored config is no analysis's shape is not regrouped: it
+  // is refused on its panel by admission (#9068).
+  if (storedShapeIssues(config).length > 0) return none;
   if (
     !config.groups.some(
       group => group.type === AggregationGroupTypes.DATE_HISTOGRAM,

@@ -19,7 +19,10 @@
  */
 
 import { analysisScope } from '../analysis/index.js';
+import { validateShape as analysisShape } from '../analysis/validateShape.js';
 import { withCanonicalNames } from '../capabilities/index.js';
+import { validateShape as dashboardShape } from '../dashboard/validateShape.js';
+import { validateShape as recordShape } from '../record/validateShape.js';
 import { readFilter, type FieldKindRegistry } from '../filter/index.js';
 import type {
   AnalysisCapability,
@@ -27,16 +30,45 @@ import type {
   DataViewConfig,
   DataViewDefinition,
   FilterTree,
+  Issue,
+  ViewConfig,
   ViewDefinition,
   ViewInstance,
 } from '../model/index.js';
+
+/**
+ * Whether a config the store handed back has its kind's skeleton: the
+ * containers every reader walks without asking — the lists, the objects
+ * their entries are — each judged by the kernel's own skeleton (record,
+ * analysis, dashboard), the one admission refuses by. `[]` when it holds.
+ *
+ * What the store holds is data, not a typed config (#9068). One whose
+ * skeleton does not hold is no config of its kind: nothing reads it as one —
+ * it is not renamed, regrouped or read anew — and it is handed on as it was
+ * stored, for admission to refuse in these words, naming the view.
+ */
+export function storedShapeIssues(config: ViewConfig): Issue[] {
+  if (config.kind === 'record') return recordShape(config);
+  if (config.kind === 'analysis') return analysisShape(config);
+  return dashboardShape(config);
+}
+
+/**
+ * `config` where its skeleton holds (`storedShapeIssues`), else `instead`:
+ * what a reader that must read something reads in place of a config that
+ * is no config of its kind.
+ */
+export function shapedOr<C extends ViewConfig>(config: C, instead: C): C {
+  return storedShapeIssues(config).length === 0 ? config : instead;
+}
 
 /**
  * A data config as a runtime over `definition` reads it: under the paths
  * its aliases rename (#3519), and each condition as its field's kind reads
  * it (`readFilter`) — an `EQ` saved before its field became an enum is the
  * `IN` of its one value, in the editor and on the bar as in the query.
- * The config itself where nothing reads differently.
+ * The config itself where nothing reads differently, and one whose
+ * skeleton does not hold (`storedShapeIssues`), as it was stored.
  */
 export function readConfig<C extends DataViewConfig>(
   config: C,
@@ -44,6 +76,7 @@ export function readConfig<C extends DataViewConfig>(
   kinds: FieldKindRegistry,
 ): C {
   if (definition.kind !== 'data') return config;
+  if (storedShapeIssues(config).length > 0) return config;
   const named = withCanonicalNames(config, definition.narrowing?.renamed ?? {});
   const filter = readFilter(definition.fields, named.filter, kinds);
   const read = filter === named.filter ? named : { ...named, filter };
