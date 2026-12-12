@@ -187,9 +187,10 @@ internal object EventTombstones {
 
     /**
      * The fields a stored body has lost, as the baseline keeps them once the body's schema moves from [oldSchema] to
-     * [newSchema]: [priorFields] (with their [priorDefs]) less each that [newSchema] holds again, with the sub-fields
-     * the re-added object leaves out, and each field [newSchema] removes, with its last schema; then the `$defs` those
-     * schemas reach. Both sorted, either empty.
+     * [newSchema]: [priorFields] (with their [priorDefs]) and each field [newSchema] removes, with its last schema, a
+     * key kept at a type's own path named by the alternative its values are read as where [newSchema] makes the type
+     * a union ([OwnPathKeys.persisted], #8980), less each that [newSchema] holds again, with the sub-fields the re-added
+     * object leaves out; then the `$defs` those schemas reach. Both sorted, either empty.
      */
     fun nextRemoved(
         oldSchema: String,
@@ -204,11 +205,14 @@ internal object EventTombstones {
         val liveCurrent = collectLiveProperties(mapOf(REF to newSchema), currentDefs)
         // A field re-added as a live (non-readOnly) property is now guarded by the current schema; preserve tombstones
         // for any sub-fields of a tombstoned object that the re-added object leaves out.
-        fields.keys.toList().forEach { path ->
-            val liveSchema = liveCurrent[path]?.schema ?: return@forEach
-            val priorSchema = fields.remove(path)
-            recordRemoved(path, priorSchema, liveSchema, defs, currentDefs, fields, defs)
+        val readded = { paths: List<String> ->
+            paths.forEach { path ->
+                val liveSchema = liveCurrent[path]?.schema ?: return@forEach
+                val priorSchema = fields.remove(path)
+                recordRemoved(path, priorSchema, liveSchema, defs, currentDefs, fields, defs)
+            }
         }
+        readded(fields.keys.toList())
         recordRemoved(
             prefix = "",
             oldRaw = mapOf(REF to oldSchema),
@@ -218,6 +222,11 @@ internal object EventTombstones {
             fields = fields,
             tombstoneDefs = defs,
         )
+        // A key moved onto a field the type's one subtype holds again is cleared as such a field is.
+        val moved = OwnPathKeys.persisted(fields, defs, oldSchema, oldDefs, newSchema, currentDefs)
+            .filterValues { it !in fields }
+            .map { (key, readAs) -> readAs.also { fields[it] = fields.remove(key) } }
+        readded(moved)
         return fields.toSortedMap() to pruneDefs(fields.values, defs).toSortedMap()
     }
 
@@ -230,6 +239,7 @@ internal object EventTombstones {
         baseline: EventManifest,
         current: EventManifest,
         tombstone: EventTombstone?,
+        baselineDefs: Map<String, Any?>,
         currentDefs: Map<String, Any?>,
         baselineSource: String,
         currentSource: String,
@@ -238,7 +248,8 @@ internal object EventTombstones {
             return emptyList()
         }
         val comparator = SchemaCompatibility(tombstone.defs, currentDefs, baselineSource, currentSource)
-        return readded("$path.schema", current.schema, tombstone.fields, comparator) { fieldPath, change ->
+        val bodies = baseline.schema to baselineDefs
+        return readded("$path.schema", bodies, current.schema, tombstone.fields, comparator) { fieldPath, change ->
             change.copy(
                 description = "${change.description}: field '$fieldPath' was previously removed from " +
                     "${baseline.name} at revision ${baseline.revision}, so records stored before its removal " +
@@ -252,10 +263,13 @@ internal object EventTombstones {
      * Each field of [removed] that the body of [currentSchema] holds again as a live property, compared with the schema
      * it last had as a stored value is ([SchemaDirection.STORED]) by [comparator], whose baseline `$defs` are those
      * [removed]'s schemas reach: its [ChangeKind.UNREADABLE] changes, at [schemaPath] and the path the comparison of the
-     * two bodies reports the field at (an alternative by its index), each as [describe] words it for the field.
+     * two bodies reports the field at (an alternative by its index), each as [describe] words it for the field, by the
+     * key the baseline keeps. A key kept at a type's own path is read as the alternative its values are read as, which
+     * the baseline's body tells ([baseline], its schema and its `$defs`; [OwnPathKeys.read], #8980).
      */
     fun readded(
         schemaPath: String,
+        baseline: Pair<String, Map<String, Any?>>,
         currentSchema: String,
         removed: Map<String, Any?>,
         comparator: SchemaCompatibility,
@@ -264,8 +278,18 @@ internal object EventTombstones {
         if (removed.isEmpty()) return emptyList()
         val live = collectLiveProperties(mapOf(REF to currentSchema), comparator.currentDefs)
         val places = live.keys.associateWith(TombstoneAlternatives::placed)
+        val (baselineSchema, baselineDefs) = baseline
+        val readAs = OwnPathKeys.read(
+            removed,
+            comparator.baselineDefs,
+            baselineSchema,
+            baselineDefs,
+            currentSchema,
+            comparator.currentDefs,
+        )
         return removed.entries.flatMap { (fieldPath, oldSchema) ->
-            (live[fieldPath]?.let(::listOf) ?: atStoredPlace(fieldPath, live, places)).flatMap { field ->
+            val key = readAs[fieldPath] ?: fieldPath
+            (live[key]?.let(::listOf) ?: atStoredPlace(key, live, places)).flatMap { field ->
                 comparator.Comparison(SchemaDirection.STORED, commandBody = false)
                     .also { it.compare("$schemaPath.${field.at}", oldSchema, field.schema, null) }
                     .reported
@@ -294,7 +318,7 @@ internal object EventTombstones {
     private class LiveProperty(val schema: Any?, val at: String)
 
     /** [segment] after [prefix], a property's name or an alternative's segment joined by a dot; none for an empty one. */
-    private fun join(prefix: String, segment: String): String = when {
+    fun join(prefix: String, segment: String): String = when {
         prefix.isEmpty() -> segment
         segment.isEmpty() -> prefix
         else -> "$prefix.$segment"

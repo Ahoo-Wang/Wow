@@ -52,6 +52,7 @@ import tools.jackson.module.kotlin.jacksonObjectMapper
 internal object TombstoneAlternatives {
     private const val ARRAY = "array"
     private const val WRAPPER_ARRAY_PLACE = "[0]"
+    private const val WRAPPER_OBJECT_PLACE = ""
     private val mapper = jacksonObjectMapper()
 
     /**
@@ -130,6 +131,45 @@ internal object TombstoneAlternatives {
     }
 
     private fun isLone(alternatives: List<Alternative>): Boolean = alternatives.singleOrNull()?.key == LONE
+
+    /** Whether [resolved] is a union of one alternative, beside `null` or not: a type that has one subtype. */
+    fun lone(resolved: Map<String, Any?>, defs: Map<String, Any?>): Boolean = isLone(of(resolved, defs))
+
+    /**
+     * The alternatives of [resolved], a union of two or more whose type id is told ([of]) and held by every one but
+     * `null`; null for any other schema, whose values the walk cannot tell apart all (#8980).
+     */
+    fun told(resolved: Map<String, Any?>, defs: Map<String, Any?>): List<Alternative>? {
+        val alternatives = of(resolved, defs)
+        val keyword = listOf(ANY_OF, ONE_OF).firstOrNull { it in resolved } ?: return null
+        val values = requireList(resolved, keyword).orEmpty().filterNot { isNull(it, defs) }
+        return alternatives.takeIf { it.size >= 2 && it.size == values.size && it.first().place != null }
+    }
+
+    /**
+     * Whether a value of [alternative] holds its type id at [place] whenever it reads, as the generator writes it:
+     * always in a wrapper form, the wrapper being the type id (a value read unwrapped as a `defaultImpl` is of another
+     * shape, which the comparison refuses); at a property, when the alternative requires it, as the generator writes
+     * every subtype but its type's `defaultImpl`, which a value with no type id is read as.
+     */
+    fun requires(alternative: Any?, defs: Map<String, Any?>, place: String): Boolean =
+        place == WRAPPER_OBJECT_PLACE || place == WRAPPER_ARRAY_PLACE || place in requiredAcross(alternative, defs)
+
+    /** The properties [schema] requires, read across its `allOf` members as the generator writes a subtype. */
+    fun requiredAcross(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Set<String> {
+        val ref = (schema as? Map<*, *>)?.get(REF) as? String
+        if (ref != null && ref in seen) return emptySet()
+        val resolved = resolve(schema, defs)
+        return required(resolved) + requireList(resolved, ALL_OF).orEmpty().flatMap {
+            requiredAcross(it, defs, seen + listOfNotNull(ref))
+        }
+    }
+
+    /** The alternative of [alternatives] whose type id at [place], a property, is [value]; null when none. */
+    fun named(alternatives: List<Alternative>, place: String, value: Any?): Alternative? {
+        val id = "$place=${json(value)}"
+        return alternatives.firstOrNull { it.key.substringAfter('[').removeSuffix("]") == id }
+    }
 
     private fun isNull(alternative: Any?, defs: Map<String, Any?>): Boolean =
         SchemaShapes.types(resolve(alternative, defs)) == setOf(SchemaShapes.NULL)
@@ -221,7 +261,11 @@ internal object TombstoneAlternatives {
             )
         }
         val wrapped = properties.keys.singleOrNull()?.takeIf { it in required(resolved) }?.let { name ->
-            Tag("", json(name), mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())))
+            Tag(
+                WRAPPER_OBJECT_PLACE,
+                json(name),
+                mapOf(TYPE to OBJECT, PROPERTIES to mapOf(name to emptyMap<String, Any?>())),
+            )
         }
         return byProperty + listOfNotNull(byPosition, wrapped)
     }
@@ -231,7 +275,7 @@ internal object TombstoneAlternatives {
      * [SchemaShapes.discriminators], which reads only a property the alternative requires: a subtype that is its type's
      * `defaultImpl` does not require its type id, and is named by it all the same.
      */
-    private fun constOf(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Any? {
+    fun constOf(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Any? {
         val ref = (schema as? Map<*, *>)?.get(REF) as? String
         if (ref != null && ref in seen) return null
         val resolved = resolve(schema, defs)

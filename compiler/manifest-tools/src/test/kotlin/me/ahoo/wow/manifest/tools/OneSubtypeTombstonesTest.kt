@@ -31,7 +31,9 @@ import java.io.File
  * only where the path passes through a union of two or more (a type with one subtype, nullable or not, adds none); it is
  * checked against every live field at the same place in the stored JSON whose key names the same alternative wherever
  * both name one; and in the release a type gains or loses subtypes, its one subtype is read against the union, so a
- * field removed then is keyed in the union's form. Each row: `number` (or `x`) a string in the first release, removed in
+ * field removed then is keyed in the union's form. Once a one-subtype type has grown, a key it kept at its own path is
+ * read as its one subtype's, whose type id every value it guards carries, where no other subtype is the union's
+ * `defaultImpl` or the one subtype required its type id (#8980). Each row: `number` (or `x`) a string in the first release, removed in
  * the second, back as an object in the third, which a stored string does not read as; the key the second records, and
  * what the gate answers the third. The types are in `OneSubtypeTypes.kt` and `OneSubtypeTombstoneTypes.kt`.
  */
@@ -72,6 +74,8 @@ class OneSubtypeTombstonesTest {
             // Recorded: the gate passes it, as a release that changed nothing else would.
             build.record()
             build.recordReport.readText().assert().doesNotContain("UNREADABLE")
+            // And the next build, unchanged, passes the gate over what that release recorded.
+            build.check()
             return
         }
         val message = assertThrows<IllegalStateException> { build.check() }.message
@@ -162,8 +166,8 @@ class OneSubtypeTombstonesTest {
         private val ONE_LEVEL = listOf(
             row("1 one, one less, one back", listOf(ONE, ONE_LESS, ONE_BACK), NUMBER, NUMBER),
             row("2 one, one less, two with card back", listOf(ONE, ONE_LESS, CARD_BACK), NUMBER, CARD_AT),
-            // A false refusal, named: no stored bank held `number`, but its key does not say which subtype lost it (#8980).
-            row("3 one, one less, two with bank back", listOf(ONE, ONE_LESS, BANK_BACK), NUMBER, BANK_AT),
+            // No stored bank held `number`: the key the one subtype kept is read as `card`'s (#8980).
+            row("3 one, one less, two with bank back", listOf(ONE, ONE_LESS, BANK_BACK), NUMBER, null),
             row("4 two, card less, card back", listOf(PAIR, PAIR_LESS, CARD_BACK), CARD_NUMBER, CARD_AT),
             row("5 two, card less, bank back", listOf(PAIR, PAIR_LESS, BANK_BACK), CARD_NUMBER, null),
             row("6 two, card less, one back", listOf(PAIR, PAIR_LESS, ONE_BACK), CARD_NUMBER, NUMBER),
@@ -201,7 +205,7 @@ class OneSubtypeTombstonesTest {
                 null
             ),
             row("2 enum", listOf(ENUM_ONE, ENUM_LESS, GrowSchemeTwoHolder::class.java), NUMBER, CARD_AT),
-            row("3 enum", listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBankTwoHolder::class.java), NUMBER, BANK_AT),
+            row("3 enum", listOf(ENUM_ONE, ENUM_LESS, GrowSchemeBankTwoHolder::class.java), NUMBER, null),
         )
 
         /** Rows 1, 2, 3 and 7 with the one-subtype type nullable, and a type made nullable as the field comes back. */
@@ -213,13 +217,12 @@ class OneSubtypeTombstonesTest {
                 NUMBER,
                 "payment.anyOf[2].number",
             ),
-            // The false refusal of row 3, worse than `main` here: `main` lets a nullable one-subtype type grow and keyed
-            // the field by `card`'s type id. Re-keying a one-subtype type's own-path keys as it grows removes it (#8980).
+            // As `main` before #8960 answered, which keyed the field by `card`'s type id (#8980).
             row(
                 "3 nullable",
                 listOf(NULLABLE_ONE, NULLABLE_LESS, GrowNullableFieldBankTwoHolder::class.java),
                 NUMBER,
-                CARD_AT
+                null
             ),
             row(
                 "7 nullable",
@@ -236,10 +239,52 @@ class OneSubtypeTombstonesTest {
             ),
         )
 
-        /** Rows 1, 2, 4, 5, 7 and 8 of a type in an alternative of `payment` (`inner`) and in a list there (`inners`). */
+        /**
+         * Row 3 where a value with no type id is read as a subtype (`defaultImpl`): a key the one subtype kept is read as
+         * its own unless such a value can be read as another subtype now (#8980).
+         */
+        private val DEFAULT_IMPL = listOf(
+            // The one subtype was its type's `defaultImpl`, and `bank` is the union's: a value with no type id is a `bank`.
+            row(
+                "3, the one subtype the default, bank the union's",
+                listOf(
+                    GrowLoneDefaultOneHolder::class.java,
+                    GrowLoneDefaultLessHolder::class.java,
+                    GrowBankDefaultBackHolder::class.java,
+                ),
+                NUMBER,
+                BANK_AT,
+            ),
+            row(
+                "3, the one subtype the default, and the union's",
+                listOf(
+                    GrowLoneDefaultOneHolder::class.java,
+                    GrowLoneDefaultLessHolder::class.java,
+                    GrowCardDefaultBackHolder::class.java,
+                ),
+                NUMBER,
+                null,
+            ),
+            // The one subtype required its type id: no value it read lacks one.
+            row(
+                "3, bank the union's default",
+                listOf(ONE, ONE_LESS, GrowBankDefaultBackHolder::class.java),
+                NUMBER,
+                null,
+            ),
+        )
+
+        /** Rows 1, 2, 3, 4, 5, 7 and 8 of a type in an alternative of `payment` (`inner`) and in a list there (`inners`). */
         private val NESTED = listOf(
             Row("1 nested", listOf(OUTER_ONE, OUTER_LESS, GrowOuterBackHolder::class.java), INNER_KEYS, INNER_AT),
             Row("2 nested", listOf(OUTER_ONE, OUTER_LESS, OUTER_I_BACK), INNER_KEYS, INNER_I_AT),
+            // `j` never held `x`: the keys `i` kept are read as its, inside `card` (#8980).
+            Row(
+                "3 nested",
+                listOf(OUTER_ONE, OUTER_LESS, GrowOuterPairJBackHolder::class.java),
+                INNER_KEYS,
+                null
+            ),
             Row("4 nested", listOf(OUTER_PAIR, OUTER_PAIR_LESS, OUTER_I_BACK), INNER_I_KEYS, INNER_I_AT),
             Row(
                 "5 nested",
@@ -276,6 +321,17 @@ class OneSubtypeTombstonesTest {
                 ),
                 "payment[1].number",
                 "payment.anyOf[1][1].number",
+            ),
+            // At the position `card`'s value has in a wrapper array, which `bank`'s has too (#8980).
+            row(
+                "3 wrapper array",
+                listOf(
+                    GrowArrayFieldOneHolder::class.java,
+                    GrowArrayFieldLessHolder::class.java,
+                    GrowArrayFieldBankTwoHolder::class.java
+                ),
+                "payment[1].number",
+                null,
             ),
             row(
                 "4 wrapper array",
@@ -386,7 +442,7 @@ class OneSubtypeTombstonesTest {
         )
 
         @JvmStatic
-        fun rows(): List<Arguments> = (ONE_LEVEL + ENUM + NULLABLE + NESTED + FORMS).flatMap { row ->
+        fun rows(): List<Arguments> = (ONE_LEVEL + ENUM + NULLABLE + DEFAULT_IMPL + NESTED + FORMS).flatMap { row ->
             Member.entries.map { Arguments.of(row, it) }
         }
     }

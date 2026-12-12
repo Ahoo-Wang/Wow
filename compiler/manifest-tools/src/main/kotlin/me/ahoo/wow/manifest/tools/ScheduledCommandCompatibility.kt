@@ -165,7 +165,8 @@ internal fun Changes.compareStoredCommandFields(
         schemas.baselineSource,
         schemas.currentSource,
     )
-    val readded = EventTombstones.readded(path, current.schema, stored.fields, comparator) { field, change ->
+    val bodies = baseline.schema to schemas.baselineDefs
+    val readded = EventTombstones.readded(path, bodies, current.schema, stored.fields, comparator) { field, change ->
         change.copy(
             description = "${change.description}: field '$field' was previously removed from ${baseline.name}, so " +
                 "timers stored before its removal still hold its earlier value and no longer read when they fire (a " +

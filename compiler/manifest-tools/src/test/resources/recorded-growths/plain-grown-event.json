@@ -1,0 +1,192 @@
+{
+  "format" : 1,
+  "line" : 11,
+  "generatorRevision" : 1,
+  "service" : {
+    "name" : "shop-service"
+  },
+  "contexts" : [ {
+    "name" : "shop",
+    "aggregates" : [ {
+      "name" : "cart",
+      "state" : {
+        "schema" : "#/$defs/shop.CartState",
+        "fingerprint" : "a"
+      },
+      "snapshot" : {
+        "enabled" : true
+      },
+      "commands" : [ {
+        "name" : "AddItem",
+        "aliases" : [ ],
+        "schema" : "#/$defs/shop.AddItem",
+        "creation" : "none",
+        "produces" : [ "ItemAdded" ],
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/shop/cart/{id}/add-item"
+        } ]
+      }, {
+        "name" : "wow.lifecycle.DeleteAggregate",
+        "aliases" : [ ],
+        "schema" : "#/$defs/wow.lifecycle.DeleteAggregate",
+        "creation" : "none",
+        "routes" : [ {
+          "method" : "DELETE",
+          "path" : "/shop/cart/{id}"
+        } ],
+        "system" : true
+      } ],
+      "events" : [ {
+        "name" : "ItemAdded",
+        "aliases" : [ ],
+        "revision" : 1,
+        "schema" : "#/$defs/shop.ItemAdded"
+      } ],
+      "queries" : [ {
+        "model" : "snapshot",
+        "routes" : [ {
+          "method" : "POST",
+          "path" : "/shop/cart/snapshot/query"
+        } ]
+      } ]
+    } ],
+    "subscriptions" : [ {
+      "name" : "CartProjector.onItemAdded",
+      "kind" : "projection",
+      "source" : {
+        "context" : "shop",
+        "aggregates" : [ "cart" ],
+        "events" : [ ]
+      },
+      "function" : {
+        "kind" : "project",
+        "context" : "shop",
+        "processor" : "CartProjector",
+        "name" : "onItemAdded"
+      },
+      "derives" : [ "shop.cart.Checkout" ]
+    } ],
+    "published" : [ {
+      "aggregate" : "cart",
+      "topic" : "wow.shop.cart.state",
+      "includeState" : true
+    } ],
+    "errors" : [ {
+      "code" : "shop.cart.full",
+      "status" : 409
+    } ]
+  } ],
+  "errors" : [ {
+    "code" : "wow.command.invalid",
+    "status" : 400
+  } ],
+  "$defs" : {
+    "shop.CartState" : {
+      "type" : "object",
+      "properties" : {
+        "items" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ ],
+      "x-wow-class" : "shop.CartState"
+    },
+    "shop.AddItem" : {
+      "type" : "object",
+      "properties" : {
+        "productId" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "productId" ],
+      "x-wow-class" : "shop.AddItem"
+    },
+    "shop.ItemAdded" : {
+      "type" : "object",
+      "properties" : {
+        "productId" : {
+          "type" : "string"
+        },
+        "payment" : {
+          "anyOf" : [ {
+            "allOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "holder" : {
+                  "type" : "string"
+                },
+                "number" : {
+                  "type" : [ "object", "null" ],
+                  "properties" : {
+                    "text" : {
+                      "type" : "string"
+                    }
+                  },
+                  "required" : [ "text" ],
+                  "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldNote"
+                }
+              },
+              "required" : [ "holder" ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldTwo$Bank"
+            }, {
+              "type" : "object",
+              "properties" : {
+                "kind" : {
+                  "const" : "bank"
+                }
+              },
+              "required" : [ "kind" ]
+            } ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldTwo$Bank"
+          }, {
+            "allOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "holder" : {
+                  "type" : "string"
+                },
+                "number" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "holder", "number" ],
+              "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldTwo$Card"
+            }, {
+              "type" : "object",
+              "properties" : {
+                "kind" : {
+                  "const" : "card"
+                }
+              },
+              "required" : [ "kind" ]
+            } ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldTwo$Card"
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.GrowHeldTwo"
+        }
+      },
+      "required" : [ "productId" ]
+    },
+    "wow.lifecycle.DeleteAggregate" : {
+      "type" : "object",
+      "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
+    }
+  },
+  "eventTombstones" : {
+    "shop.cart.ItemAdded" : {
+      "revision" : 1,
+      "fields" : {
+        "payment.holder" : {
+          "type" : "string"
+        },
+        "payment.number" : {
+          "type" : "string"
+        }
+      }
+    }
+  }
+}
