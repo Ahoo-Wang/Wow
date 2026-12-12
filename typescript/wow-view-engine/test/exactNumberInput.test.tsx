@@ -297,6 +297,52 @@ describe('an integer field read exactly', () => {
     }
   });
 
+  it('refuses a second decimal mark typed, as the number field does, and takes the last one pasted', async () => {
+    const user = userEvent.setup();
+    const english = editor({ input: 'number', exactNumbers: 'integer' });
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(box, '1.2.5');
+    expect(box.value).toBe('1.25');
+    expect(last(english)).toBe(1.25);
+    cleanup();
+    const german = editor(
+      { input: 'number', exactNumbers: 'integer' },
+      null,
+      'de-DE',
+    );
+    const deBox = screen.getByLabelText('amount') as HTMLInputElement;
+    await user.type(deBox, '12,5,');
+    expect(last(german)).toBe(12.5);
+    await user.clear(deBox);
+    await user.paste('1.234.567,5');
+    expect(last(german)).toBe(1234567.5);
+  });
+
+  it('shows the value again for composed text that is no number, and takes composed text left before it ended', () => {
+    const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);
+    const box = screen.getByLabelText('amount') as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )!.set!;
+    const compose = (text: string) => {
+      setValue.call(box, text);
+      box.dispatchEvent(
+        new InputEvent('input', { bubbles: true, isComposing: true }),
+      );
+    };
+    fireEvent.compositionStart(box);
+    compose('十二ー');
+    fireEvent.compositionEnd(box);
+    expect(changes).toEqual([]);
+    expect(box.value).toBe('42');
+
+    fireEvent.compositionStart(box);
+    compose('１２');
+    fireEvent.blur(box);
+    expect(last(changes)).toBe(12);
+  });
+
   it('keeps the value in force for a plus sign alone', async () => {
     const user = userEvent.setup();
     const changes = editor({ input: 'number', exactNumbers: 'integer' }, 42);

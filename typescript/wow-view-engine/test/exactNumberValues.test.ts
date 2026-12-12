@@ -14,6 +14,7 @@
 import { describe, expect, it } from 'vitest';
 import { compareNumbers, doubleHolds } from '../src/model/values.js';
 import { readNumber } from '../src/filter/values.js';
+import { parseNumber } from '../src/ui/filter/inputs/number.js';
 
 /**
  * A number's exact text against a double (#9015): which texts a double
@@ -85,5 +86,36 @@ describe('readNumber', () => {
     expect(readNumber(7, exact)).toBe(7);
     expect(readNumber('x', exact)).toBeUndefined();
     expect(readNumber(Number.NaN, exact)).toBeUndefined();
+  });
+});
+
+describe('parseNumber, the list chips and board options', () => {
+  it('reads what Number reads as the number it reads, in every language', () => {
+    for (const locale of ['en', 'de-DE', 'tr', 'pt-BR']) {
+      expect(parseNumber('12.345678901234567', true, locale)).toBe(
+        12.345678901234567,
+      );
+      expect(parseNumber('0.5', true, locale)).toBe(0.5);
+      expect(parseNumber('-3', true, locale)).toBe(-3);
+    }
+  });
+
+  it('keeps the digits of a number written as JSON writes it past a double, before Number rounds it', () => {
+    expect(parseNumber('0.1000000000000000001', true, 'de-DE')).toBe(
+      '0.1000000000000000001',
+    );
+    expect(parseNumber('09007199254740993', true)).toBe('9007199254740993');
+    expect(parseNumber('+9007199254740993.', true)).toBe('9007199254740993');
+    expect(parseNumber('9007199254740993', false)).toBe(9007199254740992);
+  });
+
+  it('reads what Number refuses as the boxes read it, on a field read exactly', () => {
+    expect(parseNumber('9.007.199.254.740.993', true, 'de-DE')).toBe(
+      '9007199254740993',
+    );
+    expect(parseNumber('12,5', true, 'de-DE')).toBe(12.5);
+    expect(parseNumber('1,234', true, 'en')).toBe(1234);
+    expect(parseNumber('1,234', false, 'en')).toBeNull();
+    expect(parseNumber('abc', true, 'en')).toBeNull();
   });
 });
